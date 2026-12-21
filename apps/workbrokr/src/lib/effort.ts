@@ -16,14 +16,17 @@ import {
   assertNotProtected,
   commonsTouched,
   type Effort,
+  effortServices,
   emitWorktreeConfig,
   ensureExcluded,
   expandScopes,
   Git,
   globsOverlap,
+  instanceNameOf,
   type Lease,
   type Manifest,
   type Mode,
+  modeServices,
   type Notice,
   newId,
   type Owner,
@@ -37,6 +40,8 @@ import {
   TASK_SLUG,
   WorkkitError,
 } from '../core/index.js';
+import { holdGone, purgeFolders, purgeSlot, reapInstances, thisProcess } from './instances.js';
+import { secretMasker } from './mask.js';
 import { assertPrittyVersion, type PrittyClient, type PrRecord } from './pritty.js';
 import type { StorybrokrClient } from './storybrokr.js';
 
@@ -52,11 +57,14 @@ export interface ServiceRunner {
     mode?: 'backend' | 'fullstack';
     onlyServices?: string[];
     onLog?: (l: string) => void;
+    cwdFor?: (service: string) => string;
+    onService?: (service: string) => void;
     onSpawn?: (service: string, pid: number, signature: string) => void;
   }): Promise<{ pids: Record<string, number>; signatures?: Record<string, string> }>;
   stop(o: {
     m: Manifest;
     cwd: string;
+    cwdFor?: (service: string) => string;
     env: NodeJS.ProcessEnv;
     pids: Record<string, number>;
     signatures?: Record<string, string>;
@@ -177,7 +185,8 @@ async function portBusy(port: number): Promise<boolean> {
   return false;
 }
 
-async function busyPorts(ports: Record<string, number>): Promise<string[]> {
+/** `service=port` for each of `ports` that something holds already. */
+export async function busyPorts(ports: Record<string, number>): Promise<string[]> {
   const out: string[] = [];
   for (const [service, port] of Object.entries(ports))
     if (await portBusy(port)) out.push(`${service}=${port}`);
@@ -202,7 +211,7 @@ async function portAnswers(port: number): Promise<boolean> {
   return (await portAnswersOn(port, '127.0.0.1')) || (await portAnswersOn(port, '::1'));
 }
 
-async function anyPortAnswers(ports: Record<string, number> | undefined): Promise<boolean> {
+export async function anyPortAnswers(ports: Record<string, number> | undefined): Promise<boolean> {
   for (const port of Object.values(ports ?? {})) if (await portAnswers(port)) return true;
   return false;
 }
@@ -216,6 +225,20 @@ async function claimFreeSlot(ctx: Ctx, effortId: string, warnings: string[]): Pr
     const busy = await busyPorts(candidate.ports ?? {});
     if (busy.length === 0) {
       if (busyNotes.length) warnings.push(...busyNotes);
+      // what an instance left on the slot is cleared while the slot is held; a failing purge
+      // frees it again and keeps the record, so the next holder purges
+      try {
+        purgeInstanceLeftovers(ctx, candidate.value as number);
+      } catch (err) {
+        ctx.registry.release(candidate.id);
+        throw err;
+      }
+      ctx.registry.recordSlotUse({
+        project: m.project,
+        slot: candidate.value as number,
+        by: effortId,
+        at: new Date().toISOString(),
+      });
       return candidate;
     }
     ctx.registry.release(candidate.id);
@@ -223,6 +246,48 @@ async function claimFreeSlot(ctx: Ctx, effortId: string, warnings: string[]): Pr
     busyNotes.push(`slot ${candidate.value}: ${busy.join(', ')} already in use`);
     ctx.log(busyNotes[busyNotes.length - 1]);
   }
+}
+
+/**
+ * When an instance used `slot` last, its stack services' purge, as `work stack up` clears a slot
+ * someone else left: in the folders the instance ran from, with the slot's variables. A folder
+ * that is gone (an agent's copy removed since) is the main checkout's own: its sibling for a
+ * repository, else the main checkout. A failing purge throws SLOT_PURGE_FAILED.
+ */
+function purgeInstanceLeftovers(ctx: Ctx, slot: number): void {
+  const m = ctx.manifest;
+  const use = ctx.registry.slotUse(m.project, slot);
+  const instance = use && instanceNameOf(use.by);
+  if (!use || instance === undefined) return;
+  // a purge command can print a secret of the stack: masked as `work stack` masks it
+  const masker = secretMasker(m.stack?.secrets ?? [], process.env);
+  const log = (line: string) => ctx.log(masker.text(line));
+  log(`slot ${slot}: clearing what instance ${instance} left`);
+  const { root, repos } = purgeFolders(ctx, { slot, instance, recorded: use, log });
+  const vars = slotVars(m, {
+    slot,
+    ports: portsForSlot(m, slot),
+    worktree: root,
+    repos,
+    ...(use.stateDir ? { logDir: join(use.stateDir, 'logs') } : {}),
+  });
+  try {
+    purgeSlot(ctx, { slot, at: { root, repos }, env: { ...process.env, ...vars }, log });
+  } catch (err) {
+    throw slotPurgeFailed(slot, instance, masker.error(err));
+  }
+}
+
+/** SLOT_PURGE_FAILED for `err`: names the slot, the instance that left it and the way out, and keeps the failure's own code and details. */
+function slotPurgeFailed(slot: number, instance: string, err: unknown): WorkkitError {
+  const cause = err instanceof WorkkitError ? err.code : 'INTERNAL';
+  const details = err instanceof WorkkitError ? err.details : undefined;
+  const why = err instanceof Error ? err.message : String(err);
+  return new WorkkitError(
+    'SLOT_PURGE_FAILED',
+    `slot ${slot}: clearing what instance ${instance} left failed (${cause}: ${why}); fix its cause and start again, or run \`work stack down --instance ${instance} --purge\` from the stack repository`,
+    { ...details, slot, instance, cause },
+  );
 }
 
 // ── start ────────────────────────────────────────────────────────────────────
@@ -442,6 +507,23 @@ function writePendingMarks(logDir: string, marks: string[]): void {
   writeFileSync(join(logDir, PENDING_MARKS), `${JSON.stringify(marks)}\n`);
 }
 
+/** The `postgres` service an effort resets, seeds and purges: none when it runs in a sibling repository, whose database is the stack's. */
+function effortDatabase(m: Manifest): Manifest['services'][string] | undefined {
+  const db = m.services.postgres;
+  return db?.repo === undefined ? db : undefined;
+}
+
+/** One sentence per service of `mode` that runs in a sibling repository, which an effort leaves to `work stack up`. */
+function stackServiceWarnings(m: Manifest, mode: 'backend' | 'fullstack'): string[] {
+  return Object.entries(m.services).flatMap(([name, { repo, ...spec }]) =>
+    repo === undefined || !serviceModes(name, spec).includes(mode)
+      ? []
+      : [
+          `service "${name}" runs in repository "${repo}" (${m.stack?.repos[repo] ?? repo}): \`work stack up\` starts it, an effort does not`,
+        ],
+  );
+}
+
 export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResult> {
   const m = ctx.manifest;
   // pre-flight (spec §8.4): expired leases and dead starts must not hold slots or areas
@@ -524,7 +606,7 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
           .stop({
             m,
             cwd: effort.worktree,
-            env: process.env,
+            env: leaseEnv(ctx, effort, l),
             pids: l.pids,
             signatures: l.signatures,
             onLog: ctx.log,
@@ -584,7 +666,12 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
         (n) => wg.isAncestor(`origin/${n.from}`, 'HEAD') || wg.isAncestor(n.from, 'HEAD'),
       );
     }
-    const sel = selectRefresh(m.refresh, changed, { worktree, stampFile });
+    // an entry of a sibling repository is `work stack up`'s to run, not an effort's
+    const sel = selectRefresh(
+      m.refresh.filter((e) => !e.repo),
+      changed,
+      { worktree, stampFile },
+    );
     runRefresh(
       sel.runs,
       worktree,
@@ -634,8 +721,14 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
         ...new Set([...sel.marks, ...readPendingMarks(logDir), ...(o.resetDb ? ['db-reset'] : [])]),
       ];
       let didReset = false;
-      if (owedMarks.includes('db-reset') && m.services.postgres?.reset) {
-        runRefresh([m.services.postgres.reset], worktree, (l) => appendLog(refreshLog, l), env);
+      const db = effortDatabase(m);
+      const stackDb = m.services.postgres?.repo;
+      if (o.resetDb && stackDb !== undefined)
+        warnings.push(
+          `--reset-db: the database is the stack's (repository "${stackDb}"); nothing was reset`,
+        );
+      if (owedMarks.includes('db-reset') && db?.reset) {
+        runRefresh([db.reset], worktree, (l) => appendLog(refreshLog, l), env);
         didReset = true;
         writePendingMarks(
           logDir,
@@ -645,12 +738,14 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
       ctx.registry.updateEffort(effort.id, { lastSlot: slot.value as number });
       const pids: Record<string, number> = {};
       const signatures: Record<string, string> = {};
+      warnings.push(...stackServiceWarnings(m, o.mode));
       const result = await ctx.runner.start({
         m,
         cwd: worktree,
         env,
         logDir,
         mode: o.mode,
+        onlyServices: effortServices(m, o.mode),
         onLog: ctx.log,
         onSpawn: (service, pid, signature) => {
           pids[service] = pid;
@@ -662,8 +757,8 @@ export async function startEffort(ctx: Ctx, o: StartOptions): Promise<StartResul
         pids: result.pids,
         signatures: result.signatures ?? signatures,
       });
-      if (didReset && m.services.postgres?.seed) {
-        runRefresh([m.services.postgres.seed], worktree, (l) => appendLog(refreshLog, l), env);
+      if (didReset && db?.seed) {
+        runRefresh([db.seed], worktree, (l) => appendLog(refreshLog, l), env);
       }
     } else {
       let storybookPort: number | undefined;
@@ -801,7 +896,8 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
   // a database reset owed since a start without a database (W10)
   const owed = readPendingMarks(join(open.worktree, m.logs.dir));
   let didReset = false;
-  if (owed.includes('db-reset') && m.services.postgres?.reset) {
+  const db = effortDatabase(m);
+  if (owed.includes('db-reset') && db?.reset) {
     didReset = true;
     const cfgForReset = emitWorktreeConfig({
       m,
@@ -811,7 +907,7 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
       area: o.area,
       branch: open.branch,
     });
-    runRefresh([m.services.postgres.reset], open.worktree, ctx.log, {
+    runRefresh([db.reset], open.worktree, ctx.log, {
       ...process.env,
       ...cfgForReset.vars,
     });
@@ -835,9 +931,9 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
 
   const existingPids = { ...(slot.pids ?? {}) };
   const existingSigs = { ...(slot.signatures ?? {}) };
-  const missingServices = Object.entries(m.services)
-    .filter(([name, spec]) => serviceModes(name, spec).includes(o.mode) && !existingPids[name])
-    .map(([name]) => name);
+  const wanted = effortServices(m, o.mode) ?? modeServices(m, o.mode);
+  const missingServices = wanted.filter((name) => !existingPids[name]);
+  warnings.push(...stackServiceWarnings(m, o.mode));
 
   if (missingServices.length > 0) {
     const result = await ctx.runner.start({
@@ -863,8 +959,8 @@ export async function promoteEffort(ctx: Ctx, o: PromoteOptions): Promise<Promot
     });
   }
 
-  if (didReset && m.services.postgres?.seed) {
-    runRefresh([m.services.postgres.seed], open.worktree, ctx.log, env);
+  if (didReset && db?.seed) {
+    runRefresh([db.seed], open.worktree, ctx.log, env);
   }
 
   const updated = ctx.registry.updateEffort(open.id, {
@@ -902,7 +998,15 @@ export interface ResetResult {
  */
 export async function resetEffort(ctx: Ctx, o: ResetOptions): Promise<ResetResult> {
   const m = ctx.manifest;
-  const reset = m.services.postgres?.reset;
+  const stackDb = m.services.postgres?.repo;
+  if (stackDb !== undefined)
+    throw new WorkkitError(
+      'MANIFEST_INVALID',
+      `services.postgres runs in repository "${stackDb}": its database belongs to the stack, which an effort does not reset`,
+      { repo: stackDb },
+    );
+  const db = effortDatabase(m);
+  const reset = db?.reset;
   if (!reset)
     throw new WorkkitError(
       'MANIFEST_INVALID',
@@ -951,6 +1055,7 @@ export async function resetEffort(ctx: Ctx, o: ResetOptions): Promise<ResetResul
     env,
     logDir,
     mode,
+    onlyServices: effortServices(m, mode),
     onLog: ctx.log,
     onSpawn: (service, pid, signature) => {
       newPids[service] = pid;
@@ -963,8 +1068,8 @@ export async function resetEffort(ctx: Ctx, o: ResetOptions): Promise<ResetResul
     signatures: result.signatures ?? newSigs,
   });
   let seeded = false;
-  if (m.services.postgres?.seed) {
-    runRefresh([m.services.postgres.seed], open.worktree, ctx.log, env);
+  if (db?.seed) {
+    runRefresh([db.seed], open.worktree, ctx.log, env);
     seeded = true;
   }
   const updated = ctx.registry.updateEffort(open.id, { lastActivity: now() });
@@ -1070,7 +1175,9 @@ async function releaseLease(ctx: Ctx, effort: Effort | undefined, lease: Lease):
       await ctx.runner.stop({
         m: ctx.manifest,
         cwd: hasWorktree && effort ? effort.worktree : ctx.repoRoot,
-        env: effort ? leaseEnv(ctx, effort, lease) : process.env,
+        env: effort
+          ? leaseEnv(ctx, effort, lease)
+          : { ...process.env, ...slotEnv(ctx.manifest, lease.value as number) },
         pids: lease.pids,
         signatures: lease.signatures,
         skipStopCommands: !hasWorktree,
@@ -1296,7 +1403,11 @@ export async function finishEffort(ctx: Ctx, o: FinishOptions): Promise<FinishRe
   return finishResult(finished, { pushed: shouldPush, parked, notices });
 }
 
-/** Expire idle efforts as a whole: when any lease is expired (or garbage) every lease of that effort is released and the effort parked. */
+/**
+ * Expire idle efforts as a whole: when any lease is expired (or garbage) every lease of that effort
+ * is released and the effort parked. Then the instances past their idle time, and starts of one
+ * whose command is gone, are stopped and released (`reapInstances`); their leases join `reaped`.
+ */
 export async function reapLeases(
   ctx: Ctx,
   o: { dryRun?: boolean; now?: Date } = {},
@@ -1304,7 +1415,11 @@ export async function reapLeases(
   const m = ctx.manifest;
   const at = o.now ?? new Date();
   const efforts = new Map(ctx.registry.efforts({ project: m.project }).map((e) => [e.id, e]));
-  const leases = ctx.registry.leases({ project: m.project });
+  // an instance's lease has no effort and may have no process yet: it is never an orphan here;
+  // a slot held to purge it (retire) is never freed while the process holding it runs
+  const leases = ctx.registry
+    .leases({ project: m.project })
+    .filter((l) => !l.instance && !(l.heldBy && !holdGone(l, at)));
   const doomed = new Set<string>();
   for (const l of leases) {
     const effort = efforts.get(l.effort);
@@ -1325,7 +1440,9 @@ export async function reapLeases(
     doomed.add(e.id);
   }
   const reaped = leases.filter((l) => doomed.has(l.effort));
-  if (o.dryRun) return { reaped };
+  const instances = async () =>
+    (await reapInstances(ctx, { dryRun: o.dryRun, now: at })).reaped.map((r) => r.lease);
+  if (o.dryRun) return { reaped: [...reaped, ...(await instances())] };
   for (const lease of reaped) await releaseLease(ctx, efforts.get(lease.effort), lease);
   for (const id of doomed) {
     const effort = efforts.get(id);
@@ -1343,7 +1460,7 @@ export async function reapLeases(
       }
     }
   }
-  return { reaped };
+  return { reaped: [...reaped, ...(await instances())] };
 }
 
 // ── retire / audit ───────────────────────────────────────────────────────────
@@ -1495,10 +1612,33 @@ export async function retireArea(ctx: Ctx, o: { area: string }): Promise<RetireR
 }
 
 /**
+ * Whose a slot record is, for `area`'s retire:
+ * - `ours`: an effort of the area, open or finished;
+ * - `nobody`: an effort id with no effort record left (a failed start, a finished task effort, a
+ *   retired area), whose data nobody else will purge;
+ * - `other`: an instance (stopped or not: its data waits for its next up) or another area's effort.
+ */
+function slotUser(
+  efforts: Effort[],
+  area: string,
+  by: string,
+): 'ours' | 'nobody' | { other: string } {
+  const instance = instanceNameOf(by);
+  if (instance !== undefined) return { other: `instance ${instance}` };
+  const e = efforts.find((x) => x.id === by);
+  if (!e) return 'nobody';
+  return e.area === area ? 'ours' : { other: effortLabel(e.area, e.task) };
+}
+
+/**
  * Drop the database of the slot the area last held, in the area's worktree (the slot targets read
  * its `.slot`), but only when no effort holds that slot now and none of its ports answer: slots
- * are shared in turn, so the volume may already belong to someone else. A failing purge throws
- * before the worktree is removed, so nothing is lost and retire can be rerun.
+ * are shared in turn, so the volume may already belong to someone else. The slot is held while
+ * the purge runs (taken in one update, under the effort that last held it, recording this
+ * process), so no start lands on it meanwhile, and released after; no reap frees it while this
+ * process runs. A failing purge throws before the worktree is removed, so nothing is lost and
+ * retire can be rerun. A retire killed part way leaves its hold: the rerun takes it over, in the
+ * same update, since it is a hold under the same effort whose process is gone, and purges.
  */
 async function purgeLastSlot(
   ctx: Ctx,
@@ -1506,27 +1646,54 @@ async function purgeLastSlot(
   worktree: string,
 ): Promise<{ purged?: number; purgeSkipped?: string }> {
   const m = ctx.manifest;
-  const purge = m.services.postgres?.purge;
+  const purge = effortDatabase(m)?.purge;
   if (!purge) return {};
-  const slot = ctx.registry
+  const last = ctx.registry
     .efforts({ project: m.project, area })
     .filter((e) => e.lastSlot !== undefined)
-    .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity))[0]?.lastSlot;
+    .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity))[0];
+  const slot = last?.lastSlot;
   if (slot === undefined) return { purgeSkipped: 'no effort of this area ever held a slot' };
-  const holder = ctx.registry
-    .leases({ project: m.project, kind: 'slot' })
-    .find((l) => l.value === slot);
-  if (holder) {
-    const e = ctx.registry.efforts({ project: m.project }).find((x) => x.id === holder.effort);
+  const hold = ctx.registry.holdSlot(
+    m.project,
+    m,
+    ctx.owner,
+    slot,
+    last.id,
+    thisProcess(),
+    (h) => h.effort === last.id && holdGone(h),
+  );
+  const efforts = ctx.registry.efforts({ project: m.project });
+  if (hold.holder) {
+    const holder = hold.holder;
+    if (holder.instance)
+      return { purgeSkipped: `slot ${slot} is held by instance ${holder.instance.name}` };
+    const e = efforts.find((x) => x.id === holder.effort);
+    if (holder.heldBy)
+      return {
+        purgeSkipped: `slot ${slot} is being purged by another retire of ${e ? effortLabel(e.area, e.task) : holder.owner.session}`,
+      };
     return {
       purgeSkipped: `slot ${slot} is held by ${e ? effortLabel(e.area, e.task) : holder.owner.session}; its next reset or retire covers it`,
     };
   }
-  if (await anyPortAnswers(portsForSlot(m, slot)))
-    return { purgeSkipped: `slot ${slot}'s ports answer; something outside work is using it` };
-  ctx.log(`purging slot ${slot}'s database: ${purge}`);
-  runRefresh([purge], worktree, ctx.log, { ...process.env, ...slotEnv(m, slot) });
-  return { purged: slot };
+  try {
+    // the slot's last user, when the registry recorded one: someone else's data is theirs to purge
+    const use = ctx.registry.slotUse(m.project, slot);
+    const user = use && slotUser(efforts, area, use.by);
+    if (user && user !== 'ours' && user !== 'nobody')
+      return {
+        purgeSkipped: `slot ${slot} was used since by ${user.other}; its own purge covers it`,
+      };
+    if (await anyPortAnswers(portsForSlot(m, slot)))
+      return { purgeSkipped: `slot ${slot}'s ports answer; something outside work is using it` };
+    ctx.log(`purging slot ${slot}'s database: ${purge}`);
+    runRefresh([purge], worktree, ctx.log, { ...process.env, ...slotEnv(m, slot) });
+    if (use) ctx.registry.clearSlotUse(m.project, slot, use.by);
+    return { purged: slot };
+  } finally {
+    ctx.registry.release(hold.held.id);
+  }
 }
 
 // ── pr ───────────────────────────────────────────────────────────────────────
@@ -1674,7 +1841,8 @@ export type FindingKind =
   | 'lease-aging'
   | 'behind-base'
   | 'notice-stale'
-  | 'archive-size';
+  | 'archive-size'
+  | 'instance-orphaned';
 export interface Finding {
   kind: FindingKind;
   area?: string;
@@ -1751,6 +1919,15 @@ export async function auditProject(ctx: Ctx): Promise<Finding[]> {
       findings.push({
         kind: 'lease-aging',
         detail: `${l.kind} ${l.value} held by ${l.owner.session}, last used ${l.touched}, expires ${l.expires}`,
+      });
+  }
+  // an instance whose state folder was removed under it: its env file and logs are gone
+  for (const l of ctx.registry.instanceLeases(m.project)) {
+    const info = l.instance;
+    if (info && !existsSync(info.stateDir))
+      findings.push({
+        kind: 'instance-orphaned',
+        detail: `instance ${info.name} holds slot ${l.value}, and its state folder ${info.stateDir} is gone`,
       });
   }
   for (const area of Object.keys(m.areas)) {

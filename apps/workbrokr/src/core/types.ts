@@ -17,6 +17,8 @@ export interface ServiceSpec {
   healthTimeoutMs?: number;
   /** Which slot-bearing modes start this service. Default: ['fullstack'] for 'frontend', else ['backend', 'fullstack']. */
   modes?: ('backend' | 'fullstack')[];
+  /** A key of `stack.repos`: the service runs in that sibling repository, started by `work stack up`, never by an effort. */
+  repo?: string;
 }
 
 export interface RefreshEntry {
@@ -26,6 +28,16 @@ export interface RefreshEntry {
   mark?: string;
   /** Restore clean `when`-matched files if the refresh command dirties them (default true when `when` is set). */
   restoreWhenIfClean?: boolean;
+  /** A key of `stack.repos`: the entry belongs to that sibling repository; an effort's start skips it. */
+  repo?: string;
+}
+
+export interface StackSpec {
+  /** key → the name of a folder beside the stack repository */
+  repos: Record<string, string>;
+  /** environment variables `work stack up` and `restart` must be given */
+  secrets: string[];
+  browser?: { open: string; allow: string[] };
 }
 
 export type ExtraScopesSpec =
@@ -69,6 +81,7 @@ export interface Manifest {
   commons: Record<string, string[]>;
   expiry: { slotHours: number; commonsHours: number; storybookHours: number };
   archive: ArchiveSpec;
+  stack?: StackSpec;
 }
 
 export interface Owner {
@@ -80,6 +93,44 @@ export interface Notice {
   from: string;
   text: string;
   at: string;
+}
+
+export type InstanceState = 'starting' | 'running' | 'stopping';
+
+/** A running copy of a project's stack, which holds a slot lease with no effort. */
+export interface InstanceInfo {
+  name: string;
+  /** the stack repository's folder this instance runs from */
+  root: string;
+  /** stack.repos key → the folder it runs from */
+  repos: Record<string, string>;
+  stateDir: string;
+  state: InstanceState;
+  /** what a start, restart or stop is doing now, as a sentence; null when idle */
+  step: string | null;
+  /** the `work` process doing the step; when it is gone, the step is stale */
+  stepBy?: StepBy | null;
+  idleHours: number;
+}
+
+/** A process: its pid and its start time as `ps` prints it, so a reused pid is told apart. */
+export interface StepBy {
+  pid: number;
+  started: string;
+}
+
+/** Who used a slot last, so its purge commands run only when it is someone else's turn. */
+export interface SlotUse {
+  project: string;
+  slot: number;
+  /** an effort id, or `instance:<name>` */
+  by: string;
+  at: string;
+  /** an instance's folders, where its purge commands run */
+  root?: string;
+  repos?: Record<string, string>;
+  /** an instance's state folder */
+  stateDir?: string;
 }
 
 export interface Lease {
@@ -94,10 +145,15 @@ export interface Lease {
   /** service → start-time signature of that pid, checked before any signal (pid reuse) */
   signatures?: Record<string, string>;
   owner: Owner;
+  /** an effort id, or `instance:<name>` for an instance's lease */
   effort: string;
   created: string;
   touched: string;
   expires: string;
+  /** set on the slot lease an instance holds */
+  instance?: InstanceInfo;
+  /** set on a slot held only to purge it (retire): the `work` process holding it */
+  heldBy?: StepBy;
 }
 
 export interface Effort {
@@ -145,4 +201,6 @@ export interface RegistryFile {
   efforts: Effort[];
   /** informational, per area, kept until the area is retired */
   notices?: AreaNotice[];
+  /** per (project, slot): who used it last */
+  slotsUsed?: SlotUse[];
 }

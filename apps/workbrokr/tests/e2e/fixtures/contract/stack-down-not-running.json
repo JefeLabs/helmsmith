@@ -1,0 +1,8 @@
+{
+  "instance": "unit-a-branch",
+  "stopped": false,
+  "slot": null,
+  "purged": null,
+  "purgeSkipped": "unit-a-branch left no data on any slot",
+  "message": "unit-a-branch was not running."
+}

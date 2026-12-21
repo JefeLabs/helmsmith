@@ -21,7 +21,8 @@ type FieldType = 'text' | 'enum' | 'link' | 'datetime' | 'tags' | 'ref';
 type Fields = Record<string, { type: FieldType; values?: string[] }>;
 
 /** The `[[resources.fields]]` of the plugin's manifest, in its order. */
-const CONTRACT: Record<'effort' | 'lease', Fields> = {
+type Kind = 'effort' | 'lease' | 'instance';
+const CONTRACT: Record<Kind, Fields> = {
   effort: {
     project: { type: 'text' },
     area: { type: 'text' },
@@ -41,6 +42,21 @@ const CONTRACT: Record<'effort' | 'lease', Fields> = {
     value: { type: 'text' },
     ports: { type: 'tags' },
     services: { type: 'tags' },
+    expires_at: { type: 'datetime' },
+    touched_at: { type: 'datetime' },
+  },
+  instance: {
+    project: { type: 'text' },
+    instance: { type: 'text' },
+    state: { type: 'enum', values: ['starting', 'running', 'stopping'] },
+    step: { type: 'text' },
+    slot: { type: 'text' },
+    ports: { type: 'tags' },
+    services: { type: 'tags' },
+    root: { type: 'text' },
+    state_dir: { type: 'text' },
+    idle_hours: { type: 'text' },
+    started_at: { type: 'datetime' },
     expires_at: { type: 'datetime' },
     touched_at: { type: 'datetime' },
   },
@@ -74,7 +90,7 @@ const isWebUrl = (v: unknown) => {
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
 
 /** Every rule of a page this suite can check without the daemon: members, types, limits, fields. */
-function checkPage(page: any, kind: 'effort' | 'lease'): void {
+function checkPage(page: any, kind: Kind): void {
   expect(Object.keys(page).sort()).toEqual([
     'deletes',
     'done',
@@ -216,6 +232,26 @@ const storybookLease = {
   signatures: undefined,
   effort: 'eff_2c4e0002',
 };
+const instanceLease = {
+  ...slotLease,
+  id: 'lease_8c9d0003',
+  project: 'shop',
+  ports: { db: 47703, api: 47803, web: 47903 },
+  pids: { db: 50201, api: 50202 },
+  signatures: { db: 'made-up-c', api: 'made-up-d' },
+  effort: 'instance:unit-a-branch',
+  touched: '2026-12-01T08:30:00.000Z',
+  expires: '2026-12-01T10:30:00.000Z',
+  instance: {
+    name: 'unit-a-branch',
+    root: '/path/to/meta',
+    repos: { api: '/path/to/api' },
+    stateDir: '/path/to/state',
+    state: 'running',
+    step: null,
+    idleHours: 2,
+  },
+};
 
 function homeWith(contents: unknown): { home: string; cleanup: () => void } {
   const made = makeHome();
@@ -237,7 +273,7 @@ describe('work plugin sync: pages in the contract shape', () => {
   const full = { ...fullEffort, worktree: worktree('checkout--t-12', 'feature/checkout') };
   const area = { ...areaEffort, worktree: worktree('search', 'feature/search') };
   const { home, cleanup } = homeWith(
-    registry([area, full], [storybookLease, slotLease], repo.main),
+    registry([area, full], [instanceLease, storybookLease, slotLease], repo.main),
   );
   afterAll(() => {
     cleanup();
@@ -247,6 +283,7 @@ describe('work plugin sync: pages in the contract shape', () => {
   it('the contract example pages pass the same check (the check reads the contract right)', () => {
     checkPage(fixture('effort'), 'effort');
     checkPage(fixture('lease'), 'lease');
+    checkPage(fixture('instance'), 'instance');
     // and it is as strict as the daemon on links and times
     for (const url of ['https://:80/', 'https://example.com:99999/', 'https:///x']) {
       expect(isWebUrl(url), url).toBe(false);
@@ -256,7 +293,12 @@ describe('work plugin sync: pages in the contract shape', () => {
     }
   });
 
-  for (const kind of ['effort', 'lease'] as const) {
+  const ids: Record<Kind, string[]> = {
+    effort: ['eff_2c4e0002', 'eff_7f3a0001'],
+    lease: ['lease_1b2c0001', 'lease_5d6e0002', 'lease_8c9d0003'],
+    instance: ['shop/unit-a-branch'],
+  };
+  for (const kind of ['effort', 'lease', 'instance'] as const) {
     it(`plugin sync ${kind} prints one page, nothing else, with every ${kind} in id order`, async () => {
       const r = await sync(home, kind);
       expect(r.code, r.stderr).toBe(0);
@@ -265,9 +307,7 @@ describe('work plugin sync: pages in the contract shape', () => {
       expect(r.stdout.trimEnd().split('\n')).toHaveLength(1);
       const page = JSON.parse(r.stdout);
       checkPage(page, kind);
-      expect(page.upserts.map((i: { id: string }) => i.id)).toEqual(
-        kind === 'effort' ? ['eff_2c4e0002', 'eff_7f3a0001'] : ['lease_1b2c0001', 'lease_5d6e0002'],
-      );
+      expect(page.upserts.map((i: { id: string }) => i.id)).toEqual(ids[kind]);
       expect(page).toMatchObject({
         deletes: [],
         next_cursor: null,
@@ -333,6 +373,32 @@ describe('work plugin sync: pages in the contract shape', () => {
     });
   });
 
+  it("an instance has the example's members and fields, each of the same JSON type; its lease names no effort", async () => {
+    const page = JSON.parse((await sync(home, 'instance')).stdout);
+    const ours = page.upserts[0];
+    expect(shapes(ours)).toEqual(shapes(fixture('instance').upserts[0]));
+    expect(ours).toMatchObject({
+      id: 'shop/unit-a-branch',
+      title: 'unit-a-branch (slot 3)',
+      url: null,
+      updated_at: '2026-12-01T08:30:00.000Z',
+      fields: {
+        project: 'shop',
+        instance: 'unit-a-branch',
+        state: 'running',
+        slot: '3',
+        ports: ['db=47703', 'api=47803', 'web=47903'],
+        services: ['db', 'api'],
+        root: '/path/to/meta',
+        state_dir: '/path/to/state',
+        idle_hours: '2',
+      },
+    });
+    const leases = JSON.parse((await sync(home, 'lease')).stdout);
+    const held = leases.upserts.find((i: { id: string }) => i.id === 'lease_8c9d0003');
+    expect(held.fields).not.toHaveProperty('effort');
+  });
+
   it('a cursor it does not know prints the first page', async () => {
     const r = await sync(home, 'effort', '--cursor', 'made-up-cursor');
     expect(r.code, r.stderr).toBe(0);
@@ -360,7 +426,7 @@ describe('work plugin sync: reads and changes nothing', () => {
     const before = readFileSync(join(home, 'registry.json'));
     mkdirSync(join(home, 'registry.lock'));
     const started = Date.now();
-    for (const kind of ['effort', 'lease']) {
+    for (const kind of ['effort', 'lease', 'instance']) {
       const r = await sync(home, kind);
       expect(r.code, r.stderr).toBe(0);
     }
@@ -440,7 +506,7 @@ describe('work plugin sync: refusals and errors', () => {
     expect(failed(r)).toEqual({
       code: 'RESOURCE_UNKNOWN',
       message: expect.any(String),
-      details: { resource: 'slot', resources: ['effort', 'lease'] },
+      details: { resource: 'slot', resources: ['effort', 'lease', 'instance'] },
     });
   });
 

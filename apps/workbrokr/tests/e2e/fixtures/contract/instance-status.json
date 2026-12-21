@@ -1,0 +1,47 @@
+{
+  "project": "shop",
+  "instances": [
+    {
+      "instance": "unit-a-branch",
+      "project": "shop",
+      "state": "starting",
+      "step": "Starting api",
+      "stale": true,
+      "slot": 3,
+      "services": [
+        {
+          "name": "db",
+          "repo": "api",
+          "folder": "/path/to/shop-api",
+          "port": 47403,
+          "healthy": null
+        },
+        {
+          "name": "api",
+          "repo": "api",
+          "folder": "/path/to/shop-api",
+          "port": 47503,
+          "healthy": null
+        },
+        {
+          "name": "web",
+          "repo": "web",
+          "folder": "/path/to/shop-web",
+          "port": 47603,
+          "healthy": null
+        }
+      ],
+      "root": "/path/to/shop-meta",
+      "repos": { "api": "/path/to/shop-api", "web": "/path/to/shop-web" },
+      "stateDir": "/path/to/state",
+      "logDir": "/path/to/state/logs",
+      "envFile": "/path/to/state/.env.slot",
+      "idleHours": 2,
+      "startedAt": "2026-12-01T08:00:00.000Z",
+      "touchedAt": "2026-12-01T08:00:00.000Z",
+      "expiresAt": "2026-12-01T10:00:00.000Z",
+      "message": "unit-a-branch is starting on slot 3: Starting api, but the command doing it is gone; `work stack up` or `work stack down` recovers it."
+    }
+  ],
+  "message": "1 instance(s) of shop."
+}

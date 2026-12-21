@@ -5,7 +5,16 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { validateManifest } from './manifest.js';
-import { isAlive, pidSignature, probe, startServices, stopServices } from './runner.js';
+import { runProcess } from './proc.js';
+import {
+  isAlive,
+  modeServices,
+  pidSignature,
+  probe,
+  signatureEnv,
+  startServices,
+  stopServices,
+} from './runner.js';
 
 const svc = fileURLToPath(new URL('./testing/http-service.mjs', import.meta.url));
 const manifest = (overrides: Record<string, unknown> = {}) =>
@@ -54,6 +63,42 @@ describe('runner', () => {
       startServices({ m, cwd, env: { ...process.env, PORT_API: '42109' }, logDir: cwd }),
     ).rejects.toMatchObject({ code: 'HEALTH_TIMEOUT' });
     expect(Date.now() - t0).toBeLessThan(4000);
+  });
+
+  it("a pid's signature is the same whatever time zone and locale the caller runs in", () => {
+    const ps = (env: NodeJS.ProcessEnv) =>
+      runProcess('ps', ['-o', 'lstart=', '-p', String(process.pid)], { env }).stdout.trim();
+    const path = process.env.PATH;
+    // a positive control: ps itself prints the start time in the zone it is given
+    expect(ps({ PATH: path, TZ: 'Asia/Tokyo' })).not.toBe(
+      ps({ PATH: path, TZ: 'America/Los_Angeles' }),
+    );
+    const saved = { TZ: process.env.TZ, LC_ALL: process.env.LC_ALL };
+    const under = (tz: string, locale: string) => {
+      process.env.TZ = tz;
+      process.env.LC_ALL = locale;
+      return pidSignature(process.pid);
+    };
+    try {
+      const tokyo = under('Asia/Tokyo', 'fr_FR.UTF-8');
+      const losAngeles = under('America/Los_Angeles', 'en_GB.UTF-8');
+      expect(tokyo).toBe(losAngeles);
+      // as `ps` prints it in the C locale and UTC
+      expect(tokyo).toBe(ps({ PATH: path, LC_ALL: 'C', TZ: 'UTC' }));
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  it('ps for a signature gets PATH, LC_ALL=C and TZ=UTC, and nothing else of the caller', () => {
+    expect(signatureEnv({ PATH: '/x/bin', TZ: 'Asia/Tokyo', LANG: 'fr_FR', OTHER: 'y' })).toEqual({
+      PATH: '/x/bin',
+      LC_ALL: 'C',
+      TZ: 'UTC',
+    });
   });
 
   it('records a pid signature at spawn and refuses to signal a pid whose signature changed', async () => {
@@ -123,6 +168,79 @@ describe('runner', () => {
     });
   });
 
+  it('cwdFor runs each service, its health and its stop in its own folder', async () => {
+    // `cwd` is a third folder: nothing may start, probe or stop there
+    const cwd = mkdtempSync(join(tmpdir(), 'wk-run-cwd-'));
+    const a = mkdtempSync(join(tmpdir(), 'wk-run-a-'));
+    const b = mkdtempSync(join(tmpdir(), 'wk-run-b-'));
+    try {
+      const service = {
+        start: "sh -c 'pwd > started.txt; sleep 30'",
+        stop: 'touch stopped.txt',
+        health: 'test -f started.txt',
+        healthTimeoutMs: 10000,
+      };
+      const m = validateManifest({
+        project: 'demo',
+        baseBranch: 'develop',
+        ports: { services: { one: { base: 42400 }, two: { base: 42500 } } },
+        services: { one: service, two: service },
+        scopes: { frontend: [], backend: [] },
+        areas: { a: {} },
+      });
+      const folders: Record<string, string> = { one: a, two: b };
+      const cwdFor = (s: string) => folders[s];
+      const started: string[] = [];
+      const { pids, signatures } = await startServices({
+        m,
+        cwd,
+        cwdFor,
+        env: process.env,
+        logDir: cwd,
+        onService: (s) => started.push(s),
+      });
+      try {
+        expect(started).toEqual(['one', 'two']);
+        expect(existsSync(join(a, 'started.txt'))).toBe(true);
+        expect(existsSync(join(b, 'started.txt'))).toBe(true);
+        await stopServices({ m, cwd, cwdFor, env: process.env, pids, signatures });
+        expect(existsSync(join(a, 'stopped.txt'))).toBe(true);
+        expect(existsSync(join(b, 'stopped.txt'))).toBe(true);
+        expect(existsSync(join(cwd, 'started.txt')) || existsSync(join(cwd, 'stopped.txt'))).toBe(
+          false,
+        );
+        expect(isAlive(pids.one) || isAlive(pids.two)).toBe(false);
+      } finally {
+        // whatever an assertion left running
+        await stopServices({ m, cwd, env: process.env, pids, signatures, skipStopCommands: true });
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(a, { recursive: true, force: true });
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
+  it('a service whose folder is gone is refused, not an uncaught error', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'wk-run-'));
+    try {
+      const m = manifest({ start: 'sleep 30', healthTimeoutMs: 1000 });
+      await expect(
+        startServices({
+          m,
+          cwd,
+          cwdFor: () => join(cwd, 'gone'),
+          env: process.env,
+          logDir: cwd,
+        }),
+      ).rejects.toMatchObject({ code: 'SERVICE_FAILED' });
+      // the failed child's 'error' event fires after the spawn returns
+      await new Promise((r) => setTimeout(r, 100));
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   // a command that prints 2 MiB, past spawnSync's default 1 MiB, then its last word
   const twoMiB = `head -c ${2 * 1024 * 1024} /dev/zero | tr '\\0' a; echo`;
 
@@ -156,5 +274,40 @@ describe('runner', () => {
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
+  });
+});
+
+describe('modeServices', () => {
+  const service = (extra: Record<string, unknown> = {}) => ({
+    start: 'true',
+    stop: 'true',
+    health: 'true',
+    ...extra,
+  });
+  const m = validateManifest({
+    project: 'demo',
+    baseBranch: 'develop',
+    ports: {
+      services: {
+        postgres: { base: 47410 },
+        frontend: { base: 47420 },
+        worker: { base: 47430 },
+        api: { base: 47440 },
+      },
+    },
+    services: {
+      postgres: service(),
+      frontend: service(),
+      worker: service({ modes: ['backend'] }),
+      api: service(),
+    },
+    scopes: { frontend: [], backend: [] },
+    areas: { a: {} },
+  });
+
+  it("lists the services a mode starts, in the manifest's order, by each one's modes", () => {
+    // the frontend runs in fullstack only by default; a service's own modes win
+    expect(modeServices(m, 'fullstack')).toEqual(['postgres', 'frontend', 'api']);
+    expect(modeServices(m, 'backend')).toEqual(['postgres', 'worker', 'api']);
   });
 });
