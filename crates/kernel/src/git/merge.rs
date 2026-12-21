@@ -556,7 +556,8 @@ async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>,
 const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 
 /// The new commit of every entry of a `HEAD` reflog that is not the run's
-/// own, one a line: the reflog of `HEAD` in `repo_root`, and of every linked
+/// own, one a line: the reflog of `HEAD` in `repo_root`, of the main
+/// checkout's when `repo_root` is a linked worktree, and of every linked
 /// worktree's `HEAD` but the run's own copies (a worktree whose `HEAD` names
 /// an own branch). An entry is the run's own only when an own branch's
 /// reflog (`owned`, full ref names) holds the very same update: the same line
@@ -596,6 +597,16 @@ async fn head_entries(
             Some(all) => entries.push_str(&all),
             None => return Ok(None),
         },
+    }
+    // `repo_root` is a linked worktree: the main checkout's `HEAD` too.
+    if git_dir != common_dir {
+        match log_file(&common_dir.join("logs").join("HEAD")).await? {
+            Some(head) => not_own_entries(&head, &own_lines, &mut entries),
+            None => match reflog_of(repo_root, "main-worktree/HEAD").await? {
+                Some(all) => entries.push_str(&all),
+                None => return Ok(None),
+            },
+        }
     }
     let admin = common_dir.join("worktrees");
     let mut listed = match tokio::fs::read_dir(&admin).await {

@@ -3566,3 +3566,35 @@ async fn many_refs_read_by_their_tip_alone_are_checked_in_one_batch() {
     create_refs(&repo, &format!("create refs/pull/1500/head {kept}\n"));
     assert!(unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
 }
+
+#[tokio::test]
+async fn unpublished_not_own_reads_the_main_checkout_from_a_linked_worktree() {
+    let own = ["intent/x"];
+    // The repository registered at a linked worktree; the main checkout makes a commit
+    // with `HEAD` detached, and the run's copy fast-forwards onto it.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, left) = detached_world(tmp.path());
+    let registered = tmp.path().join("registered");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            registered.to_str().unwrap(),
+            "main",
+        ],
+    );
+    plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
+    assert!(unpublished_not_own(&registered, &left, None, &own)
+        .await
+        .unwrap());
+    // The main checkout's reflog that cannot be read refuses.
+    let main_log = repo.join(".git/logs/HEAD");
+    std::fs::remove_file(&main_log).unwrap();
+    std::fs::create_dir(&main_log).unwrap();
+    assert!(unpublished_not_own(&registered, &left, None, &own)
+        .await
+        .is_err());
+}
