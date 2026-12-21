@@ -1,6 +1,6 @@
 /**
  * AWS Lambda runtime entry. Same `app` definition as server/bun.ts,
- * different platform glue: hono/aws-lambda's `handle` adapter wires
+ * different platform glue: @hono/aws-lambda's `handle` adapter wires
  * Lambda's APIGatewayProxyEvent + Context to Hono's request/response.
  *
  * Lambda-specific considerations:
@@ -16,7 +16,7 @@
  * request — defeats the purpose of warm starts.
  */
 
-import { handle } from 'hono/aws-lambda';
+import { handle } from '@hono/aws-lambda';
 import { createApp } from './app.js';
 import { loadServerConfig } from './config.js';
 
