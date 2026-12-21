@@ -15,8 +15,9 @@ use tokio_util::sync::CancellationToken;
 use super::{AgentService, ServiceError};
 use crate::rows::agents::AgentRows;
 
-/// The failure line of a turn stopped through [`AgentService::stop_turn`].
-pub const STOPPED_BY_THE_FLOW: &str = "Stopped by the flow.";
+/// The line a turn stopped through [`AgentService::stop_turn`] ends with: a
+/// notice of its own (nothing failed), never a failure line.
+pub const STOPPED_BY_THE_FLOW: &str = "The flow stopped this step.";
 
 /// How a turn ended, as the watch is told. `Stopped` (a turn
 /// [`AgentService::stop_turn`] stopped) is told to the watch only: the
@@ -131,8 +132,8 @@ impl AgentService {
     }
 
     /// Stops the turn agent `id` runs through the turn wait's own stop (as
-    /// the daemon's stop ends a turn): its stream dropped, its message given
-    /// the failure line [`STOPPED_BY_THE_FLOW`], the agent `Done`, the watch
+    /// the daemon's stop ends a turn): its stream dropped, the turn ended by
+    /// the notice [`STOPPED_BY_THE_FLOW`], the agent `Done`, the watch
     /// told [`TurnOver::Stopped`], nothing counted for the program's hold or
     /// the agents' source. Returns once that end is kept. `Ok(false)` when no
     /// turn runs. Idempotent.

@@ -29,6 +29,8 @@ struct Calls {
     exits: Option<StepExits>,
     /// `MergeWork` is only recorded, the merge left owed.
     holds_merges: bool,
+    /// `MergeWork` is answered from another task, after `act` returns.
+    defers_merges: bool,
 }
 
 /// The test's runner.
@@ -136,6 +138,13 @@ impl FakeRunner {
     pub fn hold_merges(&self) {
         self.inner().holds_merges = true;
     }
+
+    /// From now on `MergeWork` is answered with `Release` from another task,
+    /// after `act` has returned, as the daemon's runner answers it: no lock
+    /// held across a runner call can then hide behind an answer made inline.
+    pub fn deferred(&self) {
+        self.inner().defers_merges = true;
+    }
 }
 
 /// The guard of a lock no one else holds yet.
@@ -230,12 +239,22 @@ impl StepRunner for FakeRunner {
                 .push(format!("act {step} {attempt} {word}"));
         }
         let _held = self.acts.lock().await;
-        let release = {
+        let (release, deferred) = {
             let mut calls = self.inner();
             calls.acted.push((step.to_owned(), attempt, action));
             let answers = action == StepAction::MergeWork && !calls.holds_merges;
-            answers.then(|| calls.exits.clone()).flatten()
+            (
+                answers.then(|| calls.exits.clone()).flatten(),
+                calls.defers_merges,
+            )
         };
+        if let (Some(exits), true) = (release.clone(), deferred) {
+            let step = step.to_owned();
+            tokio::spawn(async move {
+                let _ = exits.report(run, &step, attempt, StepEvent::Release).await;
+            });
+            return Ok(());
+        }
         // Merged at once: its `Release` is applied before `act` returns, so a
         // test reads the next step started. It is applied while the run's
         // drain holds its claim, which then delivers what it asked for: no

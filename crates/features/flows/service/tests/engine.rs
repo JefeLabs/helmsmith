@@ -594,3 +594,55 @@ async fn every_change_publishes_one_flow_run_updated() {
     w.runs.of_intent(w.intent).await.must();
     assert_eq!(updates(&w).len(), 5);
 }
+
+#[tokio::test]
+async fn a_refused_start_routes_its_error_edge_under_a_deferred_merge() {
+    let w = RunWorld::new().await;
+    w.runner.deferred();
+    w.runner.refuse_start("a", "a could not start.");
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("x"), agent("a"), agent("fix")],
+            vec![
+                seq("t", "x"),
+                seq("x", "a"),
+                error_edge("a", "fix", &["StartRefused"]),
+            ],
+        ))
+        .await;
+    w.exit(&run, "x", 1, ok("made")).await;
+    within("fix's start", async {
+        while !w.runner.started().iter().any(|s| s.0 == "fix") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    let read = w.run(&run).await;
+    assert_eq!(read.steps[2].error_name.as_deref(), Some("StartRefused"));
+}
+
+#[tokio::test]
+async fn an_immediate_retry_starts_under_a_deferred_merge() {
+    let w = RunWorld::new().await;
+    w.runner.deferred();
+    let run = w
+        .begin(flow(
+            vec![
+                trigger("t"),
+                with_policy(agent("a"), json!({"retry": {"maxAttempts": 2}})),
+                agent("b"),
+            ],
+            vec![seq("t", "a"), seq("a", "b")],
+        ))
+        .await;
+    w.exit(&run, "a", 1, err("Flaky")).await;
+    assert!(w.runner.started().iter().any(|s| s.0 == "a" && s.1 == 2));
+    w.exit(&run, "a", 2, ok("made")).await;
+    within("b's start", async {
+        while !w.runner.started().iter().any(|s| s.0 == "b") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(w.run(&run).await.steps[1].state, StepState::Done);
+}

@@ -698,7 +698,7 @@ async fn stop_stops_a_running_turn_once() {
     let last = s.fx.store.list_messages(agent, 0, 100).await.must();
     assert!(last
         .last()
-        .is_some_and(|m| m.text.ends_with("Stopped by the flow.")));
+        .is_some_and(|m| m.text.ends_with("The flow stopped this step.")));
     // The person can still write to it.
     s.turn("Still here.");
     s.fx.agents.send_message(agent, "hello".into()).await.must();
@@ -805,7 +805,7 @@ async fn the_time_limit_stops_the_turn() {
     let messages = s.fx.store.list_messages(agent, 0, 100).await.must();
     assert!(messages
         .last()
-        .is_some_and(|m| m.text.ends_with("Stopped by the flow.")));
+        .is_some_and(|m| m.text.ends_with("The flow stopped this step.")));
 }
 
 #[tokio::test]
@@ -1335,7 +1335,7 @@ async fn run_step_again_stops_the_turn_and_sends_the_next() {
     let messages = s.fx.store.list_messages(agent, 0, 100).await.must();
     assert!(messages
         .iter()
-        .any(|m| m.text.ends_with("Stopped by the flow.")));
+        .any(|m| m.text.ends_with("The flow stopped this step.")));
     s.queues_drained().await;
     assert_eq!(s.run(&run).await.steps[1].state, StepState::Running);
 }

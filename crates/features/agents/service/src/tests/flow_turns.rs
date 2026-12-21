@@ -321,9 +321,20 @@ async fn a_stopped_turn_leaves_the_agent_done_and_counts_nothing() {
     // It returns once the end is kept.
     assert_eq!(fx.agent(agent.id).await.state, AgentState::Done);
     assert!(!fx.svc.turn_in_flight(agent.id));
-    let last = fx.messages(agent.id).await.last().cloned().unwrap();
-    assert_eq!(last.0, Role::Assistant);
-    assert!(last.1.ends_with("Stopped by the flow."), "{}", last.1);
+    // Its own line, a notice: nothing failed.
+    let rows = fx.store.list_messages(agent.id, 0, 100).await.unwrap();
+    let last = rows.last().cloned().unwrap();
+    assert_eq!(
+        (last.role, last.kind, last.text.as_str()),
+        (
+            Role::Tool,
+            Some(helmsmith_protocol::parts::PartKind::Notice),
+            "The flow stopped this step."
+        )
+    );
+    assert!(rows
+        .iter()
+        .all(|m| !m.text.starts_with("Agent process failed")));
     let stopped: Vec<Told> = watch
         .told()
         .into_iter()

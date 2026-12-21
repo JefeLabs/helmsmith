@@ -1133,10 +1133,7 @@ impl AgentService {
                 return self.record_failure(id, message_id, None, "daemon shutting down").await;
             }
             () = stop.cancelled() => {
-                return self
-                    .record_failure(id, message_id, None, STOPPED_BY_THE_FLOW)
-                    .await
-                    .map(|_| TurnEnd::Stopped);
+                return self.record_flow_stop(id, message_id, parts, None).await;
             }
             res = self.inner.harness.run_turn(request) => res,
         };
@@ -1165,10 +1162,7 @@ impl AgentService {
                 Next::Event(next) => next,
                 Next::Stopped => {
                     drop(stream);
-                    return self
-                        .fail_turn(id, fence, parts, reply.take(), STOPPED_BY_THE_FLOW)
-                        .await
-                        .map(|_| TurnEnd::Stopped);
+                    return self.record_flow_stop(id, fence, parts, reply.take()).await;
                 }
                 Next::WriteDue => {
                     self.flush_due(id, fence, parts).await?;
@@ -1387,6 +1381,25 @@ impl AgentService {
         self.append(id, Role::Assistant, &format!("{FAILURE_PREFIX}{reason}"))
             .await?;
         Ok(TurnEnd::Dead)
+    }
+
+    /// Ends a turn the flow stopped: the running thought and what the reply
+    /// had so far kept, then the notice [`STOPPED_BY_THE_FLOW`] (its own kind:
+    /// nothing failed). The agent ends `Done`.
+    async fn record_flow_stop(
+        &self,
+        id: AgentId,
+        fence: MessageId,
+        parts: &mut TurnParts,
+        partial: Option<ReplyText>,
+    ) -> Result<TurnEnd, ServiceError> {
+        self.store_thought(id, fence, parts).await?;
+        if let Some(partial) = partial {
+            self.insert_reply(id, fence, partial).await?;
+        }
+        self.append_notice(id, fence, STOPPED_BY_THE_FLOW, NoticeSeverity::Info, "flow")
+            .await?;
+        Ok(TurnEnd::Stopped)
     }
 
     /// Stores the running thought, then records the failure
