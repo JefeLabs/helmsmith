@@ -56,6 +56,12 @@ pub const MOVED_QUIT: &str = "Your data was moved. Quit Helmsmith and open it ag
 /// What the card says after Go back, with its one button, Quit.
 pub const WENT_BACK_QUIT: &str = "The new folder was set aside, not deleted. Quit Helmsmith and \
      open it again to use the old folder.";
+/// What the card says when a move did not finish before its switch.
+pub const STILL_OLD_QUIT: &str = "Your data is still in the old folder. Quit Helmsmith and open \
+     it again.";
+/// What the card says when Go back did not finish.
+pub const STILL_NEW_QUIT: &str = "Your data is still in the new folder. Quit Helmsmith and open \
+     it again.";
 /// What the card says on a moved home until Done.
 pub const MOVED_INTRO: &str = "Your data was moved to the new folder. The old folder is kept \
      until you press Done.";
@@ -625,6 +631,40 @@ impl MoveReport {
     }
 }
 
+/// Why Move my data ended without a report, and whether the data was
+/// moved anyway: the program said it did, but its report could not be
+/// read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveFailed {
+    pub why: String,
+    pub moved: bool,
+}
+
+/// What the card says once Move my data ended: its lines, then the
+/// sentence beside Quit, as the move really ended.
+pub fn after_move(moved: Result<MoveReport, MoveFailed>) -> (Vec<String>, &'static str) {
+    match moved {
+        Ok(report) => (report.lines(), MOVED_QUIT),
+        Err(failed) if failed.moved => (vec![failed.why], MOVED_QUIT),
+        Err(failed) => (
+            vec![format!("The move did not finish: {}", failed.why)],
+            STILL_OLD_QUIT,
+        ),
+    }
+}
+
+/// What the card says once Go back ended, as it really ended: until its
+/// last step, the rename aside, the new folder is the one in use.
+pub fn after_go_back(went: Result<(), String>) -> (Vec<String>, &'static str) {
+    match went {
+        Ok(()) => (Vec::new(), WENT_BACK_QUIT),
+        Err(why) => (
+            vec![format!("Going back did not finish: {why}")],
+            STILL_NEW_QUIT,
+        ),
+    }
+}
+
 /// The one line `move-home` says on failure, without its program's name;
 /// a fixed sentence when it said none.
 pub fn failure_line(stderr: &str) -> String {
@@ -669,15 +709,21 @@ pub async fn check(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<Checked, St
 /// move. `plan` is the one the last check answered ([`Checked::plan`]).
 ///
 /// # Errors
-/// A daemon that did not stop, the program's sentence, or why its report
-/// could not be read. Nothing is started again: the app is opened again.
-pub async fn move_my_data(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<MoveReport, String> {
+/// A daemon that did not stop, or the program's sentence: nothing moved
+/// then. Or why its report could not be read, the data moved. Nothing is
+/// started again: the app is opened again.
+pub async fn move_my_data(
+    steps: &dyn MoveSteps,
+    plan: &MovePlan,
+) -> Result<MoveReport, MoveFailed> {
+    let before = |why| MoveFailed { why, moved: false };
     steps.release().await;
     for (home, _) in plan.homes(true) {
-        steps.stop_daemon(home).await?;
+        steps.stop_daemon(home).await.map_err(before)?;
     }
-    let out = steps.run(plan.args(MoveMode::Run)).await?;
-    read_report(&out)
+    let out = steps.run(plan.args(MoveMode::Run)).await.map_err(before)?;
+    // The program ended well: the data moved, whatever its report says.
+    read_report(&out).map_err(|why| MoveFailed { why, moved: true })
 }
 
 /// One line of `move-home --list-new-homes`.

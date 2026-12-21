@@ -388,7 +388,7 @@ fn move_my_data_stops_the_local_daemons_before_it_runs_the_move() {
         ..Recorded::default()
     };
     let plan = plan_to_move(&folder, &list);
-    let report = block_on(move_my_data(&steps, &plan)).unwrap_or_else(|e| panic!("{e}"));
+    let report = block_on(move_my_data(&steps, &plan)).unwrap_or_else(|e| panic!("{}", e.why));
     assert_eq!(
         steps.calls(),
         [
@@ -596,4 +596,47 @@ fn the_report_and_a_failure_are_said_without_a_path() {
         failure_line(""),
         "The move's program ended without saying why."
     );
+}
+
+/// What the card says once a press ended follows how it really ended: a
+/// Go back that did not finish leaves the new folder in use, never "set
+/// aside"; a move whose program failed leaves the data in the old folder;
+/// one whose program moved the data but whose report could not be read
+/// says it moved.
+#[test]
+fn the_card_says_how_a_press_really_ended() {
+    assert_eq!(after_go_back(Ok(())), (vec![], WENT_BACK_QUIT));
+    let (lines, text) = after_go_back(Err("A daemon could not be stopped.".into()));
+    assert_eq!(
+        lines,
+        ["Going back did not finish: A daemon could not be stopped."]
+    );
+    assert_eq!(text, STILL_NEW_QUIT);
+
+    let (lines, text) = after_move(Ok(MoveReport::default()));
+    assert_eq!((lines, text), (MoveReport::default().lines(), MOVED_QUIT));
+    let (_, text) = after_move(Err(MoveFailed {
+        why: "the new home's folder is already there".into(),
+        moved: false,
+    }));
+    assert_eq!(text, STILL_OLD_QUIT);
+
+    let unread = Recorded {
+        report: "{".to_owned(),
+        ..Recorded::default()
+    };
+    let folder = User::new().folder(HomeKind::OldNotMoved);
+    let plan = plan_to_move(&folder, &WorkspaceList::local_only());
+    let moved = block_on(move_my_data(&unread, &plan));
+    assert_eq!(
+        moved,
+        Err(MoveFailed {
+            why: "The move's report could not be read.".into(),
+            moved: true,
+        }),
+        "a move whose program ended well is said not to have moved"
+    );
+    let (lines, text) = after_move(moved);
+    assert_eq!(text, MOVED_QUIT);
+    assert_eq!(lines, ["The move's report could not be read."]);
 }

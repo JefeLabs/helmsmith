@@ -11,7 +11,7 @@ use futures::executor::block_on;
 use futures::FutureExt as _;
 use helmsmith_desktop::data_folder::DaemonSteps;
 use helmsmith_desktop_model::data_folder::{
-    check, move_my_data, plan_to_move, Blocker, DataFolder, HomeName, MoveReport,
+    check, move_my_data, plan_to_move, Blocker, DataFolder, HomeName, MoveFailed, MoveReport,
 };
 use helmsmith_desktop_model::workspaces::{workspace_folder, WorkspaceList};
 use helmsmith_protocol::daemon::HomeKind;
@@ -123,7 +123,7 @@ fn move_my_data_runs_the_move_and_reads_its_report_or_its_one_line() {
         }),
     );
     // No daemon runs on either home: each stop has nothing to do.
-    let moved = block_on(move_my_data(&steps, &plan)).unwrap_or_else(|e| panic!("{e}"));
+    let moved = block_on(move_my_data(&steps, &plan)).unwrap_or_else(|e| panic!("{}", e.why));
     assert!(released.get(), "the app did not let go of the folder");
     assert_eq!(
         moved,
@@ -138,6 +138,9 @@ fn move_my_data_runs_the_move_and_reads_its_report_or_its_one_line() {
     let failing = DaemonSteps::new(stand_in(dir, "", true), Box::new(|| async {}.boxed_local()));
     assert_eq!(
         block_on(move_my_data(&failing, &plan)),
-        Err("the new home's folder is already there".to_owned())
+        Err(MoveFailed {
+            why: "the new home's folder is already there".to_owned(),
+            moved: false,
+        })
     );
 }

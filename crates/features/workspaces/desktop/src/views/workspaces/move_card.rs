@@ -16,9 +16,9 @@ use gpui_kit::{
 };
 
 use crate::data_folder::{
-    check, forget_old, go_back, move_my_data, offer_intro, warnings, Checked, MoveState, Moved,
-    CHECK_LABEL, DONE_LABEL, GO_BACK_LABEL, GO_BACK_WARNING, MOVED_INTRO, MOVED_QUIT, MOVE_LABEL,
-    NOTHING_TEXT, QUIT_LABEL, SHOW_LABEL, TITLE, WENT_BACK_QUIT,
+    after_go_back, after_move, check, forget_old, go_back, move_my_data, offer_intro, warnings,
+    Checked, MoveState, Moved, CHECK_LABEL, DONE_LABEL, GO_BACK_LABEL, GO_BACK_WARNING,
+    MOVED_INTRO, MOVE_LABEL, NOTHING_TEXT, QUIT_LABEL, SHOW_LABEL, TITLE,
 };
 use crate::shell::Quit;
 use helmsmith_desktop::data_folder::DataFolderMove;
@@ -166,21 +166,14 @@ impl DataFolderCard {
         cx.notify();
         cx.spawn(async move |card, cx| {
             let moved = move_my_data(&steps, &plan).await;
+            if moved.is_err() {
+                tracing::warn!("the move of the data folder did not finish");
+            }
+            let (lines, text) = after_move(moved);
             let _ = card.update(cx, |card, cx| {
-                card.stage = match moved {
-                    Ok(report) => Stage::Released {
-                        lines: report.lines(),
-                        text: MOVED_QUIT.to_owned(),
-                    },
-                    Err(why) => {
-                        tracing::warn!("the move of the data folder did not finish");
-                        Stage::Released {
-                            lines: vec![format!("The move did not finish: {why}")],
-                            text: "Your data is still in the old folder. Quit Helmsmith and \
-                                   open it again."
-                                .to_owned(),
-                        }
-                    }
+                card.stage = Stage::Released {
+                    lines,
+                    text: text.to_owned(),
                 };
                 cx.notify();
             });
@@ -201,13 +194,14 @@ impl DataFolderCard {
         cx.notify();
         cx.spawn(async move |card, cx| {
             let went = go_back(&steps, &moved).await;
+            if went.is_err() {
+                tracing::warn!("going back to the old data folder did not finish");
+            }
+            let (lines, text) = after_go_back(went);
             let _ = card.update(cx, |card, cx| {
                 card.stage = Stage::Released {
-                    lines: went
-                        .err()
-                        .map(|why| vec![format!("Going back did not finish: {why}")])
-                        .unwrap_or_default(),
-                    text: WENT_BACK_QUIT.to_owned(),
+                    lines,
+                    text: text.to_owned(),
                 };
                 cx.notify();
             });
