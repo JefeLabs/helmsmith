@@ -1,6 +1,7 @@
 //! One terminal: a shell in a PTY, the two threads that read and write it, and the pump,
 //! the one task that owns what is kept of its output and ends it.
 
+use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -308,6 +309,22 @@ fn pty_size(size: TerminalSize) -> PtySize {
     }
 }
 
+/// The exit code of a terminal whose folder was gone when its shell was to start.
+const FOLDER_GONE_EXIT: &str = "97";
+
+/// Why a terminal did not start.
+pub(crate) enum NotStarted {
+    /// The folder went before the shell could start in it.
+    FolderGone,
+    Failed(io::ErrorKind),
+}
+
+impl From<io::ErrorKind> for NotStarted {
+    fn from(kind: io::ErrorKind) -> Self {
+        Self::Failed(kind)
+    }
+}
+
 /// Starts the shell of `config` in `folder` with its threads and its pump, and answers how
 /// it is asked and written to. `on_end` runs once it has ended, before anyone who asked for
 /// that is answered.
@@ -318,7 +335,7 @@ pub(crate) fn spawn(
     size: TerminalSize,
     slot: &Arc<Slot>,
     on_end: impl FnOnce() + Send + 'static,
-) -> Result<(mpsc::Sender<Control>, TerminalInput), io::ErrorKind> {
+) -> Result<(mpsc::Sender<Control>, TerminalInput), NotStarted> {
     let pty = open_pty(size)?;
     let from_shell = pty.master.try_clone_reader().map_err(|e| kind_of(&e))?;
     let to_shell = pty.master.take_writer().map_err(|e| kind_of(&e))?;
@@ -340,6 +357,8 @@ pub(crate) fn spawn(
         .spawn(move || write_all_of(to_shell, frames, &shared, running))
         .map_err(|e| e.kind())?;
 
+    #[cfg(test)]
+    removed_before_spawn();
     let starting = process::starting();
     let child = pty
         .slave
@@ -351,6 +370,16 @@ pub(crate) fn spawn(
     drop(starting);
     // The shell alone holds it now, so its end is seen as the output's.
     drop(pty.slave);
+    // Gone since it was looked at: what started there ends before it can be the shell.
+    if !folder.is_dir() {
+        let mut child = child;
+        let mut group = GroupKiller::of(child.process_id());
+        group.kill();
+        let _ = child.wait();
+        group.disarm();
+        input.end();
+        return Err(NotStarted::FolderGone);
+    }
 
     let (control, asked) = mpsc::channel(CONTROL_QUEUE);
     let limits = &config.limits;
@@ -374,6 +403,26 @@ pub(crate) fn spawn(
     Ok((control, input))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A folder a test removes right before the next shell on this thread starts.
+    static REMOVE_BEFORE_SPAWN: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Removes `folder` right before the next shell this thread starts.
+#[cfg(test)]
+pub(crate) fn remove_before_spawn(folder: &Path) {
+    REMOVE_BEFORE_SPAWN.with(|next| *next.borrow_mut() = Some(folder.to_owned()));
+}
+
+#[cfg(test)]
+fn removed_before_spawn() {
+    if let Some(folder) = REMOVE_BEFORE_SPAWN.with(|next| next.borrow_mut().take()) {
+        std::fs::remove_dir(folder).unwrap();
+    }
+}
+
 /// A new PTY of `size`. Its two descriptors are marked to close when a program starts only
 /// just after they are opened, so it is made while no program starts: a child that kept
 /// them could read the person's terminal and type into its shell.
@@ -385,8 +434,13 @@ pub(crate) fn open_pty(size: TerminalSize) -> Result<PtyPair, io::ErrorKind> {
 /// The shell of `config` as a login shell in `folder`, with the configured environment and
 /// nothing else. The caller has seen that `folder` is one.
 fn command(config: &TerminalConfig, folder: &Path) -> CommandBuilder {
-    let mut command = CommandBuilder::new(&config.shell);
-    command.arg("-l");
+    // The system's own shell goes into the folder first, and only there becomes the shell:
+    // a folder that is gone by then ends it with its own code. Given a folder that is not
+    // there, `portable-pty` would start in the person's home without a word.
+    let mut command = CommandBuilder::new("/bin/sh");
+    let script = format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\" -l");
+    command.args([OsStr::new("-c"), OsStr::new(&script)]);
+    command.args([config.shell.as_os_str(), folder.as_os_str()]);
     // A builder starts from this process's own environment.
     command.env_clear();
     for (name, value) in &config.env {

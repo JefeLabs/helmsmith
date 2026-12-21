@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 pub use session::{Attachment, Output, TerminalInput, LINGER_LOG_AFTER};
 pub use shell::{resolve_shell, ShellNotExecutable};
 
-use session::{Control, Counts, Slot};
+use session::{Control, Counts, NotStarted, Slot};
 
 /// How long a terminal nothing is attached to is kept.
 const DETACHED_FOR: Duration = Duration::from_secs(10 * 60);
@@ -207,11 +207,15 @@ impl TerminalService {
                 inner.table().retain(|entry| entry.id != id);
             }
         };
-        let (control, input) =
-            session::spawn(config, id, folder, size, &slot, on_end).map_err(|kind| {
-                tracing::warn!(agent_id = %agent, ?kind, "terminal_not_started");
-                TerminalError::NotStarted(kind)
-            })?;
+        let (control, input) = session::spawn(config, id, folder, size, &slot, on_end).map_err(
+            |refused| match refused {
+                NotStarted::FolderGone => TerminalError::FolderGone,
+                NotStarted::Failed(kind) => {
+                    tracing::warn!(agent_id = %agent, ?kind, "terminal_not_started");
+                    TerminalError::NotStarted(kind)
+                }
+            },
+        )?;
         let entry = Entry {
             id,
             agent,

@@ -512,3 +512,23 @@ fn no_program_inherits_a_terminal() {
         assert!(said.stdout.is_empty(), "a program held a terminal");
     }
 }
+
+/// The agent's folder goes just before the shell starts: the shell never starts elsewhere,
+/// the person's home least of all, and the open says the folder is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_gone_at_the_start_never_starts_the_shell_elsewhere() {
+    let world = World::new("printf 'started' > \"$HOME/started-in-home\"; sleep 300");
+    let agent = AgentId::new();
+    let folder = world.folder();
+    crate::session::remove_before_spawn(&folder);
+    let refused = world.service.open(agent, &folder, SIZE);
+    assert_eq!(refused.unwrap_err(), TerminalError::FolderGone);
+    assert!(world.service.list(agent).is_empty());
+    sleep(Duration::from_millis(500)).await;
+    let marker = world.dir.path().join("person/started-in-home");
+    assert!(!marker.exists(), "the shell started in the person's home");
+    eventually("its threads end", PATIENCE, || {
+        world.service.threads_running() == 0
+    })
+    .await;
+}
