@@ -18,7 +18,8 @@ const JOIN: &str = ".join(\"";
 fn is_owned(name: &str, part: Option<&str>) -> bool {
     match home_entry(name) {
         None => false,
-        Some(HomeEntry::Whole) => true,
+        // What the home's database names is decided as the home is moved.
+        Some(HomeEntry::Whole | HomeEntry::Named) => true,
         Some(HomeEntry::Only(parts)) => part.is_some_and(|part| parts.contains(&part)),
     }
 }

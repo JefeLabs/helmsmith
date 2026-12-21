@@ -13,7 +13,8 @@
 //! 2. backs each home's databases up with `VACUUM INTO`, and its `app-*.json`
 //!    files and `secrets.toml` by copy, into the plan's backups folder;
 //! 3. copies each home's own entries ([`home_entry`]: the old home's folder
-//!    is shared with other tools) into `<new>.moving-<time>`; another
+//!    is shared with other tools) into `<new>.moving-<time>`; in
+//!    `worktrees/`, only the folders the home's own database names. Another
 //!    tool's entry is neither copied nor searched, stays as it is, and the
 //!    report lists it. It leaves out `run/`,
 //!    `tmp/`, `backups/`, `mise/` and the sign-in folders `claude-config/`
@@ -43,7 +44,7 @@
 //!
 //! No log line or error names a path.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -546,9 +547,10 @@ struct NestedHomes {
 /// what it holds ([`is_a_home`]), never by its folder's name. Links are
 /// never followed. In `top`, in each of `roots` and in each home found,
 /// neither what a home leaves out of its copy, nor a folder an agent can
-/// write in ([`Paths::agent_writable_dirs`]), nor another tool's entry
-/// ([`own_entry`]) is searched: a home planted there by an agent is never
-/// found. A folder of `skip` is not searched at all.
+/// write in ([`Paths::agent_writable_dirs`]), nor an entry not wholly the
+/// home's ([`own_entry`]: another tool's, or a folder it shares with them)
+/// is searched: a home planted there by an agent is never found. A folder
+/// of `skip` is not searched at all.
 fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<NestedHomes> {
     let mut found: Vec<PathBuf> = Vec::new();
     let mut incomplete: Vec<PathBuf> = Vec::new();
@@ -573,7 +575,7 @@ fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<N
             let name = entry.file_name();
             let not_searched = LEFT_OUT.contains(&name.to_string_lossy().as_ref())
                 || agents.contains(&entry.path())
-                || own_entry(&folder, &name, roots).is_none();
+                || own_entry(&folder, &name, roots) != Some(HomeEntry::Whole);
             if is_root && not_searched {
                 continue;
             }
@@ -721,10 +723,12 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
     back_up(plan).await?;
     let mut report = MoveReport::default();
     let roots: BTreeSet<PathBuf> = plan.homes.iter().map(|(old, _)| old.clone()).collect();
+    let named = named_worktrees_of(&roots).await?;
     failed(Step::Copy)?;
     make_parent(&staging)?;
     Copy {
         roots: &roots,
+        named: &named,
         left: &plan.left,
         old_forms: old_forms(plan),
         tops: (from, to),
@@ -746,7 +750,7 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
         }
     }
     failed(Step::Rewrite)?;
-    let rewriter = Rewriter::of(plan);
+    let rewriter = Rewriter::of(plan, &named);
     let staged_homes: BTreeSet<PathBuf> = staged.iter().cloned().collect();
     for ((_, new), staged) in plan.homes.iter().zip(&staged) {
         rewriter.files(new, staged, &staged_homes, &mut report)?;
@@ -878,6 +882,77 @@ fn make_parent(path: &Path) -> Result<(), MoveError> {
     Ok(())
 }
 
+/// [`named_worktrees`] of each of the old homes `roots`.
+async fn named_worktrees_of(
+    roots: &BTreeSet<PathBuf>,
+) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, MoveError> {
+    let mut named = BTreeMap::new();
+    for old in roots {
+        named.insert(old.clone(), named_worktrees(old).await?);
+    }
+    Ok(named)
+}
+
+/// The entries of `home`'s worktrees folder that its own state database
+/// names, read read-only: the folder of each agent's `worktree_path` and
+/// each working copy's `path` there, and `intent-<id>` and `session-<id>`
+/// for each intent and session it holds. Other tools keep their worktrees
+/// in that folder too, in the same forms. None for a home with no state
+/// database, or a table an older database has not.
+async fn named_worktrees(home: &Path) -> Result<BTreeSet<String>, MoveError> {
+    let mut named = BTreeSet::new();
+    let db = home.join(DATABASES[0]);
+    if !db.is_file() {
+        return Ok(named);
+    }
+    let mut conn = open(&db, true).await?;
+    let has = |table: &str, column: &str| {
+        format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = '{column}'")
+    };
+    let mut paths: Vec<String> = Vec::new();
+    for (table, column) in [("agents", "worktree_path"), ("working_copies", "path")] {
+        let there: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(has(table, column)))
+            .fetch_one(&mut conn)
+            .await?;
+        if there > 0 {
+            let select = format!("SELECT {column} FROM {table} WHERE {column} IS NOT NULL");
+            paths.extend(
+                sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(select))
+                    .fetch_all(&mut conn)
+                    .await?,
+            );
+        }
+    }
+    for (table, prefix) in [("intents", "intent-"), ("work_sessions", "session-")] {
+        let there: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(has(table, "id")))
+            .fetch_one(&mut conn)
+            .await?;
+        if there > 0 {
+            let ids: Vec<String> =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT id FROM {table}")))
+                    .fetch_all(&mut conn)
+                    .await?;
+            named.extend(ids.into_iter().map(|id| format!("{prefix}{id}")));
+        }
+    }
+    conn.close().await?;
+    let mut folders = vec![home.join(helmsmith_protocol::daemon::WORKTREES_FOLDER)];
+    if let Ok(canonical) = fs::canonicalize(&folders[0]) {
+        folders.push(canonical);
+    }
+    for path in &paths {
+        let path = Path::new(path);
+        let inside = folders
+            .iter()
+            .find_map(|folder| path.strip_prefix(folder).ok());
+        if let Some(Component::Normal(first)) = inside.and_then(|inside| inside.components().next())
+        {
+            named.insert(first.to_string_lossy().into_owned());
+        }
+    }
+    Ok(named)
+}
+
 /// Each home's databases (`VACUUM INTO`), `app-*.json` files and
 /// `secrets.toml`, into `<backups>/<n>/`, every folder made `0700`.
 async fn back_up(plan: &MovePlan) -> Result<(), MoveError> {
@@ -995,6 +1070,9 @@ fn old_forms(plan: &MovePlan) -> Vec<PathBuf> {
 struct Copy<'a> {
     /// The old homes: in each, [`LEFT_OUT`] and the databases are skipped.
     roots: &'a BTreeSet<PathBuf>,
+    /// What each old home's database names in its folders whose entries
+    /// are the home's only when it names them ([`HomeEntry::Named`]).
+    named: &'a BTreeMap<PathBuf, BTreeSet<String>>,
     /// The folders the plan leaves behind: skipped, and listed.
     left: &'a [PathBuf],
     /// The old homes, as given and canonical: a link into one is listed.
@@ -1038,7 +1116,12 @@ impl Copy<'_> {
                         continue;
                     }
                     Some(HomeEntry::Only(parts)) => {
-                        self.part(&source, &target, parts)?;
+                        self.part(&source, &target, &|name| parts.contains(&name))?;
+                        continue;
+                    }
+                    Some(HomeEntry::Named) => {
+                        let named = self.named.get(from).cloned().unwrap_or_default();
+                        self.part(&source, &target, &|name| named.contains(name))?;
                         continue;
                     }
                     Some(HomeEntry::Whole) => {}
@@ -1049,11 +1132,16 @@ impl Copy<'_> {
         Ok(())
     }
 
-    /// Copies of the folder `from` only its entries named in `parts`, to
-    /// the new folder `to`; the folder is listed with the other tools'
-    /// files when it holds anything else. One that is not a folder is
-    /// another tool's.
-    fn part(&mut self, from: &Path, to: &Path, parts: &[&str]) -> Result<(), MoveError> {
+    /// Copies of the folder `from` only the entries whose name is the
+    /// home's (`ours`), to the new folder `to`; each other entry is listed
+    /// with the other tools' files. One that is not a folder is another
+    /// tool's.
+    fn part(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        ours: &dyn Fn(&str) -> bool,
+    ) -> Result<(), MoveError> {
         if !fs::symlink_metadata(from)?.is_dir() {
             self.report.other_tools.push(from.to_path_buf());
             return Ok(());
@@ -1062,17 +1150,13 @@ impl Copy<'_> {
         fs::set_permissions(to, fs::metadata(from)?.permissions())?;
         let mut entries: Vec<_> = fs::read_dir(from)?.collect::<Result<_, _>>()?;
         entries.sort_by_key(fs::DirEntry::file_name);
-        let mut others = false;
         for entry in entries {
             let name = entry.file_name();
-            if parts.contains(&name.to_string_lossy().as_ref()) {
+            if ours(&name.to_string_lossy()) {
                 self.entry(&entry.path(), &to.join(&name))?;
             } else {
-                others = true;
+                self.report.other_tools.push(entry.path());
             }
-        }
-        if others {
-            self.report.other_tools.push(from.to_path_buf());
         }
         Ok(())
     }
@@ -1147,6 +1231,10 @@ struct Rewriter {
     /// Each old home's text (as in `homes`) with the name of an entry of it
     /// that holds another home of the plan: the home's own.
     holders: Vec<(String, String)>,
+    /// Each old home's text with a name its database names in its folders
+    /// whose entries are the home's only when it names them
+    /// ([`HomeEntry::Named`]).
+    named: Vec<(String, String)>,
     left: Vec<String>,
 }
 
@@ -1158,9 +1246,10 @@ struct Found {
 }
 
 impl Rewriter {
-    fn of(plan: &MovePlan) -> Rewriter {
+    fn of(plan: &MovePlan, named: &BTreeMap<PathBuf, BTreeSet<String>>) -> Rewriter {
         let mut homes = Vec::new();
         let mut holders = Vec::new();
+        let mut names = Vec::new();
         for (old, new) in &plan.homes {
             let new = new.to_string_lossy().into_owned();
             let mut forms = vec![old.clone()];
@@ -1176,9 +1265,11 @@ impl Rewriter {
                 .filter_map(|inside| inside.components().next())
                 .map(|first| first.as_os_str().to_string_lossy().into_owned())
                 .collect();
+            let ours = named.get(old).cloned().unwrap_or_default();
             for form in forms {
                 let form = form.to_string_lossy().into_owned();
                 holders.extend(held.iter().map(|name| (form.clone(), name.clone())));
+                names.extend(ours.iter().map(|name| (form.clone(), name.clone())));
                 homes.push((form, new.clone()));
             }
         }
@@ -1195,6 +1286,7 @@ impl Rewriter {
         Rewriter {
             homes,
             holders,
+            named: names,
             left,
         }
     }
@@ -1220,13 +1312,17 @@ impl Rewriter {
         if name.is_empty() || held {
             return false;
         }
+        let part = after
+            .strip_prefix('/')
+            .map(|after| first(after).0)
+            .filter(|part| !part.is_empty());
         match home_entry(name) {
             None => true,
             Some(HomeEntry::Whole) => false,
-            Some(HomeEntry::Only(parts)) => after
-                .strip_prefix('/')
-                .map(first)
-                .is_some_and(|(part, _)| !part.is_empty() && !parts.contains(&part)),
+            Some(HomeEntry::Only(parts)) => part.is_some_and(|part| !parts.contains(&part)),
+            Some(HomeEntry::Named) => {
+                part.is_some_and(|part| !self.named.iter().any(|(o, n)| o == old && n == part))
+            }
         }
     }
 
@@ -1790,7 +1886,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            Rewriter::of(&plan)
+            Rewriter::of(&plan, &BTreeMap::new())
                 .apply("x = \"/u/.smithagents/plugins/other\"")
                 .0,
             "x = \"/u/.helmsmith/runtime/plugins/other\""
@@ -1814,6 +1910,7 @@ mod tests {
         let rewriter = Rewriter {
             homes: vec![("/o/home".into(), "/n/home".into())],
             holders: vec![],
+            named: vec![],
             left: vec!["/o/home/plugins/gone".into()],
         };
         let (text, found) = rewriter.apply(
@@ -1831,6 +1928,7 @@ mod tests {
                 ("/o/home".into(), "/n/home".into()),
             ],
             holders: vec![("/o/home".into(), "nested".into())],
+            named: vec![],
             left: vec![],
         };
         let (text, _) = nested.apply("/o/home/nested/w/claude-config /o/home/nested/w/plugins");
@@ -1848,6 +1946,7 @@ mod tests {
         let rewriter = Rewriter {
             homes: vec![("/o/home".into(), "/n/home".into())],
             holders: vec![("/o/home".into(), "nested".into())],
+            named: vec![],
             left: vec![],
         };
         let (text, found) = rewriter.apply(
@@ -1858,6 +1957,20 @@ mod tests {
             "a /o/home/config/org\nb /n/home/plugins/x\nc /n/home/logs/agy/1.log\nd /o/home/logs/task-1/s.log\ne /n/home/nested/w\nf /n/home\ng \"/o/home/cli-tools.json\"\nh /n/home/logs\n"
         );
         assert_eq!((found.rewritten, found.listed), (5, 0));
+        // In worktrees/, only what the home's database names is the home's.
+        let worktrees = Rewriter {
+            homes: vec![("/o/home".into(), "/n/home".into())],
+            holders: vec![],
+            named: vec![("/o/home".into(), "session-1".into())],
+            left: vec![],
+        };
+        let (text, found) =
+            worktrees.apply("/o/home/worktrees/session-1/a /o/home/worktrees/session-2/b");
+        assert_eq!(
+            text,
+            "/n/home/worktrees/session-1/a /o/home/worktrees/session-2/b"
+        );
+        assert_eq!((found.rewritten, found.listed), (1, 0));
     }
 
     #[test]

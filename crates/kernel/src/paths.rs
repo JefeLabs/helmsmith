@@ -497,7 +497,8 @@ mod tests {
         use helmsmith_protocol::daemon::{home_entry, HomeEntry};
         match home_entry(name) {
             None => false,
-            Some(HomeEntry::Whole) => true,
+            // What the home's database names is decided as the home is moved.
+            Some(HomeEntry::Whole | HomeEntry::Named) => true,
             Some(HomeEntry::Only(parts)) => part.is_some_and(|part| parts.contains(&part)),
         }
     }

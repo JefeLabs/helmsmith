@@ -369,6 +369,10 @@ pub enum HomeEntry {
     Whole,
     /// Only these entries inside the folder: the rest is other tools'.
     Only(&'static [&'static str]),
+    /// Only the entries inside the folder that the home's own state
+    /// database names: the rest is other tools', whose names take the same
+    /// forms.
+    Named,
 }
 
 /// The top-level entries of a home that are its own, by name, but the
@@ -380,7 +384,8 @@ const OWN_ENTRIES: &[(&str, HomeEntry)] = &[
     (MOVED_TO, HomeEntry::Whole),
     (MOVED_FROM, HomeEntry::Whole),
     ("run", HomeEntry::Whole),
-    (WORKTREES_FOLDER, HomeEntry::Whole),
+    // Other tools keep their own worktrees here too.
+    (WORKTREES_FOLDER, HomeEntry::Named),
     (CONTAINERS_FOLDER, HomeEntry::Whole),
     (SANDBOXES_FOLDER, HomeEntry::Whole),
     ("operations", HomeEntry::Whole),
@@ -738,7 +743,6 @@ mod tests {
                 MOVED_TO,
                 MOVED_FROM,
                 "run",
-                WORKTREES_FOLDER,
                 CONTAINERS_FOLDER,
                 SANDBOXES_FOLDER,
                 "operations",
@@ -773,6 +777,7 @@ mod tests {
             assert_eq!(home_entry(name), Some(HomeEntry::Whole), "{name}");
         }
         assert_eq!(home_entry("logs"), Some(HomeEntry::Only(&["agy"])));
+        assert_eq!(home_entry(WORKTREES_FOLDER), Some(HomeEntry::Named));
         for name in [
             "agents",
             "avatars",

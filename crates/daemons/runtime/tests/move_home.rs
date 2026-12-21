@@ -514,6 +514,82 @@ async fn a_resolved_intent_s_copy_on_disk_does_not_block_the_move() {
     assert!(place.join("shop.txt").is_file(), "the old copy is not kept");
 }
 
+/// `worktrees/` is shared with other tools, whose folders there take the
+/// same forms (`session-<id>` too): only the folders the home's own
+/// database names move (a working copy's, an agent's, an intent's or a
+/// session's by its id). Another tool's stays byte for byte, is listed,
+/// and a path into it keeps naming it there.
+#[tokio::test]
+async fn only_the_worktrees_the_home_s_database_names_are_moved() {
+    let user = User::new();
+    let old = user.old();
+    let worktrees = old.join("worktrees");
+    let mut units = Units::new(&user);
+    let done = units.intent("dark-mode", r#"{"title": "Add dark mode"}"#, "resolved", 1);
+    let copy = units.place(&format!("intent-{done}"), "shop-web");
+    units.copy("intent_id", &done, 0, Some(&copy), false);
+    let (session, _) = units.session("Mercury", true, 2);
+    units.write().await;
+    let agent_folder = worktrees.join("shop-web-1a2b3c4d");
+    let agent = open_agent(&old, &agent_folder, "worktree").await;
+    run_sql(
+        &old,
+        &[format!(
+            "UPDATE agents SET closed_at = '2026-12-18T00:00:00Z' WHERE id = '{agent}'"
+        )],
+    )
+    .await;
+    let ours = [
+        copy.clone(),
+        worktrees.join(format!("session-{session}")),
+        agent_folder.join("wt"),
+    ];
+    let theirs = [
+        worktrees.join(format!("session-{}", AgentId::new())),
+        worktrees.join(AgentId::new().to_string()),
+    ];
+    for folder in ours.iter().chain(&theirs) {
+        fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join("notes.txt"), format!("{}\n", folder.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let before = snapshot_of(&theirs);
+    let report = move_homes(&user.plan(&[], 0))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let new = user.new_home();
+    let moved = |path: &Path| new.join(path.strip_prefix(&old).unwrap_or(path));
+    for folder in &ours {
+        let text = fs::read_to_string(moved(folder).join("notes.txt"))
+            .unwrap_or_else(|e| panic!("a folder of the home's was not moved: {e}"));
+        assert!(
+            text.trim() == moved(folder).to_string_lossy(),
+            "a path into the home's own folder was not rewritten"
+        );
+    }
+    assert!(
+        snapshot_of(&theirs) == before,
+        "another tool's worktree changed"
+    );
+    for folder in &theirs {
+        assert!(!moved(folder).exists(), "another tool's worktree was moved");
+    }
+    let mut listed: Vec<PathBuf> = report
+        .other_tools
+        .iter()
+        .filter(|path| path.starts_with(&worktrees))
+        .cloned()
+        .collect();
+    listed.sort();
+    let mut wanted = theirs.to_vec();
+    wanted.sort();
+    assert_eq!(
+        names_in(&old, &listed),
+        names_in(&old, &wanted),
+        "the report does not list another tool's worktrees"
+    );
+}
+
 /// A session's copy blocks the move while the session is open, named once,
 /// by its agent; a closed session's does not.
 #[tokio::test]
@@ -763,17 +839,23 @@ fn snapshot_of(paths: &[PathBuf]) -> BTreeMap<PathBuf, Vec<u8>> {
     all
 }
 
-/// Each of `paths` from `dir`, as text.
+/// Each of `paths` from `dir`, as text; one outside it is not named.
 fn names_in(dir: &Path, paths: &[PathBuf]) -> Vec<String> {
     paths
         .iter()
-        .map(|path| path.strip_prefix(dir).unwrap_or(path).display().to_string())
+        .map(|path| {
+            path.strip_prefix(dir).map_or_else(
+                |_| "a path outside the folder".to_owned(),
+                |path| path.display().to_string(),
+            )
+        })
         .collect()
 }
 
 /// The old home's folder is shared with other tools: an entry that is
 /// not a home's own is neither copied nor searched, stays byte for byte,
-/// and is listed. In `logs/`, only agy's logs are the home's.
+/// and is listed. In `logs/`, only agy's logs are the home's, and each
+/// other entry there is listed.
 #[tokio::test]
 async fn only_a_home_s_own_entries_are_moved_and_other_tools_files_are_listed() {
     let user = User::new();
@@ -851,7 +933,7 @@ async fn only_a_home_s_own_entries_are_moved_and_other_tools_files_are_listed() 
         .iter()
         .chain(&files)
         .map(|name| old.join(name))
-        .chain([logs])
+        .chain([logs.join("task-1"), logs.join("resets.jsonl")])
         .collect();
     wanted.sort();
     assert_eq!(
