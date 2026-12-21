@@ -271,6 +271,7 @@ helmsmith-sign-ins-desktop = { path = "crates/features/sign-ins/desktop" }
 helmsmith-workspaces-desktop = { path = "crates/features/workspaces/desktop" }
 helmsmith-ssh-options = { path = "crates/providers/runtime/ssh-options" }
 helmsmith-theme = { path = "crates/clients/desktop/theme" }
+helmsmith-web-host = { path = "crates/clients/desktop/web-host" }
 
 # Image work (decoding, drawing the annotated PNG, thumbnails, encoding) is
 # unusably slow unoptimized: these few packages are built optimized in debug

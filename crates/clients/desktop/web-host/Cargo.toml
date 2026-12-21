@@ -33,8 +33,6 @@ wry.workspace = true
 helmsmith-desktop.workspace = true
 # The bare window's pages tell their panels what happened over a channel.
 futures.workspace = true
-# The tests' headless windows.
-gpui-kit = { workspace = true, features = ["test-support"] }
 helmsmith-test-support.workspace = true
 # The bare window's document page: its theme, and the JSON it is given.
 helmsmith-theme.workspace = true

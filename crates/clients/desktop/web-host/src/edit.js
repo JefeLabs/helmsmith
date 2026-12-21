@@ -12,6 +12,11 @@ Object.defineProperty(window, "__helmsmithEdit", {
 
 // The right-click menu is the app's: WebKit's own, which can send the selection out of the
 // app, never opens.
-window.addEventListener("contextmenu", function (event) {
-  event.preventDefault();
-});
+// Caught on the way down, so a page that stops the event cannot let WebKit's through.
+window.addEventListener(
+  "contextmenu",
+  function (event) {
+    event.preventDefault();
+  },
+  true,
+);

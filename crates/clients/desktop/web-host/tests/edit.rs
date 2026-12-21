@@ -1,66 +1,14 @@
 //! Undo and Redo from the app's Edit menu (or its keys) while a page has the keyboard: the
 //! page is asked, and it decides. A text field keeps its own text history; a page with a
-//! history of its own takes the command for anything else.
+//! history of its own takes the command for anything else. The element that takes the
+//! commands for a page is tested with the app's own (`page_edits.rs` there), whose tests run
+//! with the toolkit's test support: here it would be built into the bare window.
 
-use std::cell::RefCell;
 use std::fs;
 use std::process::Command;
-use std::rc::Rc;
 
-use gpui_kit::component::input::{Redo, Undo};
-use gpui_kit::{
-    div, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, TestAppContext, Window,
-};
 use helmsmith_test_support::node::node_program;
-use helmsmith_web_host::edit::{edit_script, take_edits, Edit, EDIT_SCRIPT};
-
-/// A page's place: the edits it was asked for, and an element inside it with the keyboard.
-struct Place {
-    inside: FocusHandle,
-    asked: Rc<RefCell<Vec<Edit>>>,
-}
-
-impl Render for Place {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let asked = self.asked.clone();
-        let page = div().size_full().track_focus(&self.inside);
-        take_edits(
-            div().size_full(),
-            Rc::new(move |edit| asked.borrow_mut().push(edit)),
-        )
-        .child(page)
-    }
-}
-
-#[gpui_kit::test]
-fn the_menu_s_undo_and_redo_reach_the_page_that_has_the_keyboard(cx: &mut TestAppContext) {
-    let asked = Rc::new(RefCell::new(Vec::new()));
-    let kept = asked.clone();
-    let window = cx.add_window(|_, cx| Place {
-        inside: cx.focus_handle(),
-        asked: kept,
-    });
-    window
-        .update(cx, |place, window, cx| {
-            let inside = place.inside.clone();
-            // Elsewhere, the page's place takes nothing, and the menu says so.
-            assert!(!window.is_action_available(&Undo, cx));
-            inside.focus(window, cx);
-        })
-        .unwrap();
-    cx.run_until_parked();
-    window
-        .update(cx, |_, window, cx| {
-            assert!(window.is_action_available(&Undo, cx));
-            assert!(window.is_action_available(&Redo, cx));
-            window.dispatch_action(Box::new(Undo), cx);
-            window.dispatch_action(Box::new(Redo), cx);
-        })
-        .unwrap();
-    cx.run_until_parked();
-    assert_eq!(*asked.borrow(), [Edit::Undo, Edit::Redo]);
-}
+use helmsmith_web_host::edit::{edit_script, Edit, EDIT_SCRIPT};
 
 #[test]
 fn a_page_is_asked_by_name() {

@@ -4703,6 +4703,7 @@ dependencies = [
  "helmsmith-sign-ins-model",
  "helmsmith-test-support",
  "helmsmith-theme",
+ "helmsmith-web-host",
  "helmsmith-workspaces-desktop",
  "hmac 0.12.1",
  "image",
