@@ -488,6 +488,7 @@ fn move_my_data_stops_the_local_daemons_before_it_runs_the_move() {
             listed: 0,
             kept_in_place: 1,
             left_behind: 0,
+            other_tools: 0,
             steps_left: false,
         }
     );
@@ -835,14 +836,15 @@ fn a_press_after_the_folder_was_let_go_of_runs_nothing() {
     assert_eq!(steps.calls(), after_first, "a press ran a step");
 }
 
-/// After Done the card tells the truth: the old folder still holds the kept
-/// sign-in folders and the move's backups, so it is not to be removed yet.
+/// After Done the card tells the truth: other tools may use the old folder
+/// too, so it is kept, and it still holds the kept sign-in folders and the
+/// move's backups. It never suggests removing it.
 #[test]
-fn done_says_the_old_folder_still_holds_the_sign_ins_and_the_backups() {
+fn done_says_the_old_folder_is_kept_and_still_holds_the_sign_ins_and_the_backups() {
     assert_eq!(
         FORGOTTEN_TEXT,
-        "Helmsmith no longer reads your old data folder for its data. It still holds your kept \
-         sign-in folders and the move's backups, so keep it until you move each sign-in."
+        "Helmsmith no longer reads your old data folder for its data. Other tools may use it \
+         too, so it is kept. It still holds your kept sign-in folders and the move's backups."
     );
 }
 
@@ -873,9 +875,37 @@ fn the_report_says_a_sign_in_kept_in_a_folder_goes_on_working() {
 fn the_moved_intro_agrees_with_done() {
     assert_eq!(
         MOVED_INTRO,
-        "Your data was moved to the new folder. Your old data folder is kept. It still holds \
-         your kept sign-in folders and the move's backups."
+        "Your data was moved to the new folder. Your old data folder is kept: other tools may \
+         use it too. It still holds your kept sign-in folders and the move's backups."
     );
+}
+
+/// The report says when other tools' files were left in the old folder, as
+/// they are.
+#[test]
+fn the_report_says_other_tools_files_were_left_as_they_are() {
+    let line = "Copied 3 files, and checked 1 databases against their backups.".to_owned();
+    let report = |other_tools| MoveReport {
+        copied_files: 3,
+        databases: 1,
+        other_tools,
+        ..MoveReport::default()
+    };
+    assert_eq!(report(0).lines(), std::slice::from_ref(&line));
+    assert_eq!(
+        report(2).lines(),
+        [
+            line,
+            "Other tools' files in the old folder were left as they are.".to_owned(),
+        ]
+    );
+    let read = read_report(
+        &serde_json::json!({"copied_files": 3, "databases": [], "rewritten": [], "listed": [],
+            "kept_in_place": [], "other_tools": ["/path/to/a", "/path/to/b"]})
+        .to_string(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read.other_tools, 2);
 }
 
 /// With nothing to offer, Settings still says Done's sentence while a

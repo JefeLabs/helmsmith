@@ -62,8 +62,9 @@ enum Stage {
         moved: Moved,
         failed: Option<String>,
     },
-    /// Done was pressed: the old folder is no longer read for the data,
-    /// and still holds the kept sign-in folders and the backups.
+    /// Done was pressed: the old folder is no longer read for the data; it
+    /// is kept, since other tools may use it, and still holds the kept
+    /// sign-in folders and the backups.
     Forgotten,
     /// Nothing to offer.
     Nothing,
@@ -266,7 +267,8 @@ impl DataFolderCard {
     }
 
     /// Done: the old folder is no longer read for the data; it stays on
-    /// disk, with the kept sign-in folders and the backups.
+    /// disk, for other tools that may use it, with the kept sign-in folders
+    /// and the backups.
     fn done(&mut self, cx: &mut Context<Self>) {
         let (Some(moves), Stage::Moved { moved, .. }) =
             (cx.try_global::<DataFolderMove>(), &self.stage)

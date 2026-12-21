@@ -70,16 +70,21 @@ pub const RELEASED_QUIT: &str = "Helmsmith already let go of its data folder. Qu
      open it again.";
 /// What the card says on a moved home until Done.
 pub const MOVED_INTRO: &str = "Your data was moved to the new folder. Your old data folder is \
-     kept. It still holds your kept sign-in folders and the move's backups.";
-/// What the card says once Done was pressed, beside Move this sign-in: the
-/// old folder still holds the sign-in folders the move kept and its
-/// backups.
+     kept: other tools may use it too. It still holds your kept sign-in folders and the move's \
+     backups.";
+/// What the card says once Done was pressed, beside Move this sign-in: other
+/// tools may use the old folder too, so it is kept, and it still holds the
+/// sign-in folders the move kept and its backups. Never a word of removing
+/// it.
 pub const FORGOTTEN_TEXT: &str = "Helmsmith no longer reads your old data folder for its data. \
-     It still holds your kept sign-in folders and the move's backups, so keep it until you move \
-     each sign-in.";
+     Other tools may use it too, so it is kept. It still holds your kept sign-in folders and the \
+     move's backups.";
 /// What Go back warns of.
 pub const GO_BACK_WARNING: &str = "Going back discards what was done in the new folder since \
      the move: it is set aside, not deleted.";
+/// What the card says when the move left other tools' files in the old
+/// folder.
+pub const OTHER_TOOLS_LEFT: &str = "Other tools' files in the old folder were left as they are.";
 /// What the card says when a removed Workspace's folder stays behind.
 pub const LEFT_BEHIND: &str = "A removed Workspace's folder had open agents, so it stays in the \
      old folder.";
@@ -616,6 +621,7 @@ pub struct MoveReport {
     pub listed: usize,
     pub kept_in_place: usize,
     pub left_behind: usize,
+    pub other_tools: usize,
     pub steps_left: bool,
 }
 
@@ -628,6 +634,8 @@ struct ReportLine {
     kept_in_place: Vec<serde_json::Value>,
     #[serde(default)]
     left_behind: Vec<serde_json::Value>,
+    #[serde(default)]
+    other_tools: Vec<serde_json::Value>,
     #[serde(default)]
     steps_left: bool,
 }
@@ -651,6 +659,7 @@ pub fn read_report(stdout: &str) -> Result<MoveReport, String> {
         listed: read.listed.len(),
         kept_in_place: read.kept_in_place.len(),
         left_behind: read.left_behind.len(),
+        other_tools: read.other_tools.len(),
         steps_left: read.steps_left,
     })
 }
@@ -684,6 +693,9 @@ impl MoveReport {
         }
         if self.left_behind > 0 {
             lines.push(LEFT_BEHIND.to_owned());
+        }
+        if self.other_tools > 0 {
+            lines.push(OTHER_TOOLS_LEFT.to_owned());
         }
         if self.steps_left {
             lines.push(
@@ -865,7 +877,8 @@ pub async fn go_back(steps: &dyn MoveSteps, moved: &Moved) -> Result<(), String>
 }
 
 /// Done: the old folder is no longer read for the data. It is never
-/// deleted: it still holds the kept sign-in folders and the backups.
+/// deleted: other tools may use it too, and it still holds the kept sign-in
+/// folders and the backups.
 ///
 /// # Errors
 /// [`RELEASED_QUIT`] once a press let go of the data folder, or the
