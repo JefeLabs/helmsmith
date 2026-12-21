@@ -502,7 +502,9 @@ impl<'a> Engine<'a> {
                 let errored = self.output_of(&node, attempt, text, false)?;
                 self.after_exit(&node, attempt, errored)
             }
-            StepEvent::Conflict { message } => self.conflict(step, attempt, message),
+            StepEvent::Conflict { message, merged } => {
+                self.conflict(step, attempt, message, &merged)
+            }
         }
     }
 
@@ -573,7 +575,7 @@ impl<'a> Engine<'a> {
                 return Ok(());
             }
             if policy::continues(node) {
-                self.continue_past_error(node)?;
+                self.continue_past_error(node, &[])?;
             }
         }
         self.route_exit(node)
@@ -628,16 +630,25 @@ impl<'a> Engine<'a> {
     /// `onError: continue`: the error that outlasted its retries is a
     /// success with an empty output, nothing recorded at `$.nodes`, and one
     /// completion. An agent step's work stays on its own branch, unmerged,
-    /// and its row's note says so; a merge that did not go through leaves its
-    /// row done with an empty output.
-    fn continue_past_error(&mut self, node: &TaskStep) -> Done {
+    /// and its row's note says so (naming the repositories `merged` already,
+    /// when a merge stopped partway); a merge that did not go through leaves
+    /// its row done with an empty output.
+    fn continue_past_error(&mut self, node: &TaskStep, merged: &[String]) -> Done {
         if node.kind() == StepKind::Agent {
             if let Some(mut row) = self.run.last_attempt(&node.id).cloned() {
                 let old = row.clone();
-                row.note = Some(format!(
-                    "{}'s work was not merged: it stays on its own branch.",
-                    node.id
-                ));
+                row.note = Some(if merged.is_empty() {
+                    format!(
+                        "{}'s work was not merged: it stays on its own branch.",
+                        node.id
+                    )
+                } else {
+                    format!(
+                        "{}'s work was merged in {} only: the rest stays on its own branch.",
+                        node.id,
+                        merged.join(", ")
+                    )
+                });
                 if holds(&row) {
                     row.state = StepState::Done;
                     row.output_text = Some(String::new());
@@ -895,7 +906,7 @@ impl<'a> Engine<'a> {
     /// edge names it or takes every error, or `onError` is `continue`; else
     /// the attempt waits on the person, its output still held. Retries and a
     /// fallback never take it.
-    fn conflict(&mut self, step: &str, attempt: u32, message: String) -> Done {
+    fn conflict(&mut self, step: &str, attempt: u32, message: String, merged: &[String]) -> Done {
         let node = self.node(step)?;
         let Some(old) = self.row(step, attempt).cloned() else {
             return Ok(());
@@ -912,7 +923,7 @@ impl<'a> Engine<'a> {
         }
         if policy::continues(&node) {
             self.error_of(&node, attempt, "MergeConflict".to_owned(), Some(message))?;
-            self.continue_past_error(&node)?;
+            self.continue_past_error(&node, merged)?;
             return self.route_exit(&node);
         }
         let mut row = old.clone();

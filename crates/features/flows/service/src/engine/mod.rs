@@ -126,8 +126,10 @@ pub enum StepEvent {
     /// The merge owed met a conflict (or a copy with changes, or a merge left
     /// unfinished): the output stays held on the row, and the step's routing
     /// decides whether it is the error `MergeConflict` or waits on the person.
+    /// `merged` names the repositories merged before it, which stay merged.
     Conflict {
         message: String,
+        merged: Vec<String>,
     },
     /// The attempt's step intent, and its agent once made: written on its
     /// row whatever its state (a short first turn can end before the agent

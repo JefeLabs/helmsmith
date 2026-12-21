@@ -507,6 +507,46 @@ async fn continue_past_a_conflict_keeps_the_work_on_its_branch() {
         .contains("same.txt"));
 }
 
+#[tokio::test]
+async fn continue_past_a_conflict_after_another_repository_says_what_was_merged() {
+    let s = world().await;
+    s.identity("shop-api");
+    s.origin("shop-api");
+    s.turn_pending();
+    let b = with_policy(agent("b"), json!({"onError": "continue"}));
+    let run = s
+        .start_flow_in(
+            flow(
+                vec![trigger("t"), b, agent("c")],
+                vec![seq("t", "b"), seq("b", "c")],
+            ),
+            &["shop-api"],
+        )
+        .await;
+    for name in ["shop-web", "shop-api"] {
+        s.commit_in_step(&run, "b", name, "same.txt", "from b\n")
+            .await;
+    }
+    // Only `shop-api`'s run branch conflicts: `shop-web` is merged first.
+    let copy = s.copy(run.intent_id, "shop-api");
+    std::fs::write(copy.join("same.txt"), "from the run\n").must();
+    scratch_git(&copy, &["add", "same.txt"]);
+    scratch_git(&copy, &["commit", "-q", "-m", "another step's"]);
+    s.turn_pending(); // c's
+    s.turn_now("Done.").await;
+    let after = s
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        (after.steps[1].state, after.steps[1].note.as_deref()),
+        (
+            StepState::Done,
+            Some("b's work was merged in shop-web only: the rest stays on its own branch.")
+        )
+    );
+    assert!(all_subjects(&s, &run).contains(&"flow demo: merge step b".to_owned()));
+}
+
 /// A run of `t → a`, `a`'s agent having merged a local branch `keep` with a commit of
 /// its own, not on `origin`.
 async fn merged_keep(s: &StepWorld, a: Value) -> FlowRun {

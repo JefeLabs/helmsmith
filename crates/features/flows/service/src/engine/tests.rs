@@ -1149,6 +1149,7 @@ fn conflicted(policy: Option<Value>, edges: Vec<Value>, extra: Vec<Value>) -> Si
         1,
         StepEvent::Conflict {
             message: "a could not be merged.".into(),
+            merged: vec![],
         },
     );
     sim
@@ -1281,4 +1282,29 @@ fn a_decision_on_a_step_not_waiting_on_its_approval_changes_nothing() {
     }
     assert_eq!(sim.started().len(), starts);
     assert!(sim.run.row_of("a", 2).is_none());
+}
+
+#[test]
+fn continue_past_a_conflict_partway_names_what_was_merged() {
+    let mut sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"onError": "continue"})),
+        ],
+        vec![seq("t", "a")],
+    ));
+    report(&mut sim, "a", 1, StepEvent::Exited(ok("made")));
+    report(
+        &mut sim,
+        "a",
+        1,
+        StepEvent::Conflict {
+            message: "a could not be merged.".into(),
+            merged: vec!["shop-web".into(), "shop-docs".into()],
+        },
+    );
+    assert_eq!(
+        sim.row("a", 1).note.as_deref(),
+        Some("a's work was merged in shop-web, shop-docs only: the rest stays on its own branch.")
+    );
 }

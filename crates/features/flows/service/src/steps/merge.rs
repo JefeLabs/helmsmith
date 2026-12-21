@@ -153,7 +153,7 @@ impl FlowStepRunner {
             return merge_refused(Unread::Store.merge_sentence(step, ""));
         };
         let message = format!("flow {}: merge step {step}", read.row.flow_id);
-        let mut merged = 0_u32;
+        let mut merged: Vec<String> = Vec::new();
         for pair in pairs {
             let name = pair.run.name.as_str();
             let (root, from) = match self.step_tip(&pair).await {
@@ -178,23 +178,31 @@ impl FlowStepRunner {
                 )
                 .await;
             let (name, branch) = (pair.run.name.as_str(), pair.run.branch.as_str());
+            let stopped = |why: &str| {
+                let mut message =
+                    format!("{step} could not be merged into {branch} in {name}: {why}");
+                if !merged.is_empty() {
+                    message.push_str(&format!(
+                        " Its work is merged in {} already.",
+                        merged.join(", ")
+                    ));
+                }
+                StepEvent::Conflict {
+                    message,
+                    merged: merged.clone(),
+                }
+            };
             match answer {
-                Ok(MergeAnswer::Merged) => merged = merged.saturating_add(1),
+                Ok(MergeAnswer::Merged) => merged.push(name.to_owned()),
                 Ok(MergeAnswer::Nothing) => {}
                 Ok(MergeAnswer::Conflict) => {
-                    return StepEvent::Conflict {
-                        message: format!("{step} could not be merged into {branch} in {name}: the same lines changed in another step."),
-                    };
+                    return stopped("the same lines changed in another step.");
                 }
                 Ok(MergeAnswer::NotClean) => {
-                    return StepEvent::Conflict {
-                        message: format!("{step} could not be merged into {branch} in {name}: its integration copy has changes that are not committed."),
-                    };
+                    return stopped("its integration copy has changes that are not committed.");
                 }
                 Ok(MergeAnswer::Unfinished) => {
-                    return StepEvent::Conflict {
-                        message: format!("{step} could not be merged into {branch} in {name}: a merge there was left unfinished."),
-                    };
+                    return stopped("a merge there was left unfinished.");
                 }
                 Ok(MergeAnswer::NotOwn) => {
                     return merge_refused(format!("{step}'s branch in {name} holds commits that are not on origin and are not this run's own, so it was not merged."));
@@ -212,6 +220,7 @@ impl FlowStepRunner {
                 }
             }
         }
+        let merged = merged.len();
         tracing::info!(run_id = %run, merged, "a step's work went into the run's branch");
         StepEvent::Release
     }
@@ -226,7 +235,10 @@ impl FlowStepRunner {
         reply: &str,
     ) -> StepEvent {
         if let Some(question) = needs_you_line(reply).filter(|q| !q.is_empty()) {
-            return StepEvent::Conflict { message: question };
+            return StepEvent::Conflict {
+                message: question,
+                merged: Vec::new(),
+            };
         }
         self.merge_now(run, step).await
     }
