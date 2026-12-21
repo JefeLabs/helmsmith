@@ -43,12 +43,7 @@ export type AuthMethod = 'device-code' | 'api-key' | 'iam-task-role';
  * is `text` with `capabilities: ['vision']` because output is still text.
  */
 export type ModelType =
-  | 'text'
-  | 'text-embedding'
-  | 'multimodal'
-  | 'rerank'
-  | 'transcription'
-  | 'image';
+  'text' | 'text-embedding' | 'multimodal' | 'rerank' | 'transcription' | 'image';
 
 export interface ModelDescriptor {
   /** Stable handle used in catalog `accepts` entries. May differ from the

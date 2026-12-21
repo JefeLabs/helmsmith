@@ -716,17 +716,7 @@ export interface RejectionPayload {
  *              string literal, the validator additionally rejects
  *              invalid patterns at load time. */
 export type CompareOp =
-  | '=='
-  | '!='
-  | '<'
-  | '<='
-  | '>'
-  | '>='
-  | 'in'
-  | 'contains'
-  | 'startsWith'
-  | 'endsWith'
-  | 'matches';
+  '==' | '!=' | '<' | '<=' | '>' | '>=' | 'in' | 'contains' | 'startsWith' | 'endsWith' | 'matches';
 
 /** Generic expression evaluated by the runtime. Tagged-union over evaluators
  *  so we can grow the language additively.

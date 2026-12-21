@@ -119,9 +119,7 @@ export function consumeJsonlStream(args: {
 }
 
 type LineResult =
-  | { kind: 'sentinel'; sentinel: JobCompleteSentinel }
-  | { kind: 'envelope' }
-  | undefined;
+  { kind: 'sentinel'; sentinel: JobCompleteSentinel } | { kind: 'envelope' } | undefined;
 
 function processLine(line: string, expectedJobId: string, bus: JobBus): LineResult {
   let parsed: unknown;

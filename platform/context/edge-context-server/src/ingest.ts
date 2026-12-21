@@ -70,8 +70,7 @@ export interface IngestServiceOptions {
 }
 
 export type RepoSource =
-  | { type: 'local'; path: string }
-  | { type: 'git'; cloneUrl: string; branch?: string };
+  { type: 'local'; path: string } | { type: 'git'; cloneUrl: string; branch?: string };
 
 export interface RepoIngestRequest {
   /** Caller-meaningful name for the repo (used in event metadata). */

@@ -206,11 +206,7 @@ export interface CompareDocument {
 
 /** What happened to one conflicted file in a headless merge/pick. */
 export type ConflictOutcome =
-  | 'resolved'
-  | 'agent_unavailable'
-  | 'agent_refused'
-  | 'agent_error'
-  | 'not_attempted';
+  'resolved' | 'agent_unavailable' | 'agent_refused' | 'agent_error' | 'not_attempted';
 
 export interface ConflictRow {
   path: string;
