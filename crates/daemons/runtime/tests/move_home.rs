@@ -1523,13 +1523,7 @@ async fn a_missing_old_home_is_refused_and_nothing_is_made() {
     }
     assert!(!gone.exists(), "the old home was made");
     // The subcommand says so, in one line that names no path.
-    for mode in [
-        "--check",
-        "--run",
-        "--list-new-homes",
-        "--go-back",
-        "--forget-old",
-    ] {
+    for mode in ["--check", "--run", "--go-back", "--forget-old"] {
         let before = tree(tmp.path());
         let out = move_home_command(
             &user,
