@@ -68,8 +68,8 @@ pub const STILL_NEW_QUIT: &str = "Your data is still in the new folder. Quit Hel
 pub const RELEASED_QUIT: &str = "Helmsmith already let go of its data folder. Quit Helmsmith and \
      open it again.";
 /// What the card says on a moved home until Done.
-pub const MOVED_INTRO: &str = "Your data was moved to the new folder. The old folder is kept \
-     until you press Done.";
+pub const MOVED_INTRO: &str = "Your data was moved to the new folder. Your old data folder is \
+     kept. It still holds your kept sign-in folders and the move's backups.";
 /// What the card says once Done was pressed, beside Move this sign-in: the
 /// old folder still holds the sign-in folders the move kept and its
 /// backups.

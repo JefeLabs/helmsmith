@@ -866,3 +866,14 @@ fn the_report_says_a_sign_in_kept_in_a_folder_goes_on_working() {
         ]
     );
 }
+
+/// Before Done the card says what Done's text says: the old folder is kept,
+/// and why.
+#[test]
+fn the_moved_intro_agrees_with_done() {
+    assert_eq!(
+        MOVED_INTRO,
+        "Your data was moved to the new folder. Your old data folder is kept. It still holds \
+         your kept sign-in folders and the move's backups."
+    );
+}
