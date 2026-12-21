@@ -3,10 +3,10 @@
 //! is drawn as a button, its Quit quits the app as ⌘Q does, and the section
 //! says its title once; when Move my data, Go back or Done ends, the card's
 //! new stage is brought into view while Settings is on screen, and Settings
-//! is never brought back once the person left it. The data folder is a
-//! temporary one, and
-//! no daemon runs: the daemon's program named here does not exist, or is a
-//! stand-in written here that prints nothing.
+//! is never brought back once the person left it; after Done, Move this
+//! sign-in shows Settings' Sign-ins. The data folder is a temporary one,
+//! and no daemon runs: the daemon's program named here does not exist, or
+//! is a stand-in written here that prints nothing.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -18,6 +18,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use common::root::{no_remote, offline_shells, open_root, recording_engine};
 use common::ui::{open_shell_options, quad_at};
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
@@ -25,13 +26,15 @@ use gpui_kit::{
     point, px, AppContext as _, Bounds, ElementId, Entity, Pixels, ScrollDelta, TestAppContext,
     WindowHandle,
 };
+use helmsmith_desktop_app::app::app_root::AppRootOptions;
 use helmsmith_desktop_app::app::data_folder::DataFolderMove;
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::view_models::SettingsSection;
 use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::app::views::settings::{section_header_id, SETTINGS_SCROLL_ID};
 use helmsmith_desktop_app::app::views::workspaces::move_card::{
-    DataFolderCard, CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, MOVE_ID, QUIT_ID, SHOW_ID,
+    DataFolderCard, CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, MOVE_ID, MOVE_SIGN_IN_ID,
+    QUIT_ID, SHOW_ID,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_desktop_model::atomic_file::release_home;
@@ -92,6 +95,17 @@ impl MovedHome {
     }
 }
 
+/// A stand-in for the daemon's program, written in `dir`: it prints nothing
+/// and ends well.
+fn stand_in(dir: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = dir.join("stand-in");
+    fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    program
+}
+
 /// A user's home whose data is still in the old folder: the move is
 /// offered. The daemon's program is a stand-in written here that prints
 /// nothing and ends well, so the check finds nothing that holds the move,
@@ -105,17 +119,13 @@ struct OldHome {
 
 impl OldHome {
     fn new() -> OldHome {
-        use std::os::unix::fs::PermissionsExt as _;
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let folder = DataFolder {
             user_home: tmp.path().join("user"),
             kind: HomeKind::OldNotMoved,
         };
         fs::create_dir_all(folder.old_home()).unwrap_or_else(|e| panic!("{e}"));
-        let program = tmp.path().join("stand-in");
-        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap_or_else(|e| panic!("{e}"));
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let program = stand_in(tmp.path());
         OldHome {
             _tmp: tmp,
             folder,
@@ -497,4 +507,56 @@ fn the_end_of_go_back_leaves_another_pane_shown(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_end_of_go_back_leaves_the_dock_closed(cx: &mut TestAppContext) {
     the_end_while_away(RailEntry::Settings, None, cx);
+}
+
+/// After Done, Move this sign-in shows Settings with Sign-ins expanded, as
+/// the Workspaces page's does. Its press comes in the active window, as a
+/// person's does: an action the click asked of the app
+/// (`App::dispatch_action`) went to that window while it was being updated
+/// by the click itself, and was lost. Done runs a stand-in program that
+/// ends well, so the old folder is forgotten.
+#[gpui_kit::test]
+fn move_this_sign_in_shows_sign_ins(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let home = MovedHome::new();
+    home.offer_done();
+    let global = DataFolderMove {
+        daemon_bin: stand_in(home._tmp.path()),
+        ..home.global()
+    };
+    cx.update(|cx| cx.set_global(global));
+    let (tab_host, _, _) = recording_engine();
+    let (shells, _) = offline_shells(&home.app_home(), |_| vec![]);
+    let (window, root) = open_root(
+        cx,
+        AppRootOptions {
+            app_home: home.app_home(),
+            tab_host: Some(tab_host),
+            shells,
+            list_read_only: false,
+            remote: no_remote(&home.app_home()),
+        },
+    );
+    frame(cx, window);
+    // The app's window is the active one, as when a person clicks in it.
+    with_window(cx, window, |window, _| window.activate_window());
+    let chrome = root.read_with(cx, |root, cx| {
+        root.shell().read(cx).services().chrome.clone()
+    });
+    chrome.update(cx, |chrome, cx| {
+        chrome.set_settings_section_expanded(SettingsSection::SignIns, false, cx)
+    });
+    with_window(cx, window, |window, cx| {
+        scroll_settings(window, -100_000., cx)
+    });
+    click(cx, window, DONE_ID);
+    run_until_drawn(cx, window, MOVE_SIGN_IN_ID);
+    click(cx, window, MOVE_SIGN_IN_ID);
+    frame(cx, window);
+    assert!(
+        chrome.read_with(cx, |chrome, _| {
+            chrome.settings_section_expanded(SettingsSection::SignIns)
+        }),
+        "Sign-ins is not expanded"
+    );
 }
