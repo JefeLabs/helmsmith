@@ -197,28 +197,83 @@ async fn the_end_is_the_last_frame_before_a_clean_close() {
     assert_eq!(u16::from(close.code), 1000);
 }
 
-/// The first is typing when it happens.
+/// Sends `line` until the shell answers it, as a person types again after the terminal said
+/// their input was dropped (what the socket before still had queued fills the shell's input
+/// for a while); answers what was printed until then, the replay left out.
+async fn typed_until_echoed(peer: &mut Peer, line: &'static str) -> String {
+    let answer = format!("got:{line}");
+    let typed = format!("{line}\r");
+    let mut printed = String::new();
+    let deadline = Instant::now() + PATIENCE;
+    while !printed.contains(&answer) {
+        assert!(Instant::now() < deadline, "{line:?} was never answered");
+        send(peer, Message::binary(typed.clone())).await;
+        let until = Instant::now() + Duration::from_millis(200);
+        while let Ok(Some(Ok(frame))) = timeout_at(until, peer.next()).await {
+            if let Message::Binary(more) = frame {
+                printed.push_str(&String::from_utf8_lossy(&more));
+            }
+        }
+    }
+    printed
+}
+
+/// The first sends without pause, a frame always ready, when the second takes over: it is
+/// told at once, and nothing it sends reaches the shell after the second's own input.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_socket_that_is_taken_over_is_told_by_its_close_code() {
-    let world = World::new(ECHO);
+async fn a_socket_that_is_taken_over_is_told_at_once_and_fenced_off() {
+    // It prints nothing for the first's lines until the second's has come, so the socket has
+    // nothing of its own to send; after that, each of the first's lines prints `late`. It reads
+    // as fast as they come, so the first's input is never full and never dropped. What the
+    // first sent before the takeover is all read before the second's line.
+    let world = World::new(
+        "stty -echo; printf 'ready\\n'; exec /usr/bin/awk \
+         '/^typed/ { if (seen) { print \"late\"; fflush() } next } \
+         { seen = 1; print \"got:\" $0; fflush() }'",
+    );
     let agent = AgentId::new();
     let id = world.open(agent);
     let url = serve(&world, agent, id).await;
     let mut first = connect(&url).await;
     replay(&mut first).await;
+    let (mut to, mut from) = first.split();
+    // Small frames without pause, so the socket nearly always has the next one in hand.
+    let frame: Vec<u8> = b"typed\r".to_vec();
+    let typing =
+        tokio::spawn(async move { while to.send(Message::binary(frame.clone())).await.is_ok() {} });
+    // The shell has some of it by now.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
     let mut second = connect(&url).await;
-    for _ in 0..50 {
-        // It may be closed meanwhile.
-        let _ = first.send(Message::binary("typed\r")).await;
-    }
-    replay(&mut second).await;
-    let close = loop {
-        if let Message::Close(close) = next(&mut first, PATIENCE).await {
-            break close.unwrap();
+    let taken = Instant::now();
+    let close = timeout(Duration::from_secs(2), async {
+        loop {
+            match from.next().await {
+                Some(Ok(Message::Close(close))) => break close,
+                Some(Ok(_)) => {}
+                _ => panic!("the socket ended with no close"),
+            }
         }
-    };
-    assert_eq!(u16::from(close.code), CLOSE_TAKEN_OVER);
-    assert_eq!(close.reason.as_str(), "taken_over");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("not told within 2 s"));
+    assert_eq!(u16::from(close.unwrap().code), CLOSE_TAKEN_OVER);
+    assert!(taken.elapsed() < Duration::from_secs(2));
+
+    replay(&mut second).await;
+    let mut live = typed_until_echoed(&mut second, "second").await;
+    // What else the shell answers for a moment after.
+    while let Ok(Some(Ok(Message::Binary(more)))) =
+        timeout(Duration::from_millis(500), second.next()).await
+    {
+        live.push_str(&String::from_utf8_lossy(&more));
+    }
+    let after = &live[live.find("got:second").unwrap_or_default()..];
+    assert!(
+        !after.contains("got:typed"),
+        "the first reached the shell after"
+    );
+    typing.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

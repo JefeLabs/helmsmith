@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -137,6 +137,9 @@ struct Shared {
     screen: Mutex<Screen>,
     /// Whether a socket is attached, as the pump last had it.
     attached: AtomicBool,
+    /// The number of the attach whose input is taken; changed under both locks, so a
+    /// write or a size is checked against it and given in one step.
+    attach: AtomicU64,
 }
 
 struct Screen {
@@ -146,9 +149,14 @@ struct Screen {
     size: TerminalSize,
 }
 
-/// Where a terminal's input goes. Cheap to clone; every clone is the same terminal's.
+/// Where a terminal's input goes, for one attach of it. Cheap to clone; every clone is the
+/// same attach's. Once another attach takes the terminal, nothing of this one's is taken.
 #[derive(Clone)]
-pub struct TerminalInput(Arc<Shared>);
+pub struct TerminalInput {
+    shared: Arc<Shared>,
+    /// The attach this input is for.
+    attach: u64,
+}
 
 impl TerminalInput {
     fn new(
@@ -156,12 +164,14 @@ impl TerminalInput {
         master: Option<Box<dyn MasterPty + Send>>,
         size: TerminalSize,
     ) -> Self {
-        Self(Arc::new(Shared {
+        let shared = Arc::new(Shared {
             writer: Mutex::new(Some(writer)),
             queued: AtomicUsize::new(0),
             screen: Mutex::new(Screen { master, size }),
             attached: AtomicBool::new(false),
-        }))
+            attach: AtomicU64::new(0),
+        });
+        Self { shared, attach: 0 }
     }
 
     /// Hands `bytes` to the terminal's writer, whole, and never waits.
@@ -169,15 +179,19 @@ impl TerminalInput {
     /// # Errors
     ///
     /// [`TerminalError::InputFull`] when as many frames as may wait do, since the shell does
-    /// not read; [`TerminalError::NotFound`] when the terminal has ended. The bytes are
-    /// dropped, all of them.
+    /// not read; [`TerminalError::TakenOver`] when another attach has taken the terminal;
+    /// [`TerminalError::NotFound`] when the terminal has ended. The bytes are dropped, all
+    /// of them.
     pub fn try_write(&self, bytes: Bytes) -> Result<(), TerminalError> {
-        let writer = lock(&self.0.writer);
+        let writer = lock(&self.shared.writer);
         let writer = writer.as_ref().ok_or(TerminalError::NotFound)?;
+        if !self.is_current() {
+            return Err(TerminalError::TakenOver);
+        }
         // Counted first: the writer may take it off before `try_send` returns.
-        self.0.queued.fetch_add(1, Ordering::SeqCst);
+        self.shared.queued.fetch_add(1, Ordering::SeqCst);
         writer.try_send(bytes).map_err(|refused| {
-            self.0.queued.fetch_sub(1, Ordering::SeqCst);
+            self.shared.queued.fetch_sub(1, Ordering::SeqCst);
             match refused {
                 mpsc::error::TrySendError::Full(_) => TerminalError::InputFull,
                 mpsc::error::TrySendError::Closed(_) => TerminalError::NotFound,
@@ -187,11 +201,12 @@ impl TerminalInput {
 
     /// The frames handed over and not yet written or dropped.
     pub fn queued(&self) -> usize {
-        self.0.queued.load(Ordering::SeqCst)
+        self.shared.queued.load(Ordering::SeqCst)
     }
 
     /// Gives the terminal a new size. One with a side of 0 (a hidden tab's) is ignored, and
-    /// a side past [`MAX_TERMINAL_SIDE`] is cut to it.
+    /// a side past [`MAX_TERMINAL_SIDE`] is cut to it; so is any once another attach has
+    /// taken the terminal.
     pub fn resize(&self, size: TerminalSize) {
         if size.cols == 0 || size.rows == 0 {
             return;
@@ -200,26 +215,46 @@ impl TerminalInput {
             cols: size.cols.min(MAX_TERMINAL_SIDE),
             rows: size.rows.min(MAX_TERMINAL_SIDE),
         };
-        let mut screen = lock(&self.0.screen);
+        let mut screen = lock(&self.shared.screen);
+        if !self.is_current() {
+            return;
+        }
         let resized = screen.master.as_ref().map(|m| m.resize(pty_size(size)));
         if matches!(resized, Some(Ok(()))) {
             screen.size = size;
         }
     }
 
+    /// Whether no attach has come after this input's. Asked under the lock of what it then
+    /// gives, which an attach takes too.
+    fn is_current(&self) -> bool {
+        self.shared.attach.load(Ordering::SeqCst) == self.attach
+    }
+
+    /// The input of the next attach: every earlier one's is refused from now on.
+    fn next_attach(&self) -> Self {
+        let _writer = lock(&self.shared.writer);
+        let _screen = lock(&self.shared.screen);
+        let attach = self.shared.attach.fetch_add(1, Ordering::SeqCst) + 1;
+        Self {
+            shared: Arc::clone(&self.shared),
+            attach,
+        }
+    }
+
     pub(crate) fn size(&self) -> TerminalSize {
-        lock(&self.0.screen).size
+        lock(&self.shared.screen).size
     }
 
     pub(crate) fn attached(&self) -> bool {
-        self.0.attached.load(Ordering::SeqCst)
+        self.shared.attached.load(Ordering::SeqCst)
     }
 
     /// Lets the PTY go: nothing more is written, and the writer's thread ends once it has
     /// written what waits or been refused.
     fn end(&self) {
-        lock(&self.0.writer).take();
-        lock(&self.0.screen).master.take();
+        lock(&self.shared.writer).take();
+        lock(&self.shared.screen).master.take();
     }
 }
 
@@ -235,7 +270,7 @@ impl TestWriter {
     /// Takes one frame, as the writer's thread does.
     pub(crate) fn write_one(&mut self) -> Bytes {
         let frame = self.frames.try_recv().unwrap();
-        self.input.0.queued.fetch_sub(1, Ordering::SeqCst);
+        self.input.shared.queued.fetch_sub(1, Ordering::SeqCst);
         frame
     }
 }
@@ -298,7 +333,7 @@ pub(crate) fn spawn(
     let (writer, frames) = mpsc::channel(INPUT_FRAMES);
     let input = TerminalInput::new(writer, Some(pty.master), size);
     let running = Running::new(slot);
-    let shared = Arc::clone(&input.0);
+    let shared = Arc::clone(&input.shared);
     std::thread::Builder::new()
         .name("terminal-write".to_owned())
         .spawn(move || write_all_of(to_shell, frames, &shared, running))
@@ -499,7 +534,7 @@ impl Pump {
             replay,
             cut,
             output,
-            input: self.input.clone(),
+            input: self.input.next_attach(),
             taken_over,
         };
         // Whoever asked may have gone meanwhile.
@@ -508,7 +543,7 @@ impl Pump {
                 to,
                 taken_over: tell,
             });
-            self.input.0.attached.store(true, Ordering::SeqCst);
+            self.input.shared.attached.store(true, Ordering::SeqCst);
         }
     }
 
@@ -518,7 +553,7 @@ impl Pump {
         self.pending = None;
         if let Some(old) = self.attached.take() {
             let _ = old.taken_over.send(());
-            self.input.0.attached.store(false, Ordering::SeqCst);
+            self.input.shared.attached.store(false, Ordering::SeqCst);
         }
         self.detached_until = Instant::now() + self.detached_for;
     }

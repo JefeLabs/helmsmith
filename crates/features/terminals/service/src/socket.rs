@@ -117,11 +117,13 @@ impl Line {
         let mut looks = ticks(interval(DRAIN_POLL));
         loop {
             let sent = tokio::select! {
-                // In this order. A frame that has already come counts before the silence is
-                // judged. Nothing here stays ready for ever and keeps the output waiting:
-                // each frame read is consumed, and each tick is due once an interval. A peer
-                // that sends without pause delays only its own output.
+                // In this order. A takeover first: a peer with a frame always ready must not
+                // keep it from being seen. Then a frame that has already come counts before
+                // the silence is judged. Nothing here stays ready for ever and keeps the
+                // output waiting: each frame read is consumed, and each tick is due once an
+                // interval. A peer that sends without pause delays only its own output.
                 biased;
+                () = told(&mut self.taken_over) => return Done::TakenOver,
                 frame = self.socket.recv() => {
                     let Some(Ok(frame)) = frame else {
                         return Done::PeerGone;
@@ -134,7 +136,6 @@ impl Line {
                     }
                 }
                 () = sleep_until(self.heard_by) => return Done::PeerGone,
-                () = told(&mut self.taken_over) => return Done::TakenOver,
                 _ = looks.tick(), if gate.is_dropping() => match gate.drained(input) {
                     Some(bytes) => self.send(dropped(bytes)).await,
                     None => Ok(()),

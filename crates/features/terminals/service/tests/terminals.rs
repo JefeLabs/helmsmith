@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use common::{ended, eventually, read_until, write, World, ECHO, EXIT, FLOOD, IGNORE, PATIENCE};
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::terminal::TerminalSize;
 use helmsmith_terminals_service::{Output, TerminalError, TerminalLimits};
 use tokio::time::{sleep, timeout, Instant};
 
@@ -100,6 +101,30 @@ async fn a_second_attach_takes_over_and_gets_the_replay() {
         };
         assert!(!String::from_utf8_lossy(&bytes).contains("got:two"));
     }
+}
+
+/// What the socket before a takeover still sends reaches the shell no more: neither input
+/// nor a size.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_over_attachment_can_neither_write_nor_resize() {
+    let world = World::new(ECHO);
+    let agent = AgentId::new();
+    let id = world.open(agent);
+    let mut first = world.attach(agent, id).await;
+    read_until(&mut first, "ready", PATIENCE).await;
+    let mut second = world.attach(agent, id).await;
+
+    let late = first.input.try_write("late\r".into());
+    assert_eq!(late, Err(TerminalError::TakenOver));
+    first.input.resize(TerminalSize {
+        cols: 100,
+        rows: 30,
+    });
+    assert_eq!(world.service.list(agent)[0].size, common::SIZE);
+    write(&second, "now\r");
+    second.replay.clear();
+    let live = read_until(&mut second, "got:now", PATIENCE).await;
+    assert!(!live.contains("got:late"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

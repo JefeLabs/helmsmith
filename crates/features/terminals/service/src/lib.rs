@@ -100,6 +100,9 @@ pub enum TerminalError {
     /// to a request.
     #[error("the terminal's input is full")]
     InputFull,
+    /// Another attach has taken the terminal. Never answered to a request.
+    #[error("the terminal was taken by another attach")]
+    TakenOver,
     #[error("the shell could not be started")]
     NotStarted(io::ErrorKind),
 }
@@ -113,6 +116,7 @@ impl TerminalError {
             Self::FolderGone => "terminal_folder_gone",
             Self::InvalidSize => "invalid_terminal_size",
             Self::InputFull => "terminal_input_full",
+            Self::TakenOver => "terminal_taken_over",
             Self::NotStarted(_) => "terminal_not_started",
         }
     }

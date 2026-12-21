@@ -193,7 +193,8 @@ impl TerminalRefusal {
                     TerminalError::AgentLimit
                     | TerminalError::Limit
                     | TerminalError::FolderGone
-                    | TerminalError::InputFull => S::CONFLICT,
+                    | TerminalError::InputFull
+                    | TerminalError::TakenOver => S::CONFLICT,
                     TerminalError::NotStarted(_) => S::INTERNAL_SERVER_ERROR,
                 };
                 (status, e.code())
