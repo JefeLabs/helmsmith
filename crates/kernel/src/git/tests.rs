@@ -1852,8 +1852,8 @@ fn plain_git(cwd: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(
         out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "git {} failed",
+        args.first().copied().unwrap_or_default()
     );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
@@ -1908,7 +1908,7 @@ async fn a_clean_worktree_is_removed_and_its_branch_kept() {
     );
     assert!(!copy.exists());
     let (worktrees, branch) = listed(&repo);
-    assert!(!worktrees.contains("copy"), "{worktrees}");
+    assert!(!worktrees.contains("copy"), "the copy is still a worktree");
     assert_eq!(branch, "intent/x");
     assert!(tmp.path().join("unit").is_dir());
 }
@@ -1924,7 +1924,10 @@ async fn a_worktree_with_an_untracked_file_is_not_clean() {
     );
     assert!(copy.join("new.txt").is_file());
     let (worktrees, branch) = listed(&repo);
-    assert!(worktrees.contains("copy"), "{worktrees}");
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
     assert_eq!(branch, "intent/x");
 }
 
@@ -1939,7 +1942,10 @@ async fn a_worktree_with_a_staged_change_is_not_clean() {
         CleanRemoval::NotClean
     );
     let (worktrees, branch) = listed(&repo);
-    assert!(worktrees.contains("copy"), "{worktrees}");
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
     assert_eq!(branch, "intent/x");
 }
 
@@ -1953,7 +1959,10 @@ async fn a_worktree_whose_folder_is_gone_is_gone() {
         CleanRemoval::Gone
     );
     let (worktrees, branch) = listed(&repo);
-    assert!(worktrees.contains("copy"), "{worktrees}");
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
     assert_eq!(branch, "intent/x");
 }
 
@@ -2156,7 +2165,10 @@ async fn a_copy_with_a_nested_repository_is_kept_and_runs_nothing_of_it() {
     assert!(nested.join("b.txt").is_file());
     assert_eq!(marks_in(&marks), Vec::<String>::new());
     let (worktrees, _) = listed(&repo);
-    assert!(worktrees.contains("copy"), "{worktrees}");
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
 }
 
 #[tokio::test]
@@ -2262,7 +2274,10 @@ async fn the_clean_removal_is_forced_pinned_and_fetches_nothing() {
         .collect();
     let place = copy.to_string_lossy().into_owned();
     let tail = ["worktree", "remove", "--force", "--", place.as_str()];
-    assert!(args.ends_with(&tail.map(str::to_owned)), "{args:?}");
+    assert!(
+        args.ends_with(&tail.map(str::to_owned)),
+        "the removal does not end with its forced remove of the copy"
+    );
     for wanted in [
         attr_source,
         "core.attributesFile=/dev/null",
@@ -2270,7 +2285,7 @@ async fn the_clean_removal_is_forced_pinned_and_fetches_nothing() {
         "hook.marker.enabled=false",
         "hook.post-index-change.enabled=false",
     ] {
-        assert!(args.iter().any(|a| a == wanted), "{wanted} in {args:?}");
+        assert!(args.iter().any(|a| a == wanted), "{wanted} is missing");
     }
     let envs: std::collections::HashMap<_, _> = cmd.as_std().get_envs().collect();
     let val = |name: &str| envs.get(std::ffi::OsStr::new(name)).copied().flatten();

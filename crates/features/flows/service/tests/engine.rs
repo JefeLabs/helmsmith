@@ -485,7 +485,7 @@ async fn the_engine_logs_no_output_and_no_input() {
             flow_text.as_str(),
             "\"kind\":\"agent\"",
         ] {
-            assert!(!line.contains(secret), "{line}");
+            assert!(!line.contains(secret), "a log line holds what it must not");
         }
     }
     assert!(matches!(w.runner.started()[0].3, StartReason::First));

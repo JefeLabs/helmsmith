@@ -608,6 +608,6 @@ async fn resolving_an_intent_sent_to_one_agent_removes_nothing() {
     s.fx.agents.close_agent(agent.id).await.must();
     s.fx.intents.resolve(intent).await.must();
     for copy in &copies {
-        assert!(copy.is_dir(), "{} is gone", copy.display());
+        assert!(copy.is_dir(), "a copy is gone");
     }
 }

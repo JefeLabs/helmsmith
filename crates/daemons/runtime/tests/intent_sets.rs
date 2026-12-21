@@ -1179,7 +1179,7 @@ async fn a_resolve_today_changes_nothing_on_disk() {
 
     assert_eq!(resolved.state, IntentState::Resolved);
     for copy in &copies {
-        assert!(copy.is_dir(), "{} is gone", copy.display());
+        assert!(copy.is_dir(), "a copy is gone");
     }
     let unit = fx.paths.unit_dir(&UnitKey::Intent(id));
     assert!(unit.is_dir());
