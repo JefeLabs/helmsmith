@@ -253,6 +253,72 @@ impl StartWorld {
     }
 }
 
+/// The daemon's router over the world's services, with its flows and their
+/// runs; the token is the flows' tests' own.
+pub async fn app_with_runs(s: &StartWorld) -> axum::Router {
+    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_runtime::api::{router, AppState};
+    use helmsmith_runtime::events::DeltaHub;
+    use helmsmith_runtime::feedback::FeedbackService;
+    use helmsmith_runtime::intents::rows::intents::repository_users;
+    use helmsmith_runtime::plugins::{ManagerConfig, PluginManager};
+    use helmsmith_runtime::repo_coord::RepoCoordinator;
+    use helmsmith_runtime::secrets::SecretsService;
+
+    let fx = &s.fx;
+    let repo_coord = RepoCoordinator::new(
+        fx.store.clone(),
+        fx.paths.clone(),
+        repository_users(&fx.store),
+    );
+    let plugins = PluginManager::start(
+        fx.store.clone(),
+        fx.bus.clone(),
+        Arc::new(StaticSecrets(Default::default())),
+        vec![],
+        ManagerConfig::default(),
+    )
+    .await
+    .must();
+    let secrets = SecretsService::new(
+        &fx.paths,
+        &[],
+        CommandFinder::new(Vec::new()),
+        fx.bus.clone(),
+        None,
+    );
+    let feedback = FeedbackService::new(
+        fx.store.clone(),
+        fx.intents.clone(),
+        fx.agents.clone(),
+        repo_coord,
+        plugins.clone(),
+        fx.paths.clone(),
+        s.tasks.clone(),
+    );
+    router(AppState {
+        service: fx.agents.clone(),
+        intents: fx.intents.clone(),
+        feedback,
+        bus: fx.bus.clone(),
+        deltas: DeltaHub::new(),
+        store: fx.store.clone(),
+        plugins,
+        secrets,
+        limits: None,
+        programs: None,
+        sign_ins: None,
+        monitors: None,
+        flows: Some(s.flows.clone()),
+        flow_runs: Some(s.runs.clone()),
+        tasks: s.tasks.clone(),
+        token: Arc::from(crate::flows_support::TOKEN),
+        instance_id: Arc::from("0123456789abcdef"),
+        ws_clients: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        started_at: std::time::Instant::now(),
+    })
+}
+
 /// Whether `path` is there, as a link or anything else.
 pub fn there(path: &Path) -> bool {
     path.symlink_metadata().is_ok()

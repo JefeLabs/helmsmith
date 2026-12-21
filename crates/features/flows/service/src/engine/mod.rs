@@ -303,6 +303,15 @@ pub enum Event {
     Ready,
     /// The clock moved: every time limit and retry due by now.
     Tick,
+    /// The person stopped the run: every live attempt ended and its stop
+    /// owed, nothing more started.
+    Stop,
+    /// Retry from `step` on a failed run: the step's next attempt, the held
+    /// steps released, the run running again.
+    RetryFrom { step: String },
+    /// "Run step again": the step's live attempt ended (its stop owed) and
+    /// its next one started.
+    Again { step: String },
 }
 
 /// What the runner must do, in order.

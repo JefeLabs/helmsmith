@@ -298,6 +298,7 @@ async fn fixture_with(harness: FakeHarness, bus_capacity: usize, setup: Setup) -
         sign_ins: None,
         monitors: None,
         flows: None,
+        flow_runs: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from(INSTANCE_ID),

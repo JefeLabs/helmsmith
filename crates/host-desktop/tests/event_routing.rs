@@ -170,7 +170,32 @@ impl Seed {
             EventKind::PromptOperationsUpdated {},
             EventKind::OperationCallUpdated(call(1, CallState::NotRun, automatic(1))),
             EventKind::FlowsChanged {},
+            EventKind::FlowRunUpdated {
+                run: Box::new(flow_run()),
+            },
         ]
+    }
+}
+
+/// A run with nothing done yet.
+fn flow_run() -> helmsmith_protocol::flow_run::FlowRun {
+    helmsmith_protocol::flow_run::FlowRun {
+        id: helmsmith_protocol::ids::FlowRunId::new(),
+        intent_id: helmsmith_protocol::ids::IntentId::new(),
+        goal_id: None,
+        flow_id: "demo".into(),
+        revision: "r1".into(),
+        state: helmsmith_protocol::flow_run::RunState::Running,
+        started_at: Utc::now(),
+        ended_at: None,
+        branch: None,
+        steps: Vec::new(),
+        needs_you: Vec::new(),
+        output: None,
+        failure: None,
+        executions: 1,
+        copies: Vec::new(),
+        nodes: None,
     }
 }
 
@@ -203,7 +228,8 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         EventKind::SecretsUpdated {}
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
-        | EventKind::FlowsChanged {} => NONE,
+        | EventKind::FlowsChanged {}
+        | EventKind::FlowRunUpdated { .. } => NONE,
     }
 }
 

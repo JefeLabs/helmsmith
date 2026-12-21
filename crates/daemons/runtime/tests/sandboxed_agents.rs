@@ -3131,6 +3131,7 @@ fn app_state(sx: &Sx) -> AppState {
         sign_ins: None,
         monitors: None,
         flows: None,
+        flow_runs: None,
         tasks,
         token: Arc::from("test-token-123"),
         instance_id: Arc::from("0123456789abcdef"),

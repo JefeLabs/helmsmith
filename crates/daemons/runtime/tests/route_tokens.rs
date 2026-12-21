@@ -335,7 +335,7 @@ const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
 /// The route files `routes()` merges that a feature's crate holds: the
 /// module each is merged as, and the file's path from the repository's
 /// root. Any other is `src/api/<module>.rs` in this crate.
-const FEATURE_ROUTE_FILES: [(&str, &str); 15] = [
+const FEATURE_ROUTE_FILES: [(&str, &str); 16] = [
     (
         "actions",
         "crates/features/plugins/service/src/routes/actions.rs",
@@ -353,6 +353,10 @@ const FEATURE_ROUTE_FILES: [(&str, &str); 15] = [
         "crates/features/feedback/service/src/routes/feedback.rs",
     ),
     ("flows", "crates/features/flows/service/src/routes/flows.rs"),
+    (
+        "flow_runs",
+        "crates/features/flows/service/src/routes/runs.rs",
+    ),
     (
         "intents",
         "crates/features/intents/service/src/routes/intents.rs",
@@ -852,6 +856,7 @@ async fn state(tmp: &TempDir) -> AppState {
         sign_ins: None,
         monitors: None,
         flows: None,
+        flow_runs: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("0123456789abcdef"),

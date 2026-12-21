@@ -28,7 +28,10 @@ use helmsmith_protocol::flow::{
     DeleteFlowRequest, FlowErrorBody, FlowList, FlowPullRequest, FlowPullRequestAnswer, FlowRecord,
     SaveFlowRequest,
 };
-use helmsmith_protocol::flow_run::{FlowRun, FlowRunList};
+use helmsmith_protocol::flow_run::{
+    FlowRun, FlowRunList, RetryFlowRunRequest, StartFlowRunRequest, StepDecisionRequest,
+    StepMergeRequest,
+};
 use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
@@ -310,6 +313,7 @@ macro_rules! wire_types {
             RepoMatch,
             RepoMatchQuery,
             ResourceItem,
+            RetryFlowRunRequest,
             ReviewAction,
             Role,
             RouteHeader,
@@ -334,7 +338,10 @@ macro_rules! wire_types {
             SignInCheckRequest,
             SignInSettingsRequest,
             SignInsOverview,
+            StartFlowRunRequest,
             StartRunsRequest,
+            StepDecisionRequest,
+            StepMergeRequest,
             ToolInfo,
             Unplaced,
             UnplacedRoute,

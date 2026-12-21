@@ -11,9 +11,12 @@ use helmsmith_protocol::ids::FlowRunId;
 
 use super::{FlowRunError, FlowRuns};
 use crate::engine::{
-    self, apply, state_json, wake_of, Action, Ctx, EngineError, Event, Run, StepEvent, Unreadable,
+    self, apply, state_json, wake_of, Action, Ctx, EngineError, Event, Refused, Run, StepAction,
+    StepEvent, Unreadable,
 };
 use crate::rows::runs::{FlowRunRows, RunRead, RunWrite, StepRow};
+use helmsmith_protocol::event::EventKind;
+use tokio::sync::oneshot;
 
 /// A run's agents at once until the setting is read.
 pub(crate) const DEFAULT_AGENTS_AT_ONCE: u32 = 4;
@@ -22,6 +25,14 @@ pub(crate) const DEFAULT_AGENTS_AT_ONCE: u32 = 4;
 pub(crate) enum Outgoing {
     /// An action, with the run's version its attempt row was written with.
     Action(Action, u64),
+    /// A person's action on an attempt, its answer sent back to the route
+    /// that asked.
+    Act {
+        step: String,
+        attempt: u32,
+        action: StepAction,
+        answer: oneshot::Sender<Result<(), Refused>>,
+    },
 }
 
 /// A run's outbox: what waits to reach the runner, in commit order, and
@@ -54,7 +65,8 @@ fn ended_by(event: &Event) -> (String, Option<u32>) {
         }
         | Event::Refused { step, attempt, .. } => (step.clone(), Some(*attempt)),
         Event::Exit { step, .. } => (step.clone(), None),
-        Event::Ready | Event::Tick => (String::new(), None),
+        Event::RetryFrom { step } | Event::Again { step } => (step.clone(), None),
+        Event::Ready | Event::Tick | Event::Stop => (String::new(), None),
     }
 }
 
@@ -80,6 +92,9 @@ impl FlowRuns {
             let lock = self.lock_of(id);
             let _held = lock.lock().await;
             self.write(&run).await?;
+            if run.ended() {
+                self.publish(&run).await;
+            }
         }
         self.apply_event(id, Event::Ready).await
     }
@@ -184,6 +199,7 @@ impl FlowRuns {
         self.write(&run).await?;
         self.keep_size(id, run.stored_bytes);
         self.set_wake(id, wake_of(&run));
+        self.publish(&run).await;
         let outbox = self.outbox_of(id);
         let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
         for action in actions {
@@ -196,6 +212,54 @@ impl FlowRuns {
             outbox.queue.push_back(Outgoing::Action(action, version));
         }
         Ok(())
+    }
+
+    /// Publishes the run as it is now (without its steps' full outputs),
+    /// after a commit and under the run's lock, so in commit order.
+    pub(crate) async fn publish(&self, run: &Run) {
+        let view = match self.with_copies(super::view::of_run(run, false)).await {
+            Ok(view) => view,
+            Err(_) => super::view::of_run(run, false),
+        };
+        self.parts().bus.publish(EventKind::FlowRunUpdated {
+            run: Box::new(view),
+        });
+    }
+
+    /// Puts a person's action on the run's outbox, behind what is there; the
+    /// caller holds the run's lock.
+    pub(crate) fn push_act(
+        &self,
+        id: FlowRunId,
+        step: &str,
+        attempt: u32,
+        action: StepAction,
+    ) -> oneshot::Receiver<Result<(), Refused>> {
+        let (answer, answered) = oneshot::channel();
+        let outbox = self.outbox_of(id);
+        outbox
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .queue
+            .push_back(Outgoing::Act {
+                step: step.to_owned(),
+                attempt,
+                action,
+                answer,
+            });
+        answered
+    }
+
+    /// Puts the stops of `stops` on the run's outbox; the caller holds the
+    /// run's lock.
+    pub(crate) fn push_stops(&self, id: FlowRunId, stops: Vec<(String, u32)>) {
+        let outbox = self.outbox_of(id);
+        let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        for (step, attempt) in stops {
+            outbox
+                .queue
+                .push_back(Outgoing::Action(Action::Stop { step, attempt }, 0));
+        }
     }
 
     /// Delivers the run's outbox, in order, unless another caller is: one
@@ -219,6 +283,16 @@ impl FlowRuns {
                     self.refused(id, step, attempt, version, refused.message)
                         .await;
                 }
+            }
+            Outgoing::Act {
+                step,
+                attempt,
+                action,
+                answer,
+            } => {
+                let answered = runner.act(id, &step, attempt, action).await;
+                // The route that asked may have gone; its answer then goes nowhere.
+                let _ = answer.send(answered);
             }
             Outgoing::Action(Action::Stop { step, attempt }, _) => {
                 runner.stop(id, &step, attempt).await;

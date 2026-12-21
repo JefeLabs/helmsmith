@@ -787,3 +787,122 @@ fn numbers_outside_their_range_are_refused_and_never_panic() {
     let sim = Sim::begin(at_bounds);
     assert_eq!(sim.started_steps(), ["a"]);
 }
+
+fn applied(sim: &mut Sim, event: Event) -> Vec<Action> {
+    let actions = apply(&mut sim.run, event, &ctx(sim.now));
+    sim.actions.extend(actions.iter().cloned());
+    actions
+}
+
+#[test]
+fn stop_ends_every_live_attempt_and_owes_its_stop() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b"), agent("c")],
+        vec![seq("t", "a"), seq("t", "b"), seq("b", "c")],
+    ));
+    let actions = applied(&mut sim, Event::Stop);
+    assert_eq!(
+        actions,
+        [
+            Action::Stop {
+                step: "a".into(),
+                attempt: 1
+            },
+            Action::Stop {
+                step: "b".into(),
+                attempt: 1
+            }
+        ]
+    );
+    assert_eq!(sim.run.row.state, RunState::Stopped);
+    for step in ["a", "b"] {
+        let row = sim.row(step, 1);
+        assert_eq!(
+            (
+                row.state,
+                row.stop_owed,
+                row.note.as_deref(),
+                row.error_name.as_deref()
+            ),
+            (StepState::Failed, true, Some("Stopped with the run."), None)
+        );
+    }
+    assert_eq!(sim.states()[3], s("c", StepState::NotReached, 0));
+    // An exit after Stop is dropped.
+    assert!(sim.exit("a", 1, ok("late")).is_empty());
+    assert_eq!(sim.row("a", 1).state, StepState::Failed);
+}
+
+#[test]
+fn retry_from_starts_the_step_again_and_releases_the_held_steps() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b"), agent("c")],
+        vec![seq("t", "a"), seq("t", "b"), seq("b", "c")],
+    ));
+    sim.exit("a", 1, err("Boom"));
+    sim.exit("b", 1, ok("from b"));
+    assert_eq!(sim.run.row.state, RunState::Failed);
+    let actions = applied(&mut sim, Event::RetryFrom { step: "a".into() });
+    let started: Vec<(String, u32, String, StartReason)> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Start(s) => Some((
+                s.step.id.clone(),
+                s.attempt,
+                s.input.clone(),
+                s.reason.clone(),
+            )),
+            Action::Stop { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        started,
+        [
+            ("a".into(), 2, "Do the thing.".into(), StartReason::Again),
+            ("c".into(), 1, "from b".into(), StartReason::First)
+        ]
+    );
+    assert_eq!(
+        (sim.run.row.state, sim.run.row.failure.as_deref()),
+        (RunState::Running, None)
+    );
+    assert!(sim.run.book.held.is_empty());
+}
+
+#[test]
+fn again_ends_the_live_attempt_and_starts_the_next_with_its_input() {
+    let mut sim = Sim::begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let actions = applied(&mut sim, Event::Again { step: "a".into() });
+    assert_eq!(
+        actions[0],
+        Action::Stop {
+            step: "a".into(),
+            attempt: 1
+        }
+    );
+    let Action::Start(second) = &actions[1] else {
+        panic!("no start: {actions:?}")
+    };
+    assert_eq!(
+        (second.attempt, second.input.as_str(), &second.reason),
+        (2, "Do the thing.", &StartReason::Again)
+    );
+    assert!(sim.row("a", 1).stop_owed);
+    assert!(sim.exit("a", 1, ok("late")).is_empty());
+}
+
+#[test]
+fn stop_retry_and_again_change_nothing_on_a_run_in_the_wrong_state() {
+    let mut sim = Sim::begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let before = (sim.run.row.clone(), sim.run.steps.clone());
+    assert!(applied(&mut sim, Event::RetryFrom { step: "a".into() }).is_empty());
+    assert!(applied(&mut sim, Event::Again { step: "zz".into() }).is_empty());
+    assert_eq!((sim.run.row.clone(), sim.run.steps.clone()), before);
+    sim.exit("a", 1, ok("made"));
+    assert_eq!(sim.run.row.state, RunState::Done);
+    let ended = (sim.run.row.clone(), sim.run.steps.clone());
+    assert!(applied(&mut sim, Event::Stop).is_empty());
+    assert!(applied(&mut sim, Event::Again { step: "a".into() }).is_empty());
+    assert!(applied(&mut sim, Event::RetryFrom { step: "a".into() }).is_empty());
+    assert_eq!((sim.run.row.clone(), sim.run.steps.clone()), ended);
+}

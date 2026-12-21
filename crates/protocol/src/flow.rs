@@ -131,9 +131,9 @@ pub struct DeleteFlowRequest {
     pub base_revision: Option<String>,
 }
 
-/// A flows route's refusal: the daemon's `{ "error", "message" }`, and for
-/// `invalid_flow` the problem itself. An older client reads it as the
-/// daemon's other error bodies.
+/// A flows route's refusal: the daemon's `{ "error", "message" }`, for
+/// `invalid_flow` the problem itself, and for `flow_not_runnable` its lines.
+/// An older client reads it as the daemon's other error bodies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FlowErrorBody {
@@ -141,6 +141,9 @@ pub struct FlowErrorBody {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<FlowProblem>,
+    /// For `flow_not_runnable`, every reason the flow cannot run here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_run: Option<Vec<FlowNotRun>>,
 }
 
 /// `POST /v1/flows/{id}/pull-request`: whether the person confirmed that the
@@ -157,4 +160,23 @@ pub struct FlowPullRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FlowPullRequestAnswer {
     pub url: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_without_lines_writes_none() {
+        let body = FlowErrorBody {
+            error: "flow_changed".into(),
+            message: "This flow changed since it was read.".into(),
+            problem: None,
+            not_run: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&body).unwrap(),
+            serde_json::json!({"error": "flow_changed", "message": "This flow changed since it was read."})
+        );
+    }
 }

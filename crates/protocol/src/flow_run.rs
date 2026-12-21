@@ -213,6 +213,35 @@ pub struct StartFlowRunRequest {
     pub goal_id: Option<String>,
 }
 
+/// `POST /v1/flow-runs/{id}/retry`: the failed step to try again from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RetryFlowRunRequest {
+    pub step: String,
+}
+
+/// `POST /v1/flow-runs/{id}/steps/{step}/decision`: the person's answer to
+/// an approval, and their guidance by field, at most 4,000 characters in
+/// all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StepDecisionRequest {
+    pub decision: StepDecision,
+    #[serde(default)]
+    pub steering: std::collections::BTreeMap<String, String>,
+}
+
+/// `POST /v1/flow-runs/{id}/steps/{step}/merge`: how a merge conflict goes
+/// on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StepMergeRequest {
+    pub how: MergeHow,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +269,30 @@ mod tests {
                 json!("ask_agent"),
                 json!("merged_by_me")
             ]
+        );
+    }
+
+    #[test]
+    fn a_decision_reads_without_steering_and_refuses_what_it_does_not_know() {
+        let read: StepDecisionRequest =
+            serde_json::from_value(json!({"decision": "approve"})).unwrap();
+        assert_eq!(
+            (read.decision, read.steering.len()),
+            (StepDecision::Approve, 0)
+        );
+        assert!(serde_json::from_value::<StepDecisionRequest>(
+            json!({"decision": "approve", "note": "x"})
+        )
+        .is_err());
+        assert!(
+            serde_json::from_value::<RetryFlowRunRequest>(json!({"step": "a", "x": 1})).is_err()
+        );
+        assert_eq!(
+            serde_json::to_value(StepMergeRequest {
+                how: MergeHow::AskAgent
+            })
+            .unwrap(),
+            json!({"how": "ask_agent"})
         );
     }
 

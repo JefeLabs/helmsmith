@@ -40,6 +40,8 @@ use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKU
 use helmsmith_runtime::events::{DeltaHub, EventBus};
 use helmsmith_runtime::feedback::FeedbackService;
 use helmsmith_runtime::flow_programs::ServicePrograms;
+use helmsmith_runtime::flows::engine::NotBuiltYet;
+use helmsmith_runtime::flows::runs::{FlowRuns, RunParts};
 use helmsmith_runtime::flows::{FlowsParts, FlowsService};
 use helmsmith_runtime::git;
 use helmsmith_runtime::intents::rows::intents::repository_users;
@@ -598,6 +600,19 @@ async fn run(
     });
     // What a save a previous daemon did not finish left.
     flows.remove_leftovers().await;
+    // The flows' runs: no step runs yet but the engine's own, so the runner
+    // refuses every other kind before a run starts.
+    let flow_runs = FlowRuns::new(RunParts {
+        store: store.clone(),
+        bus: bus.clone(),
+        tasks: tasks.clone(),
+        clock: Arc::new(SystemClock),
+        runner: Arc::new(NotBuiltYet),
+        flows: Some(flows.clone()),
+        intents: Some(intents.clone()),
+    });
+    intents.set_resolve_guard(Some(flow_runs.resolve_guard()));
+    flow_runs.spawn_timer();
     let state = AppState {
         service: service.clone(),
         intents,
@@ -612,6 +627,7 @@ async fn run(
         sign_ins: Some(sign_ins.clone()),
         monitors: Some(monitors.clone()),
         flows: Some(flows),
+        flow_runs: Some(flow_runs),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),

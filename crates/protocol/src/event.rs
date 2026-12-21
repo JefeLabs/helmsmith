@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::ActionRun;
 use crate::agent::{Agent, ChatMessage};
+use crate::flow_run::FlowRun;
 use crate::ids::AgentId;
 use crate::intent::Intent;
 use crate::limits::LimitsStatus;
@@ -105,13 +106,18 @@ pub enum EventKind {
     /// runtime's flow files changed. It carries nothing; a client reads
     /// `GET /v1/flows`.
     FlowsChanged {},
+    /// A flow run changed: started, an attempt's step moved, or it ended.
+    /// It carries the run without its steps' full outputs.
+    FlowRunUpdated {
+        run: Box<FlowRun>,
+    },
 }
 
 impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 21] = [
+    pub const TYPES: [&'static str; 22] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -133,6 +139,7 @@ impl EventKind {
         "prompt_operations_updated",
         "operation_call_updated",
         "flows_changed",
+        "flow_run_updated",
     ];
 
     /// The `type` this kind is sent with.
@@ -159,6 +166,7 @@ impl EventKind {
             EventKind::PromptOperationsUpdated {} => "prompt_operations_updated",
             EventKind::OperationCallUpdated(_) => "operation_call_updated",
             EventKind::FlowsChanged {} => "flows_changed",
+            EventKind::FlowRunUpdated { .. } => "flow_run_updated",
         }
     }
 }
@@ -661,6 +669,42 @@ mod tests {
         ]
     }
 
+    /// The kinds of flow runs, with the exact JSON sent for them.
+    fn run_kinds() -> Vec<(EventKind, String)> {
+        vec![(
+            EventKind::FlowRunUpdated {
+                run: Box::new(flow_run()),
+            },
+            format!(r#"{{"type":"flow_run_updated","data":{{"run":{FLOW_RUN_JSON}}}}}"#),
+        )]
+    }
+
+    /// A run with nothing done yet.
+    fn flow_run() -> FlowRun {
+        use crate::flow_run::RunState;
+        use crate::ids::{FlowRunId, IntentId};
+        FlowRun {
+            id: FlowRunId("0f6c1e2a-3b4d-4e5f-8a9b-0c1d2e3f4a5b".parse().unwrap()),
+            intent_id: IntentId("1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d".parse().unwrap()),
+            goal_id: None,
+            flow_id: "demo".into(),
+            revision: "r1".into(),
+            state: RunState::Running,
+            started_at: time("2026-12-29T10:00:00Z"),
+            ended_at: None,
+            branch: Some("intent/show-hometowns".into()),
+            steps: Vec::new(),
+            needs_you: Vec::new(),
+            output: None,
+            failure: None,
+            executions: 1,
+            copies: Vec::new(),
+            nodes: None,
+        }
+    }
+
+    const FLOW_RUN_JSON: &str = r#"{"id":"0f6c1e2a-3b4d-4e5f-8a9b-0c1d2e3f4a5b","intent_id":"1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d","goal_id":null,"flow_id":"demo","revision":"r1","state":"running","started_at":"2026-12-29T10:00:00Z","ended_at":null,"branch":"intent/show-hometowns","steps":[],"needs_you":[],"output":null,"failure":null,"executions":1,"copies":[]}"#;
+
     /// The kinds of prompt-based operations, with the exact JSON sent for them.
     fn operation_kinds() -> Vec<(EventKind, String)> {
         vec![
@@ -677,7 +721,11 @@ mod tests {
 
     #[test]
     fn every_kind_has_its_pinned_json_and_round_trips() {
-        for (kind, json) in every_kind().into_iter().chain(operation_kinds()) {
+        for (kind, json) in every_kind()
+            .into_iter()
+            .chain(operation_kinds())
+            .chain(run_kinds())
+        {
             let event = Event {
                 seq: 7,
                 at: time("2026-11-24T10:00:00Z"),
@@ -692,7 +740,11 @@ mod tests {
     #[test]
     fn types_lists_exactly_the_type_of_every_kind() {
         let mut seen = HashSet::new();
-        for (kind, _) in every_kind().into_iter().chain(operation_kinds()) {
+        for (kind, _) in every_kind()
+            .into_iter()
+            .chain(operation_kinds())
+            .chain(run_kinds())
+        {
             let value = serde_json::to_value(&kind).unwrap();
             assert_eq!(value["type"], Value::from(kind.type_name()));
             assert!(EventKind::TYPES.contains(&kind.type_name()), "{kind:?}");

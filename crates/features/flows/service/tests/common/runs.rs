@@ -205,7 +205,7 @@ pub fn floored(lines: Vec<String>) -> Vec<String> {
 }
 
 /// What the bus carried so far, oldest first.
-pub fn published(bus: &EventBus) -> Vec<EventKind> {
+pub fn carried(bus: &EventBus) -> Vec<EventKind> {
     bus.subscribe(Some(0))
         .must()
         .backlog

@@ -23,6 +23,7 @@ mod save;
 /// The flows' routes.
 pub mod routes {
     pub mod flows;
+    pub mod runs;
 }
 
 use std::collections::{BTreeMap, HashMap};

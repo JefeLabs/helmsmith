@@ -9,6 +9,7 @@
 //! leaves its actions to it, so nobody waits behind a runner call but the
 //! drain that makes it.
 
+mod actions;
 mod drive;
 mod error;
 mod start;
@@ -32,6 +33,10 @@ use crate::engine::{Event, StepEvent, StepRunner};
 use crate::rows::runs::{FlowRunRows, RunRead};
 use crate::FlowsService;
 
+pub use self::actions::{
+    INTENT_RESOLVED, NOT_A_FAILED_RUN, NOT_RUNNING, NOT_WAITING_ON_A_MERGE, NO_MORE_STEPS,
+    STOP_ENDED,
+};
 use self::drive::Outbox;
 pub use self::error::{FlowRunError, RUN_UNREADABLE};
 pub use self::start::FLOW_RUNNING;
@@ -115,7 +120,7 @@ impl FlowRuns {
     }
 
     /// `run` with its intent's integration copies and the run's branch.
-    async fn with_copies(&self, mut run: FlowRun) -> Result<FlowRun, FlowRunError> {
+    pub(crate) async fn with_copies(&self, mut run: FlowRun) -> Result<FlowRun, FlowRunError> {
         let Some(intents) = &self.parts().intents else {
             return Ok(run);
         };

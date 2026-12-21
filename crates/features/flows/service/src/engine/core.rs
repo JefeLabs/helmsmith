@@ -30,6 +30,9 @@ use super::{
 };
 use crate::rows::runs::{NeedsYouRow, RunRow, StepRow};
 
+/// The note of an attempt Stop ended.
+pub(crate) const STOPPED_WITH_THE_RUN: &str = "Stopped with the run.";
+
 /// The sentence of a run that made its 200 executions.
 pub(crate) const TOO_MANY_STEPS: &str = "This run stopped after 200 steps.";
 
@@ -119,6 +122,16 @@ impl<'a> Engine<'a> {
 
     pub(super) fn apply(mut self, event: Event) -> Vec<Action> {
         self.run.changed.clear();
+        if let Event::RetryFrom { step } = &event {
+            if self.run.row.state != RunState::Failed {
+                return Vec::new();
+            }
+            let done = self.retry_from(step);
+            self.settle(done, step);
+            self.drain();
+            self.finish();
+            return self.actions;
+        }
         if self.run.ended() {
             return Vec::new();
         }
@@ -149,8 +162,13 @@ impl<'a> Engine<'a> {
                 let done = self.on_exit(&step, attempt, exit);
                 self.settle(done, &step);
             }
-            Event::Ready => {}
+            Event::Ready | Event::RetryFrom { .. } => {}
             Event::Tick => self.tick(),
+            Event::Stop => self.stop(),
+            Event::Again { step } => {
+                let done = self.again(&step);
+                self.settle(done, &step);
+            }
         }
         self.drain();
         self.finish();
@@ -387,7 +405,7 @@ impl<'a> Engine<'a> {
                 self.continue_past_error(node)?;
             }
         }
-        self.route(node)
+        self.route_exit(node)
     }
 
     /// The next try of the step's current execution, waiting its backoff,
@@ -521,6 +539,119 @@ impl<'a> Engine<'a> {
         self.queue_retry(step, attempt, after)
     }
 
+    /// The person stopped the run: every live attempt `failed` with its stop
+    /// owed and the note `Stopped with the run.`; every retry that waits,
+    /// and every step ready or held, not reached; the run `stopped`.
+    fn stop(&mut self) {
+        let rows: Vec<StepRow> = self.run.steps.clone();
+        for mut row in rows {
+            match row.state {
+                StepState::Running | StepState::NeedsYou => {
+                    let old = row.clone();
+                    row.state = StepState::Failed;
+                    row.ended_at = Some(self.now);
+                    row.deadline_at = None;
+                    row.note = Some(STOPPED_WITH_THE_RUN.to_owned());
+                    row.stop_owed = true;
+                    self.force_grow(row_delta(Some(&old), &row));
+                    self.actions.push(Action::Stop {
+                        step: row.step_id.clone(),
+                        attempt: row.attempt,
+                    });
+                    self.put_row(row);
+                }
+                StepState::Waiting => {
+                    row.state = StepState::NotReached;
+                    row.retry_at = None;
+                    self.put_row(row);
+                }
+                StepState::Done | StepState::Failed | StepState::NotReached => {}
+            }
+        }
+        let book = &mut self.run.book;
+        let dropped: usize = book.ready.iter().chain(&book.held).map(json_len).sum();
+        book.ready.clear();
+        book.held.clear();
+        self.force_grow(Delta {
+            add: 0,
+            remove: dropped,
+        });
+        self.run.row.state = RunState::Stopped;
+        self.run.row.ended_at = Some(self.now);
+        self.dirty = true;
+    }
+
+    /// Retry from `step` on a failed run: its next attempt starts (reason
+    /// `Again`, with the input of the attempt that failed, a new count of
+    /// tries), the failure is cleared, the held steps are released, and the
+    /// run runs again. A step whose last attempt did not fail changes
+    /// nothing.
+    fn retry_from(&mut self, step: &str) -> Done {
+        let node = self.node(step)?;
+        let Some(last) = self.run.last_attempt(step).cloned() else {
+            return Ok(());
+        };
+        if last.state != StepState::Failed {
+            return Ok(());
+        }
+        self.run.row.state = RunState::Running;
+        self.run.row.ended_at = None;
+        self.run.row.failure = None;
+        self.run.row.output_json = None;
+        if let Some(failed) = self.run.book.failed_step.take() {
+            self.force_grow(Delta {
+                add: 0,
+                remove: json_len(&failed),
+            });
+        }
+        self.dirty = true;
+        let held = std::mem::take(&mut self.run.book.held);
+        self.queue(Arrival {
+            step: node.id.clone(),
+            input: last.input_text.unwrap_or_default(),
+            reason: StartReason::Again,
+            attempt: None,
+        })?;
+        for arrival in held {
+            self.run.book.ready.push_back(arrival);
+        }
+        Ok(())
+    }
+
+    /// "Run step again": the step's live attempt `failed`, its stop owed
+    /// (its exit is then dropped), and its next attempt queued with the same
+    /// input and a new count of tries. A step with no live attempt changes
+    /// nothing.
+    fn again(&mut self, step: &str) -> Done {
+        let Some(old) = self
+            .run
+            .last_attempt(step)
+            .filter(|r| matches!(r.state, StepState::Running | StepState::NeedsYou))
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let mut row = old.clone();
+        row.state = StepState::Failed;
+        row.ended_at = Some(self.now);
+        row.deadline_at = None;
+        row.needs_you = None;
+        row.stop_owed = true;
+        self.force_grow(row_delta(Some(&old), &row));
+        self.actions.push(Action::Stop {
+            step: step.to_owned(),
+            attempt: row.attempt,
+        });
+        let input = row.input_text.clone().unwrap_or_default();
+        self.put_row(row);
+        self.queue(Arrival {
+            step: step.to_owned(),
+            input,
+            reason: StartReason::Again,
+            attempt: None,
+        })
+    }
+
     /// A success exit's output, checked by the step's output contract and
     /// recorded, or the error it is (`true`). The engine's own steps keep
     /// only the preview in their row.
@@ -629,7 +760,7 @@ impl<'a> Engine<'a> {
     // ---- routing
 
     /// Routes the exit `$.lastExit` holds, of `node`.
-    fn route(&mut self, node: &TaskStep) -> Done {
+    fn route_exit(&mut self, node: &TaskStep) -> Done {
         let Some(exit) = self.run.state.last_exit.clone() else {
             return Ok(());
         };
@@ -885,7 +1016,7 @@ impl<'a> Engine<'a> {
         self.run.state.output = text;
         self.run.state.last_exit = Some(exit);
         self.dirty = true;
-        self.route(node)
+        self.route_exit(node)
     }
 
     /// Queues an arrival, or holds it while the run has failed.
@@ -1005,7 +1136,7 @@ impl<'a> Engine<'a> {
                 self.run.state.last_exit = Some(exit);
             }
         }
-        self.route(node)
+        self.route_exit(node)
     }
 
     /// A transform runs: its expression's value is its output.
@@ -1207,7 +1338,7 @@ pub(super) fn first_run(id: FlowRunId, new: &NewRun, now: DateTime<Utc>) -> Run 
     run.steps.push(trigger_row);
     run.stored_bytes = stored_size(&state_json(&run.state, &run.book), &run.steps);
     let mut engine = Engine::new(&mut run, &ctx);
-    let done = engine.route(&trigger);
+    let done = engine.route_exit(&trigger);
     engine.settle(done, &trigger.id);
     engine.take_pending();
     engine.finish();

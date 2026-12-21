@@ -239,6 +239,7 @@ impl IntoResponse for FlowsError {
                 FlowsError::InvalidFlow(problem) => Some(problem),
                 _ => None,
             },
+            not_run: None,
         };
         (status, Json(body)).into_response()
     }

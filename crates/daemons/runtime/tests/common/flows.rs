@@ -727,6 +727,7 @@ pub async fn state_with(
         sign_ins: None,
         monitors: None,
         flows,
+        flow_runs: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("0123456789abcdef"),

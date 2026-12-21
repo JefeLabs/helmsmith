@@ -153,6 +153,10 @@ impl FlowRuns {
             )
             .await?;
             tx.commit().await.map_err(StoreError::from)?;
+            // A run its trigger's routes end at once has no later event.
+            if run.ended() {
+                self.publish(&run).await;
+            }
         }
         start.finish(&sent);
         self.apply_event(run_id, Event::Ready).await?;

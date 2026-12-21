@@ -554,7 +554,8 @@ fn every_flow_wire_type_round_trips() {
         serde_json::to_value(FlowErrorBody {
             error: "e".into(),
             message: "m".into(),
-            problem: None
+            problem: None,
+            not_run: None
         })
         .unwrap(),
         json!({"error": "e", "message": "m"})

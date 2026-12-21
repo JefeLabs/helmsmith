@@ -3,9 +3,11 @@
 //! flow's JSON or a path.
 
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use helmsmith_intents_service::IntentError;
 use helmsmith_kernel::store::StoreError;
-use helmsmith_protocol::flow::{FlowNotRun, FlowProblem};
+use helmsmith_protocol::flow::{FlowErrorBody, FlowNotRun, FlowProblem};
 use helmsmith_protocol::ids::FlowRunId;
 
 use crate::FlowsError;
@@ -142,5 +144,24 @@ impl FlowRunError {
             FlowRunError::Flows(FlowsError::InvalidFlow(problem)) => Some(problem),
             _ => None,
         }
+    }
+}
+
+/// The refusal's status and `FlowErrorBody`, with a flow's problem and its
+/// lines where there are; a failure of the daemon's own (500) is logged at
+/// `ERROR` as `request failed: ` and its code alone.
+impl IntoResponse for FlowRunError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        if status == StatusCode::INTERNAL_SERVER_ERROR {
+            tracing::error!("request failed: {}", self.code());
+        }
+        let body = FlowErrorBody {
+            error: self.code().to_owned(),
+            message: self.to_string(),
+            problem: self.problem().cloned(),
+            not_run: self.not_run().map(<[FlowNotRun]>::to_vec),
+        };
+        (status, Json(body)).into_response()
     }
 }

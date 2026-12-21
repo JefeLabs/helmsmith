@@ -319,3 +319,105 @@ async fn the_engine_logs_no_output_and_no_input() {
     }
     assert!(matches!(w.runner.started()[0].3, StartReason::First));
 }
+
+#[tokio::test]
+async fn a_stop_never_overtakes_the_start_it_ends() {
+    let w = RunWorld::new().await;
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    let run_id = w.only_run_id().await;
+    let stopped = tokio::time::timeout(Duration::from_secs(10), w.runs.stop(run_id))
+        .await
+        .must()
+        .must();
+    assert_eq!(stopped.state, RunState::Stopped);
+    let stored = w.store.stored_run(run_id).await.must().must();
+    let a = stored.steps.iter().find(|r| r.step_id == "a").must();
+    assert_eq!(
+        (a.state, a.note.as_deref(), a.stop_owed),
+        (StepState::Failed, Some("Stopped with the run."), true)
+    );
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(w.runner.calls(), ["start a 1"]);
+    drop(held);
+    begun.await.must().must();
+    assert_eq!(w.runner.calls(), ["start a 1", "stop a 1"]);
+    assert!(w.store.owed_stops().await.must().is_empty());
+}
+
+#[tokio::test]
+async fn a_refusal_after_stop_is_discarded() {
+    let w = RunWorld::new().await;
+    let (log, _capturing) = capture_log();
+    w.runner.refuse_start("a", "No room.");
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    let run_id = w.only_run_id().await;
+    w.runs.stop(run_id).await.must();
+    let after_stop = w.store.stored_run(run_id).await.must().must();
+    drop(held);
+    begun.await.must().must();
+    let lines = floored(log.lines("start refusal discarded"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("DEBUG")
+            && lines[0].contains(&run_id.to_string())
+            && lines[0].contains("step=a")
+            && lines[0].contains("attempt=1"),
+        "{lines:?}"
+    );
+    let stored = w.store.stored_run(run_id).await.must().must();
+    let a = |s: &helmsmith_flows_service::rows::runs::StoredRun| {
+        s.steps
+            .iter()
+            .find(|r| r.step_id == "a")
+            .map(|r| (r.state, r.error_name.clone(), r.note.clone()))
+    };
+    assert_eq!(a(&stored), a(&after_stop));
+    assert_eq!(w.runner.calls(), ["start a 1", "stop a 1"]);
+}
+
+#[tokio::test]
+async fn every_change_publishes_one_flow_run_updated() {
+    let w = RunWorld::new().await;
+    let updates = |w: &RunWorld| -> Vec<helmsmith_protocol::flow_run::FlowRun> {
+        carried(&w.bus)
+            .into_iter()
+            .filter_map(|kind| match kind {
+                helmsmith_protocol::event::EventKind::FlowRunUpdated { run } => Some(*run),
+                _ => None,
+            })
+            .collect()
+    };
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("a"), agent("b")],
+            vec![seq("t", "a"), seq("a", "b")],
+        ))
+        .await;
+    assert_eq!(updates(&w).len(), 1);
+    w.exit(&run, "a", 1, ok("made")).await;
+    assert_eq!(updates(&w).len(), 2);
+    w.exit(&run, "b", 1, ok("checked")).await;
+    let all = updates(&w);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[2].state, RunState::Done);
+    assert!(all.iter().all(|r| r.nodes.is_none()));
+    w.runs.get(run.id, true).await.must();
+    w.runs.of_intent(w.intent).await.must();
+    assert_eq!(updates(&w).len(), 3);
+}
