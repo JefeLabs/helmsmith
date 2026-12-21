@@ -1128,3 +1128,327 @@ async fn a_start_sent_again_sends_no_second_turn() {
     s.queues_drained().await;
     assert_eq!(s.fx.harness.requests().len(), 1);
 }
+
+// ---- retries, send-backs and runs again, as new turns
+
+#[tokio::test]
+async fn a_dead_turn_retried_at_once_starts_its_next_attempt() {
+    tokio::time::timeout(WITHIN, async {
+        let s = StepWorld::with_steps().await;
+        s.turn_fails("broke");
+        s.turn("Done.");
+        let retried = flow(
+            vec![
+                trigger("t"),
+                with_policy(agent("a"), json!({"retry": {"maxAttempts": 2}})),
+            ],
+            vec![seq("t", "a")],
+        );
+        let run = s.start_flow(retried).await;
+        let done = s.until_run(&run, |r| r.state == RunState::Done).await;
+        assert_eq!(done.steps[1].attempt, 2);
+        let requests = s.requests(2).await;
+        assert_eq!(
+            requests[1].prompt,
+            "Your last attempt at this step ended with AgentStopped. Try again."
+        );
+        // A later action of the run still answers.
+        assert!(s.runs.stop(run.id).await.is_err(), "the run has ended");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the retry did not finish within 10 s"));
+}
+
+#[tokio::test]
+async fn a_send_back_into_the_same_step_finishes() {
+    tokio::time::timeout(WITHIN, async {
+        let s = StepWorld::with_steps().await;
+        s.turn("{\"ok\": false}");
+        s.turn("{\"ok\": true}");
+        let a = with_output(agent("a"), json!({"kind": "json"}));
+        let run = s
+            .start_flow(flow(
+                vec![
+                    trigger("t"),
+                    a,
+                    gate("g", &[(path("$.nodes.a.ok"), "review not ok")]),
+                ],
+                vec![
+                    seq("t", "a"),
+                    seq("a", "g"),
+                    reject("g", "a", Some(2), None),
+                ],
+            ))
+            .await;
+        let done = s.until_run(&run, |r| r.state == RunState::Done).await;
+        assert_eq!(done.steps[1].attempt, 2);
+        let second = s.requests(2).await[1].prompt.clone();
+        assert!(
+            second.starts_with("Your work on this step was sent back. review not ok\n"),
+            "{second}"
+        );
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the send-back did not finish within 10 s"));
+}
+
+#[tokio::test]
+async fn a_retry_s_time_limit_starts_at_its_turn() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let a = with_policy(
+        agent("a"),
+        json!({"timeout": 60000, "retry": {"maxAttempts": 2,
+            "backoff": {"kind": "fixed", "ms": 600000}}}),
+    );
+    let run = s
+        .start_flow(flow(vec![trigger("t"), a], vec![seq("t", "a")]))
+        .await;
+    s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    s.clock.advance(TimeDelta::seconds(50));
+    assert!(s.fx.harness.end_pending_turn(vec![HarnessEvent::Failed {
+        message: "broke".into(),
+    }]));
+    let waiting = s.until_run(&run, |r| r.steps[1].attempt == 2).await;
+    assert_eq!(waiting.steps[1].state, StepState::Waiting);
+    assert_eq!(row_a(&s, &run).await.deadline_at, None);
+    s.turn_pending();
+    s.clock.advance(TimeDelta::minutes(10));
+    s.runs.fire_due().await;
+    let begun = s.clock.now();
+    tokio::time::timeout(WITHIN, async {
+        while row_a(&s, &run).await.deadline_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("attempt 2's limit was not armed within 10 s"));
+    assert_eq!(
+        row_a(&s, &run).await.deadline_at,
+        Some(begun + TimeDelta::seconds(60))
+    );
+}
+
+#[tokio::test]
+async fn a_retry_is_a_new_turn_on_the_same_agent() {
+    let s = StepWorld::with_steps().await;
+    s.turn_fails("broke");
+    s.turn("Done.");
+    let retried = flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"retry": {"maxAttempts": 2}})),
+        ],
+        vec![seq("t", "a")],
+    );
+    let run = s.start_flow(retried).await;
+    let done = s.until_run(&run, |r| r.state == RunState::Done).await;
+    let requests = s.requests(2).await;
+    assert_eq!(
+        requests[1].prompt,
+        "Your last attempt at this step ended with AgentStopped. Try again."
+    );
+    assert_eq!(
+        requests[1].resume_session_id.as_deref(),
+        Some("step-session"),
+        "the session resumes"
+    );
+    assert_eq!(
+        (done.steps[1].state, done.steps[1].attempt),
+        (StepState::Done, 2)
+    );
+    let intents = s.fx.intents.step_intents(run.intent_id).await.must();
+    assert_eq!(intents.len(), 1);
+    let agents = s.fx.store.list_agents(true).await.must();
+    assert_eq!(
+        agents
+            .iter()
+            .filter(|a| a.intent_id == Some(intents[0].id))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_send_back_tells_the_agent_why() {
+    let s = StepWorld::with_steps().await;
+    s.identity("shop-web");
+    s.turn_pending();
+    let a = with_output(agent("a"), json!({"kind": "json"}));
+    let run = s
+        .start_flow(flow(
+            vec![
+                trigger("t"),
+                a,
+                gate("g", &[(path("$.nodes.a.ok"), "review not ok")]),
+            ],
+            vec![
+                seq("t", "a"),
+                seq("a", "g"),
+                reject("g", "a", Some(2), None),
+            ],
+        ))
+        .await;
+    s.commit_in_step(&run, "a", "shop-web", "one.txt", "one")
+        .await;
+    s.turn_pending();
+    s.turn_now("{\"ok\": false}").await;
+    let second = s.requests(2).await[1].prompt.clone();
+    assert_eq!(
+        second,
+        "Your work on this step was sent back. review not ok\nreview not ok"
+    );
+    s.commit_in_step(&run, "a", "shop-web", "two.txt", "two")
+        .await;
+    s.turn_now("{\"ok\": true}").await;
+    s.until_run(&run, |r| r.state == RunState::Done).await;
+    let merges = s
+        .git_in_run_copy(&run, "shop-web", &["log", "--format=%s"])
+        .lines()
+        .filter(|l| *l == "flow demo: merge step a")
+        .count();
+    assert_eq!(merges, 2, "its new commits are merged again");
+}
+
+#[tokio::test]
+async fn run_step_again_stops_the_turn_and_sends_the_next() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s
+        .start_flow(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let agent = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    s.turn_pending();
+    s.runs.step_again(run.id, "a").await.must();
+    let second = s.requests(2).await[1].clone();
+    assert_eq!(
+        second.prompt,
+        "The person asked for this step to be run again."
+    );
+    let read = s.until_run(&run, |r| r.steps[1].attempt == 2).await;
+    assert_eq!(read.steps[1].state, StepState::Running);
+    let first = read.steps[1].attempts[0].clone();
+    assert_eq!(first.state, StepState::Failed);
+    assert_ne!(first.error_name.as_deref(), Some("AgentStopped"));
+    let messages = s.fx.store.list_messages(agent, 0, 100).await.must();
+    assert!(messages
+        .iter()
+        .any(|m| m.text.ends_with("Stopped by the flow.")));
+    s.queues_drained().await;
+    assert_eq!(s.run(&run).await.steps[1].state, StepState::Running);
+}
+
+#[tokio::test]
+async fn a_first_turn_sent_back_into_a_step_that_never_ran_says_why() {
+    let s = StepWorld::with_steps().await;
+    s.turn("{\"ok\": false}");
+    s.turn_pending(); // fix's
+    let a = with_output(agent("a"), json!({"kind": "json"}));
+    let run = s
+        .start_flow(flow(
+            vec![
+                trigger("t"),
+                a,
+                gate("g", &[(path("$.nodes.a.ok"), "review not ok")]),
+                agent("fix"),
+            ],
+            vec![
+                seq("t", "a"),
+                seq("a", "g"),
+                reject("g", "fix", Some(2), None),
+            ],
+        ))
+        .await;
+    s.agent_of(&run, "fix").await;
+    let first = s.requests(2).await[1].prompt.clone();
+    assert!(first.starts_with("Your part: Builder.\n\n"), "{first}");
+    assert!(
+        first.ends_with("\n\nYour work on this step was sent back. review not ok\nreview not ok"),
+        "{first}"
+    );
+}
+
+#[tokio::test]
+async fn retry_from_a_failed_step_starts_its_agent_again() {
+    let s = StepWorld::with_steps().await;
+    s.turn_fails("broke");
+    let run = s
+        .start_flow(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    s.until_run(&run, |r| r.state == RunState::Failed).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.until_idle(agent).await;
+    s.turn("Done.");
+    s.runs.retry(run.id, "a").await.must();
+    let done = s.until_run(&run, |r| r.state == RunState::Done).await;
+    assert_eq!(done.steps[1].agent_id, Some(agent));
+    assert_eq!(
+        s.requests(2).await[1].prompt,
+        "The person asked for this step to be run again."
+    );
+}
+
+#[tokio::test]
+async fn a_closed_agent_s_step_gets_a_new_agent_with_its_part_and_its_line() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let retried = flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"retry": {"maxAttempts": 2}})),
+        ],
+        vec![seq("t", "a")],
+    );
+    let run = s.start_flow(retried).await;
+    let first = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    s.fx.agents.stop_turn(first).await.must();
+    s.turn("Done.");
+    s.fx.agents.close_agent(first).await.must();
+    let done = s.until_run(&run, |r| r.state == RunState::Done).await;
+    let second = done.steps[1].agent_id.must();
+    assert_ne!(second, first);
+    let prompt = s.requests(2).await[1].prompt.clone();
+    assert!(
+        prompt.starts_with("Your part: Builder.\n\n# Show applicants' hometowns"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with("\n\nYour last attempt at this step ended with AgentStopped. Try again."),
+        "{prompt}"
+    );
+    let intents = s.fx.intents.step_intents(run.intent_id).await.must();
+    assert_eq!(intents.len(), 1);
+}
+
+#[tokio::test]
+async fn a_side_effecting_agent_step_is_not_run_again_in_a_cycle() {
+    let s = StepWorld::with_steps().await;
+    s.turn("Made.");
+    s.turn("{\"ok\": false}");
+    s.turn("{\"ok\": true}");
+    let effect = with(agent("a"), "effect", json!("side-effecting"));
+    let b = with_output(agent("b"), json!({"kind": "json"}));
+    let run = s
+        .start_flow(flow(
+            vec![
+                trigger("t"),
+                effect,
+                b,
+                gate("g", &[(path("$.nodes.b.ok"), "not ok")]),
+            ],
+            vec![
+                seq("t", "a"),
+                seq("a", "b"),
+                seq("b", "g"),
+                reject("g", "a", Some(2), None),
+            ],
+        ))
+        .await;
+    s.until_run(&run, |r| r.state == RunState::Done).await;
+    let requests = s.requests(3).await;
+    assert_eq!(requests.len(), 3, "a ran once, b twice");
+    assert_eq!(s.fx.harness.requests().len(), 3);
+}

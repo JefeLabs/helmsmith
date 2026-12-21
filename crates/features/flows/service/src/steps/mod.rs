@@ -389,6 +389,13 @@ impl FlowStepRunner {
                     &start.guidance,
                 );
                 let message = turn_message_id(start.run_id, step, start.attempt);
+                // A turn still running is the earlier attempt's, whose stop was
+                // owed: stopped first, its end kept, so this one starts.
+                if agents.turn_in_flight(agent) {
+                    if let Err(e) = agents.stop_turn(agent).await {
+                        return refused(e.to_string());
+                    }
+                }
                 return match agents.send_message_once(agent, text, message, None).await {
                     Ok(Sent::Started(_) | Sent::AlreadySent(_)) => {
                         self.push(
@@ -420,8 +427,12 @@ impl FlowStepRunner {
             Err(e) => {
                 // A failed start is recorded on the intent and told through the
                 // seam; anything else is this start's refusal.
+                // Its record changed now: an earlier attempt's error is not this
+                // one's.
                 let told = self.parts.intents.get(intent.id).await.is_ok_and(|read| {
-                    read.state == IntentState::Complete && read.last_start_error.is_some()
+                    read.state == IntentState::Complete
+                        && read.last_start_error.is_some()
+                        && read.updated_at > intent.updated_at
                 });
                 if told {
                     Ok(())

@@ -251,11 +251,17 @@ impl StepWorld {
         .unwrap_or_else(|_| panic!("the agent's turn did not end within 10 s"));
     }
 
-    /// A failed turn next: the program's run fails with `message`.
+    /// A failed turn next: the program's run begins its session, then fails with
+    /// `message`.
     pub fn turn_fails(&self, message: &str) {
-        self.fx.harness.push_turn(vec![HarnessEvent::Failed {
-            message: message.into(),
-        }]);
+        self.fx.harness.push_turn(vec![
+            HarnessEvent::SessionStarted {
+                session_id: "step-session".into(),
+            },
+            HarnessEvent::Failed {
+                message: message.into(),
+            },
+        ]);
     }
 
     /// The daemon made again over the world's store, folders and harness: new agents,
