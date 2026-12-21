@@ -1,0 +1,648 @@
+//! Moving homes (`helmsmith_runtime::move_home`, `helmsmithd move-home`).
+//!
+//! Every home here is made by the built daemon, with a scratch `--home`
+//! inside the test's own temporary folder: a scratch user's `.smithagents`,
+//! and Workspace homes under its `app-workspaces/`. Every path of a plan is
+//! inside that folder ([`plan_in`] asserts it). The subcommand's own tests
+//! run the built daemon with its environment cleared and `HOME` a scratch
+//! folder. No assertion message names a path: paths are compared.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, TimeZone as _, Utc};
+use helmsmith_protocol::daemon::{read_lockfile, resolve_home, HomeInputs, HomeKind};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_runtime::engine::container::home_label;
+use helmsmith_runtime::move_home::{
+    blockers, forget_old, go_back, move_homes, move_homes_with, settle_moved_home, Blocker,
+    MoveError, MovePlan, MovedFrom, MovedTo,
+};
+use helmsmith_runtime::sign_ins::record::{self, SignInsRecord};
+use helmsmith_runtime::store::Store;
+use helmsmith_test_support::{
+    daemon_bin, drop_shell_keys, fake_claude, no_agy_or_codex, stop_daemon,
+};
+use sqlx::Connection as _;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The move's time, `seconds` after a fixed one.
+fn at(seconds: i64) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 18, 0, 0, 0)
+        .single()
+        .unwrap_or_else(|| panic!("a fixed time"))
+        + chrono::Duration::seconds(seconds)
+}
+
+/// A scratch user with an old home made by the built daemon.
+struct User {
+    tmp: tempfile::TempDir,
+}
+
+impl User {
+    fn new() -> User {
+        let user = User {
+            tmp: tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}")),
+        };
+        fs::create_dir(user.home()).unwrap_or_else(|e| panic!("the user's home: {e}"));
+        make_home(user.tmp.path(), &user.old());
+        // What the app and the plugins keep beside the daemon's own files.
+        let old = user.old();
+        fs::write(
+            old.join("app-settings.json"),
+            "{\"theme\": \"smith-light\"}\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        fs::create_dir_all(old.join("plugins").join("shop")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(
+            old.join("plugins").join("shop").join("plugin.toml"),
+            "id = \"shop\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("plugins/shop", old.join("shop-link"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        user
+    }
+
+    fn home(&self) -> PathBuf {
+        self.tmp.path().join("user")
+    }
+
+    fn old(&self) -> PathBuf {
+        self.home().join(".smithagents")
+    }
+
+    fn new_home(&self) -> PathBuf {
+        self.home().join(".helmsmith").join("runtime")
+    }
+
+    /// The plan of the user's old home and `workspaces` under it, at `when`.
+    fn plan(&self, workspaces: &[&str], when: i64) -> MovePlan {
+        let pairs = workspaces
+            .iter()
+            .map(|id| {
+                (
+                    self.old().join("app-workspaces").join(id),
+                    self.new_home().join("app-workspaces").join(id),
+                )
+            })
+            .collect();
+        plan_in(
+            self.tmp.path(),
+            MovePlan::new(self.old(), self.new_home(), pairs, at(when))
+                .unwrap_or_else(|e| panic!("the plan: {e}")),
+        )
+    }
+
+    /// What the resolver answers for this user, the guard off, from disk.
+    fn resolved(&self) -> (PathBuf, HomeKind) {
+        let inputs = HomeInputs {
+            given: None,
+            old_given: None,
+            user_home: Some(self.home()),
+            no_real_home: false,
+        };
+        let home = resolve_home(&inputs, &|path| path.exists())
+            .unwrap_or_else(|e| panic!("the resolver: {e}"));
+        (home.path, home.kind)
+    }
+
+    /// The folders beside the new home whose name starts with `runtime.`.
+    fn beside_new(&self, what: &str) -> Vec<PathBuf> {
+        let parent = self.home().join(".helmsmith");
+        let Ok(entries) = fs::read_dir(&parent) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    name.to_string_lossy()
+                        .starts_with(&format!("runtime.{what}-"))
+                })
+            })
+            .collect()
+    }
+}
+
+/// `plan`, after checking that each of its paths is inside `tmp`.
+fn plan_in(tmp: &Path, plan: MovePlan) -> MovePlan {
+    let mut every = vec![plan.old_user_home.clone(), plan.backups.clone()];
+    for (old, new) in &plan.homes {
+        every.extend([old.clone(), new.clone()]);
+    }
+    for path in every {
+        assert!(
+            path.starts_with(tmp),
+            "a path of the plan is outside the test's folder"
+        );
+    }
+    plan
+}
+
+/// Makes `home` with the built daemon: started with `--home`, the fake
+/// Claude Code and no agy or Codex, until it serves, then stopped.
+fn make_home(scratch: &Path, home: &Path) {
+    static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let log = scratch.join(format!("daemon-{n}.log"));
+    let out = File::create(&log).unwrap_or_else(|e| panic!("the log: {e}"));
+    let err = out.try_clone().unwrap_or_else(|e| panic!("the log: {e}"));
+    let mut cmd = Command::new(daemon_bin());
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
+        .arg(home)
+        .arg("--claude-bin")
+        .arg(fake_claude())
+        .args(no_agy_or_codex(scratch))
+        .args(["--idle-timeout-secs", "30"])
+        .env_remove("HELMSMITH_RUNTIME_HOME")
+        .env_remove("SMITHAGENTS_HOME")
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err);
+    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("the daemon: {e}"));
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if read_lockfile(home)
+            .ok()
+            .flatten()
+            .is_some_and(|info| info.pid == child.id())
+        {
+            break;
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            panic!("the daemon ended with {status} before it served");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the daemon did not serve in time"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    stop_daemon(home);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Opens `home`'s state database.
+async fn db(home: &Path) -> sqlx::SqliteConnection {
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(home.join("smithagents.db"));
+    sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap_or_else(|e| panic!("the database: {e}"))
+}
+
+/// Adds a repository at `path` and an open agent of `isolation` on it.
+async fn open_agent(home: &Path, path: &Path, isolation: &str) -> AgentId {
+    let mut conn = db(home).await;
+    let repo = AgentId::new().to_string();
+    let path = path
+        .to_str()
+        .unwrap_or_else(|| panic!("a path that is not text"));
+    sqlx::query("INSERT INTO repos (id, path, created_at) VALUES (?1, ?2, '2026-12-18T00:00:00Z')")
+        .bind(&repo)
+        .bind(path)
+        .execute(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("the repository: {e}"));
+    let agent = AgentId::new();
+    sqlx::query(
+        "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, state, \
+         created_at, isolation) VALUES (?1, 'a', '{}', ?2, ?3, 'agent/a', 'idle', \
+         '2026-12-18T00:00:00Z', ?4)",
+    )
+    .bind(agent.to_string())
+    .bind(&repo)
+    .bind(format!("{path}/wt"))
+    .bind(isolation)
+    .execute(&mut conn)
+    .await
+    .unwrap_or_else(|e| panic!("the agent: {e}"));
+    agent
+}
+
+/// Every file under `dir` and its bytes.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap_or_else(|e| panic!("a folder: {e}")) {
+            let path = entry.unwrap_or_else(|e| panic!("an entry: {e}")).path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let bytes = fs::read(&path).unwrap_or_default();
+                files.insert(path, bytes);
+            }
+        }
+    }
+    files
+}
+
+#[tokio::test]
+async fn an_open_worktree_agent_blocks_the_move() {
+    let user = User::new();
+    let worktree = open_agent(&user.old(), &user.home().join("shop-web"), "worktree").await;
+    open_agent(&user.old(), &user.home().join("shop-docs"), "folder").await;
+    let plan = user.plan(&[], 0);
+    assert_eq!(
+        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
+        [Blocker::OpenWorkingCopy { agent: worktree }]
+    );
+    assert!(matches!(
+        move_homes(&plan).await,
+        Err(MoveError::Blocked(1))
+    ));
+    assert!(!user.new_home().exists(), "the new home was made");
+    assert!(user.beside_new("moving").is_empty(), "a copy was started");
+    assert!(!user.old().join("moved-to").exists());
+    assert!(!plan.backups.exists(), "backups were made");
+}
+
+#[tokio::test]
+async fn the_move_copies_verifies_and_marks_each_home() {
+    let user = User::new();
+    for id in ["w1", "w2"] {
+        make_home(user.tmp.path(), &user.old().join("app-workspaces").join(id));
+        fs::create_dir_all(
+            user.old()
+                .join("app-workspaces")
+                .join(id)
+                .join("claude-config"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    fs::create_dir_all(user.old().join("claude-config")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(user.old().join("claude-config").join("stand-in"), b"x")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let plan = user.plan(&["w1", "w2"], 0);
+    let labels: Vec<String> = plan.homes.iter().map(|(old, _)| home_label(old)).collect();
+    let report = move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.copied_files > 0);
+    assert_eq!(
+        report.kept_in_place.len(),
+        3,
+        "each home's claude-config stays"
+    );
+    for (k, (old, new)) in plan.homes.iter().enumerate() {
+        assert!(
+            new.join("smithagents.db").is_file(),
+            "home {k} has no database"
+        );
+        assert!(
+            report
+                .databases
+                .iter()
+                .any(|check| check.home == *new && check.file == "smithagents.db"),
+            "home {k}'s database was not verified"
+        );
+        assert!(
+            !new.join("claude-config").exists(),
+            "home {k}'s claude-config was copied"
+        );
+        assert!(
+            !new.join("run").exists(),
+            "home {k}'s run folder was copied"
+        );
+        let from: MovedFrom = serde_json::from_slice(
+            &fs::read(new.join("moved-from")).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            from.from == *old,
+            "home {k}'s moved-from names another home"
+        );
+        assert_eq!(from.label, labels[k]);
+        let to: MovedTo = serde_json::from_slice(
+            &fs::read(old.join("moved-to")).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(to.to == *new && !to.done, "home {k}'s moved-to");
+        assert!(plan
+            .backups
+            .join(k.to_string())
+            .join("smithagents.db")
+            .is_file());
+    }
+    assert_ne!(
+        labels[1], labels[2],
+        "the two Workspace homes have their own labels"
+    );
+    assert!(user.old().join("claude-config").join("stand-in").is_file());
+    #[cfg(unix)]
+    {
+        let link = fs::symlink_metadata(user.new_home().join("shop-link"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(link.file_type().is_symlink(), "a link was followed");
+        assert_eq!(
+            fs::read_link(user.new_home().join("shop-link")).ok(),
+            Some(PathBuf::from("plugins/shop"))
+        );
+    }
+    let (home, kind) = user.resolved();
+    assert!(
+        home == user.new_home(),
+        "the resolver does not give the new home"
+    );
+    assert_eq!(kind, HomeKind::New);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&plan.backups).map(|m| m.permissions().mode() & 0o777);
+        assert_eq!(mode.ok(), Some(0o700));
+    }
+}
+
+#[tokio::test]
+async fn a_home_s_own_path_in_secrets_toml_is_rewritten() {
+    let user = User::new();
+    let old = user.old();
+    let text = |home: &Path, rest: &str| format!("{}{rest}", home.display());
+    fs::write(
+        old.join("secrets.toml"),
+        format!(
+            "[agent_env]\nOTHER_DIR = {{ value = \"{}\" }}\nCLAUDE_CONFIG_DIR = {{ value = \"{}\" }}\nAGY_DIR = {{ value = \"{}\" }}\n",
+            text(&old, "/other"),
+            text(&old, "/claude-config"),
+            text(&old, "/agy-home"),
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let repo = old.join("repos").join("shop-api");
+    let mut conn = db(&old).await;
+    sqlx::query(
+        "INSERT INTO repos (id, path, created_at) VALUES ('r1', ?1, '2026-12-18T00:00:00Z')",
+    )
+    .bind(repo.to_str().unwrap_or_default())
+    .execute(&mut conn)
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    conn.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let plan = user.plan(&[], 0);
+    let report = move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    let new = user.new_home();
+    let moved = fs::read_to_string(new.join("secrets.toml")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        moved.contains(&text(&new, "/other")),
+        "the other folder was not rewritten"
+    );
+    assert!(
+        moved.contains(&text(&old, "/claude-config")),
+        "claude-config's pointer changed"
+    );
+    assert!(
+        moved.contains(&text(&old, "/agy-home")),
+        "agy-home's pointer changed"
+    );
+    assert!(!moved.contains(&text(&old, "/other")));
+    assert!(report
+        .rewritten
+        .iter()
+        .any(|r| r.place == "secrets.toml" && r.count == 1));
+    let mut conn = db(&new).await;
+    let path: String = sqlx::query_scalar("SELECT path FROM repos WHERE id = 'r1'")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        Path::new(&path) == new.join("repos").join("shop-api"),
+        "the column was not rewritten"
+    );
+    assert!(report.rewritten.iter().any(|r| r.place == "repos.path"));
+    // The old home is as it was.
+    let kept = fs::read_to_string(old.join("secrets.toml")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(kept.contains(&text(&old, "/other")));
+}
+
+#[tokio::test]
+async fn a_half_copied_home_is_renamed_only_at_the_switch() {
+    let user = User::new();
+    let plan = user.plan(&[], 0);
+    assert!(matches!(
+        move_homes_with(&plan, Some(1)).await,
+        Err(MoveError::Stopped)
+    ));
+    assert!(
+        !user.new_home().exists(),
+        "the new home is there before the switch"
+    );
+    assert_eq!(user.beside_new("moving").len(), 1, "no copy is left to see");
+    let (home, kind) = user.resolved();
+    assert!(
+        home == user.old(),
+        "the resolver does not give the old home"
+    );
+    assert_eq!(kind, HomeKind::OldNotMoved);
+}
+
+#[tokio::test]
+async fn an_interrupted_copy_leaves_the_old_home_working_and_the_next_try_starts_over() {
+    let user = User::new();
+    let first = user.plan(&[], 0);
+    assert!(matches!(
+        move_homes_with(&first, Some(2)).await,
+        Err(MoveError::Stopped)
+    ));
+    assert!(
+        !user.old().join("moved-to").exists(),
+        "the first try left a marker"
+    );
+    // The old home still opens.
+    make_home(user.tmp.path(), &user.old());
+    // A second try, a second later, makes its own copy and finishes.
+    let second = user.plan(&[], 1);
+    move_homes(&second).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(user.new_home().join("smithagents.db").is_file());
+    assert!(user.old().join("moved-to").is_file());
+    assert_eq!(
+        user.beside_new("moving").len(),
+        1,
+        "the first try's copy is left as it is"
+    );
+    // The same second again cannot write into a copy that is there.
+    let again = user.plan(&[], 0);
+    assert!(matches!(
+        move_homes(&again).await,
+        Err(MoveError::TargetExists)
+    ));
+}
+
+#[tokio::test]
+async fn go_back_and_forget_old_follow_the_markers() {
+    let user = User::new();
+    let plan = user.plan(&[], 0);
+    assert!(
+        matches!(forget_old(&plan), Err(MoveError::Plan(_))),
+        "nothing was moved yet"
+    );
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    go_back(&plan).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!user.old().join("moved-to").exists());
+    assert!(!user.new_home().exists());
+    assert_eq!(
+        user.beside_new("gone-back").len(),
+        1,
+        "the new home was not set aside"
+    );
+    assert_eq!(user.resolved().1, HomeKind::OldNotMoved);
+
+    let again = user.plan(&[], 5);
+    move_homes(&again).await.unwrap_or_else(|e| panic!("{e}"));
+    forget_old(&again).unwrap_or_else(|e| panic!("{e}"));
+    let to: MovedTo = serde_json::from_slice(
+        &fs::read(user.old().join("moved-to")).unwrap_or_else(|e| panic!("{e}")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(to.done);
+    assert_eq!(user.resolved().1, HomeKind::New);
+    assert!(
+        user.old().join("smithagents.db").is_file(),
+        "the old home was removed"
+    );
+}
+
+/// The first start's step stores the folders that stayed once: a folder
+/// cleared on purpose afterwards stays cleared at the next start.
+#[tokio::test]
+async fn a_cleared_own_folder_stays_cleared_at_the_next_start() {
+    use helmsmith_protocol::agent::AgentProgram;
+    use helmsmith_protocol::sign_ins::SignInChoice;
+    use helmsmith_runtime::sign_ins::assignment::Assignment;
+    let user = User::new();
+    let store = Store::open(&user.old().join("smithagents.db"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut own = SignInsRecord::default();
+    own.set_assignment(
+        AgentProgram::ClaudeCode,
+        &Assignment {
+            choice: SignInChoice::OwnFolder,
+            ..Assignment::default()
+        },
+    );
+    record::save(&store, &own)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(store);
+    fs::create_dir(user.old().join("agy-home")).unwrap_or_else(|e| panic!("{e}"));
+    let plan = user.plan(&[], 0);
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    let new = user.new_home();
+    let store = Store::open(&new.join("smithagents.db"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let moved = settle_moved_home(&store, &new)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(moved.map(|m| m.label), Some(home_label(&user.old())));
+    let settled = record::load(&store).await;
+    assert!(
+        settled.own_folder_of(AgentProgram::ClaudeCode)
+            == Some(user.old().join("claude-config").as_path()),
+        "Claude Code's folder is not the old one"
+    );
+    assert!(
+        settled.own_folder_of(AgentProgram::Agy) == Some(user.old().join("agy-home").as_path()),
+        "agy's folder is not the old one"
+    );
+    let mut cleared = settled.clone();
+    cleared.clear_own_folder(AgentProgram::ClaudeCode);
+    record::save(&store, &cleared)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    settle_moved_home(&store, &new)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        record::load(&store)
+            .await
+            .own_folder_of(AgentProgram::ClaudeCode),
+        None,
+        "the cleared folder came back"
+    );
+}
+
+/// `helmsmithd` run as the app runs it, its environment cleared: `HOME` a
+/// scratch folder, the real-home guard off, every other guard on.
+fn move_home_command(scratch_home: &Path, args: &[&OsStr]) -> std::process::Output {
+    Command::new(daemon_bin())
+        .env_clear()
+        .env("HOME", scratch_home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("HELMSMITH_NO_REAL_HOME", "0")
+        .env("HELMSMITH_NO_PROGRAM_LOOKUP", "1")
+        .env("HELMSMITH_NO_MISE_INSTALL", "1")
+        .env("HELMSMITH_NO_ENGINE_LOOKUP", "1")
+        .env("HELMSMITH_NO_SANDBOX_LOOKUP", "1")
+        .arg("move-home")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("the daemon: {e}"))
+}
+
+#[test]
+fn move_home_never_resolves_a_default_home() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let scratch_home = tmp.path().join("user");
+    let planted = scratch_home.join(".smithagents");
+    fs::create_dir_all(planted.join("app-workspaces")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(planted.join("secrets.toml"), "# planted\n").unwrap_or_else(|e| panic!("{e}"));
+    let before = snapshot(&planted);
+    for mode in ["--check", "--run", "--go-back", "--forget-old"] {
+        let out = move_home_command(&scratch_home, &[OsStr::new(mode)]);
+        assert_eq!(out.status.code(), Some(2), "{mode}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("needs --from and --to"), "{mode}: {said}");
+        assert!(out.stdout.is_empty(), "{mode}");
+    }
+    assert!(snapshot(&planted) == before, "the planted home changed");
+    assert!(
+        !scratch_home.join(".helmsmith").exists(),
+        "a new home was made"
+    );
+}
+
+#[test]
+fn move_home_checks_and_runs_with_the_paths_it_is_given() {
+    let user = User::new();
+    let (old, new) = (user.old(), user.new_home());
+    let paths = |mode: &'static str| -> Vec<std::ffi::OsString> {
+        vec![
+            mode.into(),
+            "--from".into(),
+            old.clone().into_os_string(),
+            "--to".into(),
+            new.clone().into_os_string(),
+        ]
+    };
+    let run = |mode: &'static str| {
+        let args = paths(mode);
+        let args: Vec<&OsStr> = args.iter().map(|arg| arg.as_os_str()).collect();
+        move_home_command(&user.home(), &args)
+    };
+    let check = run("--check");
+    assert!(check.status.success());
+    assert!(
+        check.stdout.is_empty(),
+        "a home with no open agent is blocked"
+    );
+    let moved = run("--run");
+    assert!(
+        moved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&moved.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&moved.stdout).unwrap_or_else(|e| panic!("the report: {e}"));
+    assert!(report["copied_files"].as_u64().is_some_and(|n| n > 0));
+    assert!(new.join("moved-from").is_file() && old.join("moved-to").is_file());
+}

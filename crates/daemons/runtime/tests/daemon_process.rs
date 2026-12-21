@@ -2687,6 +2687,18 @@ fn agy_stand_in(dir: &Path, fixture: &str, extra: &[(&str, &str)]) -> PathBuf {
 /// whose check of agy's sign-in would then run nothing.
 #[cfg(unix)]
 fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Daemon {
+    spawn_with_agy_on(tmp, &tmp.join("home"), "daemon", agy, env)
+}
+
+/// [`spawn_with_agy`] over `home`, logging to `<tmp>/<name>.log`.
+#[cfg(unix)]
+fn spawn_with_agy_on(
+    tmp: &Path,
+    home: &Path,
+    name: &str,
+    agy: &Path,
+    env: &[(&str, Option<&OsStr>)],
+) -> Daemon {
     let text = |path: &OsStr| {
         path.to_str()
             .unwrap_or_else(|| panic!("not UTF-8: {}", path.to_string_lossy()))
@@ -2707,7 +2719,7 @@ fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Dae
         .into_iter()
         .chain(env.iter().copied())
         .collect();
-    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, &env)
+    Daemon::spawn_with_env(tmp, name, home, &extra, None, &env)
 }
 
 /// The daemon's client, and a new agent of agy on the plain folder
@@ -5425,7 +5437,11 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
-const KEPT: [(&str, &str); 10] = [
+const KEPT: [(&str, &str); 11] = [
+    (
+        "crates/daemons/runtime/tests/move_home.rs",
+        "move_home_command sets them; it runs the move-home subcommand, which starts no daemon",
+    ),
     (
         "crates/features/repositories/service/src/git_clone_tests.rs",
         "a test's own git under a scratch HOME, no daemon of the build",
@@ -6395,6 +6411,150 @@ async fn two_daemons_two_homes_each_check_and_turn_ran_with_its_own_folder_and_n
             }
         }
     }
+}
+
+/// The value after `flag` in a run's arguments, one a line.
+#[cfg(unix)]
+fn value_after(args: &Path, flag: &str) -> Option<String> {
+    let text = std::fs::read_to_string(args).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .iter()
+        .position(|line| *line == flag)
+        .and_then(|at| lines.get(at + 1))
+        .map(|value| (*value).to_owned())
+}
+
+/// `<dir>/user/.helmsmith/runtime`, after `old` was moved there in-process,
+/// every path of the move inside `dir`.
+#[cfg(unix)]
+async fn moved_home(dir: &Path, old: &Path) -> PathBuf {
+    use helmsmith_runtime::move_home::{move_homes, MovePlan};
+    let new = dir.join("user").join(".helmsmith").join("runtime");
+    let plan = MovePlan::new(old.to_path_buf(), new.clone(), vec![], chrono::Utc::now())
+        .unwrap_or_else(|e| panic!("the plan: {e}"));
+    for (from, to) in &plan.homes {
+        assert!(
+            from.starts_with(dir) && to.starts_with(dir),
+            "a home outside the test's folder"
+        );
+    }
+    assert!(plan.backups.starts_with(dir));
+    move_homes(&plan)
+        .await
+        .unwrap_or_else(|e| panic!("the move: {e}"));
+    new
+}
+
+/// A Claude Code sign-in in the daemon's own folder keeps that folder after
+/// the move, so its Keychain entry is still found: the first start on the
+/// new home stores the old folder, every run after it is given that folder,
+/// the new home has none, and an agent's next turn resumes its session.
+#[cfg(unix)]
+#[tokio::test]
+async fn after_the_move_an_own_folder_sign_in_keeps_its_old_folder() {
+    use helmsmith_protocol::sign_ins::{SignInChoice, SignInState};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let old = home_with_a_choice(dir, "moved", SignInChoice::OwnFolder).await;
+    let args = dir.join("moved-args");
+    let settings = [("FAKE_CLAUDE_ARGS_FILE", args.clone().into_os_string())];
+    let mut p = Proof::start(dir, "moved", &old, None, &settings).await;
+    let agent = p.new_agent().await;
+    assert_eq!(p.turn(agent).await.state, AgentState::Done);
+    p.stop().await;
+    let session: Option<String> = {
+        use sqlx::Connection as _;
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(old.join("smithagents.db"))
+            .read_only(true);
+        let mut conn = sqlx::SqliteConnection::connect_with(&options)
+            .await
+            .unwrap_or_else(|e| panic!("the old store: {e}"));
+        sqlx::query_scalar("SELECT harness_session_id FROM agents WHERE id = ?1")
+            .bind(agent.to_string())
+            .fetch_one(&mut conn)
+            .await
+            .unwrap_or_else(|e| panic!("the session: {e}"))
+    };
+    let session = session.unwrap_or_else(|| panic!("the first turn kept no session"));
+
+    let new = moved_home(dir, &old).await;
+    let _ = std::fs::remove_file(p.file("auth-folders"));
+    p.home = new.clone();
+    p.start_again().await;
+    p.wait_for_lines("auth-folders", 1).await;
+    p.row_where("signed in under the old folder", |row| {
+        row.state == SignInState::SignedIn
+    })
+    .await;
+    assert_eq!(p.turn(agent).await.state, AgentState::Done);
+
+    let kept = canonical(&old.join("claude-config"));
+    let checks: Vec<PathBuf> = p
+        .lines_of("auth-folders")
+        .iter()
+        .map(|line| canonical(Path::new(line)))
+        .collect();
+    assert!(
+        !checks.is_empty() && checks.iter().all(|folder| *folder == kept),
+        "a check ran under another folder"
+    );
+    let given = p
+        .lines_of("values")
+        .iter()
+        .find_map(|line| line.strip_prefix("CLAUDE_CONFIG_DIR=").map(str::to_owned))
+        .unwrap_or_else(|| panic!("the turn had no folder"));
+    assert!(
+        canonical(Path::new(&given)) == kept,
+        "the turn ran under another folder"
+    );
+    assert!(
+        value_after(&args, "--resume").as_deref() == Some(session.as_str()),
+        "the turn after the move did not resume the agent's session"
+    );
+    assert!(
+        !new.join("claude-config").exists(),
+        "the new home has a claude-config"
+    );
+}
+
+/// agy keeps the folder it ran in (`agy-home`) after the move: the first
+/// start on the new home stores it, the next turn is given it as
+/// `--gemini_dir`, and the new home has none.
+#[cfg(unix)]
+#[tokio::test]
+async fn after_the_move_agy_keeps_its_old_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let agy = agy_stand_in(dir, "agy_stream_hello.jsonl", &[]);
+    let mut daemon = spawn_with_agy(dir, &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, dir).await;
+    let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+    daemon.stop_for_its_whole_log().await;
+    let old = dir.join("home");
+    assert!(
+        old.join("agy-home").is_dir(),
+        "agy ran in no folder of its own"
+    );
+
+    let new = moved_home(dir, &old).await;
+    let mut moved = spawn_with_agy_on(dir, &new, "moved", &agy, &[]);
+    let info = moved.wait_for_lockfile(&new).await;
+    let client = helmsmith_client::Client::new(&info);
+    let ended = send_turn(&client, &moved, agent.id, "again").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", moved.log_text());
+    let given = value_after(&dir.join("agy-args"), "--gemini_dir")
+        .unwrap_or_else(|| panic!("agy was given no --gemini_dir"));
+    assert!(
+        canonical(Path::new(&given)) == canonical(&old.join("agy-home")),
+        "agy ran in another folder"
+    );
+    assert!(
+        !new.join("agy-home").exists(),
+        "the new home has an agy-home"
+    );
 }
 
 // Five intents queued behind a limit of one: the first one's turn is

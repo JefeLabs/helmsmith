@@ -137,7 +137,7 @@ impl SignInSources for FakeSources {
         self.rows_asked.fetch_add(1, Ordering::SeqCst);
         let assignment = record.assignment(AgentProgram::ClaudeCode);
         let folder = (assignment.choice == SignInChoice::OwnFolder)
-            .then(|| own_folder(&self.home, AgentProgram::ClaudeCode))
+            .then(|| own_folder(None, &self.home, AgentProgram::ClaudeCode))
             .flatten();
         vec![agents_row(&AgentsFacts {
             program: AgentProgram::ClaudeCode,
@@ -191,7 +191,7 @@ impl SignInSources for FakeSources {
         _skip: &SkipFn<'_>,
     ) -> Result<AgentEnv, EnvRefusal> {
         let own = record.assignment(program).choice == SignInChoice::OwnFolder;
-        match own_folder(&self.home, program).filter(|_| own) {
+        match own_folder(None, &self.home, program).filter(|_| own) {
             Some(folder) => Ok(AgentEnv::default().with(
                 "CLAUDE_CONFIG_DIR",
                 Secret::new(folder.to_string_lossy().into_owned()),
@@ -298,11 +298,11 @@ impl SignInSources for FakeSources {
     }
 
     fn offers_own_folder(&self, program: AgentProgram) -> bool {
-        own_folder(&self.home, program).is_some()
+        own_folder(None, &self.home, program).is_some()
     }
 
     fn make_own_folder(&self, program: AgentProgram) -> std::io::Result<()> {
-        let folder = own_folder(&self.home, program)
+        let folder = own_folder(None, &self.home, program)
             .ok_or_else(|| std::io::Error::other("no own folder"))?;
         make_own_folder(&folder)
     }
@@ -761,7 +761,7 @@ impl Fx {
     }
 
     fn folder(&self) -> PathBuf {
-        own_folder(&self.home, AgentProgram::ClaudeCode)
+        own_folder(None, &self.home, AgentProgram::ClaudeCode)
             .unwrap_or_else(|| panic!("Claude Code has an own folder"))
     }
 

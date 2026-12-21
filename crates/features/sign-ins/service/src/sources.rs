@@ -79,8 +79,9 @@ const NOT_FOUND: &str = "not found";
 const NOT_RUN: &str = "not run";
 
 /// `env` with the program's folder variable set to the daemon's own folder
-/// of that program, which is made (private) first: the one place an
-/// environment gets its own folder. A folder variable `env` already holds
+/// of that program (`stored` when the record holds one, else the home's),
+/// which is made (private) first: the one place an environment gets its own
+/// folder. A folder variable `env` already holds
 /// (one in `[agent_env]`) is replaced. Answers the environment and the
 /// folder, canonical, to read an answer against; nothing inside the folder
 /// is read, written or removed.
@@ -90,6 +91,7 @@ const NOT_RUN: &str = "not run";
 /// variable, or when the folder cannot be made or resolved.
 pub fn with_own_folder(
     env: AgentEnv,
+    stored: Option<&Path>,
     home: &Path,
     program: AgentProgram,
     rules: &SignInRules,
@@ -99,7 +101,7 @@ pub fn with_own_folder(
         .rule(program)
         .and_then(|rule| rule.folder.as_deref())
         .ok_or_else(unsupported)?;
-    let folder = own_folder(home, program).ok_or_else(unsupported)?;
+    let folder = own_folder(stored, home, program).ok_or_else(unsupported)?;
     make_own_folder(&folder)?;
     let text = folder.to_str().ok_or_else(|| {
         io::Error::new(
@@ -226,7 +228,7 @@ impl DaemonSources {
                 let assignment = record.assignment(*program);
                 let gone = assignment.choice == SignInChoice::Secrets && variables.is_empty();
                 let folder = (assignment.choice == SignInChoice::OwnFolder)
-                    .then(|| own_folder(&self.home, *program))
+                    .then(|| own_folder(record.own_folder_of(*program), &self.home, *program))
                     .flatten();
                 agents_row(&AgentsFacts {
                     program: *program,
@@ -295,13 +297,14 @@ impl DaemonSources {
     fn with_folder(
         &self,
         env: AgentEnv,
+        stored: Option<&Path>,
         program: AgentProgram,
         rules: &SignInRules,
     ) -> Result<AgentEnv, EnvRefusal> {
-        if own_folder(&self.home, program).is_none() {
+        if own_folder(stored, &self.home, program).is_none() {
             return Ok(env);
         }
-        match with_own_folder(env, &self.home, program, rules) {
+        match with_own_folder(env, stored, &self.home, program, rules) {
             Ok((env, _folder)) => Ok(env),
             Err(e) => {
                 tracing::warn!(kind = ?e.kind(), "the daemon's own sign-in folder could not be made");
@@ -399,7 +402,14 @@ impl DaemonSources {
             return (gone_outcome(Utc::now()), NOT_RUN.into());
         }
         let (env, folder) = if assignment.choice == SignInChoice::OwnFolder {
-            match with_own_folder(env, &self.home, AgentProgram::ClaudeCode, &run.rules) {
+            let stored = record.own_folder_of(AgentProgram::ClaudeCode);
+            match with_own_folder(
+                env,
+                stored,
+                &self.home,
+                AgentProgram::ClaudeCode,
+                &run.rules,
+            ) {
                 Ok((env, folder)) => (env, Some(folder)),
                 Err(e) => {
                     // The kind alone: an error's text can name a path.
@@ -651,7 +661,9 @@ impl SignInSources for DaemonSources {
         let rules = self.programs.rules();
         match record.assignment(program).choice {
             SignInChoice::Machine => Ok(env),
-            SignInChoice::OwnFolder => self.with_folder(env, program, &rules),
+            SignInChoice::OwnFolder => {
+                self.with_folder(env, record.own_folder_of(program), program, &rules)
+            }
             SignInChoice::Secrets => self.unless_gone(env, program, &rules).await,
         }
     }
@@ -778,11 +790,11 @@ impl SignInSources for DaemonSources {
     }
 
     fn offers_own_folder(&self, program: AgentProgram) -> bool {
-        own_folder(&self.home, program).is_some()
+        own_folder(None, &self.home, program).is_some()
     }
 
     fn make_own_folder(&self, program: AgentProgram) -> io::Result<()> {
-        let folder = own_folder(&self.home, program)
+        let folder = own_folder(None, &self.home, program)
             .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no own folder"))?;
         make_own_folder(&folder)
     }
@@ -813,13 +825,16 @@ impl SignInSources for DaemonSources {
             .map_err(SignInError::EnvUnresolved)?;
         // The error is logged once, by its kind alone, where it becomes an
         // answer: its text can name a path.
-        let (env, _folder) = with_own_folder(env, &self.home, program, &run.rules)
+        // A moved home's program signs out of the folder it signed in from.
+        let record = record::load(&self.store).await;
+        let stored = record.own_folder_of(program);
+        let (env, _folder) = with_own_folder(env, stored, &self.home, program, &run.rules)
             .map_err(SignInError::FolderNotMade)?;
         // Belt and braces: the process will have the folder variable set to
         // exactly the own folder's path (its binding's fixed variables
         // included), or nothing runs, so the machine's own login can never
         // be the one that is signed out.
-        let own = own_folder(&self.home, program);
+        let own = own_folder(stored, &self.home, program);
         if !env_names_folder(&env, program, &run.rules, &run.fixed_env, own.as_deref()) {
             return Err(SignInError::FolderNotMade(io::Error::new(
                 io::ErrorKind::InvalidInput,

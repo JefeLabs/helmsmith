@@ -1,0 +1,1082 @@
+//! Moving homes to new folders: what `helmsmithd move-home` does when a
+//! person moves their data from `~/.smithagents` to `~/.helmsmith/runtime`.
+//!
+//! Every path comes from the caller ([`MovePlan::new`]): nothing here
+//! resolves a default home. A move:
+//! 1. is refused while a home has an open agent whose work is in the home (a
+//!    working copy, a container or a sandbox) or a daemon running
+//!    ([`blockers`]), and holds each old home's instance lock while it runs;
+//! 2. backs each home's databases up with `VACUUM INTO`, and its `app-*.json`
+//!    files and `secrets.toml` by copy, into the plan's backups folder;
+//! 3. copies each home into `<new>.moving-<time>`, leaving out `run/`,
+//!    `tmp/`, `backups/`, `mise/` and the sign-in folders `claude-config/`
+//!    and `agy-home/`, which stay where they are; modes are kept and links
+//!    are copied as links, never followed. Its databases are written with
+//!    `VACUUM INTO` (a live `-wal` is read through, not copied);
+//! 4. rewrites each old home's path to the new one in every text file and
+//!    every text column, except where it names a sign-in folder that stays;
+//!    a hit that is not a whole path is listed, not changed;
+//! 5. verifies each copied database against its backup;
+//! 6. renames the copy to `<new>` (the switch), then writes the markers:
+//!    `moved-from` in each new home and `moved-to` in each old one.
+//!
+//! A copy that stopped half-way is a `.moving-*` folder that no resolver
+//! takes for a home; the old home is untouched and the next try makes a
+//! copy of its own. Nothing is ever deleted: going back sets the new home
+//! aside, and the old home stays until the person removes it.
+//!
+//! No log line or error names a path.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::str::FromStr as _;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
+use sqlx::{Connection as _, Row as _};
+
+use crate::engine::container::home_label;
+use crate::lifecycle::{acquire_instance_lock, InstanceLock, LockError};
+use crate::paths::Paths;
+use crate::sign_ins::record::{self, RECORD_VERSION, SIGN_INS_KEY};
+use crate::store::{Store, StoreError};
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::daemon::{MOVED_FROM, MOVED_TO};
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::sign_ins::SignInChoice;
+
+/// The sign-in folders a move leaves in the old home: a program keeps
+/// signing in from where it did (Claude Code's login is keyed to its
+/// folder's path).
+pub const KEPT_FOLDERS: [&str; 2] = ["claude-config", "agy-home"];
+/// What a home's copy leaves out: what a running daemon makes, scratch
+/// files, earlier backups, the private mise root (set up again on first
+/// use) and the sign-in folders that stay.
+const LEFT_OUT: [&str; 6] = ["run", "tmp", "backups", "mise", "claude-config", "agy-home"];
+/// A home's databases, copied with `VACUUM INTO`, never as files.
+const DATABASES: [&str; 2] = ["smithagents.db", "smithagents-cache.db"];
+/// What SQLite keeps beside a database.
+const DATABASE_SIDE_FILES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// What a move does: each old home and its new place, and where the backups
+/// go. Made only from paths the caller gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovePlan {
+    /// The user's home the old homes were under: the first old home's parent.
+    pub old_user_home: PathBuf,
+    /// Each old home and its new place, the first the one `from` named.
+    pub homes: Vec<(PathBuf, PathBuf)>,
+    /// `<from>/backups/rename-<time>`.
+    pub backups: PathBuf,
+    /// The time this move is named by (`20261218T000000Z`).
+    pub stamp: String,
+}
+
+/// Why a move cannot start, by agent or by home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "blocker", rename_all = "snake_case")]
+pub enum Blocker {
+    /// An open agent with a working copy in the home.
+    OpenWorkingCopy { agent: AgentId },
+    /// An open agent that works in a container.
+    OpenContainer { agent: AgentId },
+    /// An open agent that works in a sandbox.
+    OpenSandbox { agent: AgentId },
+    /// A daemon holds the home.
+    DaemonRunning { home: PathBuf },
+}
+
+/// One copied database, verified against its backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DbCheck {
+    pub home: PathBuf,
+    pub file: String,
+    pub tables: usize,
+}
+
+/// A text file or column where an old home's path was rewritten.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PathRewrite {
+    /// The new home, and the file (from the home) or `table.column` there.
+    pub home: PathBuf,
+    pub place: String,
+    pub count: usize,
+}
+
+/// A place that names an old home's path in a way the move does not
+/// rewrite (a longer name that only starts with it), for the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PathFound {
+    pub home: PathBuf,
+    pub place: String,
+}
+
+/// What a move did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct MoveReport {
+    pub copied_files: u64,
+    pub databases: Vec<DbCheck>,
+    pub rewritten: Vec<PathRewrite>,
+    pub listed: Vec<PathFound>,
+    /// The sign-in folders left in the old homes.
+    pub kept_in_place: Vec<PathBuf>,
+}
+
+/// Why a move did not run or did not finish. No sentence names a path.
+#[derive(Debug, thiserror::Error)]
+pub enum MoveError {
+    #[error("the move's paths are not usable: {0}")]
+    Plan(&'static str),
+    #[error("{0} thing(s) hold the home; the move did not start")]
+    Blocked(usize),
+    #[error("the new home's folder is already there")]
+    TargetExists,
+    #[error("a copy of this move's time is already there")]
+    StagingExists,
+    #[error("the copy was stopped")]
+    Stopped,
+    #[error("a copied database does not match its backup: {0}")]
+    Verify(&'static str),
+    #[error("a database could not be read or written")]
+    Database(#[from] sqlx::Error),
+    #[error("the store could not be written")]
+    Store(#[from] StoreError),
+    #[error("a file could not be read or written: {0}")]
+    Io(#[from] io::Error),
+}
+
+impl MovePlan {
+    /// The plan of `move-home --from <from> --to <to> [--home-pair <old>=<new>]…`
+    /// at `now`. Every path must be absolute. A pair whose old home is inside
+    /// another's must be at the same place inside that one's new home (a
+    /// Workspace's home under `app-workspaces/`); no new home may be inside
+    /// an old one or hold one.
+    ///
+    /// # Errors
+    /// [`MoveError::Plan`] when the paths are not a usable plan.
+    pub fn new(
+        from: PathBuf,
+        to: PathBuf,
+        pairs: Vec<(PathBuf, PathBuf)>,
+        now: DateTime<Utc>,
+    ) -> Result<MovePlan, MoveError> {
+        let old_user_home = from
+            .parent()
+            .ok_or(MoveError::Plan("--from has no parent folder"))?
+            .to_path_buf();
+        let stamp = now.format("%Y%m%dT%H%M%SZ").to_string();
+        let backups = from.join("backups").join(format!("rename-{stamp}"));
+        let mut homes = vec![(from, to)];
+        homes.extend(pairs);
+        for (old, new) in &homes {
+            if !old.is_absolute() || !new.is_absolute() {
+                return Err(MoveError::Plan("a path is not absolute"));
+            }
+        }
+        for (i, (old, new)) in homes.iter().enumerate() {
+            for (j, (other_old, other_new)) in homes.iter().enumerate() {
+                if new.starts_with(other_old) || other_old.starts_with(new) {
+                    return Err(MoveError::Plan(
+                        "a new home is inside an old one, or holds one",
+                    ));
+                }
+                if i != j && old == other_old {
+                    return Err(MoveError::Plan("a home is named twice"));
+                }
+                if i != j && old.starts_with(other_old) {
+                    let inside = old.strip_prefix(other_old).unwrap_or(old);
+                    if *new != other_new.join(inside) {
+                        return Err(MoveError::Plan(
+                            "a home inside another must keep its place in the new one",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(MovePlan {
+            old_user_home,
+            homes,
+            backups,
+            stamp,
+        })
+    }
+
+    /// The pairs that are inside no other: each is copied whole, those inside
+    /// it with it.
+    fn tops(&self) -> Vec<(PathBuf, PathBuf)> {
+        self.homes
+            .iter()
+            .filter(|(old, _)| {
+                !self
+                    .homes
+                    .iter()
+                    .any(|(other, _)| other != old && old.starts_with(other))
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+/// `<name>.<what>-<stamp>` beside `path`.
+fn beside(path: &Path, what: &str, stamp: &str) -> Result<PathBuf, MoveError> {
+    let name = path
+        .file_name()
+        .ok_or(MoveError::Plan("a new home has no name"))?;
+    let mut name = name.to_os_string();
+    name.push(format!(".{what}-{stamp}"));
+    Ok(path.with_file_name(name))
+}
+
+/// What holds the plan's homes: open agents whose work is in a home, by
+/// agent, and a daemon running on a home. Each state database is opened
+/// read-only; a home without one holds nothing.
+///
+/// # Errors
+/// [`MoveError`] when a lock or a database cannot be read.
+pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
+    let mut found = Vec::new();
+    for (old, _) in &plan.homes {
+        if old.join("run").join("daemon.lock").exists() {
+            match acquire_instance_lock(&Paths { home: old.clone() }) {
+                Ok(lock) => drop(lock),
+                Err(LockError::AlreadyRunning) => {
+                    found.push(Blocker::DaemonRunning { home: old.clone() });
+                }
+                Err(LockError::Io(e)) => return Err(e.into()),
+            }
+        }
+        let db = old.join(DATABASES[0]);
+        if !db.is_file() {
+            continue;
+        }
+        let mut conn = open(&db, true).await?;
+        let rows = sqlx::query(
+            "SELECT id, isolation, sandbox_json IS NOT NULL AS sandboxed, has_set \
+             FROM agents WHERE closed_at IS NULL ORDER BY created_at, id",
+        )
+        .fetch_all(&mut conn)
+        .await?;
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let Ok(agent) = AgentId::from_str(&id) else {
+                continue;
+            };
+            let isolation: String = row.try_get("isolation")?;
+            let sandboxed: bool = row.try_get("sandboxed")?;
+            let has_set: bool = row.try_get("has_set")?;
+            if sandboxed {
+                found.push(Blocker::OpenSandbox { agent });
+            } else if isolation == "container" {
+                found.push(Blocker::OpenContainer { agent });
+            } else if isolation == "worktree" || has_set {
+                found.push(Blocker::OpenWorkingCopy { agent });
+            }
+        }
+        conn.close().await?;
+    }
+    Ok(found)
+}
+
+/// Moves the plan's homes, as the module says.
+///
+/// # Errors
+/// [`MoveError`]: a blocker, a new home already there, or a step that
+/// failed. The old homes are never changed but for their markers, written
+/// last.
+pub async fn move_homes(plan: &MovePlan) -> Result<MoveReport, MoveError> {
+    move_homes_with(plan, None).await
+}
+
+/// [`move_homes`], stopped with [`MoveError::Stopped`] once `stop_after`
+/// files are copied: how the tests interrupt a copy.
+///
+/// # Errors
+/// As [`move_homes`].
+pub async fn move_homes_with(
+    plan: &MovePlan,
+    stop_after: Option<u64>,
+) -> Result<MoveReport, MoveError> {
+    let found = blockers(plan).await?;
+    if !found.is_empty() {
+        return Err(MoveError::Blocked(found.len()));
+    }
+    let _locks = lock_all(plan)?;
+    let tops = staged_tops(plan)?;
+    // Read before anything moves: the label is a hash of the canonical path.
+    let labels: Vec<String> = plan.homes.iter().map(|(old, _)| home_label(old)).collect();
+    back_up(plan).await?;
+    let mut report = MoveReport::default();
+    let roots: BTreeSet<PathBuf> = plan.homes.iter().map(|(old, _)| old.clone()).collect();
+    {
+        let mut copy = Copy {
+            roots: &roots,
+            stop_after,
+            report: &mut report,
+        };
+        for (old, _, staging) in &tops {
+            make_parent(staging)?;
+            copy.tree(old, staging)?;
+        }
+    }
+    let staged: Vec<PathBuf> = plan
+        .homes
+        .iter()
+        .map(|(_, new)| staged_place(&tops, new))
+        .collect::<Result<_, _>>()?;
+    for ((old, _), staged) in plan.homes.iter().zip(&staged) {
+        for db in DATABASES {
+            if old.join(db).is_file() {
+                vacuum_into(&old.join(db), &staged.join(db)).await?;
+            }
+        }
+    }
+    let rewriter = Rewriter::of(plan);
+    let staged_homes: BTreeSet<PathBuf> = staged.iter().cloned().collect();
+    for ((_, new), staged) in plan.homes.iter().zip(&staged) {
+        rewriter.files(new, staged, &staged_homes, &mut report)?;
+        for db in DATABASES {
+            if staged.join(db).is_file() {
+                rewriter.columns(new, &staged.join(db), &mut report).await?;
+            }
+        }
+    }
+    for (k, ((_, new), staged)) in plan.homes.iter().zip(&staged).enumerate() {
+        for db in DATABASES {
+            if staged.join(db).is_file() {
+                let backup = plan.backups.join(k.to_string()).join(db);
+                let tables = verify(&staged.join(db), &backup).await?;
+                report.databases.push(DbCheck {
+                    home: new.clone(),
+                    file: db.to_owned(),
+                    tables,
+                });
+            }
+        }
+    }
+    for (_, new, staging) in &tops {
+        fs::rename(staging, new)?;
+    }
+    for ((old, new), label) in plan.homes.iter().zip(&labels) {
+        write_private(
+            &new.join(MOVED_FROM),
+            &serde_json::to_vec(&MovedFrom {
+                from: old.clone(),
+                label: label.clone(),
+                at: plan.stamp.clone(),
+            })
+            .map_err(io::Error::other)?,
+        )?;
+        write_private(
+            &old.join(MOVED_TO),
+            &serde_json::to_vec(&MovedTo {
+                to: new.clone(),
+                at: plan.stamp.clone(),
+                done: false,
+            })
+            .map_err(io::Error::other)?,
+        )?;
+    }
+    Ok(report)
+}
+
+/// What `moved-from` holds: the old home, its label hash, the move's time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedFrom {
+    pub from: PathBuf,
+    pub label: String,
+    pub at: String,
+}
+
+/// What `moved-to` holds: the new home, the move's time, and whether the
+/// person said the old home can be forgotten.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedTo {
+    pub to: PathBuf,
+    pub at: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
+/// Each old home's instance lock, held while the move runs: no daemon starts
+/// on one meanwhile.
+fn lock_all(plan: &MovePlan) -> Result<Vec<InstanceLock>, MoveError> {
+    plan.homes
+        .iter()
+        .map(|(old, _)| {
+            acquire_instance_lock(&Paths { home: old.clone() }).map_err(|e| match e {
+                LockError::AlreadyRunning => MoveError::Blocked(1),
+                LockError::Io(e) => MoveError::Io(e),
+            })
+        })
+        .collect()
+}
+
+/// Each top pair with the folder its copy is made in, after checking that
+/// neither the new home nor that folder is there.
+fn staged_tops(plan: &MovePlan) -> Result<Vec<(PathBuf, PathBuf, PathBuf)>, MoveError> {
+    plan.tops()
+        .into_iter()
+        .map(|(old, new)| {
+            if fs::symlink_metadata(&new).is_ok() {
+                return Err(MoveError::TargetExists);
+            }
+            let staging = beside(&new, "moving", &plan.stamp)?;
+            if fs::symlink_metadata(&staging).is_ok() {
+                return Err(MoveError::StagingExists);
+            }
+            Ok((old, new, staging))
+        })
+        .collect()
+}
+
+/// Where `new` is made before the switch: its place inside its top's copy.
+fn staged_place(tops: &[(PathBuf, PathBuf, PathBuf)], new: &Path) -> Result<PathBuf, MoveError> {
+    tops.iter()
+        .find_map(|(_, top_new, staging)| {
+            new.strip_prefix(top_new)
+                .ok()
+                .map(|inside| staging.join(inside))
+        })
+        .ok_or(MoveError::Plan("a new home belongs to no copy"))
+}
+
+/// The parent of `path`, made if missing.
+fn make_parent(path: &Path) -> Result<(), MoveError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(())
+}
+
+/// Each home's databases (`VACUUM INTO`), `app-*.json` files and
+/// `secrets.toml`, into `<backups>/<n>/`, every folder made `0700`.
+async fn back_up(plan: &MovePlan) -> Result<(), MoveError> {
+    make_private_dir(&plan.backups)?;
+    for (k, (old, _)) in plan.homes.iter().enumerate() {
+        let dir = plan.backups.join(k.to_string());
+        make_private_dir(&dir)?;
+        for db in DATABASES {
+            if old.join(db).is_file() {
+                vacuum_into(&old.join(db), &dir.join(db)).await?;
+            }
+        }
+        for entry in fs::read_dir(old)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let wanted =
+                (name.starts_with("app-") && name.ends_with(".json")) || name == "secrets.toml";
+            if wanted && entry.file_type()?.is_file() {
+                fs::copy(entry.path(), dir.join(&*name))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Makes `dir` and its missing parents, each `0700`.
+fn make_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Writes `bytes` to a new file `path`, `0600`.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::write(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// A connection to the database at `path`.
+async fn open(path: &Path, read_only: bool) -> Result<SqliteConnection, sqlx::Error> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(read_only)
+        .create_if_missing(false);
+    SqliteConnection::connect_with(&options).await
+}
+
+/// `VACUUM INTO` `to` of the database `from`, opened read-only: a whole
+/// copy, what its `-wal` holds included.
+async fn vacuum_into(from: &Path, to: &Path) -> Result<(), MoveError> {
+    let target = to
+        .to_str()
+        .ok_or(MoveError::Plan("a path is not text"))?
+        .to_owned();
+    let mut conn = open(from, true).await?;
+    sqlx::query("VACUUM INTO ?1")
+        .bind(target)
+        .execute(&mut conn)
+        .await?;
+    conn.close().await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(to, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// The copy of homes' trees.
+struct Copy<'a> {
+    /// The old homes: in each, [`LEFT_OUT`] and the databases are skipped.
+    roots: &'a BTreeSet<PathBuf>,
+    stop_after: Option<u64>,
+    report: &'a mut MoveReport,
+}
+
+impl Copy<'_> {
+    /// Copies the folder `from` to the new folder `to`, with its mode.
+    fn tree(&mut self, from: &Path, to: &Path) -> Result<(), MoveError> {
+        fs::create_dir(to)?;
+        fs::set_permissions(to, fs::metadata(from)?.permissions())?;
+        let is_root = self.roots.contains(from);
+        let mut entries: Vec<_> = fs::read_dir(from)?.collect::<Result<_, _>>()?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            if is_root && LEFT_OUT.contains(&text.as_ref()) {
+                if KEPT_FOLDERS.contains(&text.as_ref()) {
+                    self.report.kept_in_place.push(entry.path());
+                }
+                continue;
+            }
+            if is_root && is_database_file(&text) {
+                continue;
+            }
+            let (source, target) = (entry.path(), to.join(&name));
+            let kind = fs::symlink_metadata(&source)?.file_type();
+            if kind.is_symlink() {
+                link(&fs::read_link(&source)?, &target)?;
+                self.counted()?;
+            } else if kind.is_dir() {
+                self.tree(&source, &target)?;
+            } else if kind.is_file() {
+                fs::copy(&source, &target)?;
+                self.counted()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One more file copied; [`MoveError::Stopped`] at the tests' count.
+    fn counted(&mut self) -> Result<(), MoveError> {
+        self.report.copied_files += 1;
+        match self.stop_after {
+            Some(stop) if self.report.copied_files >= stop => Err(MoveError::Stopped),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A link at `at` to `target`, as it was: never followed.
+#[cfg(unix)]
+fn link(target: &Path, at: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
+}
+
+#[cfg(not(unix))]
+fn link(_target: &Path, _at: &Path) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "links"))
+}
+
+/// Whether `name` is one of a home's databases or the files beside one.
+fn is_database_file(name: &str) -> bool {
+    DATABASES.iter().any(|db| {
+        name == *db
+            || DATABASE_SIDE_FILES
+                .iter()
+                .any(|side| name.strip_prefix(db) == Some(side))
+    })
+}
+
+/// The rewrite of old homes' paths: each old home, as given and canonical,
+/// with its new place, the longest first.
+struct Rewriter {
+    homes: Vec<(String, String)>,
+}
+
+/// What a text held of the old homes' paths.
+#[derive(Default)]
+struct Found {
+    rewritten: usize,
+    listed: usize,
+}
+
+impl Rewriter {
+    fn of(plan: &MovePlan) -> Rewriter {
+        let mut homes = Vec::new();
+        for (old, new) in &plan.homes {
+            let new = new.to_string_lossy().into_owned();
+            let mut forms = vec![old.clone()];
+            if let Ok(canonical) = fs::canonicalize(old) {
+                if canonical != *old {
+                    forms.push(canonical);
+                }
+            }
+            for form in forms {
+                homes.push((form.to_string_lossy().into_owned(), new.clone()));
+            }
+        }
+        homes.sort_by_key(|(old, _)| std::cmp::Reverse(old.len()));
+        Rewriter { homes }
+    }
+
+    /// `text` with each whole old home's path rewritten, but where it names a
+    /// sign-in folder that stays; how many it rewrote and how many it left
+    /// (a longer name that only starts with an old home's path).
+    fn apply(&self, text: &str) -> (String, Found) {
+        let mut out = String::with_capacity(text.len());
+        let mut found = Found::default();
+        let mut at = 0;
+        'scan: while at < text.len() {
+            // A path that only ends with an old home's (`/x/o/home`) is not it.
+            let starts = text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')));
+            for (old, new) in self.homes.iter().filter(|_| starts) {
+                if !text[at..].starts_with(old.as_str()) {
+                    continue;
+                }
+                let rest = &text[at + old.len()..];
+                let next = rest.chars().next();
+                if next.is_some_and(|c| c != '/' && is_path_char(c)) {
+                    found.listed += 1;
+                    out.push_str(old);
+                } else if KEPT_FOLDERS.iter().any(|kept| {
+                    rest.strip_prefix('/')
+                        .and_then(|r| r.strip_prefix(kept))
+                        .is_some_and(|r| {
+                            !r.chars().next().is_some_and(is_path_char) || r.starts_with('/')
+                        })
+                }) {
+                    out.push_str(old);
+                } else {
+                    found.rewritten += 1;
+                    out.push_str(new);
+                }
+                at += old.len();
+                continue 'scan;
+            }
+            let c = text[at..].chars().next().unwrap_or_default();
+            out.push(c);
+            at += c.len_utf8().max(1);
+        }
+        (out, found)
+    }
+
+    /// Every text file under `staged` (a new home's copy): rewritten in
+    /// place. Another home of the plan inside it (`homes`) is searched from
+    /// its own root, so each file is counted once, under its own home.
+    fn files(
+        &self,
+        new: &Path,
+        staged: &Path,
+        homes: &BTreeSet<PathBuf>,
+        report: &mut MoveReport,
+    ) -> Result<(), MoveError> {
+        let mut folders = vec![staged.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            let is_root = folder == staged;
+            for entry in fs::read_dir(&folder)? {
+                let entry = entry?;
+                let path = entry.path();
+                let kind = fs::symlink_metadata(&path)?.file_type();
+                let name = entry.file_name();
+                if is_root && is_database_file(&name.to_string_lossy()) {
+                    continue;
+                }
+                if kind.is_dir() {
+                    if !homes.contains(&path) {
+                        folders.push(path);
+                    }
+                    continue;
+                }
+                if !kind.is_file() {
+                    continue;
+                }
+                let bytes = fs::read(&path)?;
+                let Ok(text) = String::from_utf8(bytes) else {
+                    continue;
+                };
+                if text.contains('\0') {
+                    continue;
+                }
+                let (changed, found) = self.apply(&text);
+                let place = path
+                    .strip_prefix(staged)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned();
+                self.note(new, place, &found, report);
+                if found.rewritten > 0 {
+                    fs::write(&path, changed)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every text column of the database `db` (a copy): rewritten in place.
+    async fn columns(
+        &self,
+        new: &Path,
+        db: &Path,
+        report: &mut MoveReport,
+    ) -> Result<(), MoveError> {
+        let mut conn = open(db, false).await?;
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' \
+             AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
+        )
+        .fetch_all(&mut conn)
+        .await?;
+        for table in tables {
+            let columns = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA table_info({})",
+                quoted(&table)
+            )))
+            .fetch_all(&mut conn)
+            .await?;
+            for column in columns {
+                let name: String = column.try_get("name")?;
+                let kind: String = column.try_get("type")?;
+                if !kind.to_ascii_uppercase().contains("TEXT") {
+                    continue;
+                }
+                self.column(&mut conn, &table, &name, new, report).await?;
+            }
+        }
+        conn.close().await?;
+        Ok(())
+    }
+
+    /// One column of one table.
+    async fn column(
+        &self,
+        conn: &mut SqliteConnection,
+        table: &str,
+        column: &str,
+        new: &Path,
+        report: &mut MoveReport,
+    ) -> Result<(), MoveError> {
+        let mut found = Found::default();
+        for (old, _) in &self.homes {
+            let select = format!(
+                "SELECT rowid AS r, {c} AS v FROM {t} WHERE instr({c}, ?1) > 0",
+                c = quoted(column),
+                t = quoted(table)
+            );
+            let rows = sqlx::query(sqlx::AssertSqlSafe(select))
+                .bind(old)
+                .fetch_all(&mut *conn)
+                .await?;
+            for row in rows {
+                let rowid: i64 = row.try_get("r")?;
+                let value: String = row.try_get("v")?;
+                let (changed, here) = self.apply(&value);
+                found.rewritten += here.rewritten;
+                found.listed += here.listed;
+                if here.rewritten > 0 {
+                    let update = format!(
+                        "UPDATE {t} SET {c} = ?1 WHERE rowid = ?2",
+                        c = quoted(column),
+                        t = quoted(table)
+                    );
+                    sqlx::query(sqlx::AssertSqlSafe(update))
+                        .bind(changed)
+                        .bind(rowid)
+                        .execute(&mut *conn)
+                        .await?;
+                }
+            }
+        }
+        self.note(new, format!("{table}.{column}"), &found, report);
+        Ok(())
+    }
+
+    fn note(&self, new: &Path, place: String, found: &Found, report: &mut MoveReport) {
+        if found.rewritten > 0 {
+            report.rewritten.push(PathRewrite {
+                home: new.to_path_buf(),
+                place: place.clone(),
+                count: found.rewritten,
+            });
+        }
+        if found.listed > 0 {
+            report.listed.push(PathFound {
+                home: new.to_path_buf(),
+                place,
+            });
+        }
+    }
+}
+
+/// Whether `c` can go on a path's last name: not a separator of the text
+/// around it.
+fn is_path_char(c: char) -> bool {
+    !(c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\'' | '`' | ',' | ';' | ')' | ']' | '}' | '>' | '='
+        ))
+}
+
+/// `name` as an SQL identifier.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Checks the copy `db` against its backup `backup`: `PRAGMA
+/// integrity_check` is `ok`, the migrations' rows and every table's row
+/// count are the backup's. Answers how many tables it counted.
+async fn verify(db: &Path, backup: &Path) -> Result<usize, MoveError> {
+    let mut copy = open(db, true).await?;
+    let mut kept = open(backup, true).await?;
+    let check: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(&mut copy)
+        .await?;
+    if check != "ok" {
+        return Err(MoveError::Verify("its integrity check failed"));
+    }
+    let names = table_names(&mut copy).await?;
+    if names != table_names(&mut kept).await? {
+        return Err(MoveError::Verify("its tables differ"));
+    }
+    if names.iter().any(|name| name == "_sqlx_migrations") {
+        let rows = "SELECT version, checksum FROM _sqlx_migrations ORDER BY version";
+        let ours: Vec<(i64, Vec<u8>)> = sqlx::query_as(rows).fetch_all(&mut copy).await?;
+        let theirs: Vec<(i64, Vec<u8>)> = sqlx::query_as(rows).fetch_all(&mut kept).await?;
+        if ours != theirs {
+            return Err(MoveError::Verify("its migrations differ"));
+        }
+    }
+    for name in &names {
+        let count = format!("SELECT count(*) FROM {}", quoted(name));
+        let ours: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count.clone()))
+            .fetch_one(&mut copy)
+            .await?;
+        let theirs: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count))
+            .fetch_one(&mut kept)
+            .await?;
+        if ours != theirs {
+            return Err(MoveError::Verify("a table's row count differs"));
+        }
+    }
+    copy.close().await?;
+    kept.close().await?;
+    Ok(names.len())
+}
+
+/// The names of the tables of the database `conn` is open on.
+async fn table_names(conn: &mut SqliteConnection) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' \
+         AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Going back: each old home's `moved-to` is removed, so it is the home
+/// again, and each new home is set aside as `<new>.gone-back-<time>` (never
+/// deleted). A home inside another moves with it.
+///
+/// # Errors
+/// [`MoveError::Io`] when a marker or a folder cannot be changed.
+pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
+    for (old, _) in &plan.homes {
+        match fs::remove_file(old.join(MOVED_TO)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    for (_, new) in plan.tops() {
+        if fs::symlink_metadata(&new).is_ok() {
+            fs::rename(&new, beside(&new, "gone-back", &plan.stamp)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// The person is done with the old homes: each one's `moved-to` says so,
+/// and is kept, so the old home is never a home again and is never offered
+/// to go back to. Nothing is deleted.
+///
+/// # Errors
+/// [`MoveError::Plan`] when an old home was not moved; [`MoveError::Io`]
+/// when a marker cannot be read or written.
+pub fn forget_old(plan: &MovePlan) -> Result<(), MoveError> {
+    for (old, _) in &plan.homes {
+        let marker = old.join(MOVED_TO);
+        let text = match fs::read(&marker) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(MoveError::Plan("a home was not moved"));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let mut moved: MovedTo = serde_json::from_slice(&text)
+            .map_err(|_| MoveError::Plan("a home's moved-to marker cannot be read"))?;
+        moved.done = true;
+        write_private(
+            &marker,
+            &serde_json::to_vec(&moved).map_err(io::Error::other)?,
+        )?;
+    }
+    Ok(())
+}
+
+/// At a start on a moved home (one holding `moved-from`): once for that old
+/// home, the sign-in folders that stayed there are stored as the programs'
+/// own folders, so each keeps signing in where it did. Claude Code's is
+/// stored when it signs in from its own folder, agy's when its folder is
+/// there; an entry already stored is kept. The record is written through
+/// the same write that forgets sessions, forgetting none: the folder an
+/// agent runs with does not change. Answers what `moved-from` holds, for
+/// the sweep of the old home's label.
+///
+/// # Errors
+/// [`MoveError`] when the marker cannot be read or the record written.
+pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<MovedFrom>, MoveError> {
+    let text = match fs::read(home.join(MOVED_FROM)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let moved: MovedFrom = serde_json::from_slice(&text)
+        .map_err(|_| MoveError::Plan("the home's moved-from marker cannot be read"))?;
+    let mut record = record::load(store).await;
+    if record.moved_from_settled.as_deref() == Some(moved.from.as_path()) {
+        return Ok(Some(moved));
+    }
+    let claude = AgentProgram::ClaudeCode;
+    if record.assignment(claude).choice == SignInChoice::OwnFolder
+        && record.own_folder_of(claude).is_none()
+    {
+        record.set_own_folder(claude, moved.from.join(KEPT_FOLDERS[0]));
+    }
+    let agy_home = moved.from.join(KEPT_FOLDERS[1]);
+    if record.own_folder_of(AgentProgram::Agy).is_none() && agy_home.is_dir() {
+        record.set_own_folder(AgentProgram::Agy, agy_home);
+    }
+    record.moved_from_settled = Some(moved.from.clone());
+    record.version = RECORD_VERSION;
+    crate::agents::rows::agents::set_setting_forgetting_sessions(store, SIGN_INS_KEY, &record, &[])
+        .await?;
+    tracing::info!("a moved home's sign-in folders were settled");
+    Ok(Some(moved))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> MovePlan {
+        MovePlan::new(
+            "/u/.smithagents".into(),
+            "/u/.helmsmith/runtime".into(),
+            vec![(
+                "/u/.smithagents/app-workspaces/w1".into(),
+                "/u/.helmsmith/runtime/app-workspaces/w1".into(),
+            )],
+            DateTime::parse_from_rfc3339("2026-12-18T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_plan_takes_its_backups_and_user_home_from_from() {
+        let plan = plan();
+        assert_eq!(plan.old_user_home, PathBuf::from("/u"));
+        assert_eq!(
+            plan.backups,
+            PathBuf::from("/u/.smithagents/backups/rename-20261218T000000Z")
+        );
+        assert_eq!(plan.tops().len(), 1);
+        let now = Utc::now();
+        let bad = |from: &str, to: &str, pairs: Vec<(PathBuf, PathBuf)>| {
+            MovePlan::new(from.into(), to.into(), pairs, now).is_err()
+        };
+        assert!(bad("relative", "/u/new", vec![]));
+        assert!(bad("/u/old", "/u/old/new", vec![]));
+        assert!(bad(
+            "/u/old/inner",
+            "/u/old2",
+            vec![("/u/old".into(), "/u/x".into())]
+        ));
+        assert!(bad(
+            "/u/old",
+            "/u/new",
+            vec![("/u/old/app-workspaces/w".into(), "/u/elsewhere".into())]
+        ));
+    }
+
+    #[test]
+    fn a_home_s_path_is_rewritten_but_where_it_names_a_folder_that_stays() {
+        let rewriter = Rewriter {
+            homes: vec![("/o/home".into(), "/n/home".into())],
+        };
+        let (text, found) = rewriter.apply(
+            "a = \"/o/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /o/home\ne = \"/o/home/agy-home/x\"\n",
+        );
+        assert_eq!(
+            text,
+            "a = \"/n/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /n/home\ne = \"/o/home/agy-home/x\"\n"
+        );
+        assert_eq!((found.rewritten, found.listed), (2, 1));
+        // A longer old home is matched first.
+        let nested = Rewriter {
+            homes: vec![
+                (
+                    "/o/home/app-workspaces/w".into(),
+                    "/n/home/app-workspaces/w".into(),
+                ),
+                ("/o/home".into(), "/n/home".into()),
+            ],
+        };
+        let (text, _) =
+            nested.apply("/o/home/app-workspaces/w/claude-config /o/home/app-workspaces/w/x");
+        assert_eq!(
+            text,
+            "/o/home/app-workspaces/w/claude-config /n/home/app-workspaces/w/x"
+        );
+    }
+
+    #[test]
+    fn the_database_files_are_known_by_name() {
+        for name in [
+            "smithagents.db",
+            "smithagents.db-wal",
+            "smithagents-cache.db-shm",
+        ] {
+            assert!(is_database_file(name), "{name}");
+        }
+        for name in ["secrets.toml", "smithagents.dbx", "other.db"] {
+            assert!(!is_database_file(name), "{name}");
+        }
+    }
+}

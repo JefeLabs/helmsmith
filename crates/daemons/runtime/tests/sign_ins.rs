@@ -56,7 +56,7 @@ use helmsmith_runtime::secrets::{AgentEnv, AgentEnvSource, EnvRefusal, SecretsSe
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig, ServiceError};
 use helmsmith_runtime::sign_ins::assignment::{digest, under, Assignment, Origin as HoldOrigin};
 use helmsmith_runtime::sign_ins::claude::{run_auth_status_from, StatusRun, CHECK_TIMEOUT};
-use helmsmith_runtime::sign_ins::record::SignInsRecord;
+use helmsmith_runtime::sign_ins::record::{SignInsRecord, RECORD_VERSION};
 use helmsmith_runtime::sign_ins::sources::{DaemonSources, SignInAgents};
 use helmsmith_runtime::sign_ins::{
     AgentSessions, AgentsBusy, QuietAgents, RowPlan, SignInError, SignInOptions, SignInService,
@@ -1266,7 +1266,7 @@ async fn a_version_1_record_is_upgraded_at_load_and_its_hold_is_in_the_store() {
     // The first read of the record is the service's first answer.
     assert_eq!(fx.svc.overview().await.interval_mins, Some(30));
     let stored = fx.stored_record().await;
-    assert_eq!(stored["version"], 2);
+    assert_eq!(stored["version"], RECORD_VERSION);
     assert_eq!(
         stored["agents"]["claude_code"],
         json!({"choice": "secrets", "label": "API (work)", "assigned_on": "2026-11-29"})
@@ -1280,7 +1280,7 @@ async fn a_version_1_record_is_upgraded_at_load_and_its_hold_is_in_the_store() {
     assert_eq!(hold.under, None);
     // A second start changes nothing.
     let again = fx.restarted().await.load().await;
-    assert_eq!(again.version, 2);
+    assert_eq!(again.version, RECORD_VERSION);
     assert_eq!(fx.stored_record().await, stored);
     assert_eq!(must(fx.store.program_holds().await, "the holds"), holds);
 }
@@ -1321,8 +1321,8 @@ async fn a_version_1_record_stays_version_1_while_its_hold_cannot_be_kept() {
     assert_eq!(fx.stored_record().await, stored);
     // The next start tries again, and this time the hold is kept.
     let again = fx.restarted().await.load().await;
-    assert_eq!(again.version, 2);
-    assert_eq!(fx.stored_record().await["version"], 2);
+    assert_eq!(again.version, RECORD_VERSION);
+    assert_eq!(fx.stored_record().await["version"], RECORD_VERSION);
     assert_eq!(must(fx.store.program_holds().await, "the holds").len(), 1);
 }
 
@@ -1368,7 +1368,7 @@ async fn a_save_refused_for_an_older_hold_is_allowed_once_a_later_run_keeps_it_a
         "the fixture",
     );
     let again = sources.load().await;
-    assert_eq!(fx.stored_record().await["version"], 2);
+    assert_eq!(fx.stored_record().await["version"], RECORD_VERSION);
     must(
         sources.save(&again).await,
         "a save after the record is kept",
@@ -1403,11 +1403,11 @@ async fn a_legacy_hold_never_replaces_a_hold_that_stands() {
         programs,
         fx.home.clone(),
     );
-    assert_eq!(sources.load().await.version, 2);
+    assert_eq!(sources.load().await.version, RECORD_VERSION);
     let holds = must(fx.store.program_holds().await, "the holds");
     assert_eq!(holds.len(), 1, "{holds:?}");
     assert_eq!(holds[0].1.reason, HoldReason::Limit);
-    assert_eq!(fx.stored_record().await["version"], 2);
+    assert_eq!(fx.stored_record().await["version"], RECORD_VERSION);
 }
 
 // ------------------------------------------- the agents' environment source

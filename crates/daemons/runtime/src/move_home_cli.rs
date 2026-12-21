@@ -1,0 +1,162 @@
+//! `helmsmithd move-home`: the app's way to move homes
+//! ([`helmsmith_runtime::move_home`]). Every path is an argument: the
+//! subcommand never resolves a default home, and refuses without
+//! `--from` and `--to`.
+//!
+//! ```text
+//! helmsmithd move-home (--check | --run | --go-back | --forget-old)
+//!     --from <old> --to <new> [--home-pair <old>=<new>]...
+//! ```
+//!
+//! `--check` prints each blocker as a JSON line; `--run` prints the report
+//! as JSON; `--go-back` and `--forget-old` print nothing. A failure is one
+//! line on standard error that names no path.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use helmsmith_runtime::move_home::{self, MoveError, MovePlan};
+
+const NAME: &str = "move-home";
+const EXIT_USAGE: u8 = 2;
+
+/// What `move-home` was asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Check,
+    Run,
+    GoBack,
+    ForgetOld,
+}
+
+/// Runs `move-home` when it is the first argument; `None` otherwise.
+pub fn try_dispatch(args: &[OsString]) -> Option<ExitCode> {
+    if args.first().and_then(|first| first.to_str()) != Some(NAME) {
+        return None;
+    }
+    Some(match parse(&args[1..]) {
+        Ok((mode, plan)) => run(mode, &plan),
+        Err(usage) => {
+            eprintln!("helmsmithd {NAME}: {usage}");
+            ExitCode::from(EXIT_USAGE)
+        }
+    })
+}
+
+/// The mode and the plan of `args`.
+fn parse(args: &[OsString]) -> Result<(Mode, MovePlan), String> {
+    let mut mode = None;
+    let (mut from, mut to, mut pairs) = (None, None, Vec::new());
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let word = arg.to_str().ok_or("an argument is not text")?;
+        let mut value = || {
+            rest.next()
+                .map(PathBuf::from)
+                .ok_or(format!("{word} needs a value"))
+        };
+        match word {
+            "--check" | "--run" | "--go-back" | "--forget-old" if mode.is_some() => {
+                return Err("give one of --check, --run, --go-back and --forget-old".into());
+            }
+            "--check" => mode = Some(Mode::Check),
+            "--run" => mode = Some(Mode::Run),
+            "--go-back" => mode = Some(Mode::GoBack),
+            "--forget-old" => mode = Some(Mode::ForgetOld),
+            "--from" => from = Some(value()?),
+            "--to" => to = Some(value()?),
+            "--home-pair" => {
+                let pair = value()?;
+                let text = pair.to_str().ok_or("a --home-pair is not text")?;
+                let (old, new) = text.split_once('=').ok_or("--home-pair is <old>=<new>")?;
+                pairs.push((PathBuf::from(old), PathBuf::from(new)));
+            }
+            _ => return Err(format!("unknown argument {word}")),
+        }
+    }
+    let mode = mode.ok_or("give one of --check, --run, --go-back and --forget-old")?;
+    let (Some(from), Some(to)) = (from, to) else {
+        return Err("needs --from and --to: it never moves a default home".into());
+    };
+    let plan = MovePlan::new(from, to, pairs, chrono::Utc::now()).map_err(|e| e.to_string())?;
+    Ok((mode, plan))
+}
+
+/// Runs `mode` on `plan`, printing what it says.
+fn run(mode: Mode, plan: &MovePlan) -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(e) => return failed(&MoveError::Io(e)),
+    };
+    let done: Result<Vec<String>, MoveError> = runtime.block_on(async {
+        match mode {
+            Mode::Check => Ok(move_home::blockers(plan)
+                .await?
+                .iter()
+                .map(|blocker| serde_json::to_string(blocker).unwrap_or_default())
+                .collect()),
+            Mode::Run => {
+                let report = move_home::move_homes(plan).await?;
+                Ok(vec![serde_json::to_string(&report).unwrap_or_default()])
+            }
+            Mode::GoBack => move_home::go_back(plan).map(|()| Vec::new()),
+            Mode::ForgetOld => move_home::forget_old(plan).map(|()| Vec::new()),
+        }
+    });
+    match done {
+        Ok(lines) => {
+            for line in lines {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => failed(&e),
+    }
+}
+
+fn failed(e: &MoveError) -> ExitCode {
+    eprintln!("helmsmithd {NAME}: {e}");
+    ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<OsString> {
+        words.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn move_home_needs_its_paths_and_one_mode() {
+        let usage = |words: &[&str]| parse(&args(words)).unwrap_err();
+        assert!(usage(&["--check"]).contains("needs --from and --to"));
+        assert!(usage(&["--run", "--from", "/a/old"]).contains("needs --from and --to"));
+        assert!(usage(&["--from", "/a/old", "--to", "/a/new"]).contains("give one of"));
+        assert!(usage(&["--check", "--run", "--from", "/a", "--to", "/b"]).contains("give one of"));
+        assert!(usage(&[
+            "--run",
+            "--from",
+            "/a/o",
+            "--to",
+            "/b/n",
+            "--home-pair",
+            "x"
+        ])
+        .contains("<old>=<new>"));
+        let (mode, plan) = parse(&args(&[
+            "--run",
+            "--from",
+            "/a/old",
+            "--to",
+            "/b/new",
+            "--home-pair",
+            "/a/old/app-workspaces/w=/b/new/app-workspaces/w",
+        ]))
+        .unwrap();
+        assert_eq!(mode, Mode::Run);
+        assert_eq!(plan.homes.len(), 2);
+        assert!(try_dispatch(&args(&["start"])).is_none());
+    }
+}

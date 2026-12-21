@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -20,8 +21,10 @@ use helmsmith_kernel::store::{Store, StoreError};
 
 /// The `settings` key the record is stored under.
 pub const SIGN_INS_KEY: &str = "sign_ins";
-/// The version this build writes.
-pub const RECORD_VERSION: u32 = 2;
+/// The version this build writes. Version 3 added [`SignInsRecord::own_folders`]
+/// and [`SignInsRecord::moved_from_settled`]; a version 2 record reads with
+/// neither.
+pub const RECORD_VERSION: u32 = 3;
 
 fn record_version() -> u32 {
     RECORD_VERSION
@@ -46,6 +49,17 @@ pub struct SignInsRecord {
     /// unless that program is assigned.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agents: BTreeMap<String, serde_json::Value>,
+    /// A program's own sign-in folder where it is not the home's own: the
+    /// folder a moved home's program kept signing in from, under the old
+    /// home. Keyed by program word, as `agents` is, so an entry of a program
+    /// this build does not know is kept as it was.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own_folders: BTreeMap<String, PathBuf>,
+    /// The old home whose move the first start on this home settled: the
+    /// folders above are stored once for it, never again (a folder cleared
+    /// on purpose stays cleared).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from_settled: Option<PathBuf>,
     /// Every other member, kept as it was read.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -57,6 +71,8 @@ impl Default for SignInsRecord {
             version: RECORD_VERSION,
             interval_mins: default_interval(),
             agents: BTreeMap::new(),
+            own_folders: BTreeMap::new(),
+            moved_from_settled: None,
             other: serde_json::Map::new(),
         }
     }
@@ -70,6 +86,8 @@ impl fmt::Debug for SignInsRecord {
             .field("version", &self.version)
             .field("interval_mins", &self.interval_mins)
             .field("agents", &self.agents.len())
+            .field("own_folders", &self.own_folders.len())
+            .field("moved_from_settled", &self.moved_from_settled.is_some())
             .field("other", &self.other.len())
             .finish()
     }
@@ -99,6 +117,24 @@ impl SignInsRecord {
             .get(program.adapter())
             .and_then(|entry| serde_json::from_value(entry.clone()).ok())
             .unwrap_or_default()
+    }
+
+    /// `program`'s stored own folder, if the record holds one.
+    pub fn own_folder_of(&self, program: AgentProgram) -> Option<&Path> {
+        self.own_folders
+            .get(program.adapter())
+            .map(PathBuf::as_path)
+    }
+
+    /// Stores `folder` as `program`'s own folder.
+    pub fn set_own_folder(&mut self, program: AgentProgram, folder: PathBuf) {
+        self.own_folders
+            .insert(program.adapter().to_owned(), folder);
+    }
+
+    /// Forgets `program`'s stored own folder: the home's own is used again.
+    pub fn clear_own_folder(&mut self, program: AgentProgram) {
+        self.own_folders.remove(program.adapter());
     }
 
     /// Records `program`'s assignment; every other program's entry stays as
@@ -195,6 +231,36 @@ mod tests {
     use crate::assignment::Assignment;
 
     #[test]
+    fn own_folders_are_kept_by_program_word_and_an_unknown_one_is_written_back() {
+        let read: SignInsRecord = serde_json::from_value(json!({"version": 2,
+            "own_folders": {"claude_code": "/path/to/old/claude-config",
+                            "future": "/path/to/old/future-home"}}))
+        .unwrap();
+        assert_eq!(
+            read.own_folder_of(AgentProgram::ClaudeCode),
+            Some(std::path::Path::new("/path/to/old/claude-config"))
+        );
+        assert_eq!(read.own_folder_of(AgentProgram::Codex), None);
+        assert_eq!(
+            read.moved_from_settled, None,
+            "an older record is unsettled"
+        );
+        let mut again = read.clone();
+        again.clear_own_folder(AgentProgram::ClaudeCode);
+        again.set_own_folder(AgentProgram::Agy, "/path/to/old/agy-home".into());
+        again.moved_from_settled = Some("/path/to/old".into());
+        let written = serde_json::to_value(&again).unwrap();
+        assert_eq!(
+            written["own_folders"],
+            json!({"agy": "/path/to/old/agy-home", "future": "/path/to/old/future-home"})
+        );
+        assert_eq!(written["moved_from_settled"], "/path/to/old");
+        let empty = serde_json::to_value(SignInsRecord::default()).unwrap();
+        assert!(empty.get("own_folders").is_none() && empty.get("moved_from_settled").is_none());
+        assert_eq!(empty["version"], 3);
+    }
+
+    #[test]
     fn a_missing_interval_is_fifteen_null_is_only_when_asked_and_another_number_the_default() {
         let read = |v: Value| {
             serde_json::from_value::<SignInsRecord>(v)
@@ -262,7 +328,7 @@ mod tests {
             "hold": {"reason": "refused", "since": "2026-11-29T10:42:07Z"}}))
         .unwrap();
         let up = upgrade(v1);
-        assert_eq!(up.record.version, 2);
+        assert_eq!(up.record.version, RECORD_VERSION);
         assert_eq!(
             up.record.assignment(AgentProgram::ClaudeCode).choice,
             SignInChoice::Secrets

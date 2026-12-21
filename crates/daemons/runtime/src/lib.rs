@@ -1,4 +1,5 @@
 pub mod api;
+pub mod move_home;
 pub mod programs;
 pub mod record_link_sources;
 #[cfg(all(test, feature = "test-util"))]

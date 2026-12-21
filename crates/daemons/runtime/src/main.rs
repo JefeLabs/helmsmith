@@ -49,6 +49,7 @@ use helmsmith_runtime::lifecycle::{
 };
 use helmsmith_runtime::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
 use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
+use helmsmith_runtime::move_home;
 use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
 use helmsmith_runtime::parts::close_all_open;
 use helmsmith_runtime::paths::{ensure_private_real_dir, Paths};
@@ -80,6 +81,7 @@ use helmsmith_runtime::tls::{
 };
 use tokio::net::TcpListener;
 
+mod move_home_cli;
 mod remote_ops;
 
 const USAGE: &str = "usage: helmsmithd [--home <dir>] [--claude-bin <path>] [--agy-bin <path>] \
@@ -260,7 +262,9 @@ enum HomeError {
 
 fn main() -> ExitCode {
     let raw_args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if let Some(code) = remote_ops::try_dispatch(&raw_args) {
+    if let Some(code) =
+        remote_ops::try_dispatch(&raw_args).or_else(|| move_home_cli::try_dispatch(&raw_args))
+    {
         return code;
     }
     let opts = match parse_args(raw_args) {
@@ -478,6 +482,7 @@ async fn run(
         store.clone(),
         isolation_agents(&store),
     );
+    let agy_folders = settle_a_moved_home(&store, paths, &engine).await;
     let sandboxes = sandbox_service(
         &opts,
         sandbox_adapters,
@@ -490,7 +495,7 @@ async fn run(
     let program_service = ProgramService::new(plugins.clone())
         .with_engine(engine.clone())
         .with_sandboxes(sandboxes)
-        .with_agy(AgyFolders::of(paths))
+        .with_agy(agy_folders)
         .with_agent_env_names(secrets.clone(), std::env::vars_os().collect());
     // Connected before anything can run a turn: a turn reads the monitor
     // once, at its start, and one started earlier would record nothing. Made
@@ -731,6 +736,26 @@ async fn run(
 /// never keeps the daemon from its idle exit; its token is a child of the
 /// daemon's, so a stopping daemon waits for no check. Nothing here delays
 /// readiness: the start's checks run in the service's own tasks.
+/// Before the program service: at a start on a moved home, the sign-in
+/// folders that stayed in the old home are stored once
+/// ([`move_home::settle_moved_home`]) and the sweep also lists the old home's
+/// label. Answers agy's folders, its own folder the stored one when the
+/// record holds one. A failure is logged by a fixed sentence: the start goes
+/// on with the home's own folders.
+async fn settle_a_moved_home(store: &Store, paths: &Paths, engine: &ContainerEngine) -> AgyFolders {
+    match move_home::settle_moved_home(store, &paths.home).await {
+        Ok(Some(moved)) => engine.sweep_also_home_label(moved.label),
+        Ok(None) => {}
+        Err(_) => tracing::warn!("a moved home's sign-in folders could not be settled"),
+    }
+    let mut folders = AgyFolders::of(paths);
+    let record = helmsmith_runtime::sign_ins::record::load(store).await;
+    if let Some(stored) = record.own_folder_of(AgentProgram::Agy) {
+        folders.home = stored.to_path_buf();
+    }
+    folders
+}
+
 fn start_sign_ins(
     store: &Store,
     secrets: &SecretsService,

@@ -55,6 +55,9 @@ struct Inner {
     in_flight: InFlight,
     /// The image's build, laid over the held answer by [`ContainerEngine::status`].
     build: Mutex<BuildState>,
+    /// The home labels the sweep lists beside this home's own: a moved
+    /// home's old one ([`ContainerEngine::sweep_also_home_label`]).
+    also_swept: Mutex<Vec<String>>,
 }
 
 /// Where the built image's build is. Holds a line the engine printed, so it
@@ -176,7 +179,22 @@ impl ContainerEngine {
                 checking: tokio::sync::Mutex::new(()),
                 in_flight: InFlight::default(),
                 build: Mutex::new(BuildState::Idle),
+                also_swept: Mutex::new(Vec::new()),
             }),
+        }
+    }
+
+    /// Has the sweep also list what is labelled with `label`, a home label
+    /// this home had before it was moved: what the old home's daemon left is
+    /// then removed as this home's own is.
+    pub fn sweep_also_home_label(&self, label: String) {
+        let mut also = self
+            .inner
+            .also_swept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !also.contains(&label) {
+            also.push(label);
         }
     }
 
@@ -280,7 +298,15 @@ impl ContainerEngine {
         let EngineFile::Found { path: file, .. } = self.inner.lookup.file() else {
             return Err(SweepFailed::Unavailable);
         };
-        let label = home_label(home);
+        let mut labels = vec![home_label(home)];
+        labels.extend(
+            self.inner
+                .also_swept
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .cloned(),
+        );
         let snapshot: Vec<_> = std::env::vars_os().collect();
         let ask = |args: Vec<String>| {
             let (file, snapshot) = (&file, &snapshot);
@@ -289,13 +315,15 @@ impl ContainerEngine {
         // A filter takes one label key: each key is listed alone.
         let (mut containers, mut containers_cut) = (Vec::new(), false);
         let (mut volumes, mut volumes_cut) = (Vec::new(), false);
-        for key in [HOME_LABEL, OLD_HOME_LABEL] {
-            let (names, cut) = listing(ask(ps_args_under(key, &label)).await)?;
-            containers.extend(names);
-            containers_cut |= cut;
-            let (names, cut) = listing(ask(volume_ls_args_under(key, &label)).await)?;
-            volumes.extend(names);
-            volumes_cut |= cut;
+        for label in &labels {
+            for key in [HOME_LABEL, OLD_HOME_LABEL] {
+                let (names, cut) = listing(ask(ps_args_under(key, label)).await)?;
+                containers.extend(names);
+                containers_cut |= cut;
+                let (names, cut) = listing(ask(volume_ls_args_under(key, label)).await)?;
+                volumes.extend(names);
+                volumes_cut |= cut;
+            }
         }
         for names in [&mut containers, &mut volumes] {
             names.sort();

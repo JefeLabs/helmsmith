@@ -8,9 +8,21 @@ use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::AgentProgram;
 
-/// The folder of `program` under `home`; agy has none (it keeps its login
-/// for the whole user).
-pub fn own_folder(home: &Path, program: AgentProgram) -> Option<PathBuf> {
+/// The folder of `program`: `stored` when the record holds one (a moved
+/// home's program keeps the folder it signed in from), else the one under
+/// `home`. agy has none here: its folder is its `--gemini_dir`, which the
+/// daemon gives it apart from any sign-in, and its stored entry is read there.
+pub fn own_folder(stored: Option<&Path>, home: &Path, program: AgentProgram) -> Option<PathBuf> {
+    match program {
+        AgentProgram::Agy => None,
+        _ => stored
+            .map(Path::to_path_buf)
+            .or_else(|| home_own_folder(home, program)),
+    }
+}
+
+/// The folder of `program` under `home`, whatever the record holds.
+fn home_own_folder(home: &Path, program: AgentProgram) -> Option<PathBuf> {
     match program {
         AgentProgram::ClaudeCode => Some(home.join("claude-config")),
         AgentProgram::Codex => Some(home.join("codex-home")),
@@ -81,9 +93,10 @@ mod tests {
     fn an_own_folder_is_made_private_and_nothing_inside_it_is_touched() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let path = own_folder(tmp.path(), AgentProgram::Codex).unwrap();
+        let path = own_folder(None, tmp.path(), AgentProgram::Codex).unwrap();
         assert!(
-            path.ends_with("codex-home") && own_folder(tmp.path(), AgentProgram::Agy).is_none()
+            path.ends_with("codex-home")
+                && own_folder(None, tmp.path(), AgentProgram::Agy).is_none()
         );
         make_own_folder(&path).unwrap();
         std::fs::write(path.join("auth.json"), b"stand-in").unwrap();
@@ -103,9 +116,24 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_folder_wins_and_agy_has_none_here() {
+        let home = Path::new("/path/to/new");
+        let old = Path::new("/path/to/old/claude-config");
+        assert_eq!(
+            own_folder(Some(old), home, AgentProgram::ClaudeCode),
+            Some(old.to_path_buf())
+        );
+        assert_eq!(
+            own_folder(None, home, AgentProgram::ClaudeCode),
+            Some(home.join("claude-config"))
+        );
+        assert_eq!(own_folder(Some(old), home, AgentProgram::Agy), None);
+    }
+
+    #[test]
     fn claude_codes_folder_is_claude_config_and_an_error_names_no_path() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = own_folder(tmp.path(), AgentProgram::ClaudeCode).unwrap();
+        let path = own_folder(None, tmp.path(), AgentProgram::ClaudeCode).unwrap();
         assert!(path.ends_with("claude-config"));
         std::fs::write(&path, b"x").unwrap();
         let e = make_own_folder(&path).unwrap_err();
