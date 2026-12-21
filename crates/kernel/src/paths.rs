@@ -572,7 +572,7 @@ mod tests {
     /// here.
     #[test]
     fn every_name_joined_to_a_home_is_the_home_s_own() {
-        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let crates = helmsmith_test_support::repo_root().join("crates");
         let mut files = Vec::new();
         source_files(&crates, false, &mut files);
         assert!(files.len() > 100, "the product's code was not found");
