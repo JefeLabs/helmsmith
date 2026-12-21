@@ -5,7 +5,8 @@ use std::time::Duration;
 use common::*;
 use helmsmith_flows_service::engine::{StartReason, StepEvent};
 use helmsmith_flows_service::rows::runs::FlowRunRows;
-use helmsmith_protocol::flow_run::{RunState, StepState};
+use helmsmith_flows_service::runs::FlowRunError;
+use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepState};
 use serde_json::json;
 
 #[tokio::test]
@@ -108,6 +109,105 @@ async fn a_drain_that_panics_leaves_the_outbox_to_the_next_caller() {
     assert!(ended.is_err_and(|e| e.is_panic()));
     let run_id = w.only_run_id().await;
     the_next_caller_drains(&w, run_id).await;
+}
+
+/// Asks for something of the run that takes its lock (a retry, which a run
+/// that has not failed refuses), and fails unless it answers within 10
+/// seconds.
+async fn the_lock_is_free(w: &RunWorld, run_id: helmsmith_protocol::ids::FlowRunId) {
+    let asked = tokio::time::timeout(Duration::from_secs(10), w.runs.retry(run_id, "a")).await;
+    assert!(
+        matches!(asked, Ok(Err(FlowRunError::WrongState(_)))),
+        "the run's lock was held while the runner worked"
+    );
+}
+
+#[tokio::test]
+async fn the_run_s_lock_is_free_while_a_stop_is_delivered() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let held = w.runner.hold_stops();
+    let runs = w.runs.clone();
+    let stopping = tokio::spawn(async move { runs.stop(run.id).await });
+    wait_until("stop a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1", "stop a 1"]
+    })
+    .await;
+    the_lock_is_free(&w, run.id).await;
+    drop(held);
+    let stopped = tokio::time::timeout(Duration::from_secs(10), stopping)
+        .await
+        .must()
+        .must()
+        .must();
+    assert_eq!(stopped.state, RunState::Stopped);
+    assert!(w.store.owed_stops().await.must().is_empty());
+}
+
+#[tokio::test]
+async fn the_run_s_lock_is_free_while_an_act_is_delivered() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let held = w.runner.hold_acts();
+    let runs = w.runs.clone();
+    let acting = tokio::spawn(async move { runs.step_done(run.id, "a").await });
+    wait_until("act a 1 done reached the runner", || {
+        w.runner.calls() == ["start a 1", "act a 1 done"]
+    })
+    .await;
+    the_lock_is_free(&w, run.id).await;
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(10), acting)
+        .await
+        .must()
+        .must()
+        .must();
+    assert_eq!(w.runner.acted().len(), 1);
+}
+
+#[tokio::test]
+async fn a_refusal_is_discarded_once_its_attempt_was_written_again() {
+    let w = RunWorld::new().await;
+    w.runner.refuse_start("a", "No room.");
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    let run_id = w.only_run_id().await;
+    // The attempt is still live, but its row is no longer as its start
+    // wrote it.
+    w.runs
+        .exits()
+        .report(
+            run_id,
+            "a",
+            1,
+            StepEvent::NeedsYou {
+                reason: NeedsYouReason::Agent,
+                message: "Which table?".into(),
+            },
+        )
+        .await
+        .must();
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(10), begun)
+        .await
+        .must()
+        .must()
+        .must();
+    let run = w.runs.get(run_id, false).await.must();
+    assert_eq!(
+        (run.steps[1].state, run.steps[1].error_name.as_deref()),
+        (StepState::NeedsYou, None)
+    );
 }
 
 #[tokio::test]

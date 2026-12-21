@@ -33,6 +33,7 @@ pub struct FakeRunner {
     starts: Arc<AsyncMutex<()>>,
     stops: Arc<AsyncMutex<()>>,
     statuses: Arc<AsyncMutex<()>>,
+    acts: Arc<AsyncMutex<()>>,
 }
 
 fn kind_word(kind: StepKind) -> String {
@@ -112,6 +113,11 @@ impl FakeRunner {
     /// it was asked.
     pub fn hold_statuses(&self) -> OwnedMutexGuard<()> {
         held(&self.statuses)
+    }
+
+    /// Holds every `act` the same way.
+    pub fn hold_acts(&self) -> OwnedMutexGuard<()> {
+        held(&self.acts)
     }
 }
 
@@ -198,9 +204,11 @@ impl StepRunner for FakeRunner {
             StepAction::Again => "again",
             StepAction::Merge(_) => "merge",
         };
-        let mut calls = self.inner();
-        calls.calls.push(format!("act {step} {attempt} {word}"));
-        calls.acted.push((step.to_owned(), attempt, action));
+        self.inner()
+            .calls
+            .push(format!("act {step} {attempt} {word}"));
+        let _held = self.acts.lock().await;
+        self.inner().acted.push((step.to_owned(), attempt, action));
         Ok(())
     }
 }
