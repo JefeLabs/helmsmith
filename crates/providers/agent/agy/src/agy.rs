@@ -48,6 +48,11 @@ pub const PLAN_LOGS_KEPT: usize = 10;
 /// A run whose folder or log cannot be made fails with these words (no path).
 pub const FOLDER_UNMADE: &str = "agy's own folder could not be made";
 
+/// What a run says when agy's own folder, one kept in an old home after a
+/// move, is gone: it is never made again.
+pub const FOLDER_GONE: &str =
+    "agy's sign-in folder is gone, so agy cannot start. Sign in to agy again from Settings.";
+
 /// A structured run's first-step failure, matched by the harness alone (no person reads it).
 pub(crate) const NO_FIRST_STEP: &str = "agy started no step in time";
 
@@ -71,6 +76,10 @@ const ADC_VARIABLE: &str = "AGY_ADC_AUTH";
 #[derive(Clone)]
 pub struct AgyFolders {
     pub home: PathBuf,
+    /// `home` is a folder kept from before a move (stored as agy's own): it
+    /// is only checked, never made, since made it would bring back the old
+    /// home it was in.
+    pub kept: bool,
     pub plan: PathBuf,
     pub logs: PathBuf,
     pub schemas: PathBuf,
@@ -87,6 +96,7 @@ impl AgyFolders {
     pub fn of(paths: &Paths) -> AgyFolders {
         AgyFolders {
             home: paths.agy_home(),
+            kept: false,
             plan: paths.agy_plan_dir(),
             logs: paths.agy_logs_dir(),
             schemas: paths.schemas_dir(),
@@ -268,8 +278,9 @@ impl AgyHarness {
     ///
     /// # Errors
     /// [`HarnessError::ProgramUnavailable`] for a turn in a place agy does not
-    /// run in; [`HarnessError::Failed`] with [`FOLDER_UNMADE`] when agy's
-    /// folder or log cannot be made; and, as the runner says,
+    /// run in; [`HarnessError::Failed`] with [`FOLDER_GONE`] when agy's kept
+    /// folder is gone, or [`FOLDER_UNMADE`] when its folder or log cannot be
+    /// made; and, as the runner says,
     /// [`HarnessError::MissingCwd`] and [`HarnessError::Spawn`].
     pub async fn run_turn_from(
         &self,
@@ -279,10 +290,7 @@ impl AgyHarness {
         if let Some(refused) = place_refusal(AgentProgram::Agy, &req.place) {
             return Err(refused);
         }
-        let log = new_log(&self.folders).map_err(|e| {
-            tracing::debug!("agy's own folder was not made: {:?}", e.kind());
-            HarnessError::Failed(FOLDER_UNMADE.to_owned())
-        })?;
+        let log = new_log(&self.folders).map_err(|e| unmade(&self.folders, &e))?;
         let (env, on_key) = self.environment(&req.env, snapshot);
         let args = self.turn_args(&req, &log, on_key);
         let mut cmd = process::command(&self.bin, args, &req.cwd);
@@ -313,8 +321,9 @@ impl AgyHarness {
     ///
     /// # Errors
     /// As `Harness::run_structured`: [`HarnessError::Failed`] with
-    /// [`FOLDER_UNMADE`] or [`SCHEMA_UNWRITTEN`] when agy's folder, its log or
-    /// the schema file cannot be made; [`HarnessError::Timeout`] past
+    /// [`FOLDER_GONE`], [`FOLDER_UNMADE`] or [`SCHEMA_UNWRITTEN`] when agy's
+    /// kept folder is gone, or its folder, its log or the schema file cannot
+    /// be made; [`HarnessError::Timeout`] past
     /// `req.timeout`; [`HarnessError::NoFirstStep`] when no step began in
     /// time; [`HarnessError::Refused`] or [`HarnessError::Failed`] for an
     /// error result; [`HarnessError::InvalidOutput`] for a result with no
@@ -325,10 +334,7 @@ impl AgyHarness {
         req: StructuredRequest,
         snapshot: Vec<(OsString, OsString)>,
     ) -> Result<StructuredResult, HarnessError> {
-        let log = new_log(&self.folders).map_err(|e| {
-            tracing::debug!("agy's own folder was not made: {:?}", e.kind());
-            HarnessError::Failed(FOLDER_UNMADE.to_owned())
-        })?;
+        let log = new_log(&self.folders).map_err(|e| unmade(&self.folders, &e))?;
         // Held to the end of this call, so the file goes however it ends.
         let schema = SchemaFile::write(&self.folders, &req.schema).map_err(|e| {
             tracing::debug!("agy's schema file was not written: {:?}", e.kind());
@@ -606,11 +612,44 @@ pub fn place_refusal(program: AgentProgram, place: &TurnPlace) -> Option<Harness
     })
 }
 
-/// Makes agy's `home` and `logs` folders (0700), removes the oldest logs so
-/// that one fewer than [`LOGS_KEPT`] remain, and names this run's:
+/// The failure of a run whose folder or log was not ready: [`FOLDER_GONE`]
+/// when agy's kept folder is gone, else [`FOLDER_UNMADE`].
+fn unmade(folders: &AgyFolders, e: &io::Error) -> HarnessError {
+    tracing::debug!("agy's own folder was not made: {:?}", e.kind());
+    if folders.kept && !is_real_dir(&folders.home) {
+        HarnessError::Failed(FOLDER_GONE.to_owned())
+    } else {
+        HarnessError::Failed(FOLDER_UNMADE.to_owned())
+    }
+}
+
+/// Whether `path` is a folder, never a link.
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
+}
+
+/// agy's own folder, ready for a run: the home's own is made (0700); a kept
+/// one ([`AgyFolders::kept`]) is only checked, never made.
+fn ready_home(folders: &AgyFolders) -> io::Result<()> {
+    if !folders.kept {
+        return ensure_private_real_dir(&folders.home);
+    }
+    if is_real_dir(&folders.home) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "agy's kept folder is not there",
+        ))
+    }
+}
+
+/// Makes agy's `home` (unless it is a kept one, only checked) and `logs`
+/// folders (0700), removes the oldest logs so that one fewer than
+/// [`LOGS_KEPT`] remain, and names this run's:
 /// `<logs>/<UTC start as 20261129T120000Z>-<8 hex>.log`.
 pub(crate) fn new_log(folders: &AgyFolders) -> io::Result<PathBuf> {
-    ensure_private_real_dir(&folders.home)?;
+    ready_home(folders)?;
     ensure_private_real_dir(&folders.logs)?;
     log_in(&folders.logs, LOGS_KEPT)
 }
@@ -618,7 +657,7 @@ pub(crate) fn new_log(folders: &AgyFolders) -> io::Result<PathBuf> {
 /// [`new_log`] for a plan run: in [`AgyFolders::plan_logs`] (0700 too), with
 /// one fewer than [`PLAN_LOGS_KEPT`] left, so the turns' logs stay as they are.
 pub(crate) fn new_plan_log(folders: &AgyFolders) -> io::Result<PathBuf> {
-    ensure_private_real_dir(&folders.home)?;
+    ready_home(folders)?;
     ensure_private_real_dir(&folders.logs)?;
     let plan_logs = folders.plan_logs();
     ensure_private_real_dir(&plan_logs)?;

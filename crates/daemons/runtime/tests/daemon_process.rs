@@ -2726,7 +2726,17 @@ fn spawn_with_agy_on(
 /// `<tmp>/folder`.
 #[cfg(unix)]
 async fn agy_agent(daemon: &mut Daemon, tmp: &Path) -> (helmsmith_client::Client, Agent) {
-    let info = daemon.wait_for_lockfile(&tmp.join("home")).await;
+    agy_agent_on(daemon, tmp, &tmp.join("home")).await
+}
+
+/// [`agy_agent`] of a daemon over `home`.
+#[cfg(unix)]
+async fn agy_agent_on(
+    daemon: &mut Daemon,
+    tmp: &Path,
+    home: &Path,
+) -> (helmsmith_client::Client, Agent) {
+    let info = daemon.wait_for_lockfile(home).await;
     let client = helmsmith_client::Client::new(&info);
     let folder = tmp.join("folder");
     std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
@@ -6529,21 +6539,64 @@ async fn after_the_move_an_own_folder_sign_in_keeps_its_old_folder() {
     assert!(!old.exists(), "the removed old home was made again");
 }
 
+/// A turn of agy's agent `agent` after the old home (`homes.0`) was
+/// removed: it ends saying agy's folder is gone, and neither the old home
+/// nor an `agy-home` in the new home (`homes.1`) is made.
+#[cfg(unix)]
+async fn agy_folder_gone(
+    client: &helmsmith_client::Client,
+    daemon: &Daemon,
+    agent: AgentId,
+    homes: (&Path, &Path),
+    when: &str,
+) {
+    let (old, new) = homes;
+    let ended = send_turn(client, daemon, agent, when).await;
+    assert_eq!(
+        ended.state,
+        AgentState::Dead,
+        "{when}; log:\n{}",
+        daemon.log_text()
+    );
+    let chat = client
+        .messages(agent, 0)
+        .await
+        .unwrap_or_else(|e| panic!("{when}: the chat: {e}"));
+    let said = chat.last().map(|m| m.text.clone()).unwrap_or_default();
+    assert!(
+        said.contains(
+            "agy's sign-in folder is gone, so agy cannot start. \
+             Sign in to agy again from Settings."
+        ),
+        "{when}: {said}"
+    );
+    assert!(!old.exists(), "{when}: the removed old home was made again");
+    assert!(
+        !new.join("agy-home").exists(),
+        "{when}: agy ran in the new home's folder"
+    );
+}
+
 /// agy keeps the folder it ran in (`agy-home`) after the move: the first
 /// start on the new home stores it, the next turn is given it as
-/// `--gemini_dir`, and the new home has none.
+/// `--gemini_dir`, and the new home has none. Once the person removes the
+/// old home, while the daemon runs or before it starts, the folder is never
+/// made again: agy's turn says why it cannot start, and the resolver still
+/// gives the new home.
 #[cfg(unix)]
 #[tokio::test]
 async fn after_the_move_agy_keeps_its_old_folder() {
+    use helmsmith_protocol::daemon::{resolve_home, HomeInputs, HomeKind, RealDisk};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
+    let user = dir.join("user");
+    let old = user.join(".smithagents");
     let agy = agy_stand_in(dir, "agy_stream_hello.jsonl", &[]);
-    let mut daemon = spawn_with_agy(dir, &agy, &[]);
-    let (client, agent) = agy_agent(&mut daemon, dir).await;
+    let mut daemon = spawn_with_agy_on(dir, &old, "daemon", &agy, &[]);
+    let (client, agent) = agy_agent_on(&mut daemon, dir, &old).await;
     let ended = send_turn(&client, &daemon, agent.id, "hi").await;
     assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
     daemon.stop_for_its_whole_log().await;
-    let old = dir.join("home");
     assert!(
         old.join("agy-home").is_dir(),
         "agy ran in no folder of its own"
@@ -6566,16 +6619,28 @@ async fn after_the_move_agy_keeps_its_old_folder() {
         "the new home has an agy-home"
     );
 
-    // The person removes the old home: agy's kept folder is never made
-    // again. Moved aside here, not deleted.
-    moved.stop_for_its_whole_log().await;
+    // The person removes the old home while the daemon runs. Moved aside
+    // here, not deleted.
     std::fs::rename(&old, dir.join("old-aside")).unwrap_or_else(|e| panic!("moving aside: {e}"));
+    agy_folder_gone(&client, &moved, agent.id, (&old, &new), "while it runs").await;
+    moved.stop_for_its_whole_log().await;
+
+    // Started again with the old home gone: the same.
     let mut again = spawn_with_agy_on(dir, &new, "again", &agy, &[]);
     let info = again.wait_for_lockfile(&new).await;
     let client = helmsmith_client::Client::new(&info);
-    let _ = client.send_message(agent.id, "after").await;
+    agy_folder_gone(&client, &again, agent.id, (&old, &new), "after a start").await;
     again.stop_for_its_whole_log().await;
     assert!(!old.exists(), "the removed old home was made again");
+    let inputs = HomeInputs {
+        given: None,
+        old_given: None,
+        user_home: Some(user.clone()),
+        no_real_home: false,
+    };
+    let home = resolve_home(&inputs, &RealDisk).unwrap_or_else(|e| panic!("{e}"));
+    assert!(home.path == new, "the resolver does not give the new home");
+    assert_eq!(home.kind, HomeKind::New);
 }
 
 // Five intents queued behind a limit of one: the first one's turn is

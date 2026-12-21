@@ -740,8 +740,10 @@ async fn run(
 /// folders that stayed in the old home are stored once
 /// ([`move_home::settle_moved_home`]) and the sweep also lists the old home's
 /// label. Answers agy's folders, its own folder the stored one when the
-/// record holds one. A failure is logged by a fixed sentence: the start goes
-/// on with the home's own folders.
+/// record holds one, kept: only checked at each run, never made, so a run
+/// after the old home was removed says the folder is gone. A failure is
+/// logged by a fixed sentence: the start goes on with the home's own
+/// folders.
 async fn settle_a_moved_home(store: &Store, paths: &Paths, engine: &ContainerEngine) -> AgyFolders {
     match move_home::settle_moved_home(store, &paths.home).await {
         Ok(Some(moved)) => engine.sweep_also_home_label(moved.label),
@@ -751,11 +753,9 @@ async fn settle_a_moved_home(store: &Store, paths: &Paths, engine: &ContainerEng
     let mut folders = AgyFolders::of(paths);
     let record = helmsmith_runtime::sign_ins::record::load(store).await;
     // Never made again: made, it would bring back the old home it was in.
-    if let Some(stored) = record
-        .own_folder_of(AgentProgram::Agy)
-        .filter(|stored| stored.is_dir())
-    {
+    if let Some(stored) = record.own_folder_of(AgentProgram::Agy) {
         folders.home = stored.to_path_buf();
+        folders.kept = true;
     }
     folders
 }

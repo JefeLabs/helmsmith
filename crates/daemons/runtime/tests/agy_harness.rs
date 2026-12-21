@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use helmsmith_agent_agy::agy::{
-    AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, PLAN_LOGS_KEPT, SCHEMA_UNWRITTEN,
+    AgyFolders, AgyHarness, FOLDER_GONE, FOLDER_UNMADE, LOGS_KEPT, PLAN_LOGS_KEPT, SCHEMA_UNWRITTEN,
 };
 use helmsmith_agent_agy::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
 use helmsmith_contracts::agent::{
@@ -129,6 +129,7 @@ fn setup(vars: &[(&str, &str)]) -> Env {
     let wrapper = shell_script(&dir.path().join("agy"), &body);
     let folders = AgyFolders {
         home: home.join("agy-home"),
+        kept: false,
         plan: home.join("agy-plan"),
         logs: home.join("logs").join("agy"),
         schemas: home.join("run").join("schemas"),
@@ -691,6 +692,49 @@ async fn a_folder_that_cannot_be_made_fails_with_fixed_words() {
         Ok(_) => panic!("the turn ran"),
     }
     assert!(!env.file("args").exists(), "nothing ran");
+}
+
+/// agy's own folder kept in an old home after a move, then gone: a turn, a
+/// structured run and a plan run never make it (nor the old home above it),
+/// and the turn and the structured run say why agy cannot start.
+#[tokio::test]
+async fn a_kept_folder_that_is_gone_is_never_made_and_says_so() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let mut env = setup(&[(name, &value)]);
+    let old = env.dir.path().join("old");
+    env.harness.folders.home = old.join("agy-home");
+    env.harness.folders.kept = true;
+    match env
+        .harness
+        .run_turn_from(req(&env, "hello"), snapshot(&env))
+        .await
+    {
+        Err(HarnessError::Failed(text)) => assert_eq!(text, FOLDER_GONE),
+        Err(other) => panic!("not the fixed words: {other}"),
+        Ok(_) => panic!("the turn ran"),
+    }
+    match env
+        .harness
+        .run_structured_from(structured_req(&env), snapshot(&env))
+        .await
+    {
+        Err(HarnessError::Failed(text)) => assert_eq!(text, FOLDER_GONE),
+        Err(other) => panic!("not the fixed words: {other}"),
+        Ok(_) => panic!("the run ran"),
+    }
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: false }
+    );
+    assert!(!old.exists(), "the old home was made again");
+    assert!(!env.file("args").exists(), "agy ran");
+    // There, it is used as it is.
+    std::fs::create_dir_all(old.join("agy-home")).unwrap();
+    let ran = env
+        .harness
+        .run_turn_from(req(&env, "hello"), snapshot(&env))
+        .await;
+    assert!(ran.is_ok(), "a kept folder that is there was refused");
 }
 
 // The structured run: a polish pass.
