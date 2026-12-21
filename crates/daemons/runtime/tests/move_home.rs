@@ -812,6 +812,58 @@ async fn go_back_and_forget_old_follow_the_markers() {
     );
 }
 
+/// Going back is no longer offered once the person said Done: it is
+/// refused, in-process and by the subcommand, and nothing changes. Before
+/// that, a daemon running on the new home blocks it.
+#[tokio::test]
+async fn go_back_after_done_is_refused_and_a_daemon_on_the_new_home_blocks_it() {
+    use helmsmith_runtime::lifecycle::acquire_instance_lock;
+    use helmsmith_runtime::paths::Paths;
+    const DONE: &str = "This move was finished with Done, so going back is no longer offered.";
+    let user = User::new();
+    let plan = user.plan(&[], 0);
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    let running = acquire_instance_lock(&Paths {
+        home: user.new_home(),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        matches!(go_back(&plan), Err(MoveError::Blocked(1))),
+        "going back under a running daemon was not refused"
+    );
+    drop(running);
+    assert!(
+        user.old().join("moved-to").is_file(),
+        "moved-to was removed"
+    );
+    assert!(user.new_home().is_dir(), "the new home was set aside");
+
+    forget_old(&plan).unwrap_or_else(|e| panic!("{e}"));
+    let before = tree(user.tmp.path());
+    match go_back(&plan) {
+        Err(e) => assert_eq!(e.to_string(), DONE),
+        Ok(()) => panic!("going back after Done was not refused"),
+    }
+    let (old, new) = (user.old(), user.new_home());
+    let out = move_home_command(
+        &user.home(),
+        &[
+            OsStr::new("--go-back"),
+            OsStr::new("--from"),
+            old.as_os_str(),
+            OsStr::new("--to"),
+            new.as_os_str(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(DONE));
+    assert!(
+        tree(user.tmp.path()) == before,
+        "going back changed something"
+    );
+    assert_eq!(user.resolved().1, HomeKind::New);
+}
+
 /// The first start's step stores the folders that stayed once: a folder
 /// cleared on purpose afterwards stays cleared at the next start.
 #[tokio::test]

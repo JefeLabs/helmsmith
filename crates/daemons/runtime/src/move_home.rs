@@ -181,6 +181,8 @@ pub enum MoveError {
     TargetExists,
     #[error("a copy of this move's time is already there")]
     StagingExists,
+    #[error("This move was finished with Done, so going back is no longer offered.")]
+    Done,
     #[error("the copy was stopped")]
     Stopped,
     #[error("a copied database does not match its backup: {0}")]
@@ -1030,13 +1032,33 @@ async fn table_names(conn: &mut SqliteConnection) -> Result<Vec<String>, sqlx::E
 
 /// Going back: each old home's `moved-to` is removed, so it is the home
 /// again, and each new home is set aside as `<new>.gone-back-<time>` (never
-/// deleted). A home inside another moves with it.
+/// deleted), with each new home's instance lock held. A home inside another
+/// moves with it.
 ///
 /// # Errors
-/// [`MoveError::Plan`] when an old home is not there; [`MoveError::Io`]
-/// when a marker or a folder cannot be changed.
+/// [`MoveError::Plan`] when an old home is not there or its marker cannot
+/// be read; [`MoveError::Done`] once the person said Done;
+/// [`MoveError::Blocked`] when a daemon runs on a new home;
+/// [`MoveError::Io`] when a marker or a folder cannot be changed.
 pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
     old_homes_are_there(plan)?;
+    for (old, _) in &plan.homes {
+        if read_moved_to(old)?.is_some_and(|moved| moved.done) {
+            return Err(MoveError::Done);
+        }
+    }
+    // Held while the new homes are set aside: no daemon runs on one.
+    let _locks = plan
+        .homes
+        .iter()
+        .filter(|(_, new)| fs::metadata(new).is_ok_and(|found| found.is_dir()))
+        .map(|(_, new)| {
+            acquire_instance_lock(&Paths { home: new.clone() }).map_err(|e| match e {
+                LockError::AlreadyRunning => MoveError::Blocked(1),
+                LockError::Io(e) => MoveError::Io(e),
+            })
+        })
+        .collect::<Result<Vec<InstanceLock>, MoveError>>()?;
     for (old, _) in &plan.homes {
         match fs::remove_file(old.join(MOVED_TO)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
@@ -1048,6 +1070,18 @@ pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
         fs::rename(new, beside(new, "gone-back", &plan.stamp)?)?;
     }
     Ok(())
+}
+
+/// What `old`'s `moved-to` holds; `None` when it has none.
+fn read_moved_to(old: &Path) -> Result<Option<MovedTo>, MoveError> {
+    let text = match fs::read(old.join(MOVED_TO)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    serde_json::from_slice(&text)
+        .map(Some)
+        .map_err(|_| MoveError::Plan("a home's moved-to marker cannot be read"))
 }
 
 /// The person is done with the old homes: each one's `moved-to` says so,
@@ -1062,15 +1096,7 @@ pub fn forget_old(plan: &MovePlan) -> Result<(), MoveError> {
     old_homes_are_there(plan)?;
     for (old, _) in &plan.homes {
         let marker = old.join(MOVED_TO);
-        let text = match fs::read(&marker) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(MoveError::Plan("a home was not moved"));
-            }
-            Err(e) => return Err(e.into()),
-        };
-        let mut moved: MovedTo = serde_json::from_slice(&text)
-            .map_err(|_| MoveError::Plan("a home's moved-to marker cannot be read"))?;
+        let mut moved = read_moved_to(old)?.ok_or(MoveError::Plan("a home was not moved"))?;
         moved.done = true;
         write_private(
             &marker,
