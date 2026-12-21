@@ -620,6 +620,18 @@ async fn stop_ends_a_run_whose_row_cannot_be_read() {
         retry(&app, id, "a").await.1["error"],
         json!("run_unreadable")
     );
+    // A press goes as the run's state column says: refused while it is live.
+    let press = |app: axum::Router| async move {
+        let path = format!("/v1/flow-runs/{id}/pull-request");
+        call(
+            &app,
+            Method::POST,
+            &path,
+            Some(json!({"repository": "shop-web"})),
+        )
+        .await
+    };
+    assert_eq!(press(app.clone()).await.1["error"], json!("wrong_state"));
     let before = untouched(&s, id).await;
     let (status, stopped) = call(
         &app,
@@ -632,6 +644,11 @@ async fn stop_ends_a_run_whose_row_cannot_be_read() {
     assert_eq!(s.runner.stopped(), [("a".to_owned(), 1)]);
     assert_eq!(untouched(&s, id).await, before);
     assert!(s.fx.store.owed_stops().await.must().is_empty());
+    // Stopped, it goes on to the delivery, which this world has not got.
+    assert_eq!(
+        press(app.clone()).await.1["error"],
+        json!("flows_unavailable")
+    );
     assert_eq!(
         s.fx.intents.resolve(intent).await.must().state,
         helmsmith_protocol::intent::IntentState::Resolved
@@ -807,10 +824,19 @@ async fn the_run_s_pull_request_pushes_its_branch_and_opens_a_draft() {
     );
     let lines = flows_support::floored(log.lines(""));
     let home = std::env::var("HOME").must();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("a run's branch was pushed")),
+        "{lines:?}"
+    );
+    let copy = pr.s.copy(pr.intent, "shop-web");
     let kept_out = [
         flows_support::TOKEN,
         pr.dir.path().to_str().must(),
         pr.s.web.path.to_str().must(),
+        pr.s.fx.paths.home.to_str().must(),
+        copy.to_str().must(),
         home.as_str(),
     ];
     assert!(
@@ -952,17 +978,25 @@ async fn the_run_s_push_runs_no_hook_and_no_filter() {
     scratch_git(&copy, &["add", "more.txt"]);
     scratch_git(&copy, &["reset", "-q", "more.txt"]);
     std::fs::remove_file(copy.join("more.txt")).must();
-    for mark in ["pre-push", "reference-transaction", "configured", "clean"] {
+    for mark in ["pre-push", "reference-transaction", "clean"] {
         assert!(
             marks.join(mark).exists(),
             "{mark} did not run for the test's own git"
         );
         std::fs::remove_file(marks.join(mark)).must();
     }
+    // Only a git that runs hooks from its configuration runs this one.
+    let configured_fired = marks.join("configured").exists();
+    if configured_fired {
+        std::fs::remove_file(marks.join("configured")).must();
+    }
     let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(pr.origin_tip(&pr.branch), Some(tip));
     for mark in ["pre-push", "reference-transaction", "configured", "clean"] {
-        assert!(!marks.join(mark).exists(), "{mark} ran for the run's push");
+        assert!(
+            !marks.join(mark).exists(),
+            "{mark} ran for the run's push (the configured hook ran for the test's own git: {configured_fired})"
+        );
     }
 }

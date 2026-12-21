@@ -458,7 +458,7 @@ async fn first_line_of(path: &Path) -> Option<Vec<u8>> {
 /// person's or of the system's), the common folder pinned to the recorded
 /// one, and nothing fetched. Its removal writes no index, so no index hook
 /// has an event to fire on.
-fn remove_command(
+pub(super) fn remove_command(
     repository: &Path,
     hooks: &HooksOff,
     attr_source: &str,

@@ -2242,6 +2242,49 @@ async fn a_rewritten_entry_keeps_the_copy_and_runs_nothing() {
 }
 
 #[tokio::test]
+async fn the_clean_removal_is_forced_pinned_and_fetches_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = repo_with_copy(tmp.path());
+    plain_git(&repo, &["config", "hook.marker.event", "post-index-change"]);
+    plain_git(&repo, &["config", "hook.marker.command", "true"]);
+    let hooks = HooksOff::read_strictly(&repo).await.unwrap();
+    let folders = GitFolders {
+        git_dir: repo.join(".git/worktrees/copy"),
+        common_dir: repo.join(".git"),
+        work_tree: copy.clone(),
+    };
+    let attr_source = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let cmd = super::agent_folder::remove_command(&repo, &hooks, attr_source, &folders);
+    let args: Vec<String> = cmd
+        .as_std()
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let place = copy.to_string_lossy().into_owned();
+    let tail = ["worktree", "remove", "--force", "--", place.as_str()];
+    assert!(args.ends_with(&tail.map(str::to_owned)), "{args:?}");
+    for wanted in [
+        attr_source,
+        "core.attributesFile=/dev/null",
+        "core.hooksPath=/dev/null",
+        "hook.marker.enabled=false",
+        "hook.post-index-change.enabled=false",
+    ] {
+        assert!(args.iter().any(|a| a == wanted), "{wanted} in {args:?}");
+    }
+    let envs: std::collections::HashMap<_, _> = cmd.as_std().get_envs().collect();
+    let val = |name: &str| envs.get(std::ffi::OsStr::new(name)).copied().flatten();
+    let os = std::ffi::OsStr::new;
+    let common = repo.join(".git");
+    assert_eq!(val("GIT_COMMON_DIR"), Some(common.as_os_str()));
+    assert_eq!(val("GIT_NO_LAZY_FETCH"), Some(os("1")));
+    // Set, and empty: no transport is allowed.
+    assert_eq!(val("GIT_ALLOW_PROTOCOL"), Some(os("")));
+    assert_eq!(val("GIT_ATTR_NOSYSTEM"), Some(os("1")));
+    assert_eq!(val("GIT_OPTIONAL_LOCKS"), Some(os("0")));
+}
+
+#[tokio::test]
 async fn a_configured_hook_that_cannot_be_switched_off_keeps_the_copy() {
     let tmp = TempDir::new().unwrap();
     let marks = tmp.path().join("marks");
