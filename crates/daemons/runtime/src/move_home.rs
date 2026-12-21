@@ -119,6 +119,11 @@ pub enum Blocker {
     DaemonRunning { home: PathBuf },
     /// A nested home under the old home that the plan does not name.
     HomeNotInPlan { home: PathBuf },
+    /// A folder under the old home, outside the agents' folders, that holds
+    /// a state database and a run folder but no lock file that is a plain
+    /// file: it looks like a home, but is incomplete, so it is never copied
+    /// file by file.
+    IncompleteHome { home: PathBuf },
 }
 
 /// One copied database, verified against its backup.
@@ -410,20 +415,34 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     Ok(found)
 }
 
-/// The nested homes under `--from` that the plan does not name: a move
-/// copies such a home as plain files, with no lock, no check and no kept
-/// folders, so it is refused. A nested home is known by what it holds (a
-/// state database and a run folder), never by its folder's name; links are
-/// never followed, and what a home leaves out of its copy, or the plan
-/// leaves behind, is not searched.
+/// The nested homes under `--from` that the plan does not name, and the
+/// incomplete ones: a move would copy either as plain files, with no lock,
+/// no check and no kept folders, so both are refused. A nested home is
+/// known by what it holds ([`is_a_home`]), never by its folder's name;
+/// links are never followed, and what a home leaves out of its copy, what
+/// an agent can write in, and what the plan leaves behind are not searched.
 fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     let (from, _) = plan.top();
     let olds: Vec<PathBuf> = plan.homes.iter().map(|(old, _)| old.clone()).collect();
-    Ok(nested_homes(from, &olds, &plan.left)?
+    let found = nested_homes(from, &olds, &plan.left)?;
+    let not_named = found
+        .homes
         .into_iter()
         .filter(|home| !olds.contains(home))
-        .map(|home| Blocker::HomeNotInPlan { home })
-        .collect())
+        .map(|home| Blocker::HomeNotInPlan { home });
+    let incomplete = found
+        .incomplete
+        .into_iter()
+        .filter(|home| !olds.contains(home))
+        .map(|home| Blocker::IncompleteHome { home });
+    Ok(not_named.chain(incomplete).collect())
+}
+
+/// What [`nested_homes`] finds: the homes, and the folders that look like
+/// one but are incomplete ([`looks_like_a_home`]), each sorted.
+struct NestedHomes {
+    homes: Vec<PathBuf>,
+    incomplete: Vec<PathBuf>,
 }
 
 /// The homes nested under `top` (never `top` itself), sorted, each known by
@@ -433,8 +452,9 @@ fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
 /// write in ([`Paths::agent_writable_dirs`]) is searched: a home planted
 /// there by an agent is never found. A folder of `skip` is not searched at
 /// all.
-fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<NestedHomes> {
     let mut found: Vec<PathBuf> = Vec::new();
+    let mut incomplete: Vec<PathBuf> = Vec::new();
     let mut folders = vec![top.to_path_buf()];
     while let Some(folder) = folders.pop() {
         if skip.contains(&folder) {
@@ -443,6 +463,8 @@ fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<V
         let is_home = folder != top && is_a_home(&folder);
         if is_home {
             found.push(folder.clone());
+        } else if folder != top && looks_like_a_home(&folder) {
+            incomplete.push(folder.clone());
         }
         let is_root = is_home || folder == top || roots.contains(&folder);
         let agents = Paths {
@@ -463,7 +485,19 @@ fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<V
         }
     }
     found.sort();
-    Ok(found)
+    incomplete.sort();
+    Ok(NestedHomes {
+        homes: found,
+        incomplete,
+    })
+}
+
+/// Whether `folder` looks like a home: it holds something named as a state
+/// database and as a run folder, whatever each is. One that is not a home
+/// ([`is_a_home`]) is incomplete.
+fn looks_like_a_home(folder: &Path) -> bool {
+    let there = |path: PathBuf| fs::symlink_metadata(path).is_ok();
+    there(folder.join(DATABASES[0])) && there(folder.join("run"))
 }
 
 /// Whether `folder` is a home: it holds a state database, a run folder and
@@ -1249,7 +1283,7 @@ pub fn new_homes(plan: &MovePlan) -> Result<Vec<PathBuf>, MoveError> {
         .filter(|new| is_folder(new))
         .cloned()
         .collect();
-    found.extend(nested_homes(to, &news, &[])?);
+    found.extend(nested_homes(to, &news, &[])?.homes);
     found.sort();
     found.dedup();
     found.insert(0, to.to_path_buf());

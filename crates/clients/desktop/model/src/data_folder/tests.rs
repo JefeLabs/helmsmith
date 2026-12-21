@@ -208,6 +208,17 @@ fn blockers_are_listed_by_agent_name_not_path() {
     assert!(blockers[4].sentence().contains("Studio"));
     let stopping: Vec<bool> = blockers.iter().map(Blocker::stops_the_move).collect();
     assert_eq!(stopping, [true, true, true, false, false, true]);
+    let incomplete = serde_json::json!({"blocker": "incomplete_home",
+        "home": folder.old_home().join("stash").join("half")})
+    .to_string();
+    let checked = read_check(&incomplete, &plan).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(checked.blockers, [Blocker::IncompleteHome]);
+    assert!(checked.holds(), "an incomplete home does not hold the move");
+    assert_eq!(
+        Blocker::IncompleteHome.sentence(),
+        "A folder inside the old data folder looks like a runtime's data but is incomplete, \
+         so the move stops. Move it out, then press Check again."
+    );
     assert!(read_check("not a line", &plan).is_err());
     assert_eq!(
         read_check("", &plan).map(|checked| checked.blockers),

@@ -443,6 +443,9 @@ pub enum Blocker {
     DaemonRunning(HomeName),
     /// A runtime's home inside the old folder that the app does not know.
     UnknownHome,
+    /// A folder inside the old folder that looks like a runtime's home but
+    /// is incomplete.
+    IncompleteHome,
 }
 
 impl Blocker {
@@ -465,6 +468,10 @@ impl Blocker {
                  that Helmsmith does not know. Move it out of the data folder, then press Check \
                  again."
                 .to_owned(),
+            Blocker::IncompleteHome => "A folder inside the old data folder looks like a \
+                 runtime's data but is incomplete, so the move stops. Move it out, then press \
+                 Check again."
+                .to_owned(),
         }
     }
 
@@ -484,6 +491,7 @@ enum CheckLine {
     OpenSandbox { name: String, home: PathBuf },
     DaemonRunning { home: PathBuf },
     HomeNotInPlan {},
+    IncompleteHome {},
 }
 
 /// What a check found: what holds the move, and the plan to press it with,
@@ -538,6 +546,10 @@ pub fn read_check(stdout: &str, plan: &MovePlan) -> Result<Checked, String> {
             }
             CheckLine::HomeNotInPlan {} => {
                 found.push((Blocker::UnknownHome, None));
+                continue;
+            }
+            CheckLine::IncompleteHome {} => {
+                found.push((Blocker::IncompleteHome, None));
                 continue;
             }
         };

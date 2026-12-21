@@ -652,6 +652,43 @@ async fn a_folder_left_behind_is_not_moved_does_not_block_and_is_listed() {
     }
 }
 
+/// A folder outside the agents' folders that holds a state database and a
+/// run folder but no lock file that is a plain file looks like a home but
+/// is incomplete: it is never copied file by file, unchecked; it blocks
+/// the check and the move, and nothing is written.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_incomplete_home_blocks_the_check_and_the_move() {
+    let user = User::new();
+    let missing = user.old().join("stash").join("half");
+    let linked = user.old().join("stash").join("linked");
+    for folder in [&missing, &linked] {
+        fs::create_dir_all(folder.join("run")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join("smithagents.db"), b"db").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let outside = user.tmp.path().join("outside.lock");
+    std::os::unix::fs::symlink(&outside, linked.join("run").join("daemon.lock"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let plan = user.plan(&[], 0);
+    let found = blockers(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        found
+            == [
+                Blocker::IncompleteHome { home: missing },
+                Blocker::IncompleteHome { home: linked },
+            ],
+        "an incomplete home does not block the check"
+    );
+    let before = snapshot(&user.old());
+    assert!(
+        matches!(move_homes(&plan).await, Err(MoveError::Blocked(2))),
+        "the move of an incomplete home was not refused"
+    );
+    assert!(!user.new_home().exists(), "the new home was made");
+    assert!(snapshot(&user.old()) == before, "the old home changed");
+    assert!(!outside.exists(), "a linked lock file's target was made");
+}
+
 /// A link is copied as it is, never followed or changed; one whose target
 /// is an absolute path into an old home is listed for the person, since
 /// it still points there after the move.
