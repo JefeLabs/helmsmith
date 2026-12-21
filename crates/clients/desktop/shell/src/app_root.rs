@@ -119,10 +119,12 @@ use crate::link::{ConnectReads, LinkError};
 use crate::persistence::PersistenceWorker;
 use crate::registry::{Registry, ShellParts};
 use crate::remote_runner::RemoteRunner;
-use crate::shell::{ActualTextSize, LargerText, Shell, ShellOptions, SmallerText, TabHostFactory};
+use crate::shell::{
+    ActualTextSize, LargerText, Shell, ShellOptions, ShowSignIns, SmallerText, TabHostFactory,
+};
 use crate::shell_state::{ConnectionEvent, Given, MakeStates, PushIsolation, ShellServices};
 use crate::tabs::PlaceholderHost;
-use crate::view_models::StatusMessage;
+use crate::view_models::{SettingsSection, StatusMessage};
 use crate::workspace_vm::{
     entry_shown_name, folder_failed_text, name_to_store, other_shown_names, place_refused_text,
     runtime_in_sentence, runtime_name_refused, runtime_name_to_store, runtime_shown_name,
@@ -2189,6 +2191,18 @@ impl AppRoot {
         self.hide_page(window, cx);
     }
 
+    /// Settings, Sign-ins, from the data folder's card: the page closes
+    /// when it shows, and the shell shows the section.
+    fn on_show_sign_ins(&mut self, _: &ShowSignIns, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page_shown {
+            self.hide_page(window, cx);
+        }
+        let chrome = self.shell.read(cx).services().chrome.clone();
+        chrome.update(cx, |chrome, cx| {
+            chrome.request_settings_focus(SettingsSection::SignIns, cx);
+        });
+    }
+
     /// The text size's keys where the focus is out of the shell (the start
     /// page): the shell's appearance is the window's. In the shell, the
     /// shell's own handlers take them first.
@@ -2612,6 +2626,7 @@ impl Render for AppRoot {
             .when(self.page_shown, |this| {
                 this.on_action(cx.listener(Self::on_close_workspaces))
             })
+            .on_action(cx.listener(Self::on_show_sign_ins))
             .on_action(cx.listener(Self::on_larger_text))
             .on_action(cx.listener(Self::on_smaller_text))
             .on_action(cx.listener(Self::on_actual_text_size))

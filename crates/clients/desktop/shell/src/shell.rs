@@ -143,6 +143,9 @@ gpui_kit::actions!(
         /// Quit the app the way closing its window does: the layout is
         /// saved and the tab host shut down; the daemon keeps running.
         Quit,
+        /// Show Settings, Sign-ins, expanded, closing the Workspaces page
+        /// when it shows: where each kept sign-in is moved.
+        ShowSignIns,
         /// Make the text one 5% step larger (nothing at the largest size).
         LargerText,
         /// Make the text one 5% step smaller (nothing at the smallest

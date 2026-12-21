@@ -286,8 +286,9 @@ writes their files, and its variable is `HELMSMITH_RUNTIME_HOME`, never
   in the old folder, so the sign-ins keep working; each can be moved later
   from its row in Settings, Sign-ins.
 - **Until Done**, the app offers to go back (the new folder is set aside,
-  never deleted); after Done the old folder is no longer read. It is never
-  deleted by the app.
+  never deleted); after Done the old folder is no longer read for the data,
+  but it still holds the kept sign-in folders and the move's backups, so it
+  is kept until each sign-in is moved. It is never deleted by the app.
 - **Kept names.** The database files keep their names (`smithagents.db`,
   `smithagents-cache.db`); the plugin contract keeps its package name,
   `smithagents:plugin@1.0.0`; a remote runtime keeps the folder it was

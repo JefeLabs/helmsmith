@@ -2527,6 +2527,34 @@ fn the_page_does_not_open_over_the_annotator(cx: &mut TestAppContext) {
     );
 }
 
+/// The data folder's Move this sign-in, from the Workspaces page: the page
+/// closes and the shell shows Settings with Sign-ins expanded.
+#[gpui_kit::test]
+fn show_sign_ins_closes_the_page_and_shows_settings_sign_ins(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::shell::ShowSignIns;
+    use helmsmith_desktop_app::app::view_models::SettingsSection;
+    let home = tempfile::tempdir().unwrap();
+    let Opened { window, root, .. } = open_with_a_chat(cx, home.path());
+    shell_state(cx, &root).update(cx, |state, cx| {
+        state.set_settings_section_expanded(SettingsSection::SignIns, false, cx)
+    });
+    press(cx, window, "cmd-shift-o");
+    assert!(page_shown(cx, &root));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(ShowSignIns), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    frame(cx, window);
+    assert!(!page_shown(cx, &root), "the page still shows");
+    assert_eq!(right_entry(cx, &root), RailEntry::Settings);
+    assert!(
+        shell_state(cx, &root).read_with(cx, |state, _| state
+            .settings_section_expanded(SettingsSection::SignIns)),
+        "Sign-ins is not expanded"
+    );
+}
+
 #[gpui_kit::test]
 fn a_theme_change_under_the_page_reaches_the_chat_pages(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();

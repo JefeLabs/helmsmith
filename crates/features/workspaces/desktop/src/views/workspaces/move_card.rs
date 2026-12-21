@@ -18,11 +18,13 @@ use gpui_kit::{
 use crate::data_folder::MoveSteps as _;
 use crate::data_folder::{
     after_go_back, after_move, check, forget_old, go_back, move_my_data, offer_intro, warnings,
-    Checked, MoveState, Moved, CHECK_LABEL, DONE_LABEL, GO_BACK_LABEL, GO_BACK_WARNING,
-    MOVED_INTRO, MOVE_LABEL, NOTHING_TEXT, QUIT_LABEL, RELEASED_QUIT, SHOW_LABEL, TITLE,
+    Checked, MoveState, Moved, CHECK_LABEL, DONE_LABEL, FORGOTTEN_TEXT, GO_BACK_LABEL,
+    GO_BACK_WARNING, MOVED_INTRO, MOVE_LABEL, NOTHING_TEXT, QUIT_LABEL, RELEASED_QUIT, SHOW_LABEL,
+    TITLE,
 };
-use crate::shell::Quit;
+use crate::shell::{Quit, ShowSignIns};
 use crate::shell_state::AppearanceState;
+use crate::sign_ins_vm::MOVE_SIGN_IN_LABEL;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use helmsmith_desktop::data_folder::{DaemonSteps, DataFolderMove};
 
@@ -38,6 +40,8 @@ pub const GO_BACK_ID: &str = "data-folder-go-back";
 pub const DONE_ID: &str = "data-folder-done";
 /// Element id of Show in Finder.
 pub const SHOW_ID: &str = "data-folder-show";
+/// Element id of Move this sign-in, shown after Done.
+pub const MOVE_SIGN_IN_ID: &str = "data-folder-move-sign-in";
 /// Element id of Quit.
 pub const QUIT_ID: &str = "data-folder-quit";
 
@@ -58,7 +62,8 @@ enum Stage {
         moved: Moved,
         failed: Option<String>,
     },
-    /// Done was pressed: the old folder is no longer read.
+    /// Done was pressed: the old folder is no longer read for the data,
+    /// and still holds the kept sign-in folders and the backups.
     Forgotten,
     /// Nothing to offer.
     Nothing,
@@ -231,7 +236,8 @@ impl DataFolderCard {
         .detach();
     }
 
-    /// Done: the old folder is no longer read; it stays on disk.
+    /// Done: the old folder is no longer read for the data; it stays on
+    /// disk, with the kept sign-in folders and the backups.
     fn done(&mut self, cx: &mut Context<Self>) {
         let (Some(moves), Stage::Moved { moved, .. }) =
             (cx.try_global::<DataFolderMove>(), &self.stage)
@@ -421,11 +427,16 @@ impl DataFolderCard {
             ),
             Stage::Moved { moved, failed } => Self::moved_parts(moved, failed.as_ref(), paint, cx),
             Stage::Forgotten => (
-                body.child(line(
-                    "The old folder is no longer read. It stays on disk until you remove it.",
-                    paint.foreground,
-                )),
-                buttons.child(show_button()),
+                body.child(line(FORGOTTEN_TEXT, paint.foreground)),
+                buttons
+                    .child(
+                        Button::new(MOVE_SIGN_IN_ID)
+                            .label(MOVE_SIGN_IN_LABEL)
+                            .outline()
+                            .small()
+                            .on_click(|_, _, cx| cx.dispatch_action(&ShowSignIns)),
+                    )
+                    .child(show_button()),
             ),
             Stage::Nothing => (body.child(line(NOTHING_TEXT, paint.muted)), buttons),
         }

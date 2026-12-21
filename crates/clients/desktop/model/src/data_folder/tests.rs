@@ -836,3 +836,14 @@ fn a_press_after_the_folder_was_let_go_of_runs_nothing() {
     );
     assert_eq!(steps.calls(), after_first, "a press ran a step");
 }
+
+/// After Done the card tells the truth: the old folder still holds the kept
+/// sign-in folders and the move's backups, so it is not to be removed yet.
+#[test]
+fn done_says_the_old_folder_still_holds_the_sign_ins_and_the_backups() {
+    assert_eq!(
+        FORGOTTEN_TEXT,
+        "Helmsmith no longer reads your old data folder for its data. It still holds your kept \
+         sign-in folders and the move's backups, so keep it until you move each sign-in."
+    );
+}

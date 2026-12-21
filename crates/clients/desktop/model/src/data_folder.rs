@@ -70,6 +70,12 @@ pub const RELEASED_QUIT: &str = "Helmsmith already let go of its data folder. Qu
 /// What the card says on a moved home until Done.
 pub const MOVED_INTRO: &str = "Your data was moved to the new folder. The old folder is kept \
      until you press Done.";
+/// What the card says once Done was pressed, beside Move this sign-in: the
+/// old folder still holds the sign-in folders the move kept and its
+/// backups.
+pub const FORGOTTEN_TEXT: &str = "Helmsmith no longer reads your old data folder for its data. \
+     It still holds your kept sign-in folders and the move's backups, so keep it until you move \
+     each sign-in.";
 /// What Go back warns of.
 pub const GO_BACK_WARNING: &str = "Going back discards what was done in the new folder since \
      the move: it is set aside, not deleted.";
@@ -846,7 +852,8 @@ pub async fn go_back(steps: &dyn MoveSteps, moved: &Moved) -> Result<(), String>
     steps.run(plan.args(MoveMode::GoBack)).await.map(drop)
 }
 
-/// Done: the old folder is no longer read. It is never deleted.
+/// Done: the old folder is no longer read for the data. It is never
+/// deleted: it still holds the kept sign-in folders and the backups.
 ///
 /// # Errors
 /// [`RELEASED_QUIT`] once a press let go of the data folder, or the
