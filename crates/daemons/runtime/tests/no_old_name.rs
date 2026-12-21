@@ -240,7 +240,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "SMITHAGENTS_*",
         ],
     ),
-    ("docs/feedback.md", &["~/.smithagents", "entry, SmithAgents, stays"]),
+    (
+        "docs/feedback.md",
+        &["~/.smithagents", "entry, SmithAgents, stays"],
+    ),
     (
         "docs/isolation.md",
         &[
