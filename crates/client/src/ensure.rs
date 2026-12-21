@@ -240,7 +240,12 @@ async fn connect_existing(
         return Ok(None);
     };
     if runs_the_old_program(info.pid).await {
-        if daemon_process_alive(info.pid).await && verify_identity(&info, http).await {
+        // The name again right before the signal: the process that proved
+        // the token is the one signalled, under the old program's name.
+        if daemon_process_alive(info.pid).await
+            && verify_identity(&info, http).await
+            && runs_the_old_program(info.pid).await
+        {
             stop_old_daemon(home, info.pid, deadline).await?;
         }
         return Ok(None);
@@ -272,22 +277,28 @@ async fn runs_the_old_program(pid: u32) -> bool {
 }
 
 /// The program `pid` runs: `/proc/<pid>/comm` on Linux (its file name),
-/// `ps -o comm=` elsewhere (its path). `None` when it cannot be read.
+/// `/bin/ps -o comm=` elsewhere (its path). `None` when it cannot be read.
 fn program_name(pid: u32) -> Option<String> {
     if cfg!(target_os = "linux") {
         let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
         return Some(comm.trim_end_matches(['\n', '\r']).to_owned());
     }
-    let out = std::process::Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = ps_command(pid).output().ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// The command that asks the system for the program `pid` runs: the
+/// system's own `ps`, never one found through `PATH`.
+fn ps_command(pid: u32) -> std::process::Command {
+    let mut command = std::process::Command::new("/bin/ps");
+    command
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    command
 }
 
 /// Stops the old daemon `pid`, which proved it holds the home's token
@@ -739,6 +750,13 @@ async fn wait_until_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The process's program is asked of the system's own `ps`, never of
+    /// one found through `PATH`: what it answers decides a signal.
+    #[test]
+    fn the_program_name_is_asked_of_the_system_s_ps() {
+        assert_eq!(ps_command(1).get_program(), "/bin/ps");
+    }
 
     /// An old daemon that ignores SIGTERM, here a process of the test's own
     /// that ignores it while the test holds the home's instance lock: the
