@@ -2,9 +2,9 @@
 //! (`helmsmith_kernel::process::{spawn, spawn_std}`), which keeps a terminal's PTY from
 //! being made while a child starts and could inherit it.
 //!
-//! The guard reads the daemon's own code (the kernel, the protocol, the contracts, the
-//! features' services, the agent, context and isolation providers, and the daemon) and finds
-//! every start in it:
+//! The guard reads the code of every crate of this repository the daemon links (as
+//! `cargo metadata` resolves `helmsmith-runtime`'s normal dependencies, so a crate the daemon
+//! comes to link is read from then on) and finds every start in it:
 //! - `.spawn()`, `.output()`, `.exec()`, `Command::spawn(` and `spawn_command(`;
 //! - `fork(`, `vfork(`, `posix_spawn` and `execv` as words of their own;
 //! - and `.status()` anywhere in a file whose code names `Command`.
@@ -82,21 +82,37 @@ const WORD_STARTS: [&str; 4] = ["fork(", "vfork(", "posix_spawn", "execv"];
 /// answer's or a service's.
 const COMMAND_STATUS: &str = ".status()";
 
-/// Whether `rel` is a source file of the daemon's own code.
-fn is_daemon_source(rel: &str) -> bool {
-    let daemon = [
-        "crates/contracts/",
-        "crates/daemons/",
-        "crates/kernel/",
-        "crates/protocol/",
-        "crates/providers/agent/",
-        "crates/providers/context/",
-        "crates/providers/isolation/",
-    ]
-    .iter()
-    .any(|root| rel.starts_with(root))
-        || (rel.starts_with("crates/features/") && rel.contains("/service/"));
-    daemon && is_source(rel)
+/// The folders, from `root`, of this repository's crates that the daemon links: the
+/// daemon's own crate and every crate its normal dependencies reach, with the features a
+/// build of the daemon turns on, as `cargo tree` resolves them (`cargo metadata` would add
+/// what the tests' features turn on).
+fn linked_crates(root: &Path) -> Vec<String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = std::process::Command::new(cargo)
+        .args(["tree", "-p", "helmsmith-runtime", "--edges", "normal"])
+        .args(["--prefix", "none", "--format", "{p}", "--offline"])
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|e| panic!("cargo tree did not start: {e}"));
+    assert!(out.status.success(), "cargo tree failed");
+    let root = format!("{}/", root.to_string_lossy().replace('\\', "/"));
+    let mut crates: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            // `name v0.1.0 (/path/to/crate)` for a crate of a path; `(*)` marks one seen.
+            let folder = line
+                .split_once(" (")?
+                .1
+                .split(')')
+                .next()?
+                .replace('\\', "/");
+            let rel = folder.strip_prefix(&root)?;
+            Some(format!("{rel}/"))
+        })
+        .collect();
+    crates.sort();
+    crates.dedup();
+    crates
 }
 
 /// Whether `rel` is a crate's source file and not a file of tests.
@@ -402,7 +418,9 @@ fn refused(found: &[(String, &'static str, usize)]) -> Vec<String> {
 #[test]
 fn every_program_the_daemon_starts_goes_through_the_fence() {
     let root = helmsmith_test_support::repo_root();
-    let (found, read) = starts(root, is_daemon_source);
+    let crates = linked_crates(root);
+    let read_it = |rel: &str| is_source(rel) && crates.iter().any(|c| rel.starts_with(c.as_str()));
+    let (found, read) = starts(root, read_it);
     assert!(
         read > 300,
         "only {read} files of the daemon's code were read"
@@ -453,11 +471,33 @@ fn the_guard_finds_every_start_and_skips_what_is_not_code() {
     ];
     want.sort_unstable();
     assert_eq!(found, want);
-    assert!(is_daemon_source(
-        "crates/features/agents/service/src/agents.rs"
-    ));
-    assert!(!is_daemon_source("crates/features/agents/desktop/src/x.rs"));
-    assert!(!is_daemon_source("crates/kernel/src/git/tests.rs"));
+    assert!(is_source("crates/features/agents/service/src/agents.rs"));
+    assert!(!is_source("crates/kernel/src/git/tests.rs"));
+    assert!(!is_source("crates/kernel/tests/home_entries.rs"));
+}
+
+/// The crates read are the daemon's, as cargo links it, and none of the app's.
+#[test]
+fn the_crates_read_are_those_the_daemon_links() {
+    let crates = linked_crates(helmsmith_test_support::repo_root());
+    for linked in [
+        "crates/daemons/runtime/",
+        "crates/kernel/",
+        "crates/features/terminals/service/",
+        "crates/providers/isolation/strands-box/",
+    ] {
+        assert!(crates.iter().any(|c| c == linked), "{linked} is not read");
+    }
+    for not_linked in [
+        "crates/client/",
+        "crates/clients/desktop/app/",
+        "tools/test-support/",
+    ] {
+        assert!(
+            !crates.iter().any(|c| c == not_linked),
+            "{not_linked} is read"
+        );
+    }
 }
 
 /// A module a file declares under `cfg(test)` is found where Rust finds it.
