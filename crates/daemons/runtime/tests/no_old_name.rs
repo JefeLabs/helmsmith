@@ -3,9 +3,11 @@
 //! guides (`docs/*.md`), but where an old name is still read on purpose:
 //! a fallback a person may have set, a folder, a label, a program or a file
 //! an older build left, and the plugin contract's frozen package. Those
-//! are named below, each by its file and its exact words, and each must
-//! still be found there. `docs/superpowers/` is history and is not read.
+//! are named below, each by its file, its exact word and how many times it
+//! is written there, and each must still be found so. `docs/superpowers/`
+//! is history and is not read.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The name before the rename, in any case.
@@ -14,275 +16,437 @@ const OLD_NAME: &str = "smithagents";
 const OLDER_NAME: &str = "singularity";
 
 /// Where the old name may still be written: a file, from the repository's
-/// folder, and the exact words it may be written in there. Every other
-/// spelling in that file fails, and so does an entry whose words are no
-/// longer found.
-const ALLOWED: &[(&str, &[&str])] = &[
+/// folder, and each exact word of it ([`old_name_words`]: a literal with
+/// its quotes, a name with its backticks, a path, a constant) with how many
+/// times that word is written there. Any other word holding the old name
+/// in that file fails, and so does one written more or fewer times.
+const ALLOWED: &[(&str, &[(&str, usize)])] = &[
     // The daemon's program and process before the rename
     // (`OLD_DAEMON_PROGRAM`): an older daemon is recognised and stopped,
     // here and on another machine.
-    ("crates/client/src/ensure.rs", &["smithagentsd"]),
+    (
+        "crates/client/src/ensure.rs",
+        &[("`smithagentsd`", 2), ("smithagentsd", 2)],
+    ),
     (
         "crates/clients/desktop/model/src/workspace_vm.rs",
-        &["smithagentsd"],
+        &[("smithagentsd:", 1)],
     ),
     (
         "crates/clients/desktop/shell/src/link.rs",
-        &["smithagentsd", "~/.smithagents"],
+        &[(r#""~/.smithagents""#, 1), ("`smithagentsd`", 1)],
     ),
     (
         "crates/daemons/runtime/src/remote_ops.rs",
-        &["smithagentsd"],
+        &[("`smithagentsd`", 1)],
     ),
     (
         "crates/providers/runtime/ssh/src/check.rs",
-        &["smithagentsd", ".smithagents"],
+        &[
+            (r#""/path/to/home/.smithagents""#, 1),
+            ("/path/to/home/.smithagents", 1),
+            (r#"/path/to/home/.smithagents\ndaemon"#, 1),
+            ("smithagentsd", 1),
+        ],
     ),
-    ("crates/providers/runtime/ssh/src/ops.rs", &["smithagentsd"]),
+    (
+        "crates/providers/runtime/ssh/src/ops.rs",
+        &[(r#""smithagentsd""#, 1), ("smithagentsd:", 1)],
+    ),
     (
         "crates/providers/runtime/ssh/src/scripts/activate.sh",
-        &["smithagentsd"],
+        &[("*/smithagentsd", 1), ("smithagentsd", 2)],
     ),
     (
         "crates/providers/runtime/ssh/src/scripts/check.sh",
-        &["smithagentsd"],
+        &[
+            (r#""$h/bin/smithagentsd""#, 3),
+            ("*/smithagentsd", 1),
+            ("smithagentsd", 1),
+        ],
     ),
     (
         "crates/providers/runtime/ssh/src/scripts/copy_unpack.sh",
-        &["smithagentsd"],
+        &[("smithagentsd", 1)],
     ),
     (
         "crates/providers/runtime/ssh/src/scripts/legacy_log.sh",
-        &["smithagentsd"],
+        &[(r#""$h/bin/smithagentsd""#, 3)],
     ),
     (
         "crates/providers/runtime/ssh/src/scripts/legacy_stop.sh",
-        &["smithagentsd"],
+        &[
+            (r#""$h/bin/smithagentsd""#, 3),
+            ("*/smithagentsd", 1),
+            ("smithagentsd", 1),
+        ],
     ),
     (
         "crates/providers/runtime/ssh/src/scripts/machine.sh",
-        &["smithagentsd"],
+        &[
+            (r#""$h/bin/smithagentsd""#, 3),
+            ("*/smithagentsd", 1),
+            ("smithagentsd", 2),
+        ],
     ),
     (
         "crates/providers/runtime/ssh/src/scripts/start.sh",
-        &["smithagentsd"],
+        &[
+            (r#""$h/bin/smithagentsd""#, 3),
+            ("*/smithagentsd", 1),
+            ("smithagentsd", 1),
+        ],
     ),
     (
         "crates/providers/runtime/ssh/src/scripts/tools_bootstrap.sh",
-        &["smithagentsd"],
+        &[(r#""$h_arg/bin/smithagentsd""#, 1)],
     ),
     // The machine script's markers before the rename, which its reader
     // refuses (a test of it).
     (
         "crates/providers/runtime/ssh/src/machine.rs",
-        &["smithagents_", ".smithagents"],
+        &[
+            (r#""smithagents_""#, 5),
+            (r#"/path/to/home/.smithagents\ndaemon"#, 1),
+            ("smithagents_alone", 1),
+        ],
     ),
     (
         "crates/providers/runtime/ssh/src/error.rs",
-        &[".smithagents"],
+        &[
+            ("/path/to/home/.smithagents/run:", 1),
+            ("/path/to/home/.smithagents:", 1),
+        ],
     ),
     // The old home (`OLD_HOME_FOLDER`, `SMITHAGENTS_HOME`), its resolver and
     // the move's old paths; the version line of an older daemon.
     (
         "crates/protocol/src/daemon.rs",
         &[
-            ".smithagents",
-            "smithagentsd",
-            "SMITHAGENTS_HOME",
-            "\"smithagents 0.1.0 protocol 24\"",
-            "\"smithagents\"",
+            (r#"".smithagents""#, 1),
+            (r#""/elsewhere/.smithagents""#, 1),
+            (r#""/u/.smithagents""#, 21),
+            (r#""/u/.smithagents/moved-to""#, 2),
+            (r#""/x/bin/smithagentsd""#, 1),
+            (r#""SMITHAGENTS_HOME""#, 1),
+            (r#""smithagents""#, 1),
+            (r#""smithagentsd""#, 3),
+            ("`SMITHAGENTS_HOME`", 1),
+            ("`smithagentsd`", 1),
+            ("`~/.smithagents`", 2),
+            ("smithagents", 1),
+            ("smithagentsd", 1),
         ],
     ),
     (
         "crates/daemons/runtime/src/move_home.rs",
-        &[".smithagents", "smithagents.db", "smithagents-cache.db"],
+        &[
+            (r#""/u/./.smithagents/""#, 1),
+            (r#""/u/.smithagents""#, 4),
+            (r#""/u/.smithagents/backups/rename-20261218T000000Z""#, 1),
+            (r#""/u/.smithagents/nested/w1""#, 2),
+            (r#""/u/.smithagents/nested/w1/""#, 1),
+            (r#""/u/.smithagents/other\""#, 1),
+            (r#""/u/x/../.smithagents""#, 1),
+            (r#""smithagents-cache.db""#, 1),
+            (r#""smithagents-cache.db-shm""#, 1),
+            (r#""smithagents.db""#, 2),
+            (r#""smithagents.db-wal""#, 1),
+            (r#""smithagents.dbx""#, 1),
+            ("`~/.smithagents`", 1),
+        ],
     ),
     (
         "crates/daemons/runtime/src/main.rs",
         &[
-            "SMITHAGENTS_HOME",
-            "~/.smithagents",
-            "SMITHAGENTS_POLISH_MODEL",
+            ("`SMITHAGENTS_HOME`", 2),
+            ("`SMITHAGENTS_POLISH_MODEL`", 1),
+            ("`~/.smithagents`", 1),
         ],
     ),
     (
         "crates/clients/desktop/model/src/data_folder.rs",
-        &["SmithAgents.app", "smithagents.db", "~/.smithagents"],
+        &[
+            (r#""SmithAgents.app""#, 1),
+            (r#""smithagents.db""#, 1),
+            ("`~/.smithagents`", 1),
+        ],
     ),
     // `DEFAULT_REMOTE_HOME`'s readers: a remote runtime saved before the
     // rename keeps its home.
     (
         "crates/clients/desktop/model/src/workspaces.rs",
-        &[".smithagents"],
+        &[
+            (r#""~/.smithagents""#, 2),
+            ("/.smithagents", 1),
+            ("`~/.smithagents`", 1),
+        ],
     ),
     (
         "crates/features/workspaces/desktop/src/views/workspaces/form.rs",
-        &["~/.smithagents"],
+        &[("`~/.smithagents`", 1)],
     ),
     // The database files' names, kept.
     (
         "crates/kernel/src/paths.rs",
-        &["SMITHAGENTS_HOME", "smithagents.db", "smithagents-cache.db"],
+        &[
+            (r#""/state/smithagents-cache.db""#, 1),
+            (r#""/state/smithagents.db""#, 1),
+            (r#""smithagents.db""#, 1),
+            ("/smithagents-cache.db", 1),
+            ("`SMITHAGENTS_HOME`", 1),
+        ],
     ),
-    ("crates/kernel/src/store/mod.rs", &["\"smithagents\""]),
+    ("crates/kernel/src/store/mod.rs", &[(r#""smithagents""#, 1)]),
     // The variables' names before the rename, read as fallbacks, and the
     // prefix every one of them has, which stays the daemon's own.
-    ("crates/protocol/src/env.rs", &["SMITHAGENTS_"]),
+    (
+        "crates/protocol/src/env.rs",
+        &[
+            (r#""SMITHAGENTS_""#, 1),
+            (r#""SMITHAGENTS_HOME""#, 1),
+            (r#""SMITHAGENTS_LOG""#, 2),
+            (r#""SMITHAGENTS_POLISH_MODEL""#, 1),
+            (r#""SMITHAGENTS_SECRET_""#, 1),
+            (r#""SMITHAGENTS_SECRET_MY_PLUG__API_KEY""#, 1),
+            (r#""SMITHAGENTS_TEST_RENAMED_BOTH""#, 2),
+            (r#""SMITHAGENTS_TEST_RENAMED_BOTH_EMPTY""#, 2),
+            (r#""SMITHAGENTS_TEST_RENAMED_EMPTY""#, 2),
+            (r#""SMITHAGENTS_TEST_RENAMED_NONE""#, 2),
+            (r#""SMITHAGENTS_TEST_RENAMED_OLD""#, 2),
+            (r#""SMITHAGENTS_WEB_ORIGIN""#, 1),
+            ("SMITHAGENTS_LOG", 1),
+            ("SMITHAGENTS_SECRET_", 1),
+            ("`SMITHAGENTS_*`", 1),
+            ("`SMITHAGENTS_NO_*`", 1),
+        ],
+    ),
     (
         "crates/clients/desktop/app/src/main.rs",
-        &["SMITHAGENTS_LOG"],
+        &[("`SMITHAGENTS_LOG`", 1)],
     ),
     (
         "crates/clients/desktop/shell/src/tabs.rs",
-        &["SMITHAGENTS_WEB_ORIGIN"],
+        &[("`SMITHAGENTS_WEB_ORIGIN`", 1)],
     ),
     (
         "crates/features/intents/service/src/intent_polish.rs",
-        &["SMITHAGENTS_POLISH_MODEL"],
+        &[("`SMITHAGENTS_POLISH_MODEL`", 1)],
     ),
     (
         "crates/features/secrets/service/src/lib.rs",
-        &["SMITHAGENTS_SECRET", "smithagents_secret"],
+        &[
+            (r#""SMITHAGENTS_SECRETS_NPM""#, 1),
+            (r#""SMITHAGENTS_SECRET_MY_PLUG__API_KEY""#, 1),
+            (r#""SMITHAGENTS_SECRET_WORK_NPM""#, 1),
+            (r#""smithagents_secret_npm""#, 1),
+            ("SMITHAGENTS_SECRET_", 2),
+            ("`SMITHAGENTS_SECRET_…`", 1),
+        ],
     ),
     (
         "crates/features/secrets/service/src/file.rs",
-        &["SMITHAGENTS_*", "SMITHAGENTS_HOME"],
+        &[
+            ("SMITHAGENTS_*", 2),
+            (r#"\nSMITHAGENTS_HOME"#, 1),
+            ("agent_env.SMITHAGENTS_HOME:", 1),
+        ],
     ),
     (
         "crates/kernel/src/child_env.rs",
         &[
-            "SMITHAGENTS_SECRET",
-            "smithagents_secret",
-            "SMITHAGENTS_HOME",
-            "SMITHAGENTS_*",
-            "\"SMITHAGENTS_\"",
-            ".smithagents",
+            (r#""/path/to/home/.smithagents""#, 1),
+            (r#""SMITHAGENTS_""#, 1),
+            (r#""SMITHAGENTS_HOME""#, 7),
+            (r#""SMITHAGENTS_SECRET""#, 2),
+            (r#""SMITHAGENTS_SECRET_A1_CHILD_ENV__TOKEN""#, 1),
+            (r#""SMITHAGENTS_SECRET_SET__HERE""#, 4),
+            (r#""SMITHAGENTS_SECRET_VAULT__TOKEN""#, 1),
+            (r#""SMITHAGENTS_SECRET_X__TOKEN""#, 6),
+            (r#""SMITHAGENTS_SECRET_X__Y""#, 4),
+            (r#""smithagents_secret_x__token""#, 2),
+            ("SMITHAGENTS_SECRET_", 2),
+            ("`SMITHAGENTS_*`", 1),
+            ("`SMITHAGENTS_HOME`", 2),
+            ("`SMITHAGENTS_SECRET_*`", 1),
+            ("`SMITHAGENTS_SECRET_`", 1),
         ],
     ),
-    ("crates/kernel/src/git/credential.rs", &["\"SMITHAGENTS_\""]),
+    (
+        "crates/kernel/src/git/credential.rs",
+        &[(r#""SMITHAGENTS_""#, 1)],
+    ),
     (
         "crates/contracts/plugin-protocol/src/manifest.rs",
-        &["SMITHAGENTS_"],
+        &[
+            (r#""SMITHAGENTS_""#, 1),
+            ("SMITHAGENTS_*", 1),
+            ("`SMITHAGENTS_*`", 1),
+            ("`SMITHAGENTS_`", 1),
+        ],
     ),
     (
         "crates/contracts/providers/src/secret/agent_env.rs",
-        &["SMITHAGENTS_"],
+        &[("SMITHAGENTS_*", 1), ("`SMITHAGENTS_SECRET_…`", 1)],
     ),
     (
         "crates/providers/context/host/src/commands.rs",
-        &["SMITHAGENTS_"],
+        &[(r#""SMITHAGENTS_""#, 1), ("`SMITHAGENTS_*`", 5)],
     ),
     (
         "crates/providers/context/host/src/secrets.rs",
-        &["SMITHAGENTS_"],
+        &[
+            (r#""SMITHAGENTS_""#, 1),
+            (r#""SMITHAGENTS_EXTRA_ALLOW_K5""#, 2),
+            (r#""SMITHAGENTS_GIVEN_K5""#, 2),
+            (r#""SMITHAGENTS_K6_DECLARED""#, 2),
+            ("`SMITHAGENTS_*`", 3),
+            ("`SMITHAGENTS_`", 1),
+        ],
     ),
     (
         "crates/features/feedback/service/src/github.rs",
-        &["SMITHAGENTS_*"],
+        &[("`SMITHAGENTS_*`", 1)],
     ),
     (
         "crates/features/plugins/service/src/agents.rs",
-        &["SMITHAGENTS_TOKEN"],
+        &[(r#""SMITHAGENTS_TOKEN""#, 1)],
     ),
     (
         "crates/features/plugins/service/src/isolation.rs",
-        &["SMITHAGENTS_HOME"],
+        &[(r#""SMITHAGENTS_HOME""#, 1), ("SMITHAGENTS_HOME", 1)],
     ),
     (
         "crates/features/plugins/service/src/manager.rs",
-        &["SMITHAGENTS_*"],
+        &[("`SMITHAGENTS_*`", 1)],
     ),
     (
         "crates/features/plugins/service/src/manager/actions/command.rs",
-        &["SMITHAGENTS_*"],
+        &[("`SMITHAGENTS_*`", 1)],
     ),
     (
         "crates/features/plugins/service/src/manager/page.rs",
-        &["SMITHAGENTS_*"],
+        &[("`SMITHAGENTS_*`", 1)],
     ),
     // The container labels before the rename (`OLD_HOME_LABEL`,
     // `OLD_AGENT_LABEL`), swept and read.
     (
         "crates/contracts/providers/src/isolation/container.rs",
-        &["smithagents.home", "smithagents.agent"],
+        &[
+            (r#""smithagents.agent""#, 2),
+            (r#""smithagents.home""#, 2),
+            ("smithagents.agent", 1),
+            ("smithagents.home", 2),
+        ],
     ),
     (
         "crates/features/isolation/service/src/engine/service.rs",
-        &["smithagents.home"],
+        &[("smithagents.home", 1)],
     ),
     // The feedback lock's reason before the rename (`OLD_LOCK_REASON`).
     (
         "crates/features/feedback/service/src/repo.rs",
-        &["smithagents feedback pid"],
+        &[("smithagents", 5)],
     ),
     // The plugin contract's frozen package, and its host bindings.
     (
         "crates/contracts/plugin-sdk/src/lib.rs",
-        &["smithagents:plugin@1.0.0"],
+        &[("smithagents:plugin@1.0.0", 1)],
     ),
     (
         "crates/contracts/plugin-sdk/src/wasm_guest.rs",
-        &["bindings::smithagents::plugin"],
+        &[("bindings::smithagents::plugin::", 1)],
     ),
     (
         "crates/providers/context/host/src/wasm.rs",
-        &["smithagents:plugin", "smithagents::plugin"],
+        &[
+            (r#""smithagents:plugin/host""#, 1),
+            (r#""smithagents:plugin/types""#, 2),
+            ("`smithagents:plugin/types`", 1),
+            ("bindings::smithagents::plugin::", 1),
+            ("bindings::smithagents::plugin::host::add_to_linker::", 1),
+            ("bindings::smithagents::plugin::types::add_to_linker::", 1),
+            ("bindings_v2::smithagents::plugin::actions", 1),
+            ("bindings_v3::smithagents::plugin::", 1),
+            (
+                "bindings_v3::smithagents::plugin::host_v3::add_to_linker::",
+                1,
+            ),
+            (
+                "bindings_v3::smithagents::plugin::types_v3::add_to_linker::",
+                1,
+            ),
+            ("super::bindings::smithagents::plugin::host", 1),
+            ("super::bindings::smithagents::plugin::types", 2),
+        ],
     ),
     // The guides, which name each old name as one.
     (
         "docs/MONOREPO-MIGRATION.md",
         &[
-            "~/.smithagents",
-            "was SmithAgents before",
-            "smithagents.db",
-            "smithagents-cache.db",
-            "smithagents:plugin@1.0.0",
-            "SMITHAGENTS_*",
+            ("SmithAgents", 1),
+            ("`SMITHAGENTS_*`", 1),
+            ("`smithagents-cache.db`", 1),
+            ("`smithagents.db`", 1),
+            ("`smithagents:plugin@1.0.0`", 1),
+            ("`~/.smithagents`", 2),
         ],
     ),
     (
         "docs/feedback.md",
-        &["~/.smithagents", "entry, SmithAgents, stays"],
+        &[("SmithAgents", 1), ("`~/.smithagents`", 1)],
     ),
     (
         "docs/isolation.md",
         &[
-            "smithagents.db",
-            "smithagents-agent:1",
-            "smithagents.home",
-            "smithagents.agent",
+            ("/path/to/home/smithagents.db", 1),
+            ("`smithagents-agent:1`", 1),
+            ("`smithagents.agent`", 1),
+            ("`smithagents.db`", 3),
+            ("`smithagents.home`", 1),
+            ("smithagents-agent:1", 1),
         ],
     ),
-    ("docs/limits.md", &["~/.smithagents"]),
+    ("docs/limits.md", &[("`~/.smithagents`", 1)]),
     (
         "docs/plugins.md",
         &[
-            "SMITHAGENTS_*",
-            "`SMITHAGENTS_`",
-            "`SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`",
-            "smithagents.db",
-            "smithagents-cache.db",
-            "~/.smithagents",
-            "smithagents:plugin@1.0.0",
-            "entry, SmithAgents, stays",
+            ("SMITHAGENTS_*", 2),
+            ("SMITHAGENTS_SECRET_", 1),
+            ("SmithAgents", 1),
+            ("`SMITHAGENTS_*`", 7),
+            ("`SMITHAGENTS_`", 3),
+            ("`smithagents-cache.db`", 1),
+            ("`smithagents.db`", 3),
+            ("`smithagents:plugin@1.0.0`", 1),
+            ("`~/.smithagents`", 3),
         ],
     ),
     (
         "docs/workspaces.md",
         &[
-            "~/.smithagents",
-            "smithagentsd",
-            "called SmithAgents before",
-            "for SmithAgents still",
-            "SmithAgents.app",
-            "`SMITHAGENTS_…`",
-            "`SMITHAGENTS_HOME`",
-            "`SMITHAGENTS_LOG`",
-            "`SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`",
-            "smithagents.db",
+            ("*/smithagentsd", 2),
+            ("SMITHAGENTS_SECRET_", 1),
+            ("SmithAgents", 2),
+            ("SmithAgents.app", 1),
+            ("`SMITHAGENTS_HOME`", 1),
+            ("`SMITHAGENTS_LOG`", 1),
+            ("`SMITHAGENTS_…`", 1),
+            ("`smithagents.db`", 1),
+            ("`smithagentsd`", 2),
+            ("`~/.smithagents`", 6),
+            ("smithagentsd", 3),
+            ("~/.smithagents", 1),
         ],
     ),
 ];
+
+/// What separates the words the guard compares, besides blanks.
+const SEPARATORS: &[char] = &[
+    ',', ';', '(', ')', '[', ']', '{', '}', '|', '<', '>', '=', '!', '"', '\'', '`',
+];
+/// The separators a word keeps around it when the same one closes it.
+const QUOTES: &[char] = &['"', '\'', '`'];
 
 /// Every file under `dir`, at any depth, in a stable order, leaving out the
 /// folders named in `skip`.
@@ -332,19 +496,52 @@ fn read_set(root: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
     vec![("crates/**/src", crates), ("web", web), ("docs/*.md", docs)]
 }
 
-/// What the guard finds: each line that names the old name outside its
-/// file's allowed words, or the older name at all (`file:line`, from
-/// `root`), and each allowed word no longer found (`file: words`).
+/// The words of `line` that hold the old name, in any case: each a run of
+/// characters between blanks and [`SEPARATORS`], with the quote or
+/// backtick around it when the same one closes it (`"smithagentsd"`).
+fn old_name_words(line: &str) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let splits = |c: char| c.is_whitespace() || SEPARATORS.contains(&c);
+    let mut words = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if splits(chars[at]) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < chars.len() && !splits(chars[at]) {
+            at += 1;
+        }
+        let word: String = chars[start..at].iter().collect();
+        if !word.to_lowercase().contains(OLD_NAME) {
+            continue;
+        }
+        let around = (
+            start.checked_sub(1).map(|i| chars[i]),
+            chars.get(at).copied(),
+        );
+        words.push(match around {
+            (Some(open), Some(close)) if open == close && QUOTES.contains(&open) => {
+                format!("{open}{word}{close}")
+            }
+            _ => word,
+        });
+    }
+    words
+}
+
+/// What the guard finds in `files`: each line that names the old name in a
+/// word its file is not allowed, or the older name at all (`file:line`,
+/// from `root`), and each allowed word written more times than allowed;
+/// then each allowed word of a file read that is written fewer times.
 fn findings(
     root: &Path,
     files: &[PathBuf],
-    allowed: &[(&str, &[&str])],
+    allowed: &[(&str, &[(&str, usize)])],
 ) -> (Vec<String>, Vec<String>) {
     let mut found = Vec::new();
-    let mut used = vec![Vec::<bool>::new(); allowed.len()];
-    for (entry, words) in allowed.iter().enumerate() {
-        used[entry] = vec![false; words.1.len()];
-    }
+    let mut stale = Vec::new();
     for path in files {
         let name = path
             .strip_prefix(root)
@@ -355,40 +552,46 @@ fn findings(
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let entry = allowed.iter().position(|(file, _)| *file == name);
+        let mut written: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (at, line) in text.lines().enumerate() {
-            let lower = line.to_lowercase();
-            if !lower.contains(OLD_NAME) && !lower.contains(OLDER_NAME) {
-                continue;
-            }
-            let mut left = line.to_owned();
-            if let Some(entry) = entry {
-                // The longest words first, so a short one never splits a
-                // longer one that holds it.
-                let mut words: Vec<(usize, &str)> =
-                    allowed[entry].1.iter().copied().enumerate().collect();
-                words.sort_by_key(|(_, word)| std::cmp::Reverse(word.len()));
-                for (index, word) in words {
-                    if left.contains(word) {
-                        used[entry][index] = true;
-                        left = left.replace(word, "");
-                    }
-                }
-            }
-            let left = left.to_lowercase();
-            if left.contains(OLD_NAME) || lower.contains(OLDER_NAME) {
+            if line.to_lowercase().contains(OLDER_NAME) {
                 found.push(format!("{name}:{}", at + 1));
             }
+            for word in old_name_words(line) {
+                written.entry(word).or_default().push(at + 1);
+            }
         }
-    }
-    let mut stale = Vec::new();
-    for (entry, (file, words)) in allowed.iter().enumerate() {
-        for (index, word) in words.iter().enumerate() {
-            if !used[entry][index] {
-                stale.push(format!("{file}: {word}"));
+        let words: &[(&str, usize)] = allowed
+            .iter()
+            .find(|(file, _)| *file == name)
+            .map_or(&[], |(_, words)| words);
+        let times = |word: &str| {
+            words
+                .iter()
+                .find(|(allowed_word, _)| *allowed_word == word)
+                .map_or(0, |(_, times)| *times)
+        };
+        for (word, lines) in &written {
+            match times(word) {
+                0 => found.extend(lines.iter().map(|line| format!("{name}:{line}"))),
+                most if lines.len() > most => found.push(format!(
+                    "{name}: {word} is written {} times, {most} allowed",
+                    lines.len()
+                )),
+                _ => {}
+            }
+        }
+        for (word, times) in words {
+            let seen = written.get(*word).map_or(0, Vec::len);
+            if seen < *times {
+                stale.push(format!(
+                    "{name}: {word} is written {seen} times, {times} allowed"
+                ));
             }
         }
     }
+    found.sort();
+    found.dedup();
     (found, stale)
 }
 
@@ -403,12 +606,12 @@ fn no_old_name_outside_its_allowed_words() {
     assert!(
         found.is_empty(),
         "the old name is written outside its allowed words (rename it, or name \
-         the fallback in ALLOWED by its file and words):\n{}",
+         the fallback in ALLOWED by its file, word and times):\n{}",
         found.join("\n")
     );
     assert!(
         stale.is_empty(),
-        "allowed words no longer found (remove them from ALLOWED):\n{}",
+        "allowed words written fewer times (lower or remove them in ALLOWED):\n{}",
         stale.join("\n")
     );
 }
@@ -421,17 +624,22 @@ fn every_folder_the_guard_reads_holds_files() {
     for (pattern, files) in read_set(root) {
         assert!(!files.is_empty(), "no file was found under {pattern}");
     }
+    let read: Vec<PathBuf> = read_set(root)
+        .into_iter()
+        .flat_map(|(_, files)| files)
+        .collect();
     for (file, _) in ALLOWED {
         assert!(
-            root.join(file).is_file(),
-            "ALLOWED names a file that is not there: {file}"
+            read.contains(&root.join(file)),
+            "ALLOWED names a file the guard does not read: {file}"
         );
     }
 }
 
-/// The control: a planted name is found, in any case; an allowed one is
-/// not; the older name is found even among allowed words; and an allowed
-/// word no longer written is reported.
+/// The control: a planted name is found, in any case; an allowed word is
+/// not, as many times as allowed; one written once more, or fewer times,
+/// or within a longer word, is reported; and the older name is found even
+/// on a line of allowed words.
 #[test]
 fn a_planted_name_is_found_and_an_allowed_one_is_not() {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
@@ -449,24 +657,123 @@ fn a_planted_name_is_found_and_an_allowed_one_is_not() {
         ),
         write(
             "docs/guide.md",
-            "The old folder, `~/.smithagents`.\nThe Singularity app.\n",
+            "The old folder, `~/.smithagents`.\nThe Singularity app, `~/.smithagents`.\n",
         ),
-        write("web/page.ts", "smithagents.db and SMITHAGENTS_LOG\n"),
+        write(
+            "web/page.ts",
+            "smithagents.db and SMITHAGENTS_LOG\nconst A = \"smithagentsd\";\n\
+             const B = \"smithagentsd\";\nconst C = \"smithagentsd-x\";\n",
+        ),
     ];
-    let allowed: &[(&str, &[&str])] = &[
-        ("docs/guide.md", &["~/.smithagents", "Singularity"]),
-        ("web/page.ts", &["smithagents.db", "SMITHAGENTS_HOME"]),
+    let allowed: &[(&str, &[(&str, usize)])] = &[
+        ("docs/guide.md", &[("`~/.smithagents`", 2)]),
+        (
+            "web/page.ts",
+            &[
+                ("smithagents.db", 1),
+                ("SMITHAGENTS_LOG", 2),
+                ("\"smithagentsd\"", 1),
+            ],
+        ),
     ];
     let (found, stale) = findings(root, &files, allowed);
     assert_eq!(
         found,
-        ["crates/a/src/lib.rs:2", "docs/guide.md:2", "web/page.ts:1"]
+        [
+            "crates/a/src/lib.rs:2",
+            "docs/guide.md:2",
+            "web/page.ts: \"smithagentsd\" is written 2 times, 1 allowed",
+            "web/page.ts:4",
+        ]
     );
-    assert_eq!(stale, ["web/page.ts: SMITHAGENTS_HOME"]);
+    assert_eq!(
+        stale,
+        ["web/page.ts: SMITHAGENTS_LOG is written 1 times, 2 allowed"]
+    );
+    assert_eq!(
+        old_name_words("a `SMITHAGENTS_*` b \"x\" (smithagentsd) 'smithagents.db"),
+        ["`SMITHAGENTS_*`", "smithagentsd", "smithagents.db"]
+    );
     let set = read_set(root);
     let counts: Vec<(&str, usize)> = set
         .iter()
         .map(|(pattern, files)| (*pattern, files.len()))
         .collect();
     assert_eq!(counts, [("crates/**/src", 1), ("web", 1), ("docs/*.md", 1)]);
+}
+
+/// Copies each of `files` (from the repository's folder) into `root`, at
+/// the same place, with `added` at its end; answers the copies.
+fn planted(root: &Path, files: &[(&str, &str)]) -> Vec<PathBuf> {
+    let repo = helmsmith_test_support::repo_root();
+    files
+        .iter()
+        .map(|(file, added)| {
+            let text = std::fs::read_to_string(repo.join(file))
+                .unwrap_or_else(|e| panic!("an allowed file cannot be read: {e}"));
+            let copy = root.join(file);
+            std::fs::create_dir_all(copy.parent().unwrap_or(root))
+                .unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(&copy, format!("{text}\n{added}\n")).unwrap_or_else(|e| panic!("{e}"));
+            copy
+        })
+        .collect()
+}
+
+/// A new use of the old name in a file that is allowed some is found, by
+/// the real allow-list: a new variable with the old prefix, a new path
+/// under the old folder, a program named after the old daemon's, and the
+/// older name on a line that holds an allowed one.
+#[test]
+fn a_new_use_in_an_allowed_file_is_found() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let root = tmp.path();
+    let plants = [
+        (
+            "crates/protocol/src/env.rs",
+            "pub const NEW: &str = \"SMITHAGENTS_BRAND_NEW\";",
+        ),
+        (
+            "crates/clients/desktop/model/src/workspaces.rs",
+            "// the extra folder, ~/.smithagents/extra",
+        ),
+        (
+            "crates/daemons/runtime/src/remote_ops.rs",
+            "const HELPER: &str = \"smithagentsd-helper\";",
+        ),
+        (
+            "docs/limits.md",
+            "Singularity kept `~/.smithagents` until the data folder is moved.",
+        ),
+    ];
+    let files = planted(root, &plants);
+    let (found, stale) = findings(root, &files, ALLOWED);
+    for (file, _) in plants {
+        assert!(
+            found
+                .iter()
+                .any(|line| line.starts_with(&format!("{file}:"))),
+            "the new use in {file} was not found"
+        );
+    }
+    assert!(stale.is_empty(), "{stale:?}");
+}
+
+/// Every allowed word, written once more in its file, is found: no entry
+/// lets a second use through.
+#[test]
+fn every_allowed_word_written_once_more_is_found() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let every = ALLOWED
+        .iter()
+        .flat_map(|(file, words)| words.iter().map(move |(word, _)| (*file, *word)));
+    for (n, (file, word)) in every.enumerate() {
+        let root = tmp.path().join(n.to_string());
+        let files = planted(&root, &[(file, word)]);
+        let (found, _) = findings(&root, &files, ALLOWED);
+        assert!(
+            !found.is_empty(),
+            "{word} written once more in {file} was not found"
+        );
+    }
 }
