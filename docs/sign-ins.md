@@ -184,7 +184,7 @@ After the data folder moved ([moving the data folder](workspaces.md#moving-the-d
 
 The press sends `POST /v1/sign-ins/agents/{program}/move-sign-in` with `{}`. The daemon forgets the kept folder, makes the runtime's own folder in its home (Claude Code), forgets the open agents' sessions (they were made in the kept folder: their chats are kept, and each agent's next message starts a new session), and checks the row again. agy is given the home's own `agy-home` from its next run, with no restart. Once it answers, the row's **Sign in** steps open, as Sign in opens them: sign in once more, then Check now. The kept folder is never read, changed or removed: remove the old data folder yourself once nothing uses it.
 
-If the kept folder is gone (its `kept` is `gone`), the program cannot start: agy's turns say `agy's sign-in folder is gone, so agy cannot start. Sign in to agy again from Settings.`, and the row says the folder is gone. agy's row then has **Sign in to agy again**, and Claude Code's **Move this sign-in**: the same request.
+If the kept folder is gone (its `kept` is `gone`), the program cannot start: agy's turns say `agy's sign-in folder is gone, so agy cannot start. Sign in to agy again from Settings.`, and the row says the folder is gone. agy's row then has **Sign in to agy again**, and Claude Code's **Sign in again**: the same request, since nothing is left to move.
 
 The move is refused with 409 `no_kept_folder` when no folder was kept, and with 409 `turn_in_progress` while a turn of the program runs; nothing changes then.
 

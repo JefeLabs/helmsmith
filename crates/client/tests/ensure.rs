@@ -227,7 +227,7 @@ async fn stop_daemon_stops_the_daemon_on_a_home_and_returns_once_its_lock_is_fre
             helmsmith_client::stop_daemon(home.path(), PATIENCE),
         )
         .await
-        .unwrap_or_else(|e| panic!("{e}"));
+        .unwrap_or_else(|_| panic!("a stop with no daemon failed"));
         let pid = ready(&home, &SpawnOptions::default())
             .await
             .health()
@@ -239,7 +239,7 @@ async fn stop_daemon_stops_the_daemon_on_a_home_and_returns_once_its_lock_is_fre
             helmsmith_client::stop_daemon(home.path(), PATIENCE),
         )
         .await
-        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", home.log()));
+        .unwrap_or_else(|_| panic!("the stop failed; daemon log:\n{}", home.log()));
         let lock = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -283,7 +283,7 @@ async fn stop_daemon_never_signals_a_process_that_does_not_prove_the_token() {
         .await;
         assert!(
             matches!(stopped, Err(EnsureError::DaemonDidNotStop)),
-            "{stopped:?}"
+            "the stop did not say the daemon did not stop"
         );
         assert!(
             common::pid_alive(bystander.id()),

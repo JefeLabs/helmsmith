@@ -55,6 +55,8 @@ pub const KEEP_IT_LABEL: &str = "Keep it";
 pub const MOVE_SIGN_IN_LABEL: &str = "Move this sign-in";
 /// agy's, once the folder it kept is gone.
 pub const SIGN_IN_AGAIN_AGY_LABEL: &str = "Sign in to agy again";
+/// Any other program's, once the folder it kept is gone.
+pub const SIGN_IN_AGAIN_LABEL: &str = "Sign in again";
 pub use helmsmith_desktop_model::words::COPY_LABEL;
 
 /// The variable of Claude Code's token, the one a token's date is about.
@@ -472,12 +474,14 @@ pub fn kept_line(program: AgentProgram, agents: &AgentsSignIn) -> Option<String>
     }
 }
 
-/// The button of a row whose sign-in is in a kept folder: "Sign in to agy
-/// again" once agy's is gone, else "Move this sign-in".
+/// The button of a row whose sign-in is in a kept folder: "Move this
+/// sign-in" while the folder is there; once it is gone nothing is moved,
+/// so "Sign in to agy again" for agy and "Sign in again" for any other.
 pub fn move_sign_in_label(program: AgentProgram, agents: &AgentsSignIn) -> Option<&'static str> {
     match (program, agents.kept?) {
+        (_, KeptFolder::There) => Some(MOVE_SIGN_IN_LABEL),
         (AgentProgram::Agy, KeptFolder::Gone) => Some(SIGN_IN_AGAIN_AGY_LABEL),
-        _ => Some(MOVE_SIGN_IN_LABEL),
+        (_, KeptFolder::Gone) => Some(SIGN_IN_AGAIN_LABEL),
     }
 }
 

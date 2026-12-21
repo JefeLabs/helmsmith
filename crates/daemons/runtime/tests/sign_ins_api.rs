@@ -1001,8 +1001,10 @@ async fn moving_a_kept_sign_in_uses_the_home_s_own_folder_and_forgets_the_sessio
     );
 }
 
-/// agy's kept folder is forgotten the same way, and the daemon is told to
-/// give agy the home's own folder from its next run on.
+/// agy's kept folder is forgotten the same way: its open agents' sessions,
+/// made in the kept folder, are forgotten (another program's are kept),
+/// and the daemon is told to give agy the home's own folder from its next
+/// run on.
 #[tokio::test]
 async fn moving_agy_s_kept_folder_gives_agy_the_home_s_own_folder() {
     let fx = Fx::new().await;
@@ -1010,6 +1012,8 @@ async fn moving_agy_s_kept_folder_gives_agy_the_home_s_own_folder() {
         AgentProgram::Agy,
         &fx.old_folder().with_file_name("agy-home"),
     );
+    let agy = fx.agent_with_session(AgentProgram::Agy).await;
+    let claude = fx.agent_with_session(AgentProgram::ClaudeCode).await;
     assert_eq!(
         fx.move_sign_in("agy").await,
         (StatusCode::NO_CONTENT, Value::Null)
@@ -1017,6 +1021,12 @@ async fn moving_agy_s_kept_folder_gives_agy_the_home_s_own_folder() {
     assert!(
         !fx.stored(AgentProgram::Agy),
         "the kept folder is still stored"
+    );
+    assert_eq!(fx.session(agy).await, None, "agy's session stays");
+    assert_eq!(
+        fx.session(claude).await.as_deref(),
+        Some("s1"),
+        "another program's session was forgotten"
     );
     let asked = fx
         .fake
