@@ -223,11 +223,12 @@ impl Recorded {
 }
 
 impl MoveSteps for Recorded {
-    fn release(&self) {
+    fn release(&self) -> LocalBoxFuture<'static, ()> {
         self.push("release".into());
         if let Some(home) = &self.app_home {
             atomic_file::release_home(home);
         }
+        async {}.boxed_local()
     }
 
     fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>> {
@@ -312,8 +313,8 @@ fn move_my_data_stops_the_local_daemons_before_it_runs_the_move() {
 fn a_daemon_that_does_not_stop_ends_the_press_before_the_move() {
     struct Stuck(Recorded);
     impl MoveSteps for Stuck {
-        fn release(&self) {
-            self.0.release();
+        fn release(&self) -> LocalBoxFuture<'static, ()> {
+            self.0.release()
         }
         fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>> {
             drop(self.0.stop_daemon(home));
@@ -364,7 +365,7 @@ fn go_back_stops_the_new_homes_daemons_and_done_waits_for_each_start() {
     assert!(moved.steps_left, "a Workspace home has no moved-to");
     assert!(!moved.done_offered());
     let waits = moved.done_waits().unwrap_or_default();
-    assert!(waits.contains("Open Studio once first."), "{waits}");
+    assert!(waits.contains("Open Studio once first"), "{waits}");
 
     fs::create_dir_all(workspace_folder(&new, &id).join(RUN_FOLDER))
         .unwrap_or_else(|e| panic!("{e}"));

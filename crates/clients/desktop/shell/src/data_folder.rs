@@ -39,8 +39,16 @@ pub struct DataFolderMove {
 impl Global for DataFolderMove {}
 
 impl DataFolderMove {
+    /// Whether the card has anything to offer, read from the disk alone:
+    /// safe at any time, the root's list unread.
+    pub fn offers(&self) -> bool {
+        move_state(&self.folder, &self.app_home, &WorkspaceList::local_only()) != MoveState::Nothing
+    }
+
     /// What the card offers now, read from the disk, Workspaces named as the
-    /// root's list names them.
+    /// root's list names them. It reads the root: never call it while the
+    /// root is being updated (a shell is built inside such an update), only
+    /// from a deferred call, a press or a task.
     pub fn state(&self, cx: &App) -> MoveState {
         match self.root.as_ref().and_then(WeakEntity::upgrade) {
             Some(root) => move_state(&self.folder, &self.app_home, root.read(cx).list()),
@@ -48,7 +56,8 @@ impl DataFolderMove {
         }
     }
 
-    /// The plan of the move from the old folder.
+    /// The plan of the move from the old folder. It reads the root, as
+    /// [`DataFolderMove::state`] does.
     pub fn plan_to_move(&self, cx: &App) -> MovePlan {
         match self.root.as_ref().and_then(WeakEntity::upgrade) {
             Some(root) => plan_to_move(&self.folder, root.read(cx).list()),
@@ -66,17 +75,28 @@ impl DataFolderMove {
     }
 }
 
-/// The root lets go of its links and its saves; with no root, only the
-/// saves under the app home stop.
-fn release(cx: &AsyncApp, root: Option<&WeakEntity<AppRoot>>, app_home: &std::path::Path) {
+/// The root lets go of its link and its saves, and the returned future ends
+/// once the link's thread has; with no root, only the saves under the app
+/// home stop.
+fn release(
+    cx: &AsyncApp,
+    root: Option<&WeakEntity<AppRoot>>,
+    app_home: &std::path::Path,
+) -> LocalBoxFuture<'static, ()> {
     crate::atomic_file::release_home(app_home);
-    let Some(root) = root.cloned() else {
-        return;
-    };
-    let released = cx.update(|cx| root.update(cx, |root, cx| root.release_home(cx)));
-    if released.is_err() {
-        tracing::warn!("the window's root is gone; nothing else to let go of");
+    let joined = root.and_then(|root| {
+        cx.update(|cx| root.update(cx, |root, cx| root.release_home(cx)))
+            .unwrap_or_else(|_| {
+                tracing::warn!("the window's root is gone; nothing else to let go of");
+                None
+            })
+    });
+    async move {
+        if let Some(joined) = joined {
+            joined.await;
+        }
     }
+    .boxed_local()
 }
 
 /// The steps of a move on this computer: the daemon's own stop (a SIGTERM
@@ -84,13 +104,16 @@ fn release(cx: &AsyncApp, root: Option<&WeakEntity<AppRoot>>, app_home: &std::pa
 /// with the move's arguments. Its output is never logged: it holds paths.
 pub struct DaemonSteps {
     daemon_bin: PathBuf,
-    release: Box<dyn Fn()>,
+    release: Box<dyn Fn() -> LocalBoxFuture<'static, ()>>,
 }
 
 impl DaemonSteps {
     /// Steps that run `daemon_bin` and let the app go of its folder with
     /// `release`.
-    pub fn new(daemon_bin: PathBuf, release: Box<dyn Fn()>) -> DaemonSteps {
+    pub fn new(
+        daemon_bin: PathBuf,
+        release: Box<dyn Fn() -> LocalBoxFuture<'static, ()>>,
+    ) -> DaemonSteps {
         DaemonSteps {
             daemon_bin,
             release,
@@ -99,8 +122,8 @@ impl DaemonSteps {
 }
 
 impl MoveSteps for DaemonSteps {
-    fn release(&self) {
-        (self.release)();
+    fn release(&self) -> LocalBoxFuture<'static, ()> {
+        (self.release)()
     }
 
     fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>> {

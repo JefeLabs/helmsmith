@@ -8,6 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use futures::executor::block_on;
+use futures::FutureExt as _;
 use helmsmith_desktop::data_folder::DaemonSteps;
 use helmsmith_desktop_model::data_folder::{
     check, move_my_data, plan_to_move, Blocker, DataFolder, HomeName, MoveReport,
@@ -71,7 +72,7 @@ fn the_check_runs_move_home_with_every_path_given() {
     let line = serde_json::json!({"blocker": "open_working_copy",
         "agent": "0e6f5c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6", "name": "fix-login"});
     let bin = stand_in(dir, &line.to_string(), false);
-    let steps = DaemonSteps::new(bin, Box::new(|| {}));
+    let steps = DaemonSteps::new(bin, Box::new(|| async {}.boxed_local()));
     let found = block_on(check(&steps, &plan)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(found, [Blocker::WorkingCopy("fix-login".into())]);
     let args = args_given(dir);
@@ -115,7 +116,10 @@ fn move_my_data_runs_the_move_and_reads_its_report_or_its_one_line() {
     let seen = released.clone();
     let steps = DaemonSteps::new(
         stand_in(dir, &report.to_string(), false),
-        Box::new(move || seen.set(true)),
+        Box::new(move || {
+            seen.set(true);
+            async {}.boxed_local()
+        }),
     );
     // No daemon runs on either home: each stop has nothing to do.
     let moved = block_on(move_my_data(&steps, &plan)).unwrap_or_else(|e| panic!("{e}"));
@@ -130,7 +134,7 @@ fn move_my_data_runs_the_move_and_reads_its_report_or_its_one_line() {
     );
     assert_eq!(args_given(dir)[..2], ["move-home", "--run"]);
 
-    let failing = DaemonSteps::new(stand_in(dir, "", true), Box::new(|| {}));
+    let failing = DaemonSteps::new(stand_in(dir, "", true), Box::new(|| async {}.boxed_local()));
     assert_eq!(
         block_on(move_my_data(&failing, &plan)),
         Err("the new home's folder is already there".to_owned())

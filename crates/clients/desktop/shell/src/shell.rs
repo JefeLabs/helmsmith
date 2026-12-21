@@ -1175,12 +1175,13 @@ impl Shell {
             .update(cx, |conn, cx| conn.stop_link(cx));
     }
 
-    /// Stops the shell's link to its daemon, which is left running: what a
-    /// move of the data folder does first, before it stops the daemon.
-    pub fn stop_link(&self, cx: &mut App) {
+    /// Stops the shell's link to its daemon, which is left running, and
+    /// returns a task that ends once the link's thread has: what a move of
+    /// the data folder does first, before it stops the daemon.
+    pub fn stop_link_joined(&self, cx: &mut App) -> Option<gpui_kit::Task<()>> {
         self.services
             .connection
-            .update(cx, |conn, cx| conn.stop_link(cx));
+            .update(cx, |conn, cx| conn.stop_link_joined(cx))
     }
 
     /// Shuts the tab host down (once, whichever of quit and close comes

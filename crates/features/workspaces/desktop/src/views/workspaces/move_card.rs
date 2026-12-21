@@ -65,25 +65,47 @@ pub struct DataFolderCard {
     stage: Stage,
 }
 
+/// What the card says while it reads the data folder.
+const READING_TEXT: &str = "Reading the data folder…";
+
 /// The Workspaces page's card, made in an app given a data folder while the
-/// move or its Done is offered; `None` otherwise.
+/// move or its Done is offered; `None` otherwise. It is made while the root
+/// is made, so the root is read only once that ends ([`DataFolderCard::new`]).
 pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
-    let state = cx.try_global::<DataFolderMove>()?.state(cx);
-    (state != MoveState::Nothing).then(|| cx.new(|cx| DataFolderCard::new(state, cx)))
+    cx.try_global::<DataFolderMove>()?
+        .offers()
+        .then(|| cx.new(DataFolderCard::new))
 }
 
 /// Settings' Data folder section: the card, or the sentence that there is
-/// nothing to offer. Registered only in an app given a data folder.
+/// nothing to offer. Registered only in an app given a data folder; made
+/// while a shell is built, inside an update of the root.
 pub fn data_folder_section(cx: &mut App) -> Entity<DataFolderCard> {
-    let state = cx
-        .try_global::<DataFolderMove>()
-        .map_or(MoveState::Nothing, |moves| moves.state(cx));
-    cx.new(|cx| DataFolderCard::new(state, cx))
+    cx.new(DataFolderCard::new)
 }
 
 impl DataFolderCard {
-    fn new(state: MoveState, cx: &mut Context<Self>) -> Self {
-        let stage = match state {
+    /// The card, which reads what it offers once the update it is made in
+    /// has ended: the root, whose list names the Workspaces, may be the
+    /// entity being updated then.
+    fn new(cx: &mut Context<Self>) -> Self {
+        let card = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = card.update(cx, |card, cx| card.read_state(cx));
+        });
+        Self {
+            stage: Stage::Running(READING_TEXT),
+        }
+    }
+
+    /// Reads what the card offers from the disk, and checks the move when
+    /// it is offered: at the card's start, and on a moved folder's Check
+    /// again.
+    fn read_state(&mut self, cx: &mut Context<Self>) {
+        let state = cx
+            .try_global::<DataFolderMove>()
+            .map_or(MoveState::Nothing, |moves| moves.state(cx));
+        self.stage = match state {
             MoveState::Offer => Stage::Offer {
                 checked: None,
                 checking: false,
@@ -94,11 +116,10 @@ impl DataFolderCard {
             },
             MoveState::Nothing => Stage::Nothing,
         };
-        let mut card = Self { stage };
-        if matches!(card.stage, Stage::Offer { .. }) {
-            card.check(cx);
+        if matches!(self.stage, Stage::Offer { .. }) {
+            self.check(cx);
         }
-        card
+        cx.notify();
     }
 
     /// Check again: what holds the move, run off the window's thread.
@@ -320,6 +341,13 @@ impl DataFolderCard {
                     .outline()
                     .small()
                     .on_click(cx.listener(|card, _, _, cx| card.go_back(cx))),
+            )
+            .child(
+                Button::new(CHECK_AGAIN_ID)
+                    .label(CHECK_LABEL)
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(|card, _, _, cx| card.read_state(cx))),
             )
             .child(show_button());
         (body, buttons)

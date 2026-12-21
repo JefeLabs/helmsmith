@@ -590,12 +590,15 @@ impl AppRoot {
     /// (only one shell, so one link, is ever open), no shell is built after
     /// it, and nothing is saved under the app home
     /// ([`crate::atomic_file::release_home`]). The daemons are stopped by
-    /// the move's steps. Never undone: the app is opened again.
-    pub fn release_home(&mut self, cx: &mut Context<Self>) {
+    /// the move's steps once the returned task has ended: the link's thread
+    /// has then ended too, so no connect of it can start a daemon again.
+    /// Never undone: the app is opened again.
+    pub fn release_home(&mut self, cx: &mut Context<Self>) -> Option<gpui_kit::Task<()>> {
         tracing::info!("giving up the data folder for a move");
         self.released = true;
         crate::atomic_file::release_home(&self.app_home);
-        self.shell.update(cx, |shell, cx| shell.stop_link(cx));
+        self.shell
+            .update(cx, |shell, cx| shell.stop_link_joined(cx))
     }
 
     pub fn list(&self) -> &WorkspaceList {

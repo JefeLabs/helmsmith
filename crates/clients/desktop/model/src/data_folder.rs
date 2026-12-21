@@ -287,12 +287,14 @@ impl Moved {
             let names: Vec<String> = self.not_started.iter().map(HomeName::in_sentence).collect();
             return Some(format!(
                 "Done is offered once every Workspace has opened on the new folder. Open {} once \
-                 first.",
+                 first, then press Check again.",
                 names.join(", ")
             ));
         }
         self.steps_left.then(|| {
-            "Done is offered once Helmsmith has finished the move: open it again.".to_owned()
+            "Done is offered once Helmsmith has finished the move: open it again, then press \
+             Check again."
+                .to_owned()
         })
     }
 }
@@ -548,8 +550,9 @@ pub fn failure_line(stderr: &str) -> String {
 pub trait MoveSteps {
     /// Stops the app's links to its daemons on this computer and its writes
     /// under the data folder: after it, the app starts and saves nothing
-    /// there, until it is opened again.
-    fn release(&self);
+    /// there, until it is opened again. The future ends once each link's
+    /// thread has, so no connect of one can start a daemon again.
+    fn release(&self) -> LocalBoxFuture<'static, ()>;
     /// Stops the daemon on `home`, if one runs, and returns once its lock
     /// is free.
     fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>>;
@@ -575,7 +578,7 @@ pub async fn check(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<Vec<Blocker
 /// A daemon that did not stop, the program's sentence, or why its report
 /// could not be read. Nothing is started again: the app is opened again.
 pub async fn move_my_data(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<MoveReport, String> {
-    steps.release();
+    steps.release().await;
     for (home, _) in plan.homes(true) {
         steps.stop_daemon(home).await?;
     }
@@ -589,7 +592,7 @@ pub async fn move_my_data(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<Move
 /// # Errors
 /// A daemon that did not stop, or the program's sentence.
 pub async fn go_back(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<(), String> {
-    steps.release();
+    steps.release().await;
     for (home, _) in plan.homes(false) {
         steps.stop_daemon(home).await?;
     }

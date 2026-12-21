@@ -685,6 +685,31 @@ impl ConnectionState {
         }
     }
 
+    /// Stops the link as [`ConnectionState::stop_link`] does, and returns a
+    /// background task that ends once the link's thread has: from then on
+    /// no connect of this link is under way, so none can start a daemon.
+    /// `None` when there was no link.
+    pub fn stop_link_joined(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        tracing::debug!("stopping the daemon link, and waiting for its thread");
+        self._pump = None;
+        self.error_watch = None;
+        let joined = self.link.take().and_then(|link| {
+            link.begin_shutdown().map(|thread| {
+                cx.background_executor().spawn(async move {
+                    let _ = thread.join();
+                })
+            })
+        });
+        if !self.hooks.in_facade() {
+            if let Some(compat) = &self.compat {
+                let _ = compat.update(cx, |s, _| {
+                    s.clear_link_compat();
+                });
+            }
+        }
+        joined
+    }
+
     /// Non-blocking hold-link-off: signals stop and returns a background join
     /// task that completes once the link thread has fully exited (preserving S1
     /// before SSH checks start, without stalling the GPUI main thread).
