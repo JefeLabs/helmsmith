@@ -434,6 +434,20 @@ async fn a_live_intent_or_session_working_copy_blocks_the_move() {
             ],
         "the live working copies are not named by their units"
     );
+    // The lines `--check` prints, which the app reads by these names.
+    let lines: Vec<serde_json::Value> = found
+        .iter()
+        .map(|blocker| serde_json::to_value(blocker).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert!(
+        lines[0]
+            == serde_json::json!({"blocker": "intent_working_copy", "title": "Add dark mode",
+                "home": old})
+            && lines[2]
+                == serde_json::json!({"blocker": "session_working_copy", "name": "tidy-docs",
+                    "home": old}),
+        "a check line is not in the form the app reads"
+    );
     assert!(matches!(
         move_homes(&plan).await,
         Err(MoveError::Blocked(3))
