@@ -3337,18 +3337,18 @@ token = { provider = "fake-vault", reference = "team/jira-token" }
 ```
 
 The first line is the one the daemon writes at the top of a file it makes.
-A command entry runs without a shell, in the daemon's working directory,
-under the rules of every command the daemon runs (see
-[commands](#commands)): stdin closed, stderr discarded, no `SMITHAGENTS_*`
-variable, for at most 10 seconds and 64 KiB of output. Use an absolute path
-for its program, such as `/path/to/acme-cli`: a daemon started from the app
-may not have your shell's `PATH`. The value is the first line it prints
-(up to the first `\n`, without a `\r` before it), trimmed of white space at
-both ends as Unicode counts it; bytes of it that are not UTF-8 are replaced
-(with U+FFFD), not refused. So a secret that begins or ends with a space,
-or that is not text, cannot be given this way. A provider entry is resolved
-by its provider's command, whose output is read more strictly: see
-**Providers** below.
+A command entry runs without a shell, in the daemon's working directory, under
+the rules of every command the daemon runs (see [commands](#commands)): stdin
+closed, stderr discarded, none of the daemon's own variables (`SMITHAGENTS_*`
+and its `HELMSMITH_*` names but `HELMSMITH_HOME`), for at most 10 seconds and
+64 KiB of output. Use an absolute path for its program, such as
+`/path/to/acme-cli`: a daemon started from the app may not have your shell's
+`PATH`. The value is the first line it prints (up to the first `\n`, without a
+`\r` before it), trimmed of white space at both ends as Unicode counts it;
+bytes of it that are not UTF-8 are replaced (with U+FFFD), not refused. So a
+secret that begins or ends with a space, or that is not text, cannot be given
+this way. A provider entry is resolved by its provider's command, whose output
+is read more strictly: see **Providers** below.
 
 **The file is yours.** The daemon reads it, and writes it only for an edit
 asked for through the routes below.
@@ -3622,8 +3622,8 @@ fails:
    secrets as variables, under every rule commands have (see
    [commands](#commands)): standard input `/dev/null`, standard error
    discarded, in a process group of its own that is stopped after
-   `timeout_secs`. Its environment is the daemon's own without any
-   `SMITHAGENTS_*` variable, as for every command the daemon runs, plus the
+   `timeout_secs`. Its environment is the daemon's own without any of the
+   daemon's own variables, as for every command the daemon runs, plus the
    provider's own declared secrets, and last
    `MISE_NOT_FOUND_AUTO_INSTALL=false` (see [commands](#commands)):
    nothing resolved for the plugin that asked is given to it.
@@ -3743,18 +3743,20 @@ given its `config` as `FAKE_VAULT_CONFIG`.
 - A secret reaches a command only as a variable, never as an argument:
   arguments show in the process list.
 - A variable's name matches `^[A-Za-z_][A-Za-z0-9_]{0,127}$` and is not
-  reserved: one that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, and
-  `PATH` and `HOME` (compared as written: `Path` is another variable). At
-  most 16 per command, and each names a secret the manifest declares. A
-  manifest that breaks this is refused.
+  reserved: one that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, the
+  daemon's own `HELMSMITH_*` names, and `PATH` and `HOME` (compared as
+  written: `Path` is another variable). At most 16 per command, and each
+  names a secret the manifest declares. A manifest that breaks this is
+  refused.
 - The command's environment is built in layers: one snapshot of the
   daemon's environment, then its `env` secrets (which replace a daemon
   variable of the same name), then what the daemon's own code sets for the
   run, which wins over both; last `MISE_NOT_FOUND_AUTO_INSTALL=false`,
   which wins over all three, for every run but an install's own `mise use`
-  (see **Lookup** under [commands](#commands)). Every `SMITHAGENTS_*` name
-  is left out, whichever layer
-  set it.
+  (see **Lookup** under [commands](#commands)). Every one of the daemon's
+  own names (each `SMITHAGENTS_*`, and its `HELMSMITH_*` names but
+  `HELMSMITH_HOME`, the TypeScript tools' folder) is left out, whichever
+  layer set it.
 - They are resolved by variable name, and none after the first that does
   not resolve: then the command is not run. The caller is told which
   secret did not resolve and why (through the API, `409 plugin_not_ready`
@@ -3936,13 +3938,12 @@ NPM_TOKEN = { env = "HELMSMITH_SECRET_WORK_NPM" }   # no agent inherits it
   stands in for it, as they do for a plugin's secret (its entry may still
   read a `HELMSMITH_SECRET_…` variable, below).
 - A name matches `^[A-Za-z_][A-Za-z0-9_]{0,127}$` and is not reserved: one
-  that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, and `PATH` and `HOME`.
-  Those decide which code a process loads, or where it finds its programs
-  and its home, and the daemon's own are what the agent's program is found
-  and run with. At most
-  64 variables. A file that breaks this cannot be used (its reasons are
-  under **The file is yours**), and the `PUT` route refuses it
-  (`invalid_variable`).
+  that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, the daemon's own
+  `HELMSMITH_*` names, and `PATH` and `HOME`. Those decide which code a
+  process loads, or where it finds its programs and its home, and the daemon's
+  own are what the agent's program is found and run with. At most 64
+  variables. A file that breaks this cannot be used (its reasons are under
+  **The file is yours**), and the `PUT` route refuses it (`invalid_variable`).
 - **Every variable named is required**: one that does not resolve stops
   the work that needs it (below); nothing runs without it.
 - There is no literal form. A value that is not a secret (`AWS_REGION`) is
@@ -4562,8 +4563,8 @@ HTTPS through the host.
   configuration of the daemon's user, replacing one named there before.
 - **Environment.** Declared commands and `secrets.toml` commands run with
   stdin closed and stderr discarded, in a process group of their own that is
-  killed on timeout or when the output is too long, and with every
-  `SMITHAGENTS_*` variable removed from their environment (plugin secrets
+  killed on timeout or when the output is too long, and with every one of
+  the daemon's own variables removed from their environment (plugin secrets
   among them). A command still running when the daemon stops, or when the
   call that ran it is dropped, has its whole group killed too.
 - **Installed plugins.** `[[commands]]` and `from_command` are honoured for
@@ -4858,7 +4859,8 @@ never through a shell:
 - Its working folder is `/`, never a project folder (a mise shim picks its
   version from the folder it runs in, and a listing needs none).
 - Its standard input is closed, it runs in a process group of its own, and
-  it has no `SMITHAGENTS_*` variable and `MISE_NOT_FOUND_AUTO_INSTALL=false`.
+  it has none of the daemon's own variables and
+  `MISE_NOT_FOUND_AUTO_INSTALL=false`.
 - **Secrets.** A secret reaches the command only as a variable the manifest
   names in the command's `env` (see [a command's secrets](#secrets)), never
   in an argument and never in `{settings}`. A secret that does not resolve

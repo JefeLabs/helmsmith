@@ -32,7 +32,7 @@ impl SecretSource for StaticSecrets {
 /// A `secrets.toml` command pointer: `argv[0]` (a path, or a name the system
 /// looks up in the daemon's `PATH`) with the rest as its arguments, run as
 /// every command the host runs is (no shell, stdin closed, stderr discarded,
-/// no `SMITHAGENTS_*` variable), for at most 10 s. No directory is
+/// none of the daemon's own variables), for at most 10 s. No directory is
 /// set for it: it runs in the daemon's own working directory, the one the
 /// daemon was started in (a plugin's own command runs from `/`). The first
 /// line it printed, trimmed, as a secret; `None` when it printed nothing. An
@@ -163,8 +163,8 @@ pub(crate) enum RunError {
 /// arguments, never through a shell), stdin `/dev/null`, stderr discarded
 /// (never read), stdout read as `stdout` says, and with the environment
 /// [`set_command_env`] builds: one snapshot of the daemon's, then `declared`,
-/// then `own`, without any `SMITHAGENTS_*` variable (plugin secrets among
-/// them). It runs in a process group of its own; when `timeout` passes on
+/// then `own`, without any of the daemon's own variables (plugin secrets
+/// among them). It runs in a process group of its own; when `timeout` passes on
 /// tokio's clock, or its output passes the mode's bound
 /// ([`Stdout::MAX_BYTES`], 64 KiB unless the mode says otherwise), the
 /// whole group is killed, so nothing it started is left behind. At most the
@@ -426,8 +426,10 @@ pub(crate) const PROVIDER_ENV_ALLOWLIST: &[&str] = &[
 /// 4. [`NO_AUTO_INSTALL`], `MISE_NOT_FOUND_AUTO_INSTALL=false`, which wins
 ///    over all three, unless `mise` is [`MiseInstalls::Asked`].
 ///
-/// Last, every name that starts with `SMITHAGENTS_` is left out, whichever
-/// layer set it.
+/// Last, every one of the daemon's own names
+/// ([`CommandDecl::is_daemon_env_name`]: each `SMITHAGENTS_*`, and its
+/// `HELMSMITH_*` names but `HELMSMITH_HOME`) is left out, whichever layer
+/// set it.
 pub(crate) fn set_command_env(
     cmd: &mut tokio::process::Command,
     declared: &[(String, Secret)],
@@ -461,7 +463,10 @@ pub(crate) fn set_command_env(
         let (name, value) = NO_AUTO_INSTALL;
         env.insert(OsString::from(name), OsString::from(value));
     }
-    env.retain(|name, _| !name.as_encoded_bytes().starts_with(b"SMITHAGENTS_"));
+    env.retain(|name, _| {
+        name.to_str()
+            .is_none_or(|name| !CommandDecl::is_daemon_env_name(name))
+    });
     cmd.env_clear().envs(env);
 }
 
@@ -519,6 +524,11 @@ mod tests {
             &[
                 ("GIVEN_TO_THE_COMMAND_K5", "given"),
                 ("SMITHAGENTS_GIVEN_K5", "given-5ecret"),
+                // The daemon's own name is dropped too, whichever layer set
+                // it; the TypeScript tools' HELMSMITH_HOME is not the
+                // daemon's, and reaches the command.
+                ("HELMSMITH_LOG", "given-log"),
+                ("HELMSMITH_HOME", "/k5-tools-home"),
                 // Given only to this command, so no other test sees it.
                 ("HOME", "/k5-given-home"),
             ],
@@ -552,10 +562,15 @@ mod tests {
             "SMITHAGENTS_EXTRA_ALLOW_K5",
             "SET_AFTER_THE_SNAPSHOT_K5",
             "SMITHAGENTS_GIVEN_K5",
+            "HELMSMITH_LOG",
             "SET_ON_THE_COMMAND_K5",
         ] {
             assert!(!names.contains(&dropped), "{dropped} reached the command");
         }
+        assert!(
+            text.lines().any(|l| l == "HELMSMITH_HOME=/k5-tools-home"),
+            "{names:?}"
+        );
         // What `own` gives wins over the allowlist.
         let homes: Vec<&str> = text.lines().filter(|l| l.starts_with("HOME=")).collect();
         assert_eq!(homes, ["HOME=/k5-given-home"]);

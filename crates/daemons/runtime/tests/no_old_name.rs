@@ -311,12 +311,10 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
     (
         "crates/providers/context/host/src/secrets.rs",
         &[
-            (r#""SMITHAGENTS_""#, 1),
             (r#""SMITHAGENTS_EXTRA_ALLOW_K5""#, 2),
             (r#""SMITHAGENTS_GIVEN_K5""#, 2),
             (r#""SMITHAGENTS_K6_DECLARED""#, 2),
-            ("`SMITHAGENTS_*`", 3),
-            ("`SMITHAGENTS_`", 1),
+            ("`SMITHAGENTS_*`", 2),
         ],
     ),
     (
@@ -429,7 +427,7 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
             ("SMITHAGENTS_*", 2),
             ("SMITHAGENTS_SECRET_", 1),
             ("SmithAgents", 1),
-            ("`SMITHAGENTS_*`", 7),
+            ("`SMITHAGENTS_*`", 4),
             ("`SMITHAGENTS_`", 3),
             ("`smithagents-cache.db`", 1),
             ("`smithagents.db`", 3),
