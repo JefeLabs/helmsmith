@@ -98,7 +98,7 @@ impl GitFolders {
 pub(super) struct Guard {
     /// `--attr-source=<the repository's empty tree>`; `None` only while the guard is made.
     attr_source: Option<String>,
-    folders: GitFolders,
+    pub(super) folders: GitFolders,
 }
 
 /// The error of a guarded read that cannot be guarded.
@@ -406,7 +406,7 @@ pub(super) async fn without_gitlinks(record: &CopyRecord, guard: &Guard) -> Resu
 /// Whether the entry's `commondir` is a plain file naming `folders`' common
 /// folder, and its `gitdir` a plain file naming `<copy>/.git`, each compared
 /// on canonical paths, a relative line read from the entry.
-async fn entry_is_the_copys(folders: &GitFolders) -> bool {
+pub(super) async fn entry_is_the_copys(folders: &GitFolders) -> bool {
     let entry = &folders.git_dir;
     let (Some(common), Some(gitdir)) = (
         first_line_of(&entry.join("commondir")).await,
@@ -489,17 +489,46 @@ pub(super) fn remove_command(
     cmd
 }
 
+/// What every guarded command is given before its own arguments, beside its attribute
+/// source: no attributes file of the person's, and git's own text merge.
+///
+/// `merge.default=text` keeps a merge from taking a driver a configuration sets as the
+/// default; it is not enough alone (a configured `merge.text.driver` is looked up by name
+/// before git's own), so a merge also reads its attributes from a fixed tree (see
+/// [`super::merge`]). No other program a configuration names runs in a merge: as git 2.40's
+/// `git help config` lists them, `diff.external` and `diff.<driver>.command` are read by
+/// `diff` alone, `diff.<driver>.textconv` by `diff`, `log` and `blame` (and through
+/// attributes, which are not read), `merge.tool` and `mergetool.<tool>.cmd` by `git
+/// mergetool` alone, `filter.<driver>.clean`, `smudge` and `process` through attributes
+/// only, `gpg.program` only to check or make a signature (`merge.verifySignatures=false`
+/// and `commit.gpgSign=false` are given), `core.editor` and `sequence.editor` never with
+/// `--no-edit` and `GIT_EDITOR=:`, `core.fsmonitor` is given `false`, and hooks are off by
+/// event and by name.
+pub(super) fn guarded_args() -> [&'static str; 4] {
+    [
+        "-c",
+        "core.attributesFile=/dev/null",
+        "-c",
+        "merge.default=text",
+    ]
+}
+
 /// [`isolated_command`] for `args` in `folder`, with `guard`'s options before the command and
-/// its folders and environment when there is one.
-fn guarded_command(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Command {
+/// its folders and environment when there is one. Every command, guarded or not, is given
+/// `-c merge.default=text` ([`guarded_args`]).
+pub(super) fn guarded_command(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Command {
     let Some(guard) = guard else {
-        return isolated_command(folder, args);
+        let all: Vec<&str> = ["-c", "merge.default=text"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        return isolated_command(folder, &all);
     };
     let all: Vec<&str> = guard
         .attr_source
         .as_deref()
         .into_iter()
-        .chain(["-c", "core.attributesFile=/dev/null"])
+        .chain(guarded_args())
         .chain(args.iter().copied())
         .collect();
     let mut cmd = isolated_command(folder, &all);
@@ -578,7 +607,7 @@ pub async fn ignored_names(
 /// `.git` reads as no repository, never as the repository of a folder above it that is kept
 /// in git (a home folder, say). A registered repository's folder, and a copy's, is its
 /// repository's root, so git finds every repository it found before.
-fn stop_above(cmd: &mut Command, top: &Path) {
+pub(super) fn stop_above(cmd: &mut Command, top: &Path) {
     if let Some(ceiling) = ceiling_of(top) {
         cmd.env("GIT_CEILING_DIRECTORIES", ceiling);
     }
@@ -605,7 +634,7 @@ async fn read_only(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Resul
 
 /// [`read_only`] in `folder`, which is `top` or a folder in it: git never looks for a
 /// repository above `top`.
-async fn read_in(
+pub(super) async fn read_in(
     folder: &Path,
     top: &Path,
     guard: Option<&Guard>,

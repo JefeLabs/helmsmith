@@ -46,6 +46,8 @@ pub(crate) enum QueueItem {
     Closed { step: String, agent: AgentId },
     /// The finisher of an attempt a restart found idle.
     Finish { step: String, attempt: u32 },
+    /// The merge owed of an attempt.
+    Merge { step: String, attempt: u32 },
     /// A report made ready by the runner itself.
     Report {
         step: String,

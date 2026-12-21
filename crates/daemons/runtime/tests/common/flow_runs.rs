@@ -243,6 +243,7 @@ impl StartWorld {
             intents: Some(fx.intents.clone()),
         });
         fx.intents.set_resolve_guard(Some(runs.resolve_guard()));
+        fake.connect(runs.exits());
         if let Some(steps) = &steps {
             steps.connect(runs.exits());
             fx.intents.set_flow_steps(Some(steps.flow_steps()));

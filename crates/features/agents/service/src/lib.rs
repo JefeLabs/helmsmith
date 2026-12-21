@@ -157,6 +157,8 @@ pub(crate) struct Inner {
     pub(crate) turn_watch: std::sync::Mutex<Option<Arc<dyn turn_watch::TurnWatch>>>,
     /// The stop of each running turn, by agent.
     pub(crate) turn_stops: std::sync::Mutex<HashMap<AgentId, turn_watch::TurnStop>>,
+    /// How many step merges found their repository's git lock held.
+    pub(crate) git_lock_waits: std::sync::atomic::AtomicUsize,
 }
 
 /// The start gates, one for each program, made once with the service: no
@@ -428,6 +430,7 @@ impl AgentService {
                 key_sources: Mutex::default(),
                 turn_watch: std::sync::Mutex::default(),
                 turn_stops: std::sync::Mutex::default(),
+                git_lock_waits: std::sync::atomic::AtomicUsize::new(0),
             }),
         }
     }
@@ -550,6 +553,7 @@ mod error;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fixtures;
 mod key_source;
+mod merges;
 pub mod parts;
 mod repos;
 mod reservation;
@@ -595,6 +599,7 @@ pub use helmsmith_isolation_service::sandbox::{SandboxCode, SandboxRefusal};
 use repos::discard_unsaved;
 // The tests' world (`fixtures::ServiceForTests`) hands a reservation out;
 // nothing else outside this crate sees one.
+pub use merges::MergeAnswer;
 #[cfg(not(any(test, feature = "test-util")))]
 pub(crate) use reservation::{Reservation, Slot};
 #[cfg(any(test, feature = "test-util"))]

@@ -10,9 +10,10 @@ use helmsmith_protocol::ids::FlowRunId;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::{
-    AttemptStatus, NotBuilt, Refused, StartReason, StepAction, StepRunner, StepStart,
+    AttemptStatus, NotBuilt, Refused, StartReason, StepAction, StepEvent, StepRunner, StepStart,
     AGENT_NOT_BUILT,
 };
+use crate::runs::StepExits;
 
 #[derive(Default)]
 struct Calls {
@@ -24,6 +25,10 @@ struct Calls {
     refused: HashMap<String, String>,
     panics: HashSet<String>,
     statuses: HashMap<(String, u32), AttemptStatus>,
+    /// Where its answers to `MergeWork` go.
+    exits: Option<StepExits>,
+    /// `MergeWork` is only recorded, the merge left owed.
+    holds_merges: bool,
 }
 
 /// The test's runner.
@@ -93,7 +98,8 @@ impl FakeRunner {
     }
 
     /// Every call in the order it reached the runner: `start a 1`,
-    /// `stop a 1`, `act a 1 done`, `status a 1`.
+    /// `stop a 1`, `act a 1 done`, `status a 1`; a `MergeWork` is in
+    /// [`FakeRunner::acted`] alone.
     pub fn calls(&self) -> Vec<String> {
         self.inner().calls.clone()
     }
@@ -118,6 +124,17 @@ impl FakeRunner {
     /// Holds every `act` the same way.
     pub fn hold_acts(&self) -> OwnedMutexGuard<()> {
         held(&self.acts)
+    }
+
+    /// Where its `Release` answers to `MergeWork` go.
+    pub fn connect(&self, exits: StepExits) {
+        self.inner().exits = Some(exits);
+    }
+
+    /// From now on `MergeWork` is only recorded (in [`FakeRunner::acted`]),
+    /// the merge left owed, for the tests that look at it.
+    pub fn hold_merges(&self) {
+        self.inner().holds_merges = true;
     }
 }
 
@@ -194,21 +211,38 @@ impl StepRunner for FakeRunner {
 
     async fn act(
         &self,
-        _run: FlowRunId,
+        run: FlowRunId,
         step: &str,
         attempt: u32,
         action: StepAction,
     ) -> Result<(), Refused> {
+        // The merge an agent step's success owes is the runner's own work, read
+        // through `acted`: the call log keeps the person's actions.
         let word = match action {
-            StepAction::Done => "done",
-            StepAction::Again => "again",
-            StepAction::Merge(_) => "merge",
+            StepAction::Done => Some("done"),
+            StepAction::Again => Some("again"),
+            StepAction::Merge(_) => Some("merge"),
+            StepAction::MergeWork => None,
         };
-        self.inner()
-            .calls
-            .push(format!("act {step} {attempt} {word}"));
+        if let Some(word) = word {
+            self.inner()
+                .calls
+                .push(format!("act {step} {attempt} {word}"));
+        }
         let _held = self.acts.lock().await;
-        self.inner().acted.push((step.to_owned(), attempt, action));
+        let release = {
+            let mut calls = self.inner();
+            calls.acted.push((step.to_owned(), attempt, action));
+            let answers = action == StepAction::MergeWork && !calls.holds_merges;
+            answers.then(|| calls.exits.clone()).flatten()
+        };
+        // Merged at once: its `Release` is applied before `act` returns, so a
+        // test reads the next step started. It is applied while the run's
+        // drain holds its claim, which then delivers what it asked for: no
+        // lock of the run is held here.
+        if let Some(exits) = release {
+            let _ = exits.report(run, step, attempt, StepEvent::Release).await;
+        }
         Ok(())
     }
 }

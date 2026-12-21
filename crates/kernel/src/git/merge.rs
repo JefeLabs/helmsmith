@@ -1,9 +1,53 @@
 //! A step's work merged into a run's working copy, under the guarded read of
 //! [`super::agent_folder`]: the copy's folders from its record, no hook, no
 //! attribute, filter or merge driver of the repository, nothing fetched.
+//!
+//! git looks a configured merge driver up by name before its own, even under
+//! `merge.default=text` (a `merge.text.driver` in the repository's
+//! configuration would run). So a merge, and its abort, read their attributes
+//! from a fixed tree whose only entry is `.gitattributes` holding `* merge`:
+//! a path whose `merge` attribute is set takes git's own text merge, and no
+//! driver name is looked up. The repository's own attributes, the person's
+//! and the system's are not read at all.
 
-use super::agent_folder::{without_gitlinks, ContentGit, CopyRecord};
-use super::GitError;
+use std::path::Path;
+
+use tokio::process::Command;
+
+use super::agent_folder::{
+    entry_is_the_copys, guarded_args, guarded_command, read_in, stop_above, without_gitlinks,
+    ContentGit, CopyRecord, Guard,
+};
+use super::{
+    commit_identity, is_commit_id, isolated, isolated_command_with, local_timeout, run, run_capped,
+    GitError, HooksOff, OUTPUT_MAX,
+};
+
+/// The bytes of the merge tree's one file, `.gitattributes`.
+pub const MERGE_ATTRIBUTES: &str = "* merge\n";
+
+/// The most refs whose reflogs [`unpublished_not_own`] reads.
+const MAX_REFLOGS: usize = 1_000;
+
+/// What [`merge_into_copy`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeOutcome {
+    /// The merge commit made on the copy's branch.
+    Merged { commit: String },
+    /// The commit is in the copy's history already: nothing to do.
+    AlreadyIn,
+    /// The same lines changed: the merge was aborted, the copy as it was.
+    Conflict,
+    /// The copy has changes that are not committed: nothing run.
+    NotClean,
+    /// A merge is in progress in the copy: nothing run.
+    Unfinished,
+    /// The guard refused (its refusals, a gitlink, a hook it cannot switch
+    /// off): nothing run.
+    NotGuarded,
+    /// The repository has no `user.name` or `user.email`: nothing run.
+    NoIdentity,
+}
 
 /// Whether the index of the copy `record` names holds a gitlink (a nested
 /// repository), listed under the guard from the record's folders. A copy
@@ -21,4 +65,457 @@ pub async fn has_gitlinks(record: &CopyRecord) -> Result<bool, GitError> {
         Ok(None) | Err(_) => return Ok(true),
     };
     Ok(!without_gitlinks(record, &guard).await?)
+}
+
+/// The copy's guard and its repository's hooks switched off by name; `None`
+/// when either cannot be had, so nothing may run.
+async fn merge_guard(record: &CopyRecord) -> Result<Option<(Guard, HooksOff)>, GitError> {
+    let Some(repository) = record.repository.as_deref() else {
+        return Ok(None);
+    };
+    let Ok(hooks) = HooksOff::read_strictly(repository).await else {
+        return Ok(None);
+    };
+    let content = ContentGit::Guarded(record.clone());
+    match content.guard(&record.work_tree, &record.work_tree).await {
+        Ok(Some(guard)) => Ok(Some((guard, hooks))),
+        Err(e @ (GitError::TimedOut | GitError::NotInstalled | GitError::Io(_))) => Err(e),
+        Ok(None) | Err(_) => Ok(None),
+    }
+}
+
+/// `git <args>` in the copy under `guard`, for a merge or its abort: the
+/// hooks off by event and by name (`hooks`), every attribute read from the
+/// merge tree `tree` (never the repository's, the person's or the
+/// system's), the copy's folders from its record, nothing fetched, and git
+/// never looking for a repository above the copy.
+pub(super) fn merge_command(
+    record: &CopyRecord,
+    guard: &Guard,
+    hooks: &HooksOff,
+    tree: &str,
+    args: &[&str],
+) -> Command {
+    let attr_source = format!("--attr-source={tree}");
+    let mut all: Vec<&str> = vec![attr_source.as_str()];
+    all.extend(guarded_args());
+    all.extend(args.iter().copied());
+    let mut cmd = isolated_command_with(&record.work_tree, hooks, &all);
+    guard.folders.apply(&mut cmd);
+    cmd.env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_LFS_SKIP_SMUDGE", "1");
+    stop_above(&mut cmd, &record.work_tree);
+    cmd
+}
+
+/// `git <args>` under `guard` with `input` on its standard input, in the copy.
+async fn guarded_with_input(
+    record: &CopyRecord,
+    guard: &Guard,
+    args: &[&str],
+    input: &str,
+) -> Result<Option<String>, GitError> {
+    let mut cmd = guarded_command(&record.work_tree, Some(guard), args);
+    stop_above(&mut cmd, &record.work_tree);
+    let ran = run(cmd, local_timeout(), Some(input.as_bytes()), OUTPUT_MAX).await?;
+    Ok(ran.status.success().then(|| ran.stdout_text()))
+}
+
+/// The merge tree, written into the repository's objects under the guard: a
+/// tree whose one entry is `.gitattributes` (mode `100644`) holding
+/// [`MERGE_ATTRIBUTES`]. Its id.
+pub(super) async fn merge_tree(
+    record: &CopyRecord,
+    guard: &Guard,
+) -> Result<Option<String>, GitError> {
+    let hashed = ["hash-object", "-w", "--no-filters", "--stdin"];
+    let Some(blob) = guarded_with_input(record, guard, &hashed, MERGE_ATTRIBUTES).await? else {
+        return Ok(None);
+    };
+    let entry = format!("100644 blob {blob}\t.gitattributes\n");
+    guarded_with_input(record, guard, &["mktree"], &entry).await
+}
+
+/// The copy's `HEAD` commit, read under the guard.
+async fn head_of(record: &CopyRecord, guard: &Guard) -> Result<Option<String>, GitError> {
+    let read = read_in(
+        &record.work_tree,
+        &record.work_tree,
+        Some(guard),
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    )
+    .await?;
+    Ok(read.status.success().then(|| read.stdout_text()))
+}
+
+/// The commit a merge in progress in the copy merges (`MERGE_HEAD` in the
+/// record's git folder; one that is not a plain file reads as an unknown
+/// merge); none when no merge is in progress.
+async fn merging(guard: &Guard) -> Option<String> {
+    let path = guard.folders.git_dir.join("MERGE_HEAD");
+    let meta = tokio::fs::symlink_metadata(&path).await.ok()?;
+    if !meta.is_file() || meta.len() > 1_024 {
+        return Some(String::new());
+    }
+    let text = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    Some(text.lines().next().unwrap_or_default().trim().to_owned())
+}
+
+/// Whether the commit's tree (every path, recursively) holds a gitlink; a
+/// listing past [`OUTPUT_MAX`], or one that fails, is taken as holding one.
+async fn commit_has_gitlinks(
+    record: &CopyRecord,
+    guard: &Guard,
+    commit: &str,
+) -> Result<bool, GitError> {
+    let listed = read_in(
+        &record.work_tree,
+        &record.work_tree,
+        Some(guard),
+        &["ls-tree", "-r", "-z", "--full-tree", commit],
+    )
+    .await?;
+    if !listed.status.success() || listed.stdout.len() as u64 >= OUTPUT_MAX {
+        return Ok(true);
+    }
+    Ok(listed
+        .stdout
+        .split(|b| *b == 0)
+        .any(|entry| entry.starts_with(b"160000 ")))
+}
+
+/// Whether the copy has a change that is not committed, tracked or not, by
+/// the guarded status; a status that fails is taken as one.
+async fn has_changes(record: &CopyRecord, guard: &Guard) -> Result<bool, GitError> {
+    let status = read_in(
+        &record.work_tree,
+        &record.work_tree,
+        Some(guard),
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignore-submodules=dirty",
+        ],
+    )
+    .await?;
+    Ok(!status.status.success() || !status.stdout.is_empty())
+}
+
+/// Whether the copy `record` names is settled: no merge in progress in it,
+/// and no change that is not committed, tracked or not, by the guarded
+/// status. A copy the guard will not read is not settled.
+///
+/// # Errors
+///
+/// `TimedOut`, `NotInstalled`, `Io`.
+pub async fn copy_settled(record: &CopyRecord) -> Result<bool, GitError> {
+    let Some((guard, _hooks)) = merge_guard(record).await? else {
+        return Ok(false);
+    };
+    if merging(&guard).await.is_some() {
+        return Ok(false);
+    }
+    Ok(!has_changes(record, &guard).await?)
+}
+
+/// Merges `commit` (a full commit id) into the copy `record` names: `merge
+/// --no-ff --no-edit --no-verify -m <message> <commit>` under the guard in
+/// full (the copy's folders from the record, hooks off by event and by name,
+/// `-c merge.default=text`, attributes from the merge tree, no attributes
+/// file, `GIT_ATTR_NOSYSTEM`, LFS's smudge skipped, nothing fetched,
+/// `merge.verifySignatures=false`, `rerere.enabled=false`, the identity read
+/// from the repository and given with `-c`). Before it, in order: no merge
+/// in progress (`Unfinished`), the copy's index and `commit`'s tree hold no
+/// gitlink, the copy is clean, and the entry is the copy's. A conflict is
+/// aborted ([`abort_merge`]).
+///
+/// # Errors
+///
+/// `UnsafeArgument` (`commit` not a full id, `message` starting with `-`);
+/// `TimedOut`; `NotInstalled`; `Io`.
+pub async fn merge_into_copy(
+    record: &CopyRecord,
+    commit: &str,
+    message: &str,
+) -> Result<MergeOutcome, GitError> {
+    if !is_commit_id(commit) || message.starts_with('-') {
+        return Err(GitError::UnsafeArgument);
+    }
+    let Some((guard, hooks)) = merge_guard(record).await? else {
+        return Ok(MergeOutcome::NotGuarded);
+    };
+    if merging(&guard).await.is_some() {
+        return Ok(MergeOutcome::Unfinished);
+    }
+    if !without_gitlinks(record, &guard).await?
+        || commit_has_gitlinks(record, &guard, commit).await?
+    {
+        return Ok(MergeOutcome::NotGuarded);
+    }
+    if has_changes(record, &guard).await? {
+        return Ok(MergeOutcome::NotClean);
+    }
+    let Some(repository) = record.repository.as_deref() else {
+        return Ok(MergeOutcome::NotGuarded);
+    };
+    let (Some(name), Some(email)) = commit_identity(repository).await? else {
+        return Ok(MergeOutcome::NoIdentity);
+    };
+    let Some(tip) = head_of(record, &guard).await? else {
+        return Ok(MergeOutcome::NotGuarded);
+    };
+    let contained = read_in(
+        &record.work_tree,
+        &record.work_tree,
+        Some(&guard),
+        &["merge-base", "--is-ancestor", commit, &tip],
+    )
+    .await?;
+    if contained.status.code() == Some(0) {
+        return Ok(MergeOutcome::AlreadyIn);
+    }
+    let Some(tree) = merge_tree(record, &guard).await? else {
+        return Ok(MergeOutcome::NotGuarded);
+    };
+    // Checked last, just before git writes in the copy.
+    if !entry_is_the_copys(&guard.folders).await {
+        return Ok(MergeOutcome::NotGuarded);
+    }
+    let user_name = format!("user.name={name}");
+    let user_email = format!("user.email={email}");
+    let args = [
+        "-c",
+        &user_name,
+        "-c",
+        &user_email,
+        "-c",
+        "merge.verifySignatures=false",
+        "-c",
+        "rerere.enabled=false",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        "--no-verify",
+        "-m",
+        message,
+        commit,
+    ];
+    let cmd = merge_command(record, &guard, &hooks, &tree, &args);
+    let merged = run(cmd, local_timeout(), None, OUTPUT_MAX).await?;
+    if merged.status.success() {
+        let Some(made) = head_of(record, &guard).await? else {
+            return Ok(MergeOutcome::NotGuarded);
+        };
+        return Ok(MergeOutcome::Merged { commit: made });
+    }
+    // A conflict, or any other failure of the merge: nothing of it is kept.
+    abort_merge(record, &tip, commit).await?;
+    Ok(MergeOutcome::Conflict)
+}
+
+/// `merge --abort` in the copy, under the same guard and merge tree, only
+/// when the copy's `HEAD` is `tip` and its `MERGE_HEAD` (read from the
+/// record's git folder) is `merging_commit`: a merge of that very commit cut
+/// short. `Ok(false)` when either differs, or when nothing can be run safely
+/// (nothing run).
+///
+/// # Errors
+///
+/// `UnsafeArgument` (`tip` or `merging_commit` not a full id); `TimedOut`;
+/// `NotInstalled`; `Io`.
+pub async fn abort_merge(
+    record: &CopyRecord,
+    tip: &str,
+    merging_commit: &str,
+) -> Result<bool, GitError> {
+    if !is_commit_id(tip) || !is_commit_id(merging_commit) {
+        return Err(GitError::UnsafeArgument);
+    }
+    let Some((guard, hooks)) = merge_guard(record).await? else {
+        return Ok(false);
+    };
+    if merging(&guard).await.as_deref() != Some(merging_commit) {
+        return Ok(false);
+    }
+    if head_of(record, &guard).await?.as_deref() != Some(tip) {
+        return Ok(false);
+    }
+    let Some(tree) = merge_tree(record, &guard).await? else {
+        return Ok(false);
+    };
+    if !entry_is_the_copys(&guard.folders).await {
+        return Ok(false);
+    }
+    let cmd = merge_command(record, &guard, &hooks, &tree, &["merge", "--abort"]);
+    let aborted = run(cmd, local_timeout(), None, OUTPUT_MAX).await?;
+    Ok(aborted.status.success())
+}
+
+/// Whether `commit` is in the history of the local branch `branch`
+/// (`merge-base --is-ancestor`), read isolated.
+///
+/// # Errors
+///
+/// `UnsafeArgument` (`commit` not a full id, `branch` starting with `-`);
+/// `TimedOut`, `NotInstalled`, `Failed`.
+pub async fn is_merged_into(
+    repo_root: &Path,
+    commit: &str,
+    branch: &str,
+) -> Result<bool, GitError> {
+    if !is_commit_id(commit) || branch.starts_with('-') {
+        return Err(GitError::UnsafeArgument);
+    }
+    let reference = format!("refs/heads/{branch}");
+    let ran = isolated(
+        repo_root,
+        &["merge-base", "--is-ancestor", commit, &reference],
+    )
+    .await?;
+    match ran.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        status => Err(GitError::Failed { status }),
+    }
+}
+
+/// The commit `refs/heads/<branch>` names in the registered repository, read
+/// isolated: never a copy's `HEAD` or `.git` file, which its agent can
+/// rewrite. `None` when there is no such branch.
+///
+/// # Errors
+///
+/// `UnsafeArgument` (`branch` starting with `-`); `TimedOut`,
+/// `NotInstalled`, `Failed`.
+pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>, GitError> {
+    if branch.starts_with('-') {
+        return Err(GitError::UnsafeArgument);
+    }
+    let reference = format!("refs/heads/{branch}^{{commit}}");
+    let ran = isolated(repo_root, &["rev-parse", "--verify", "--quiet", &reference]).await?;
+    match ran.status.code() {
+        Some(0) => Ok(Some(ran.stdout_text())),
+        Some(1) => Ok(None),
+        status => Err(GitError::Failed { status }),
+    }
+}
+
+/// Whether a commit of `tip`'s history that `origin` has not got, and that
+/// is not in `since`'s history, is also reachable from another ref: a local
+/// branch outside `own` (branch names, without `refs/heads/`), a tag,
+/// `refs/stash`, a branch of a remote other than `origin`; or from any entry
+/// of the reflog of such a local branch or of `refs/stash`. The refs are
+/// listed as `--exclude=<each own> --branches --tags --exclude='origin/*'
+/// --remotes --glob=refs/stas[h]`: an `--exclude` applies to the next
+/// `--branches` or `--remotes` only, and the bracket names `refs/stash`
+/// itself; never `--all`, which would read each worktree's `HEAD`. Either
+/// listing past [`OUTPUT_MAX`], or more than 1,000 reflogs to read, answers
+/// `true`. A repository with reflogs turned off is read by its refs alone.
+/// Nothing is fetched.
+///
+/// # Errors
+///
+/// `UnsafeArgument` (`tip` or `since` not a full id; an `own` empty,
+/// starting with `-` or holding a glob character); `TimedOut`,
+/// `NotInstalled`, `Failed`.
+pub async fn unpublished_not_own(
+    repo_root: &Path,
+    tip: &str,
+    since: Option<&str>,
+    own: &[&str],
+) -> Result<bool, GitError> {
+    let bad_own = own.iter().any(|name| {
+        name.is_empty() || name.starts_with('-') || name.contains(['*', '?', '[', '\\'])
+    });
+    if !is_commit_id(tip) || since.is_some_and(|s| !is_commit_id(s)) || bad_own {
+        return Err(GitError::UnsafeArgument);
+    }
+    let mut of_tip = vec!["rev-list", tip, "--not"];
+    if let Some(since) = since {
+        of_tip.push(since);
+    }
+    of_tip.extend(["--remotes=origin", "--"]);
+    let Some(theirs) = run_capped(repo_root, &of_tip, "", OUTPUT_MAX).await? else {
+        return Ok(true);
+    };
+    let unpublished: std::collections::HashSet<&[u8]> = lines(&theirs).collect();
+    if unpublished.is_empty() {
+        return Ok(false);
+    }
+    let excludes: Vec<String> = own.iter().map(|name| format!("--exclude={name}")).collect();
+    let mut others: Vec<&str> = vec!["rev-list"];
+    others.extend(excludes.iter().map(String::as_str));
+    others.extend([
+        "--branches",
+        "--tags",
+        "--exclude=origin/*",
+        "--remotes",
+        "--glob=refs/stas[h]",
+        "--not",
+        "--remotes=origin",
+        "--",
+    ]);
+    let Some(reached) = run_capped(repo_root, &others, "", OUTPUT_MAX).await? else {
+        return Ok(true);
+    };
+    if lines(&reached).any(|line| unpublished.contains(line)) {
+        return Ok(true);
+    }
+    match reflog_reach(repo_root, own).await? {
+        None => Ok(true),
+        Some(reach) => Ok(lines(&reach).any(|line| unpublished.contains(line))),
+    }
+}
+
+/// The commits not on `origin` that any entry of the reflog of a local
+/// branch outside `own`, or of `refs/stash`, reaches; `None` past
+/// [`MAX_REFLOGS`] refs or [`OUTPUT_MAX`] of output.
+async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
+    let refs = [
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads/",
+        "refs/stash",
+    ];
+    let Some(listed) = run_capped(repo_root, &refs, "", OUTPUT_MAX).await? else {
+        return Ok(None);
+    };
+    let names: Vec<String> = lines(&listed)
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .filter(|name| {
+            name.strip_prefix("refs/heads/")
+                .is_none_or(|branch| !own.contains(&branch))
+        })
+        .collect();
+    if names.len() > MAX_REFLOGS {
+        return Ok(None);
+    }
+    let mut entries = String::new();
+    for name in &names {
+        // A ref with no reflog (reflogs turned off) has no entry to read.
+        let kept = isolated(repo_root, &["reflog", "exists", name.as_str()]).await?;
+        if !kept.status.success() {
+            continue;
+        }
+        let walk = ["log", "-g", "--format=%H", name.as_str(), "--"];
+        let Some(logged) = run_capped(repo_root, &walk, "", OUTPUT_MAX).await? else {
+            return Ok(None);
+        };
+        entries.push_str(&String::from_utf8_lossy(&logged));
+        if entries.len() as u64 > OUTPUT_MAX {
+            return Ok(None);
+        }
+    }
+    if entries.trim().is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let reach = ["rev-list", "--stdin", "--not", "--remotes=origin", "--"];
+    run_capped(repo_root, &reach, &entries, OUTPUT_MAX).await
+}
+
+/// The non-empty lines of git's output.
+fn lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty())
 }

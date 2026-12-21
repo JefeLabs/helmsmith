@@ -17,6 +17,15 @@
 //!   step starts; running steps finish and their exits are routed.
 //! - **An error turned into a success by `onError: continue`** counts as a
 //!   completion for a join, so a join after it does not wait for ever.
+//! - **An agent step's work is merged into the run's branch only once its
+//!   success is accepted**: its output is checked by its contract, then held
+//!   on its row while the runner merges (`StepAction::MergeWork`); `Release`
+//!   records the success and routes it. A conflict is the error
+//!   `MergeConflict` only when an error edge names it, an error edge takes
+//!   every error, or `onError` is `continue`; otherwise the step waits on the
+//!   person, its output held. A retry or a fallback never takes a conflict.
+//! - **`onError: continue` of an agent step** leaves its work on the step's
+//!   own branch, unmerged, with a note on its row saying so.
 //! - **The flow's numbers** are refused before a run starts outside these
 //!   ranges, where flow-spec bounds none of them (each a refusal flow-spec
 //!   does not make; see [`check_numbers`]):
@@ -95,6 +104,12 @@ pub enum StepEvent {
     Release,
     /// The attempt's own turn began: an agent step's time limit is armed.
     TurnBegan,
+    /// The merge owed met a conflict (or a copy with changes, or a merge left
+    /// unfinished): the output stays held on the row, and the step's routing
+    /// decides whether it is the error `MergeConflict` or waits on the person.
+    Conflict {
+        message: String,
+    },
     /// The attempt's step intent, and its agent once made: written on its
     /// row whatever its state (a short first turn can end before the agent
     /// is told made), with nothing else changed and the row's version kept.
@@ -153,6 +168,10 @@ pub enum StepAction {
     Done,
     Again,
     Merge(MergeHow),
+    /// Merge the attempt's work into the run's branch: its success was
+    /// accepted. Answered by `Release`, `Conflict` or the error
+    /// `MergeRefused`.
+    MergeWork,
 }
 
 /// Why a runner does not run a kind of step, in a sentence.
@@ -338,7 +357,16 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Start(Box<StepStart>),
-    Stop { step: String, attempt: u32 },
+    Stop {
+        step: String,
+        attempt: u32,
+    },
+    /// The runner's part of an attempt the engine asks for itself.
+    Act {
+        step: String,
+        attempt: u32,
+        action: StepAction,
+    },
 }
 
 /// The start of a 201st execution fails the run instead.

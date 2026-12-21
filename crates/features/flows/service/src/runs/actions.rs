@@ -206,7 +206,7 @@ impl FlowRuns {
             let Some(live) = live_attempt(&run, step).filter(|row| allowed(row)) else {
                 let wrong = match action {
                     StepAction::Merge(_) => NOT_WAITING_ON_A_MERGE,
-                    StepAction::Done | StepAction::Again => NOT_RUNNING,
+                    StepAction::Done | StepAction::Again | StepAction::MergeWork => NOT_RUNNING,
                 };
                 return Err(FlowRunError::WrongState(format!("{step} {wrong}")));
             };

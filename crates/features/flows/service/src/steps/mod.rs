@@ -11,6 +11,7 @@
 //! ([`queue::RunQueues`]), whose one worker makes it with none held.
 
 mod briefs;
+mod merge;
 mod needs_you;
 mod queue;
 mod texts;
@@ -190,6 +191,7 @@ impl FlowStepRunner {
             } => self.turn_ended(run, &step, (agent, message, dead)).await,
             QueueItem::Closed { step, agent } => self.agent_closed(run, &step, agent).await,
             QueueItem::Finish { step, attempt } => self.finish(run, &step, attempt).await,
+            QueueItem::Merge { step, attempt } => self.merge_work(run, &step, attempt).await,
             QueueItem::Started {
                 step,
                 intent,
@@ -480,7 +482,18 @@ impl StepRunner for FlowStepRunner {
     ) -> Result<(), Refused> {
         match action {
             StepAction::Done => self.step_done(run, step, attempt).await,
-            StepAction::Again | StepAction::Merge(_) => refused(RUNS_NOTHING),
+            StepAction::MergeWork => {
+                self.push(
+                    run,
+                    QueueItem::Merge {
+                        step: step.to_owned(),
+                        attempt,
+                    },
+                );
+                Ok(())
+            }
+            StepAction::Merge(how) => self.person_merges(run, step, attempt, how).await,
+            StepAction::Again => refused(RUNS_NOTHING),
         }
     }
 }

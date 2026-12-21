@@ -121,9 +121,9 @@ impl Watch {
 }
 
 /// What the worker judges of a run's live attempt.
-struct Live {
-    run: Run,
-    row: StepRow,
+pub(super) struct Live {
+    pub(super) run: Run,
+    pub(super) row: StepRow,
 }
 
 impl FlowStepRunner {
@@ -146,7 +146,7 @@ impl FlowStepRunner {
 
     /// The step's live attempt: the run live, its last attempt running or
     /// waiting on the person.
-    async fn live(&self, run: FlowRunId, step: &str) -> Option<Live> {
+    pub(super) async fn live(&self, run: FlowRunId, step: &str) -> Option<Live> {
         let read = self.read_run(run).await?;
         let row = read
             .last_attempt(step)
@@ -219,20 +219,46 @@ impl FlowStepRunner {
             let Some(live) = self.live(run, step).await else {
                 return;
             };
-            if live.row.agent_id.is_some_and(|a| a != agent)
-                || !waits_on_its_agent(&live.row)
-                || message != self.current_turn(run, step, live.row.attempt)
-            {
+            if live.row.agent_id.is_some_and(|a| a != agent) {
                 return;
             }
-            let event = if dead {
-                agent_stopped(step, false)
+            // A turn that ends while the attempt waits on a merge conflict (the
+            // merge the person asked of the agent, or the person's own message)
+            // began after the hold: the merge is tried again.
+            if held_on_conflict(&live.row) {
+                if dead {
+                    return;
+                }
+                let reply = self.reply_of(agent).await;
+                let event = self.merge_turn_ended(run, step, &reply).await;
+                (live.row.attempt, event)
             } else {
-                self.judge_done(&live, agent, true).await
-            };
-            (live.row.attempt, event)
+                if !waits_on_its_agent(&live.row)
+                    || message != self.current_turn(run, step, live.row.attempt)
+                {
+                    return;
+                }
+                let event = if dead {
+                    agent_stopped(step, false)
+                } else {
+                    self.judge_done(&live, agent, true).await
+                };
+                (live.row.attempt, event)
+            }
         };
         self.report(run, step, judged.0, judged.1).await;
+    }
+
+    /// The agent's last reply, empty when it has none or it cannot be read.
+    async fn reply_of(&self, agent: AgentId) -> String {
+        self.parts
+            .store
+            .last_reply(agent)
+            .await
+            .ok()
+            .flatten()
+            .map(|m| m.text)
+            .unwrap_or_default()
     }
 
     /// The step's agent was closed while its attempt waited on it.
@@ -288,6 +314,20 @@ impl FlowStepRunner {
         let Some(row) = read.row_of(step, attempt).cloned() else {
             return AttemptStatus::Running;
         };
+        // A merge owed when the daemon stopped: made again (a merge made
+        // already is found in the run's branch, so it is made once).
+        if row.state == StepState::Running
+            && (row.output_text.is_some() || row.output_json.is_some())
+        {
+            self.push(
+                run,
+                QueueItem::Merge {
+                    step: step.to_owned(),
+                    attempt,
+                },
+            );
+            return AttemptStatus::Running;
+        }
         let intent = self
             .parts
             .intents
@@ -362,12 +402,31 @@ impl FlowStepRunner {
             let Some(live) = self.live(run, step).await else {
                 return;
             };
-            if live.row.attempt != attempt || !waits_on_its_agent(&live.row) {
+            if live.row.attempt != attempt {
                 return;
             }
             let Some(agent_id) = live.row.agent_id else {
                 return;
             };
+            if held_on_conflict(&live.row) {
+                // A turn of the agent after the attempt's own (the merge asked
+                // of it, or the person's message) that ended while the daemon
+                // was down: the merge is tried again.
+                let Some(message) = self.turn_after_own(&live, agent_id).await else {
+                    return;
+                };
+                if !self.ended_done(agent_id, message).await {
+                    return;
+                }
+                let reply = self.reply_of(agent_id).await;
+                let event = self.merge_turn_ended(run, step, &reply).await;
+                drop(_held);
+                self.report(run, step, attempt, event).await;
+                return;
+            }
+            if !waits_on_its_agent(&live.row) {
+                return;
+            }
             let Ok(Some(agent)) = self.parts.store.get_agent(agent_id).await else {
                 return;
             };
@@ -436,6 +495,34 @@ impl FlowStepRunner {
             needs_you_line(reply).is_some_and(|q| asked_as(step, q) == held.message)
         })?;
         users[asked + 1..].last().map(|at| messages[*at].id)
+    }
+
+    /// The agent's newest user message after the attempt's own turn message;
+    /// none when there is none.
+    async fn turn_after_own(&self, live: &Live, agent: AgentId) -> Option<MessageId> {
+        let own = turn_message_id(live.run.row.id, &live.row.step_id, live.row.attempt);
+        let users = self
+            .parts
+            .store
+            .list_messages_range(agent, None, None, Some(&[Role::User]), None)
+            .await
+            .ok()?;
+        let from = users.iter().position(|m| m.id == own)?;
+        users[from + 1..].last().map(|m| m.id)
+    }
+
+    /// Whether the agent is `Done` and the turn of `message` has its end.
+    async fn ended_done(&self, agent: AgentId, message: MessageId) -> bool {
+        let done = matches!(
+            self.parts.store.get_agent(agent).await,
+            Ok(Some(read)) if read.state == AgentState::Done
+        );
+        done && self
+            .parts
+            .store
+            .turn_end_after(agent, message)
+            .await
+            .unwrap_or(false)
     }
 
     /// Step done: refused while the agent's turn runs, or before the step
@@ -526,6 +613,15 @@ fn asked_as(step: &str, question: String) -> String {
     } else {
         question
     }
+}
+
+/// Whether the attempt waits on the person past a merge conflict.
+fn held_on_conflict(row: &StepRow) -> bool {
+    row.state == StepState::NeedsYou
+        && row
+            .needs_you
+            .as_ref()
+            .is_some_and(|n| n.reason == NeedsYouReason::MergeConflict)
 }
 
 /// Whether the attempt waits on its agent's turn: running with no output

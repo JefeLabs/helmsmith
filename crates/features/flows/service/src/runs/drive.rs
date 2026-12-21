@@ -219,6 +219,9 @@ impl FlowRuns {
                 Action::Start(start) => run
                     .row_of(&start.step.id, start.attempt)
                     .map_or(run.row.version, |r| r.version),
+                Action::Act { step, attempt, .. } => run
+                    .row_of(step, *attempt)
+                    .map_or(run.row.version, |r| r.version),
                 Action::Stop { .. } => run.row.version,
             };
             outbox.queue.push_back(Outgoing::Action(action, version));
@@ -309,6 +312,14 @@ impl FlowRuns {
                 // The route that asked may have gone; its answer then goes nowhere.
                 let _ = answer.send(answered);
             }
+            Outgoing::Action(
+                Action::Act {
+                    step,
+                    attempt,
+                    action,
+                },
+                _,
+            ) => self.engine_act(id, &step, attempt, action).await,
             Outgoing::Action(Action::Stop { step, attempt }, _) => {
                 runner.stop(id, &step, attempt).await;
                 let lock = self.lock_of(id);
@@ -317,6 +328,21 @@ impl FlowRuns {
                     tracing::warn!(run_id = %id, step = %step, attempt, class = e.class(), "a stop sent could not be marked");
                 }
             }
+        }
+    }
+
+    /// An action the engine itself asked of the runner (the merge an agent
+    /// step's success owes): nothing waits on its answer, so a refusal is
+    /// logged by its attempt alone.
+    async fn engine_act(&self, id: FlowRunId, step: &str, attempt: u32, action: StepAction) {
+        if self
+            .parts()
+            .runner
+            .act(id, step, attempt, action)
+            .await
+            .is_err()
+        {
+            tracing::warn!(run_id = %id, attempt, "the runner turned down an action the run asked of it");
         }
     }
 

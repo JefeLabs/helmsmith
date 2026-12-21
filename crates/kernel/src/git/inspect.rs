@@ -264,57 +264,6 @@ pub async fn publication(repo_root: &Path, revs: &[&str]) -> Result<Publication,
     })
 }
 
-/// Whether a commit of `tip`'s history that is on no remote-tracking branch
-/// of `origin` is also on a local branch other than `own` (a branch name,
-/// without `refs/heads/`): pushing `tip` would then publish work of that
-/// other branch. Two listings, `git rev-list <tip> --not --remotes=origin`
-/// and `git rev-list --exclude=<own> --branches --not --remotes=origin`,
-/// compared; either one past [`OUTPUT_MAX`] answers `true`, as if they
-/// shared one. Only local refs are read; nothing is fetched.
-///
-/// # Errors
-///
-/// `UnsafeArgument` when `tip` is not a full commit id, or `own` is empty,
-/// starts with `-` or holds a glob character (`*`, `?`, `[`, `\\`), which
-/// `--exclude` would read as a pattern; `TimedOut`, `NotInstalled` and
-/// `Failed` as git gives them.
-pub async fn unpublished_on_other_branches(
-    repo_root: &Path,
-    tip: &str,
-    own: &str,
-) -> Result<bool, GitError> {
-    let globbing = own.contains(['*', '?', '[', '\\']);
-    if !is_commit_id(tip) || own.is_empty() || own.starts_with('-') || globbing {
-        return Err(GitError::UnsafeArgument);
-    }
-    let theirs = ["rev-list", tip, "--not", "--remotes=origin", "--"];
-    let Some(of_tip) = run_capped(repo_root, &theirs, "", OUTPUT_MAX).await? else {
-        return Ok(true);
-    };
-    if of_tip.is_empty() {
-        return Ok(false);
-    }
-    let exclude = format!("--exclude={own}");
-    let others = [
-        "rev-list",
-        exclude.as_str(),
-        "--branches",
-        "--not",
-        "--remotes=origin",
-        "--",
-    ];
-    let Some(of_others) = run_capped(repo_root, &others, "", OUTPUT_MAX).await? else {
-        return Ok(true);
-    };
-    let elsewhere: std::collections::HashSet<&[u8]> = of_others
-        .split(|b| *b == b'\n')
-        .filter(|line| !line.is_empty())
-        .collect();
-    Ok(of_tip
-        .split(|b| *b == b'\n')
-        .any(|line| !line.is_empty() && elsewhere.contains(line)))
-}
-
 /// What the commits on top of a base change: see [`changes_since`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changes {

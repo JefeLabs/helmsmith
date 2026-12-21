@@ -306,6 +306,69 @@ impl StepWorld {
         self.fx.intents.set_flow_steps(None);
     }
 
+    /// `name`'s repository given the identity merges are made with.
+    pub fn identity(&self, name: &str) {
+        let repo = if name == "shop-api" {
+            &self.api
+        } else {
+            &self.web
+        };
+        scratch_git(&repo.path, &["config", "user.name", "Flow Tester"]);
+        scratch_git(
+            &repo.path,
+            &["config", "user.email", "flows@example.invalid"],
+        );
+    }
+
+    /// The step intent of `run`'s `step`, once made, within 10 s.
+    pub async fn step_of(&self, run: &FlowRun, step: &str) -> IntentId {
+        self.wait_step_intent(run.intent_id, step).await
+    }
+
+    /// Commits `file` holding `text` in `step`'s copy `name`, as its agent would.
+    pub async fn commit_in_step(
+        &self,
+        run: &FlowRun,
+        step: &str,
+        name: &str,
+        file: &str,
+        text: &str,
+    ) {
+        let intent = self.step_of(run, step).await;
+        let copy = self.copy(intent, name);
+        std::fs::write(copy.join(file), text).must();
+        scratch_git(&copy, &["add", "--", file]);
+        scratch_git(&copy, &["commit", "-q", "-m", file]);
+    }
+
+    /// The test's own git in the run's integration copy `name`, its output trimmed.
+    pub fn git_in_run_copy(&self, run: &FlowRun, name: &str, args: &[&str]) -> String {
+        self.git_in_copy(run.intent_id, name, args)
+    }
+
+    /// Whether `file` is in the run's integration copy `name`.
+    pub fn exists_in_run_copy(&self, run: &FlowRun, name: &str, file: &str) -> bool {
+        self.copy(run.intent_id, name).join(file).exists()
+    }
+
+    /// Ends the held turns of `steps` with `text` before either end is applied: the
+    /// run's report queue held while both end, then let go.
+    pub async fn end_turns_together(&self, run: &FlowRun, steps: &[&str], text: &str) {
+        let runner = self.steps.clone().must();
+        let mut agents = Vec::new();
+        for step in steps {
+            agents.push(self.agent_of(run, step).await);
+        }
+        let held = runner.hold_turn_ends(run.id).await;
+        for _ in steps {
+            self.turn_now(text).await;
+        }
+        for agent in agents {
+            self.until_idle(agent).await;
+        }
+        drop(held);
+    }
+
     /// The models Claude Code offers here from now on.
     pub fn offers(&self, models: &[&str]) {
         *held(&self.models.0) = Some(models.iter().map(|m| (*m).to_owned()).collect());

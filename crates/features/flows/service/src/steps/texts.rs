@@ -96,7 +96,6 @@ pub(crate) fn with_guidance(text: String, guidance: &[String]) -> String {
 }
 
 /// The turn that asks a step agent to merge the run's branch into its own.
-#[allow(dead_code)]
 pub(crate) fn merge_request(branch: &str, repository: &str) -> String {
     format!("Merge {branch} into your branch in {repository}, resolve the conflicts, and commit.")
 }

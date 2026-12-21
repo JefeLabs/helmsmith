@@ -121,6 +121,7 @@ impl RunWorld {
             flows: None,
             intents: None,
         });
+        runner.connect(runs.exits());
         RunWorld {
             store,
             bus,

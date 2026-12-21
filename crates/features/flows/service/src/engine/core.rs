@@ -25,8 +25,8 @@ use super::run::{Arrival, Book, Run, StoredStateRef, STATE_VERSION};
 use super::size::{json_len, preview, row_texts, stored_size, TOO_LARGE};
 use super::steps::{self, with_state_value};
 use super::{
-    Action, AttemptStatus, Ctx, EngineError, Event, NewRun, StartReason, StepEvent, StepExit,
-    StepStart, MAX_EXECUTIONS, MAX_STORED_BYTES,
+    Action, AttemptStatus, Ctx, EngineError, Event, NewRun, StartReason, StepAction, StepEvent,
+    StepExit, StepStart, MAX_EXECUTIONS, MAX_STORED_BYTES,
 };
 use crate::rows::runs::{NeedsYouRow, RunRow, StepRow};
 
@@ -458,8 +458,11 @@ impl<'a> Engine<'a> {
                 let Some(text) = old.output_json.clone().or(old.output_text.clone()) else {
                     return Ok(());
                 };
-                self.on_exit(step, attempt, StepExit::Success { output: text })
+                let node = self.node(step)?;
+                let errored = self.output_of(&node, attempt, text, false)?;
+                self.after_exit(&node, attempt, errored)
             }
+            StepEvent::Conflict { message } => self.conflict(step, attempt, message),
         }
     }
 
@@ -492,10 +495,14 @@ impl<'a> Engine<'a> {
             .transpose()
     }
 
-    /// A runner step's attempt ended.
+    /// A runner step's attempt ended. An agent step's success is checked by its
+    /// contract and its merge made owed; its work is recorded once merged.
     fn on_exit(&mut self, step: &str, attempt: u32, exit: StepExit) -> Done {
         let node = self.node(step)?;
         let errored = match exit {
+            StepExit::Success { output } if node.kind() == StepKind::Agent => {
+                return self.owe_merge(&node, attempt, output);
+            }
             StepExit::Success { output } => self.output_of(&node, attempt, output, false)?,
             StepExit::Error { name, message } => {
                 self.error_of(&node, attempt, name, message)?;
@@ -568,8 +575,29 @@ impl<'a> Engine<'a> {
 
     /// `onError: continue`: the error that outlasted its retries is a
     /// success with an empty output, nothing recorded at `$.nodes`, and one
-    /// completion.
+    /// completion. An agent step's work stays on its own branch, unmerged,
+    /// and its row's note says so; a merge that did not go through leaves its
+    /// row done with an empty output.
     fn continue_past_error(&mut self, node: &TaskStep) -> Done {
+        if node.kind() == StepKind::Agent {
+            if let Some(mut row) = self.run.last_attempt(&node.id).cloned() {
+                let old = row.clone();
+                row.note = Some(format!(
+                    "{}'s work was not merged: it stays on its own branch.",
+                    node.id
+                ));
+                if holds(&row) {
+                    row.state = StepState::Done;
+                    row.output_text = Some(String::new());
+                    row.output_json = None;
+                    row.error_name = None;
+                    row.error_message = None;
+                    row.needs_you = None;
+                }
+                self.force_grow(row_delta(Some(&old), &row));
+                self.put_row(row);
+            }
+        }
         let exit = Self::success_exit(&node.id);
         self.grow(
             self.output_delta("") + self.last_exit_delta(&exit) + self.completion_delta(&node.id),
@@ -577,6 +605,77 @@ impl<'a> Engine<'a> {
         self.run.state.output = String::new();
         self.run.state.last_exit = Some(exit);
         self.add_completion(node);
+        Ok(())
+    }
+
+    /// An agent step's success: checked by its contract (an error is routed as
+    /// any error), then its merge owed: the row `running` with the output held
+    /// and no time limit, and `MergeWork` asked of the runner.
+    fn owe_merge(&mut self, node: &TaskStep, attempt: u32, text: String) -> Done {
+        let json = match node_io::check(node, &text) {
+            Checked::Ok { json, .. } => json,
+            Checked::Err { name, message } => {
+                self.error_of(node, attempt, name.to_owned(), Some(message))?;
+                return self.after_exit(node, attempt, true);
+            }
+        };
+        let id = node.id.as_str();
+        let Some(old) = self.row(id, attempt).cloned() else {
+            return Ok(());
+        };
+        let mut row = old.clone();
+        row.state = StepState::Running;
+        row.deadline_at = None;
+        row.needs_you = None;
+        if json {
+            row.output_json = Some(text);
+        } else {
+            row.output_text = Some(text);
+        }
+        self.grow(row_delta(Some(&old), &row))?;
+        self.put_row(row);
+        self.actions.push(Action::Act {
+            step: id.to_owned(),
+            attempt,
+            action: StepAction::MergeWork,
+        });
+        Ok(())
+    }
+
+    /// The merge owed met a conflict: the error `MergeConflict` when an error
+    /// edge names it or takes every error, or `onError` is `continue`; else
+    /// the attempt waits on the person, its output still held. Retries and a
+    /// fallback never take it.
+    fn conflict(&mut self, step: &str, attempt: u32, message: String) -> Done {
+        let node = self.node(step)?;
+        let Some(old) = self.row(step, attempt).cloned() else {
+            return Ok(());
+        };
+        let routed = self.run.flow.edges.iter().any(|edge| match edge {
+            Edge::Error { from, on, .. } if from == step => on
+                .as_ref()
+                .is_none_or(|names| names.is_empty() || names.iter().any(|n| n == "MergeConflict")),
+            _ => false,
+        });
+        if routed {
+            self.error_of(&node, attempt, "MergeConflict".to_owned(), Some(message))?;
+            return self.route_exit(&node);
+        }
+        if policy::continues(&node) {
+            self.error_of(&node, attempt, "MergeConflict".to_owned(), Some(message))?;
+            self.continue_past_error(&node)?;
+            return self.route_exit(&node);
+        }
+        let mut row = old.clone();
+        row.state = StepState::NeedsYou;
+        row.deadline_at = None;
+        row.needs_you = Some(NeedsYouRow {
+            reason: NeedsYouReason::MergeConflict,
+            message,
+            since: self.now,
+        });
+        self.grow(row_delta(Some(&old), &row))?;
+        self.put_row(row);
         Ok(())
     }
 
@@ -720,6 +819,9 @@ impl<'a> Engine<'a> {
                     row.state = StepState::Failed;
                     row.ended_at = Some(self.now);
                     row.deadline_at = None;
+                    // A held output goes with the attempt.
+                    row.output_text = None;
+                    row.output_json = None;
                     row.note = Some(STOPPED_WITH_THE_RUN.to_owned());
                     row.stop_owed = true;
                     self.force_grow(row_delta(Some(&old), &row));
@@ -775,15 +877,43 @@ impl<'a> Engine<'a> {
         }
         self.dirty = true;
         let held = std::mem::take(&mut self.run.book.held);
-        self.queue(Arrival {
-            step: node.id.clone(),
-            input: last.input_text.unwrap_or_default(),
-            reason: StartReason::Again,
-            attempt: None,
-        })?;
+        if last.error_name.as_deref() == Some("MergeRefused") && holds(&last) {
+            // The work is there: the person pushed the branch or set the
+            // identity meanwhile, so it is merged again with no new turn.
+            self.merge_again(&node, &last)?;
+        } else {
+            self.queue(Arrival {
+                step: node.id.clone(),
+                input: last.input_text.unwrap_or_default(),
+                reason: StartReason::Again,
+                attempt: None,
+            })?;
+        }
         for arrival in held {
             self.run.book.ready.push_back(arrival);
         }
+        Ok(())
+    }
+
+    /// The next attempt of a step whose merge was refused: its row `running`
+    /// with the refused attempt's held output, and its merge owed again.
+    fn merge_again(&mut self, node: &TaskStep, last: &StepRow) -> Done {
+        let attempt = last.attempt.saturating_add(1);
+        let mut row = self.new_row(&node.id, attempt, StepState::Running);
+        row.started_at = Some(self.now);
+        row.input_text.clone_from(&last.input_text);
+        row.intent_id = last.intent_id;
+        row.agent_id = last.agent_id;
+        row.output_text.clone_from(&last.output_text);
+        row.output_json.clone_from(&last.output_json);
+        self.grow(row_delta(None, &row))?;
+        self.put_row(row);
+        self.run.row.executions = self.run.row.executions.saturating_add(1);
+        self.actions.push(Action::Act {
+            step: node.id.clone(),
+            attempt,
+            action: StepAction::MergeWork,
+        });
         Ok(())
     }
 
@@ -805,6 +935,8 @@ impl<'a> Engine<'a> {
         row.ended_at = Some(self.now);
         row.deadline_at = None;
         row.needs_you = None;
+        row.output_text = None;
+        row.output_json = None;
         row.stop_owed = true;
         self.force_grow(row_delta(Some(&old), &row));
         self.actions.push(Action::Stop {

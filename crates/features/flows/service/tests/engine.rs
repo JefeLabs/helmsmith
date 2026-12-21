@@ -33,14 +33,15 @@ async fn the_run_s_lock_is_free_while_the_runner_works() {
         matches!(reported, Ok(Ok(()))),
         "report waited on the runner"
     );
+    // Its success is committed: its work's merge is owed, behind the start.
     let stored = w.store.stored_run(run_id).await.must().must();
     assert_eq!(
         stored
             .steps
             .iter()
             .find(|r| r.step_id == "a")
-            .map(|r| r.state),
-        Some(StepState::Done)
+            .map(|r| (r.state, r.output_text.as_deref())),
+        Some((StepState::Running, Some("made")))
     );
     assert_eq!(w.runner.calls(), ["start a 1"]);
     drop(held);
@@ -581,14 +582,15 @@ async fn every_change_publishes_one_flow_run_updated() {
         ))
         .await;
     assert_eq!(updates(&w).len(), 1);
+    // A success is two changes: its merge owed, then its work merged.
     w.exit(&run, "a", 1, ok("made")).await;
-    assert_eq!(updates(&w).len(), 2);
+    assert_eq!(updates(&w).len(), 3);
     w.exit(&run, "b", 1, ok("checked")).await;
     let all = updates(&w);
-    assert_eq!(all.len(), 3);
-    assert_eq!(all[2].state, RunState::Done);
+    assert_eq!(all.len(), 5);
+    assert_eq!(all[4].state, RunState::Done);
     assert!(all.iter().all(|r| r.nodes.is_none()));
     w.runs.get(run.id, true).await.must();
     w.runs.of_intent(w.intent).await.must();
-    assert_eq!(updates(&w).len(), 3);
+    assert_eq!(updates(&w).len(), 5);
 }

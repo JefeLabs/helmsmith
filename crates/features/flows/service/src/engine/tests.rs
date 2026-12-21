@@ -40,8 +40,10 @@ impl Sim {
         Sim { run, actions, now }
     }
 
+    /// The runner reports the exit; a merge it is then asked for is made at
+    /// once (`Release`), as a runner whose merges go through, unless `held`.
     fn exit(&mut self, step: &str, attempt: u32, exit: StepExit) -> Vec<Action> {
-        let actions = apply(
+        let mut actions = apply(
             &mut self.run,
             Event::Exit {
                 step: step.into(),
@@ -50,6 +52,27 @@ impl Sim {
             },
             &ctx(self.now),
         );
+        let mut at = 0;
+        while at < actions.len() {
+            if let Action::Act {
+                step,
+                attempt,
+                action: StepAction::MergeWork,
+            } = actions[at].clone()
+            {
+                let more = apply(
+                    &mut self.run,
+                    Event::Exit {
+                        step,
+                        attempt,
+                        event: StepEvent::Release,
+                    },
+                    &ctx(self.now),
+                );
+                actions.extend(more);
+            }
+            at += 1;
+        }
         self.actions.extend(actions.iter().cloned());
         actions
     }
@@ -65,7 +88,7 @@ impl Sim {
                     s.input.clone(),
                     s.reason.clone(),
                 )),
-                Action::Stop { .. } => None,
+                Action::Stop { .. } | Action::Act { .. } => None,
             })
             .collect()
     }
@@ -909,7 +932,7 @@ fn retry_from_starts_the_step_again_and_releases_the_held_steps() {
                 s.input.clone(),
                 s.reason.clone(),
             )),
-            Action::Stop { .. } => None,
+            Action::Stop { .. } | Action::Act { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -1042,8 +1065,178 @@ fn a_start_carries_the_run_s_guidance() {
     ));
     sim.run.state.steering = vec!["notes: keep the API stable".to_owned()];
     let actions = sim.exit("a", 1, ok("made"));
-    let Some(Action::Start(b)) = actions.first() else {
+    let Some(Action::Start(b)) = actions.iter().find(|a| matches!(a, Action::Start(_))) else {
         panic!("b did not start: {actions:?}");
     };
     assert_eq!(b.guidance, ["notes: keep the API stable"]);
+}
+
+/// Applies `event` of `step`'s `attempt`, a merge it asks for left owed.
+fn report(sim: &mut Sim, step: &str, attempt: u32, event: StepEvent) -> Vec<Action> {
+    applied(
+        sim,
+        Event::Exit {
+            step: step.into(),
+            attempt,
+            event,
+        },
+    )
+}
+
+#[test]
+fn an_agent_success_makes_the_merge_owed() {
+    let mut sim = Sim::begin(flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"timeout": 60000})),
+            agent("b"),
+        ],
+        vec![seq("t", "a"), seq("a", "b")],
+    ));
+    report(&mut sim, "a", 1, StepEvent::TurnBegan);
+    let actions = report(&mut sim, "a", 1, StepEvent::Exited(ok("made")));
+    assert_eq!(
+        actions,
+        [Action::Act {
+            step: "a".into(),
+            attempt: 1,
+            action: StepAction::MergeWork
+        }]
+    );
+    let row = sim.row("a", 1);
+    assert_eq!(
+        (row.state, row.output_text.as_deref(), row.deadline_at),
+        (StepState::Running, Some("made"), None)
+    );
+    assert!(!sim.started_steps().contains(&"b".to_owned()));
+    // A gate's or a transform's success routes at once.
+    let sim = Sim::begin(flow(
+        vec![trigger("t"), transform("x", lit(json!("one"))), agent("b")],
+        vec![seq("t", "x"), seq("x", "b")],
+    ));
+    assert_eq!(sim.started_steps(), ["b"]);
+    assert!(sim.actions.iter().all(|a| !matches!(a, Action::Act { .. })));
+}
+
+#[test]
+fn release_records_the_held_output_and_routes_it() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("a", "b")],
+    ));
+    report(&mut sim, "a", 1, StepEvent::Exited(ok("made")));
+    let actions = report(&mut sim, "a", 1, StepEvent::Release);
+    assert_eq!(sim.row("a", 1).state, StepState::Done);
+    assert_eq!(sim.run.state.output, "made");
+    let Some(Action::Start(b)) = actions.first() else {
+        panic!("b did not start: {actions:?}");
+    };
+    assert_eq!(b.input, "made");
+}
+
+/// What `Conflict` makes of `a` under `routing` (its policy and edges).
+fn conflicted(policy: Option<Value>, edges: Vec<Value>, extra: Vec<Value>) -> Sim {
+    let a = match policy {
+        Some(policy) => with_policy(agent("a"), policy),
+        None => agent("a"),
+    };
+    let mut nodes = vec![trigger("t"), a];
+    nodes.extend(extra);
+    let mut all = vec![seq("t", "a")];
+    all.extend(edges);
+    let mut sim = Sim::begin(flow(nodes, all));
+    report(&mut sim, "a", 1, StepEvent::Exited(ok("made")));
+    report(
+        &mut sim,
+        "a",
+        1,
+        StepEvent::Conflict {
+            message: "a could not be merged.".into(),
+        },
+    );
+    sim
+}
+
+#[test]
+fn a_conflict_is_held_unless_an_edge_or_continue_takes_it() {
+    let held = |sim: &Sim| {
+        let row = sim.row("a", 1);
+        row.state == StepState::NeedsYou
+            && row.needs_you.as_ref().is_some_and(|n| {
+                n.reason == helmsmith_protocol::flow_run::NeedsYouReason::MergeConflict
+            })
+            && row.output_text.as_deref() == Some("made")
+    };
+    // No edge: held, its output kept and counted.
+    let sim = conflicted(None, vec![], vec![]);
+    assert!(held(&sim));
+    assert_eq!(sim.run.row.state, RunState::NeedsYou);
+    // An error edge naming it, and a catch-all: the error exit, routed.
+    for on in [vec!["MergeConflict"], vec![]] {
+        let sim = conflicted(None, vec![error_edge("a", "fix", &on)], vec![agent("fix")]);
+        assert_eq!(sim.row("a", 1).error_name.as_deref(), Some("MergeConflict"));
+        assert!(sim.started_steps().contains(&"fix".to_owned()));
+    }
+    // Retries left: held, and no attempt 2.
+    let sim = conflicted(Some(json!({"retry": {"maxAttempts": 2}})), vec![], vec![]);
+    assert!(held(&sim));
+    assert!(sim.run.row_of("a", 2).is_none());
+    // A fallback: held, the fallback not taken.
+    let sim = conflicted(
+        Some(json!({"onError": "fallback"})),
+        vec![fallback("a", "fb")],
+        vec![agent("fb")],
+    );
+    assert!(held(&sim));
+    assert!(!sim.started_steps().contains(&"fb".to_owned()));
+    // `continue`: a success with an empty output and the note.
+    let sim = conflicted(Some(json!({"onError": "continue"})), vec![], vec![]);
+    let row = sim.row("a", 1);
+    assert_eq!(
+        (row.state, row.output_text.as_deref(), row.note.as_deref()),
+        (
+            StepState::Done,
+            Some(""),
+            Some("a's work was not merged: it stays on its own branch.")
+        )
+    );
+}
+
+#[test]
+fn merge_refused_keeps_the_held_output_on_the_failed_row() {
+    let mut sim = Sim::begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    report(&mut sim, "a", 1, StepEvent::Exited(ok("made")));
+    report(
+        &mut sim,
+        "a",
+        1,
+        StepEvent::Exited(StepExit::Error {
+            name: "MergeRefused".into(),
+            message: Some(
+                "shop-web has no git identity for the merge, so a was not merged.".into(),
+            ),
+        }),
+    );
+    let row = sim.row("a", 1);
+    assert_eq!(
+        (row.state, row.output_text.as_deref()),
+        (StepState::Failed, Some("made"))
+    );
+    assert_eq!(sim.run.row.state, RunState::Failed);
+    let started_before = sim.started().len();
+    let actions = applied(&mut sim, Event::RetryFrom { step: "a".into() });
+    assert_eq!(
+        actions,
+        [Action::Act {
+            step: "a".into(),
+            attempt: 2,
+            action: StepAction::MergeWork
+        }]
+    );
+    let second = sim.row("a", 2);
+    assert_eq!(
+        (second.state, second.output_text.as_deref()),
+        (StepState::Running, Some("made"))
+    );
+    assert_eq!(sim.started().len(), started_before, "no start");
 }

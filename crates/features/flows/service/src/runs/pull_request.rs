@@ -73,7 +73,8 @@ impl FlowRuns {
             .ok_or_else(invalid)?;
         let git = MetaGit::open_reading(&repo.path, READ_REPOSITORY).await?;
         let sentences = run_sentences(&copy.name, &copy.base);
-        let (tip, base) = to_deliver(&git, &copy, starts.as_deref(), &sentences).await?;
+        let own = own_branches(intents, id, run.intent_id, &copy).await?;
+        let (tip, base) = to_deliver(&git, &copy, starts.as_deref(), &sentences, &own).await?;
         let publisher = publisher(
             feedback,
             &repo,
@@ -147,6 +148,7 @@ async fn to_deliver(
     copy: &UnitCopy,
     starts: Option<&[String]>,
     sentences: &DeliverySentences,
+    own: &[String],
 ) -> Result<(String, String), FlowRunError> {
     let nothing = || FlowRunError::NothingToDeliver {
         name: copy.name.clone(),
@@ -181,14 +183,41 @@ async fn to_deliver(
         )
         .await?;
     }
-    // Nor does the push take another local branch's work along.
-    let shared = git::unpublished_on_other_branches(git.root(), &tip, &copy.branch)
+    // Nor does the push take another ref's work along: another local branch,
+    // a tag, the stash, another remote's branch, or a reflog's entry.
+    let own: Vec<&str> = own.iter().map(String::as_str).collect();
+    let shared = git::unpublished_not_own(git.root(), &tip, None, &own)
         .await
         .map_err(|_| FlowsError::git(READ_REPOSITORY, None))?;
     if shared {
         return Err(FlowsError::Unpublished(another_branch_s(&copy.name, &copy.branch)).into());
     }
     Ok((tip, base))
+}
+
+/// The run's own branches in `copy`'s repository: the run's branch, and the
+/// branch of each copy of the run's step intents there.
+pub(crate) async fn own_branches(
+    intents: &helmsmith_intents_service::IntentService,
+    run: FlowRunId,
+    intent: helmsmith_protocol::ids::IntentId,
+    copy: &UnitCopy,
+) -> Result<Vec<String>, FlowRunError> {
+    let mut own = vec![copy.branch.clone()];
+    for step in intents.step_intents(intent).await? {
+        if step
+            .flow_step_origin()
+            .is_none_or(|origin| origin.run_id != run)
+        {
+            continue;
+        }
+        for row in intents.unit_copies(step.id).await? {
+            if row.repo_id == copy.repo_id && !own.contains(&row.branch) {
+                own.push(row.branch);
+            }
+        }
+    }
+    Ok(own)
 }
 
 /// `unpushed_commits` for a branch that holds another local branch's
