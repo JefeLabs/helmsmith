@@ -29,6 +29,8 @@ url.workspace = true
 wry.workspace = true
 
 [dev-dependencies]
+# The bare window's dock takes a tab dropped over a page as the app's does.
+helmsmith-desktop.workspace = true
 # The bare window's pages tell their panels what happened over a channel.
 futures.workspace = true
 helmsmith-test-support.workspace = true

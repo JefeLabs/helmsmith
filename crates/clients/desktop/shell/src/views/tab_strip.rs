@@ -6,7 +6,8 @@
 //! content lands. It edits nothing itself: every click goes to [`TabStripActions`].
 //!
 //! [`TabsAreaSkin`] is the tabs' area's skin: gpui-component's own for the area and its splits,
-//! and the strip for every group.
+//! and the strip for every group, which takes a tab dropped over a page too
+//! ([`DropsOverPages`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ use crate::shell_state::ShellServices;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::view_models::{tab_title, LeftPaneMode};
 use crate::views::overlay::dropdown_menu;
+use crate::views::page_drop::DropsOverPages;
 
 /// The widest a tab is drawn; a longer title is cut short with an ellipsis,
 /// so one long agent name never pushes the other tabs off the strip.
@@ -660,7 +662,7 @@ impl DockAreaRenderer for TabsAreaSkin {
     }
 
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
-        self.strip.clone()
+        DropsOverPages::new(self.strip.clone())
     }
 }
 

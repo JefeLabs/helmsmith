@@ -1,9 +1,15 @@
 //! The window: a column of what GPUI draws over a page, and a dock of pages.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use gpui_kit::base::ResizeHandleContext;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::dock::{panel_handle, DockArea, DockLayout, DockSkin, PanelStyle};
+use gpui_kit::component::dock::{
+    panel_handle, DockArea, DockAreaRenderer, DockLayout, DockSkin, NodeId, PanelStyle,
+    TabGroupRenderer,
+};
 use gpui_kit::component::input::{Copy, Cut, Input, InputState, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -12,12 +18,14 @@ use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Placement, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, size, App, AppContext as _, Bounds, Context, DismissEvent, Entity,
-    InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton, OsAction,
-    ParentElement as _, QuitMode, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    div, px, size, AnyElement, App, AppContext as _, Axis, Bounds, Context, DismissEvent, Div,
+    Entity, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
+    OsAction, ParentElement as _, QuitMode, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
 };
 
+use helmsmith_desktop::views::page_drop::DropsOverPages;
 use helmsmith_theme::tokens::Appearance;
 
 use crate::document::{diff_script, file_script, PageTheme};
@@ -155,6 +163,42 @@ impl Render for Rows {
     }
 }
 
+/// The toolkit's own dock skin, whose groups take a tab dropped over a page.
+struct PagesSkin(Rc<DockSkin>);
+
+impl DockAreaRenderer for PagesSkin {
+    fn frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        self.0.frame(window, cx)
+    }
+
+    fn split_frame(
+        &self,
+        node: NodeId,
+        axis: Axis,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        self.0.split_frame(node, axis, window, cx)
+    }
+
+    fn center_frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        self.0.center_frame(window, cx)
+    }
+
+    fn render_split_handle(
+        &self,
+        handle: &ResizeHandleContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.0.render_split_handle(handle, window, cx)
+    }
+
+    fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
+        DropsOverPages::new(self.0.tab_group_renderer())
+    }
+}
+
 struct Proof {
     dock: Entity<DockArea>,
     page: Entity<PagePanel>,
@@ -176,9 +220,16 @@ impl Proof {
         if mode == Mode::Document {
             page.update(cx, |page, _| page.push_document(file_script()));
         }
-        let (dock, skin) = DockSkin::dock_area("bare", None, window, cx);
+        let mut skin = None;
+        let dock = cx.new(|cx| {
+            let own = DockSkin::new(cx);
+            skin = Some(own.clone());
+            DockArea::new("bare", None, window, cx).with_renderer(Rc::new(PagesSkin(own)))
+        });
         // A tab bar for one tab too, so a group of one can be dragged back.
-        skin.set_panel_style(PanelStyle::TabBar, cx);
+        if let Some(skin) = skin {
+            skin.set_panel_style(PanelStyle::TabBar, cx);
+        }
         let layout = DockLayout::tabs()
             .panel_view(panel_handle(page.clone()), cx)
             .panel_view(panel_handle(other), cx);
@@ -264,7 +315,13 @@ impl Proof {
             .on_click(move |_, window, cx| {
                 page.update(cx, |page, _| page.cover(Overlay::Dialog, true));
                 let (field, page) = (field.clone(), page.clone());
-                window.open_dialog(cx, move |dialog, _, _| {
+                let first_build = Cell::new(true);
+                window.open_dialog(cx, move |dialog, window, cx| {
+                    // The dialog is built again as it is redrawn: its field
+                    // takes the keyboard as it opens, and only then.
+                    if first_build.replace(false) {
+                        field.update(cx, |field, cx| field.focus(window, cx));
+                    }
                     let page = page.clone();
                     dialog
                         .title("A dialog over the page")
@@ -324,8 +381,7 @@ impl Proof {
     /// The column. Each button sits at its right edge, so that what it opens
     /// reaches over the pages.
     fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let at_the_edge =
-            |child: gpui_kit::AnyElement| h_flex().w_full().justify_end().child(child);
+        let at_the_edge = |child: AnyElement| h_flex().w_full().justify_end().child(child);
         v_flex()
             .w(px(260.))
             .flex_none()
