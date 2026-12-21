@@ -269,8 +269,10 @@ fn beside(path: &Path, what: &str, stamp: &str) -> Result<PathBuf, MoveError> {
 /// read-only; a home without one holds nothing.
 ///
 /// # Errors
-/// [`MoveError`] when a lock or a database cannot be read.
+/// [`MoveError::Plan`] when an old home is not there; [`MoveError`] when a
+/// lock or a database cannot be read.
 pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
+    old_homes_are_there(plan)?;
     let mut found = Vec::new();
     for (old, _) in &plan.homes {
         if old.join("run").join("daemon.lock").exists() {
@@ -311,6 +313,21 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     Ok(found)
 }
 
+/// [`MoveError::Plan`] unless every old home of `plan` is a folder: no mode
+/// ever makes one, nor anything above one (a lock, a backup), since an old
+/// home made again with no `moved-to` would be taken for the home.
+fn old_homes_are_there(plan: &MovePlan) -> Result<(), MoveError> {
+    if plan
+        .homes
+        .iter()
+        .all(|(old, _)| fs::metadata(old).is_ok_and(|found| found.is_dir()))
+    {
+        Ok(())
+    } else {
+        Err(MoveError::Plan("an old home is not there"))
+    }
+}
+
 /// The query of a home's open agents, with each column a later migration
 /// added read as that migration's default when the database is older: an
 /// agent with no isolation works in a worktree unless it has no branch (a
@@ -340,9 +357,9 @@ async fn open_agents_query(conn: &mut SqliteConnection) -> Result<String, sqlx::
 /// Moves the plan's homes, as the module says.
 ///
 /// # Errors
-/// [`MoveError`]: a blocker, a new home already there, or a step that
-/// failed. The old homes are never changed but for their markers, written
-/// last.
+/// [`MoveError`]: an old home not there, a blocker, a new home already
+/// there, or a step before the switch that failed. The old homes are never
+/// changed but for their markers, written last.
 pub async fn move_homes(plan: &MovePlan) -> Result<MoveReport, MoveError> {
     move_homes_with(plan, Fault::None).await
 }
@@ -981,8 +998,10 @@ async fn table_names(conn: &mut SqliteConnection) -> Result<Vec<String>, sqlx::E
 /// deleted). A home inside another moves with it.
 ///
 /// # Errors
-/// [`MoveError::Io`] when a marker or a folder cannot be changed.
+/// [`MoveError::Plan`] when an old home is not there; [`MoveError::Io`]
+/// when a marker or a folder cannot be changed.
 pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
+    old_homes_are_there(plan)?;
     for (old, _) in &plan.homes {
         match fs::remove_file(old.join(MOVED_TO)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
@@ -1001,9 +1020,11 @@ pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
 /// to go back to. Nothing is deleted.
 ///
 /// # Errors
-/// [`MoveError::Plan`] when an old home was not moved; [`MoveError::Io`]
+/// [`MoveError::Plan`] when an old home is not there or was not moved;
+/// [`MoveError::Io`]
 /// when a marker cannot be read or written.
 pub fn forget_old(plan: &MovePlan) -> Result<(), MoveError> {
+    old_homes_are_there(plan)?;
     for (old, _) in &plan.homes {
         let marker = old.join(MOVED_TO);
         let text = match fs::read(&marker) {

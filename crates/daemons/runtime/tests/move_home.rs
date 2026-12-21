@@ -782,6 +782,95 @@ async fn a_cleared_own_folder_stays_cleared_at_the_next_start() {
     );
 }
 
+/// Every path under `dir`, folders included, and each file's bytes.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap_or_else(|e| panic!("a folder: {e}")) {
+            let path = entry.unwrap_or_else(|e| panic!("an entry: {e}")).path();
+            let kind = fs::symlink_metadata(&path).unwrap_or_else(|e| panic!("{e}"));
+            if kind.is_dir() {
+                folders.push(path.clone());
+                found.insert(path, Vec::new());
+            } else {
+                found.insert(path.clone(), fs::read(&path).unwrap_or_default());
+            }
+        }
+    }
+    found
+}
+
+/// A move whose old home is not there (removed, or never made) is refused
+/// in every mode before any lock or backup, and makes nothing anywhere: no
+/// mode ever makes `--from`, an old Workspace home, or anything above them.
+#[tokio::test]
+async fn a_missing_old_home_is_refused_and_nothing_is_made() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let user = tmp.path().join("user");
+    let new = user.join(".helmsmith").join("runtime");
+    fs::create_dir_all(&new).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(new.join("moved-from"), "{}").unwrap_or_else(|e| panic!("{e}"));
+    let gone = user.join(".smithagents");
+    // `--from` there, a Workspace home of the plan not.
+    let other = tmp.path().join("other");
+    make_home(tmp.path(), &other.join(".smithagents"));
+    let plans = [
+        MovePlan::new(gone.clone(), new.clone(), vec![], at(0)),
+        MovePlan::new(
+            other.join(".smithagents"),
+            other.join(".helmsmith").join("runtime"),
+            vec![(
+                other.join(".smithagents").join("app-workspaces").join("w9"),
+                other
+                    .join(".helmsmith")
+                    .join("runtime")
+                    .join("app-workspaces")
+                    .join("w9"),
+            )],
+            at(0),
+        ),
+    ];
+    for (k, plan) in plans.into_iter().enumerate() {
+        let plan = plan_in(tmp.path(), plan.unwrap_or_else(|e| panic!("{e}")));
+        let before = tree(tmp.path());
+        let refused = |answer: Result<(), MoveError>, what: &str| {
+            assert!(
+                matches!(answer, Err(MoveError::Plan(why)) if why == "an old home is not there"),
+                "plan {k}: {what} was not refused"
+            );
+        };
+        refused(blockers(&plan).await.map(|_| ()), "check");
+        refused(move_homes(&plan).await.map(|_| ()), "run");
+        refused(go_back(&plan), "go back");
+        refused(forget_old(&plan), "forget old");
+        assert!(tree(tmp.path()) == before, "plan {k}: something was made");
+    }
+    assert!(!gone.exists(), "the old home was made");
+    // The subcommand says so, in one line that names no path.
+    for mode in ["--check", "--run", "--go-back", "--forget-old"] {
+        let before = tree(tmp.path());
+        let out = move_home_command(
+            &user,
+            &[
+                OsStr::new(mode),
+                OsStr::new("--from"),
+                gone.as_os_str(),
+                OsStr::new("--to"),
+                new.as_os_str(),
+            ],
+        );
+        assert_eq!(out.status.code(), Some(1), "{mode}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("an old home is not there"), "{mode}");
+        assert!(
+            !said.contains(tmp.path().to_string_lossy().as_ref()),
+            "{mode}: the sentence names a path"
+        );
+        assert!(tree(tmp.path()) == before, "{mode}: something was made");
+    }
+}
+
 /// `helmsmithd` run as the app runs it, its environment cleared: `HOME` a
 /// scratch folder, the real-home guard off, every other guard on.
 fn move_home_command(scratch_home: &Path, args: &[&OsStr]) -> std::process::Output {
