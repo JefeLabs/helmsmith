@@ -10,7 +10,9 @@ use helmsmith_flow_spec::check::check_flow;
 use helmsmith_flows_service::engine::{AttemptStatus, StartReason, StepAction, StepEvent};
 use helmsmith_flows_service::rows::runs::FlowRunRows;
 use helmsmith_flows_service::runs::FlowRunError;
-use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepDecision, StepState};
+use helmsmith_protocol::flow_run::{
+    FlowRun, NeedsYouReason, RunState, StepDecision, StepDecisionRequest, StepState,
+};
 use serde_json::{json, Value};
 
 /// `step` with the `approval` tag: `slaMs` and, when any, its guidance's
@@ -559,5 +561,53 @@ async fn an_approval_on_a_transform_or_a_publish_step_waits_then_goes_on() {
         assert!(b.2.contains("made"), "{kind}: {}", b.2);
         assert_eq!(w.run(&run).await.steps[1].state, StepState::Done);
         assert_eq!(merges(&w), 0);
+    }
+}
+
+/// A second decision on `a` of `run`, refused as no decision pending.
+async fn refused_again(w: &RunWorld, run: &FlowRun, decision: StepDecisionRequest) {
+    match w.runs.decide(run.id, "a", decision).await {
+        Err(FlowRunError::NoDecisionPending(step)) => assert_eq!(step, "a"),
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn approving_twice_is_refused_while_the_merge_is_owed_and_after() {
+    // `held`: the merge stays owed until the test answers it; `deferred`: the
+    // runner answers it from another task, as the daemon's does.
+    for deferred in [false, true] {
+        let w = RunWorld::new().await;
+        if deferred {
+            w.runner.deferred();
+        } else {
+            w.runner.hold_merges();
+        }
+        let run = w
+            .begin(flow(
+                vec![trigger("t"), day(agent("a")), agent("b")],
+                vec![seq("t", "a"), seq("a", "b")],
+            ))
+            .await;
+        w.exit(&run, "a", 1, ok("made")).await;
+        let approve = || decision(StepDecision::Approve, &[]);
+        w.runs.decide(run.id, "a", approve()).await.must();
+        // At once: the merge owed (or, deferred, perhaps made meanwhile).
+        refused_again(&w, &run, approve()).await;
+        refused_again(&w, &run, decision(StepDecision::Reject, &[])).await;
+        assert_eq!(merges(&w), 1, "deferred {deferred}");
+        if !deferred {
+            w.report(&run, "a", 1, StepEvent::Release).await;
+        }
+        wait_until("b's start", || {
+            w.runner.started().iter().any(|s| s.0 == "b")
+        })
+        .await;
+        // Merged and gone on: refused too.
+        assert_eq!(w.run(&run).await.steps[1].state, StepState::Done);
+        refused_again(&w, &run, approve()).await;
+        assert_eq!(merges(&w), 1, "deferred {deferred}");
+        let b_starts = w.runner.started().iter().filter(|s| s.0 == "b").count();
+        assert_eq!(b_starts, 1, "deferred {deferred}");
     }
 }

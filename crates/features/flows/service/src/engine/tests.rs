@@ -1237,3 +1237,48 @@ fn merge_refused_keeps_the_held_output_on_the_failed_row() {
     );
     assert_eq!(sim.started().len(), started_before, "no start");
 }
+
+#[test]
+fn a_decision_on_a_step_not_waiting_on_its_approval_changes_nothing() {
+    let a = with(
+        agent("a"),
+        "tags",
+        json!({"approval": {"assigneeRole": "tech-lead", "slaMs": 86_400_000,
+            "concurrency": "pessimistic"}}),
+    );
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), a, agent("b")],
+        vec![seq("t", "a"), seq("a", "b")],
+    ));
+    let decide = |decision| Event::Decide {
+        step: "a".into(),
+        decision,
+        steering: std::collections::BTreeMap::new(),
+    };
+    report(&mut sim, "a", 1, StepEvent::Exited(ok("made")));
+    assert_eq!(
+        applied(&mut sim, decide(StepDecision::Approve)),
+        [Action::Act {
+            step: "a".into(),
+            attempt: 1,
+            action: StepAction::MergeWork
+        }]
+    );
+    // The merge owed: a second decision, either way, changes nothing.
+    for decision in [StepDecision::Approve, StepDecision::Reject] {
+        let before = (sim.row("a", 1).clone(), sim.run.state.clone());
+        assert_eq!(applied(&mut sim, decide(decision)), [], "{decision:?}");
+        assert_eq!((sim.row("a", 1).clone(), sim.run.state.clone()), before);
+    }
+    // Merged and gone on: the same.
+    report(&mut sim, "a", 1, StepEvent::Release);
+    assert_eq!(sim.row("a", 1).state, StepState::Done);
+    let starts = sim.started().len();
+    for decision in [StepDecision::Approve, StepDecision::Reject] {
+        let before = (sim.row("a", 1).clone(), sim.run.state.clone());
+        assert_eq!(applied(&mut sim, decide(decision)), [], "{decision:?}");
+        assert_eq!((sim.row("a", 1).clone(), sim.run.state.clone()), before);
+    }
+    assert_eq!(sim.started().len(), starts);
+    assert!(sim.run.row_of("a", 2).is_none());
+}
