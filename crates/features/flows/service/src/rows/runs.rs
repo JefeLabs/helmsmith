@@ -149,8 +149,8 @@ pub trait FlowRunRows {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Corrupt`] when a column of it does not read;
-    /// [`StoreError::Sqlx`].
+    /// [`StoreError::Corrupt`] when a column of it does not read, its type
+    /// included; [`StoreError::Sqlx`].
     async fn stored_run(&self, id: FlowRunId) -> Result<Option<StoredRun>, StoreError>;
 
     /// As `stored_run`, with a run whose rows cannot be read answered
@@ -394,6 +394,17 @@ fn step_from_row(r: &SqliteRow) -> Result<StepRow, StoreError> {
     })
 }
 
+/// A column whose value sqlx cannot decode as its type is `Corrupt`, as a
+/// value that does not parse is: named by what it is, never by its value.
+fn decode_is_corrupt(e: StoreError) -> StoreError {
+    match e {
+        StoreError::Sqlx(sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) => {
+            corrupt("a flow run's column does not read as its type")
+        }
+        e => e,
+    }
+}
+
 /// The run's row's columns, each one alone; a column that does not read is
 /// `None`.
 fn raw_from_row(id: FlowRunId, r: &SqliteRow) -> RawRun {
@@ -429,19 +440,21 @@ async fn read_whole(store: &Store, id: FlowRunId) -> Result<Option<StoredRun>, S
     else {
         return Ok(None);
     };
-    let run = run_from_row(&row)?;
+    let run = run_from_row(&row).map_err(decode_is_corrupt)?;
     let steps = sqlx::query("SELECT * FROM flow_steps WHERE run_id = ? ORDER BY step_id, attempt")
         .bind(id.to_string())
         .fetch_all(&mut *tx)
         .await?
         .iter()
         .map(step_from_row)
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(decode_is_corrupt)?;
     let state_json: Option<String> =
         sqlx::query_scalar("SELECT state_json FROM flow_run_state WHERE run_id = ?")
             .bind(id.to_string())
             .fetch_optional(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| decode_is_corrupt(e.into()))?;
     tx.commit().await?;
     let state_json = state_json.ok_or_else(|| corrupt("a flow run has no state"))?;
     Ok(Some(StoredRun {

@@ -10,6 +10,7 @@ use helmsmith_flow_spec::StepKind;
 use helmsmith_flows_service::engine::{AttemptStatus, StartReason, StepEvent};
 use helmsmith_flows_service::rows::runs::{FlowRunRows, RunWrite};
 use helmsmith_flows_service::runs::{FlowRunError, Recovered};
+use helmsmith_intents_service::rows::intents::IntentRows;
 use helmsmith_kernel::store::Store;
 use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepState};
 use helmsmith_protocol::ids::FlowRunId;
@@ -455,6 +456,99 @@ async fn a_run_this_build_cannot_read_is_left_as_stored() {
         [("a".to_owned(), 1), ("a".to_owned(), 1)]
     );
     assert!(after.store.owed_stops().await.must().is_empty());
+}
+
+/// Whether the world's intent may be resolved now.
+async fn may_resolve(w: &RunWorld) -> bool {
+    let intent = w.store.get_intent(w.intent).await.must().must();
+    w.runs.resolve_guard().may_resolve(&intent).await.is_ok()
+}
+
+#[tokio::test]
+async fn a_column_of_the_wrong_type_makes_its_run_unreadable_not_an_error() {
+    let w = RunWorld::new().await;
+    // Begun one after the other, so the two that do not read are listed
+    // first.
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        ids.push(w.begin(one_agent()).await.id);
+        w.clock.advance(TimeDelta::seconds(1));
+    }
+    // SQLite keeps text in an INTEGER column as text.
+    raw(
+        &w.store,
+        "UPDATE flow_runs SET executions = 'many' WHERE id = ?",
+        ids[0],
+    )
+    .await;
+    raw(
+        &w.store,
+        "UPDATE flow_steps SET version = 'old' WHERE run_id = ?",
+        ids[1],
+    )
+    .await;
+    let after = w.restart();
+    let (log, _capturing) = capture_log();
+    assert_eq!(after.runs.recover().await.must(), recovered(1, 2, 0));
+    // The run after them is taken up; they are not asked of.
+    assert_eq!(after.runner.calls(), ["status a 1"]);
+    let lines = floored(log.lines("a stored flow run cannot be read"));
+    for id in &ids[..2] {
+        let line = lines.iter().find(|l| l.contains(&id.to_string())).must();
+        assert!(
+            line.contains("WARN") && line.contains("row_unreadable"),
+            "{line}"
+        );
+        assert!(!line.contains("many") && !line.contains("old"), "{line}");
+    }
+    for id in &ids[..2] {
+        let read = after.runs.get(*id, false).await.must();
+        assert_eq!(
+            read.failure.as_deref(),
+            Some("This Helmsmith cannot read this run (it may be from a newer one).")
+        );
+    }
+    // Live by its state column, the intent waits on them until Stop, which
+    // ends them by their columns.
+    assert!(!may_resolve(&after).await);
+    for id in &ids[..2] {
+        let was = rows_of(&after.store, *id).await;
+        stopped_by_columns(&after, *id, &was).await;
+    }
+    after.runs.stop(ids[2]).await.must();
+    assert!(may_resolve(&after).await);
+}
+
+#[tokio::test]
+async fn a_run_whose_taking_up_fails_is_skipped_and_the_next_is_taken_up() {
+    let w = RunWorld::new().await;
+    let first = w.begin(one_agent()).await.id;
+    w.clock.advance(TimeDelta::seconds(1));
+    let second = w.begin(one_agent()).await.id;
+    // The first run's row cannot be written while the trigger stands.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER held BEFORE UPDATE ON flow_runs WHEN OLD.id = '{first}' \
+         BEGIN SELECT RAISE(ABORT, 'held'); END"
+    )))
+    .execute(w.store.writer())
+    .await
+    .must();
+    let after = w.restart();
+    after.runner.set_status("a", 1, AttemptStatus::NotStarted);
+    let (log, _capturing) = capture_log();
+    assert_eq!(after.runs.recover().await.must(), recovered(1, 1, 0));
+    assert_eq!(
+        after.runner.calls(),
+        ["status a 1", "status a 1", "start a 1"]
+    );
+    let lines = floored(log.lines("a live flow run could not be taken up"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("WARN") && lines[0].contains(&first.to_string()),
+        "{lines:?}"
+    );
+    assert!(!lines[0].contains("held"), "{lines:?}");
+    assert_eq!(after.runs.get(second, false).await.must().executions, 2);
 }
 
 #[tokio::test]

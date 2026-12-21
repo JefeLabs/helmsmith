@@ -11,7 +11,8 @@ use crate::engine::{wake_of, Event};
 use crate::rows::runs::FlowRunRows;
 
 /// What a recovery did: the live runs it took up, the live runs this build
-/// cannot read (left as stored), and the stops it sent.
+/// cannot read or could not take up (left as stored), and the stops it
+/// sent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Recovered {
     pub runs: u32,
@@ -30,8 +31,9 @@ enum TakenUp {
 impl FlowRuns {
     /// First sends every stop still owed (in live and ended runs alike,
     /// readable or not), clearing each once the runner's `stop` returns.
-    /// Then takes up every live run: a run this build cannot read is left as
-    /// it is stored (warned about once, and counted apart); for every
+    /// Then takes up every live run: a run this build cannot read, or whose
+    /// taking up fails, is left as it is stored (warned about, and counted
+    /// apart), and the runs after it are still taken up; for every
     /// attempt that is `running` or `needs_you`, the runner's status
     /// decides, applied as one event; the steps the run had made ready run.
     /// Each run's wake comes from its stored deadlines and retries; then
@@ -39,7 +41,8 @@ impl FlowRuns {
     ///
     /// # Errors
     ///
-    /// `Store`.
+    /// `Store` when the stops owed or the live runs cannot be listed, or a
+    /// stop sent cannot be marked.
     pub async fn recover(&self) -> Result<Recovered, FlowRunError> {
         let mut recovered = Recovered::default();
         let store = &self.parts().store;
@@ -51,12 +54,18 @@ impl FlowRuns {
             recovered.stops_sent = recovered.stops_sent.saturating_add(1);
         }
         for id in store.live_run_ids().await? {
-            match self.take_up(id).await? {
-                TakenUp::Taken => recovered.runs = recovered.runs.saturating_add(1),
-                TakenUp::Unreadable => {
+            match self.take_up(id).await {
+                Ok(TakenUp::Taken) => recovered.runs = recovered.runs.saturating_add(1),
+                Ok(TakenUp::Unreadable) => {
                     recovered.unreadable = recovered.unreadable.saturating_add(1);
                 }
-                TakenUp::Gone => {}
+                Ok(TakenUp::Gone) => {}
+                // One run that fails is left as stored; the runs after it
+                // are still taken up.
+                Err(e) => {
+                    tracing::warn!(run_id = %id, code = e.code(), "a live flow run could not be taken up");
+                    recovered.unreadable = recovered.unreadable.saturating_add(1);
+                }
             }
         }
         self.fire_due().await;
