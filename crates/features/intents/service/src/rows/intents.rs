@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::Agent;
-use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
 use helmsmith_protocol::plugin::RecordRef;
 use sqlx::sqlite::SqliteRow;
@@ -363,6 +363,23 @@ pub trait IntentRows {
         ids: &[IntentId],
         limit: u32,
     ) -> Result<Vec<IntentId>, StoreError>;
+
+    /// The intents whose parent is `parent` (a flow run's step intents), oldest
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn step_intents_of(&self, parent: IntentId) -> Result<Vec<Intent>, StoreError>;
+
+    /// The id of the flow the run `run` runs (`flow_runs.flow_id`), read
+    /// alone; `None` when there is no such run.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure, a value that does not
+    /// read as text included.
+    async fn flow_of_run(&self, run: FlowRunId) -> Result<Option<String>, StoreError>;
 }
 
 /// The intent's row and its next version written in the caller's
@@ -731,6 +748,28 @@ impl IntentRows for Store {
         query.push_bind(i64::from(limit));
         let found: Vec<String> = query.build_query_scalar().fetch_all(self.reader()).await?;
         Ok(found.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
+    async fn step_intents_of(&self, parent: IntentId) -> Result<Vec<Intent>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT * FROM intents INDEXED BY intents_parent \
+             WHERE parent_intent_id = ? ORDER BY created_at, id",
+        )
+        .bind(parent.to_string())
+        .fetch_all(self.reader())
+        .await?;
+        rows.iter()
+            .map(|r| intent_from_row(r, self.unreadable_origins()))
+            .collect()
+    }
+
+    async fn flow_of_run(&self, run: FlowRunId) -> Result<Option<String>, StoreError> {
+        Ok(
+            sqlx::query_scalar::<_, String>("SELECT flow_id FROM flow_runs WHERE id = ?")
+                .bind(run.to_string())
+                .fetch_optional(self.reader())
+                .await?,
+        )
     }
 }
 

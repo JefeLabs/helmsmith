@@ -40,13 +40,14 @@ fn variant(e: &IntentError) -> &'static str {
         IntentError::FlowNeedsSourceControl(_) => "FlowNeedsSourceControl",
         IntentError::FlowIsolation(_) => "FlowIsolation",
         IntentError::FlowRunning(_) => "FlowRunning",
+        IntentError::MadeByFlow { .. } => "MadeByFlow",
         IntentError::Service(_) => "Service",
         IntentError::Store(_) => "Store",
         IntentError::Panicked => "Panicked",
     }
 }
 
-const VARIANTS: [&str; 27] = [
+const VARIANTS: [&str; 28] = [
     "NotFound",
     "RepoNotFound",
     "AgentNotFound",
@@ -71,6 +72,7 @@ const VARIANTS: [&str; 27] = [
     "FlowNeedsSourceControl",
     "FlowIsolation",
     "FlowRunning",
+    "MadeByFlow",
     "Service",
     "Store",
     "Panicked",
@@ -254,6 +256,18 @@ fn refusal_cases_apart() -> Vec<(IntentError, StatusCode, &'static str)> {
             IntentError::InvalidRepositories,
             S::BAD_REQUEST,
             "invalid_repositories",
+        ),
+        (
+            IntentError::MadeByFlow {
+                flow: Some("demo".into()),
+            },
+            S::CONFLICT,
+            "made_by_flow",
+        ),
+        (
+            IntentError::MadeByFlow { flow: None },
+            S::CONFLICT,
+            "made_by_flow",
         ),
     ]
 }

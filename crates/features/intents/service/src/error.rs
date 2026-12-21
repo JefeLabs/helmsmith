@@ -96,6 +96,11 @@ pub enum IntentError {
     /// sentence the run's guard gives.
     #[error("{0}")]
     FlowRunning(String),
+    /// A person's change of an intent a flow made (HTTP 409): its flow is
+    /// changed instead. `flow` is the id of the flow of its run, `None` when
+    /// that run's row could not be read.
+    #[error("{}", made_by_flow(.flow.as_deref()))]
+    MadeByFlow { flow: Option<String> },
     #[error(transparent)]
     Service(ServiceError),
     #[error(transparent)]
@@ -103,6 +108,15 @@ pub enum IntentError {
     /// A detached intent operation panicked or was cancelled.
     #[error("internal error")]
     Panicked,
+}
+
+/// [`IntentError::MadeByFlow`]'s sentence: with the flow's id when it is
+/// known.
+fn made_by_flow(flow: Option<&str>) -> String {
+    match flow {
+        Some(id) => format!("Made by the flow {id}. Change the flow, not this intent."),
+        None => "This intent was made by a flow. Change the flow, not this intent.".to_owned(),
+    }
 }
 
 impl From<ServiceError> for IntentError {
@@ -144,6 +158,7 @@ impl IntentError {
             IntentError::FlowNeedsSourceControl(_) => "needs_source_control",
             IntentError::FlowIsolation(_) => "flow_isolation",
             IntentError::FlowRunning(_) => "flow_running",
+            IntentError::MadeByFlow { .. } => "made_by_flow",
             IntentError::Service(_) => "service_error",
             IntentError::Store(_) => "store_error",
             IntentError::Panicked => "internal",
@@ -187,6 +202,7 @@ impl IntentError {
             | IntentError::DependenciesUnresolved
             | IntentError::FlowIsolation(_)
             | IntentError::FlowRunning(_)
+            | IntentError::MadeByFlow { .. }
             | IntentError::Store(_) => Cow::Owned(self.to_string()),
             // Its sentence names a repository's folder: the code only.
             IntentError::FlowNeedsSourceControl(_) => Cow::Borrowed(self.code()),
@@ -216,7 +232,8 @@ impl IntentError {
             | IntentError::DependenciesUnresolved
             | IntentError::FlowNeedsSourceControl(_)
             | IntentError::FlowIsolation(_)
-            | IntentError::FlowRunning(_) => S::CONFLICT,
+            | IntentError::FlowRunning(_)
+            | IntentError::MadeByFlow { .. } => S::CONFLICT,
             IntentError::Invalid(_)
             | IntentError::InvalidModel
             | IntentError::InvalidIsolation

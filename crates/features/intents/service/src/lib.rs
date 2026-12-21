@@ -134,7 +134,7 @@ pub(crate) const ITEM_MAX: usize = 2000;
 pub(crate) const BEHAVIOR_MAX: usize = crate::polish::MAX_BEHAVIOR_CHARS;
 pub(crate) const DEFAULT_TITLE: &str = "Untitled intent";
 /// The length limit `slugify` applies; numbered slugs keep to it too.
-pub(crate) const SLUG_MAX: usize = 48;
+pub(crate) use helmsmith_protocol::intent::SLUG_MAX;
 /// Saves tried when concurrent writers keep taking the slug picked for a title.
 pub(crate) const SLUG_SAVE_ATTEMPTS: usize = 8;
 /// Attempts at recording a polish failure before leaving it to `recover`.
@@ -285,6 +285,8 @@ pub(crate) struct Inner {
     pub(crate) model_notes: ModelNotes,
     /// What every resolve asks first (a flow run's guard).
     pub(crate) resolve_guard: Mutex<Option<Arc<dyn flow_start::ResolveGuard>>>,
+    /// What a flow step's intent's start asks (the flows' seam).
+    pub(crate) flow_steps: Mutex<Option<Arc<dyn flow_step::FlowSteps>>>,
     /// Runs at the beginning of every start (see [`IntentService::set_start_hook`]).
     #[cfg(feature = "test-util")]
     pub(crate) start_hook: Mutex<Option<StartHook>>,
@@ -292,6 +294,10 @@ pub(crate) struct Inner {
     /// [`IntentService::set_after_env_hook`]).
     #[cfg(feature = "test-util")]
     pub(crate) after_env_hook: Mutex<Option<AfterEnvHook>>,
+    /// Awaited by every start once its agent is made, before `Sent` is
+    /// saved (see [`IntentService::set_after_agent_hook`]).
+    #[cfg(feature = "test-util")]
+    pub(crate) after_agent_hook: Mutex<Option<AfterEnvHook>>,
 }
 
 /// Configuration for [`IntentService::new`].
@@ -353,10 +359,13 @@ impl IntentService {
                 agent_defaults: AsyncMutex::new(()),
                 model_notes: ModelNotes::default(),
                 resolve_guard: Mutex::new(None),
+                flow_steps: Mutex::new(None),
                 #[cfg(feature = "test-util")]
                 start_hook: Mutex::new(None),
                 #[cfg(feature = "test-util")]
                 after_env_hook: Mutex::new(None),
+                #[cfg(feature = "test-util")]
+                after_agent_hook: Mutex::new(None),
             }),
         }
     }
@@ -419,6 +428,32 @@ impl IntentService {
         let hook = self
             .inner
             .after_env_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(id).await;
+        }
+    }
+
+    /// Test hook: `hook` is awaited by every start after its agent is made
+    /// and its first message sent, and before the intent is saved `Sent`, as
+    /// [`Self::set_after_env_hook`]'s hook is awaited after the environment.
+    /// `None` removes it.
+    #[cfg(feature = "test-util")]
+    pub fn set_after_agent_hook(&self, hook: Option<AfterEnvHook>) {
+        *self
+            .inner
+            .after_agent_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+
+    #[cfg(feature = "test-util")]
+    pub(crate) async fn run_after_agent_hook(&self, id: IntentId) {
+        let hook = self
+            .inner
+            .after_agent_hook
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
@@ -523,6 +558,7 @@ pub mod brief;
 mod error;
 mod execution;
 mod flow_start;
+mod flow_step;
 mod intent_polish;
 mod lifecycle;
 pub mod polish;
@@ -550,5 +586,6 @@ pub(crate) use execution::StartFailure;
 #[allow(unused_imports)]
 use execution::{state_text, wrong_state_or_phase};
 pub use flow_start::{FlowStart, GuardRefusal, ResolveGuard, UnitCopy, UnitMade};
+pub use flow_step::{FlowSteps, NewStepIntent, StepBrief, StepRefusal};
 #[allow(unused_imports)]
 pub use lifecycle::*;

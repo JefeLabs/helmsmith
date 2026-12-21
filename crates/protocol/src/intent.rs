@@ -423,7 +423,7 @@ pub struct IntentVersion {
 pub const MAX_MORE_REPOS: usize = 30;
 
 /// Maximum slug length.
-const SLUG_MAX: usize = 48;
+pub const SLUG_MAX: usize = 48;
 
 /// Lowercase ASCII kebab-case. Anything that is not an ASCII letter or digit
 /// collapses into a single `-`; the result is trimmed, at most 48 chars (cut

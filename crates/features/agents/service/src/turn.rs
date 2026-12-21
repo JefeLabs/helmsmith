@@ -34,6 +34,35 @@ pub const TURN_SETTINGS_UNWRITTEN: &str =
 /// kind is logged where it happened.
 struct SettingsUnwritten;
 
+/// What [`AgentService::send_message_once`] did with its message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sent {
+    /// Stored, and its turn started.
+    Started(ChatMessage),
+    /// The agent had it already: nothing was sent.
+    AlreadySent(ChatMessage),
+}
+
+impl Sent {
+    /// The message, stored now or before.
+    pub fn into_message(self) -> ChatMessage {
+        match self {
+            Sent::Started(message) | Sent::AlreadySent(message) => message,
+        }
+    }
+}
+
+/// What a turn is started with, beside its agent and its claim.
+struct TurnStart {
+    program: AgentProgram,
+    text: String,
+    mode: TurnMode,
+    env: AgentEnv,
+    place: TurnPlace,
+    /// The id its user message is stored under, when its caller chose one.
+    once: Option<MessageId>,
+}
+
 impl AgentService {
     /// Records the user's message and starts a turn, returning the message.
     /// Agents in any open state may be messaged (a `Dead` agent resumes its
@@ -82,7 +111,79 @@ impl AgentService {
         text: String,
         mode: TurnMode,
     ) -> Result<ChatMessage, ServiceError> {
+        self.send_as_once(id, text, mode, None)
+            .await
+            .map(Sent::into_message)
+    }
+
+    /// As `send_message`, with the user's message stored under `message_id`: when this
+    /// agent already has a message of that id, nothing is sent and it is answered
+    /// `AlreadySent`. It is looked for before the agent is claimed (so a send again while
+    /// that message's turn runs is answered so, not `turn_in_progress`) and again under
+    /// the claim. `env` given: as [`Self::send_message_with`], else as
+    /// [`Self::send_message`].
+    ///
+    /// # Errors
+    ///
+    /// `MessageIdTaken` when another agent has a message of that id (never the store's
+    /// raw refusal of a taken key); the rest as `send_message` or `send_message_with`.
+    pub async fn send_message_once(
+        &self,
+        id: AgentId,
+        text: String,
+        message_id: MessageId,
+        env: Option<AgentEnv>,
+    ) -> Result<Sent, ServiceError> {
+        if let Some(kept) = self.kept_once(id, Some(message_id)).await? {
+            return Ok(Sent::AlreadySent(kept));
+        }
+        let sent = match env {
+            Some(env) => self.send_with_once(id, text, env, Some(message_id)).await,
+            None => {
+                self.send_as_once(id, text, TurnMode::Agent, Some(message_id))
+                    .await
+            }
+        };
+        match sent {
+            // Another writer took the id between the look and the store.
+            Err(ServiceError::Store(e)) => match self.kept_once(id, Some(message_id)).await? {
+                Some(kept) => Ok(Sent::AlreadySent(kept)),
+                None => Err(ServiceError::Store(e)),
+            },
+            other => other,
+        }
+    }
+
+    /// The message `once` names when this agent has it; `MessageIdTaken` when another
+    /// agent has it; `None` when there is none, or no id.
+    async fn kept_once(
+        &self,
+        id: AgentId,
+        once: Option<MessageId>,
+    ) -> Result<Option<ChatMessage>, ServiceError> {
+        let Some(message_id) = once else {
+            return Ok(None);
+        };
+        match self.inner.store.message_by_id(message_id).await? {
+            Some(kept) if kept.agent_id == id => Ok(Some(kept)),
+            Some(_) => Err(ServiceError::MessageIdTaken),
+            None => Ok(None),
+        }
+    }
+
+    /// Body of [`Self::send_message_as`], the user's message stored under `once` when
+    /// given.
+    async fn send_as_once(
+        &self,
+        id: AgentId,
+        text: String,
+        mode: TurnMode,
+        once: Option<MessageId>,
+    ) -> Result<Sent, ServiceError> {
         let (agent, reservation) = self.reserve_turn(id).await?;
+        if let Some(kept) = self.kept_once(id, once).await? {
+            return Ok(Sent::AlreadySent(kept));
+        }
         if let Err(refused) = self.mode_refusal(&agent, mode) {
             // By its code and the mode's word, never the sentence.
             tracing::debug!(
@@ -141,8 +242,17 @@ impl AgentService {
                 return Err(e);
             }
         };
-        self.start_turn(id, agent.program, text, mode, env, place, reservation)
+        let turn = TurnStart {
+            program: agent.program,
+            text,
+            mode,
+            env,
+            place,
+            once,
+        };
+        self.start_turn(id, turn, reservation)
             .await
+            .map(Sent::Started)
     }
 
     /// Whether `agent` may run a turn in `mode`: a mode its program's
@@ -178,7 +288,24 @@ impl AgentService {
         text: String,
         env: AgentEnv,
     ) -> Result<ChatMessage, ServiceError> {
+        self.send_with_once(id, text, env, None)
+            .await
+            .map(Sent::into_message)
+    }
+
+    /// Body of [`Self::send_message_with`], the user's message stored under `once` when
+    /// given.
+    async fn send_with_once(
+        &self,
+        id: AgentId,
+        text: String,
+        env: AgentEnv,
+        once: Option<MessageId>,
+    ) -> Result<Sent, ServiceError> {
         let (agent, reservation) = self.reserve_turn(id).await?;
+        if let Some(kept) = self.kept_once(id, once).await? {
+            return Ok(Sent::AlreadySent(kept));
+        }
         let mut binding = None;
         if let Some(programs) = self.programs() {
             // With no programs service the binding stays `None`, and `turn_place`
@@ -195,16 +322,17 @@ impl AgentService {
         let place = self
             .turn_place(&agent, binding.as_ref(), &env, false)
             .await?;
-        self.start_turn(
-            id,
-            agent.program,
+        let turn = TurnStart {
+            program: agent.program,
             text,
-            TurnMode::Agent,
+            mode: TurnMode::Agent,
             env,
             place,
-            reservation,
-        )
-        .await
+            once,
+        };
+        self.start_turn(id, turn, reservation)
+            .await
+            .map(Sent::Started)
     }
 
     /// Claims open agent `id` for a turn, and the folder too for an agent
@@ -223,20 +351,27 @@ impl AgentService {
         Ok((agent, reservation))
     }
 
-    /// Records the user's message, with its mode, and spawns its turn, given
-    /// `env`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn start_turn(
+    /// Records the user's message, with its mode (under `turn.once` when given), and
+    /// spawns its turn, given `turn.env`.
+    async fn start_turn(
         &self,
         id: AgentId,
-        program: AgentProgram,
-        text: String,
-        mode: TurnMode,
-        env: AgentEnv,
-        place: TurnPlace,
+        turn: TurnStart,
         reservation: Reservation,
     ) -> Result<ChatMessage, ServiceError> {
-        let message = match self.append_as(id, Role::User, &text, Some(mode)).await {
+        let TurnStart {
+            program,
+            text,
+            mode,
+            env,
+            place,
+            once,
+        } = turn;
+        let appended = match once {
+            Some(message_id) => self.append_with_id(id, message_id, &text, mode).await,
+            None => self.append_as(id, Role::User, &text, Some(mode)).await,
+        };
+        let message = match appended {
             Ok(message) => message,
             Err(e) => {
                 // A sandbox was begun for this turn (its secrets given, its
@@ -350,6 +485,25 @@ impl AgentService {
         text: &str,
     ) -> Result<ChatMessage, ServiceError> {
         self.append_as(id, role, text, None).await
+    }
+
+    /// As `append_as`, the user's message stored under `message_id`, and published.
+    async fn append_with_id(
+        &self,
+        id: AgentId,
+        message_id: MessageId,
+        text: &str,
+        mode: TurnMode,
+    ) -> Result<ChatMessage, ServiceError> {
+        let message = self
+            .inner
+            .store
+            .append_message_with_id(id, message_id, Role::User, text, Some(mode))
+            .await?;
+        self.inner
+            .bus
+            .publish(EventKind::MessageAppended(message.clone()));
+        Ok(message)
     }
 
     /// As `append`, with the person's mode; `append` is this with `None`.

@@ -283,6 +283,30 @@ pub trait MessageRows {
         seq: u64,
     ) -> Result<Option<ChatMessage>, StoreError>;
 
+    /// The message `id`, of any agent (the id is the table's one key: its
+    /// `agent_id` says whose), with its part folded; `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn message_by_id(&self, id: MessageId) -> Result<Option<ChatMessage>, StoreError>;
+
+    /// As `append_message_as`, the row stored under `id`, which its caller
+    /// chose.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] (a taken id included) or
+    /// [`StoreError::Corrupt`] on failure.
+    async fn append_message_with_id(
+        &self,
+        agent_id: AgentId,
+        id: MessageId,
+        role: Role,
+        text: &str,
+        mode: Option<TurnMode>,
+    ) -> Result<ChatMessage, StoreError>;
+
     /// The agent's rows with `open = 1`, in `seq` order, each part decoded
     /// on its own, so one that does not decode never fails the rest.
     ///
@@ -458,6 +482,44 @@ impl MessageRows for Store {
         row.as_ref()
             .map(|row| message_from(row, Form::Whole))
             .transpose()
+    }
+
+    async fn message_by_id(&self, id: MessageId) -> Result<Option<ChatMessage>, StoreError> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM messages WHERE id = ?"
+        ))
+        .bind(id.to_string())
+        .fetch_optional(self.reader())
+        .await?;
+        row.as_ref()
+            .map(|row| message_from(row, Form::Folded))
+            .transpose()
+    }
+
+    async fn append_message_with_id(
+        &self,
+        agent_id: AgentId,
+        id: MessageId,
+        role: Role,
+        text: &str,
+        mode: Option<TurnMode>,
+    ) -> Result<ChatMessage, StoreError> {
+        let kind = match role {
+            Role::User | Role::Assistant => Some(PartKind::Text),
+            Role::Tool => None,
+        };
+        let row = RowToStore {
+            id,
+            role,
+            text,
+            kind,
+            part: None,
+            open: false,
+            mode,
+        };
+        insert_row(self, agent_id, row).await
     }
 
     async fn open_part_rows(&self, agent_id: AgentId) -> Result<Vec<OpenPart>, StoreError> {

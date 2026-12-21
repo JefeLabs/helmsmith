@@ -85,6 +85,7 @@ impl IntentService {
     pub async fn flow_start(&self, id: IntentId) -> Result<FlowStart, IntentError> {
         let reservation = self.reserve(id).await;
         let intent = self.get(id).await?;
+        self.refuse_step_intent(&intent).await?;
         if intent.state != IntentState::Complete {
             return Err(wrong_state_or_phase(&intent, "complete"));
         }

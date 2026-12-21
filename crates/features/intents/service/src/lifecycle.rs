@@ -212,8 +212,11 @@ impl IntentService {
 
     pub async fn update(&self, id: IntentId, patch: Patch) -> Result<Intent, IntentError> {
         let svc = self.clone();
-        self.detached(async move { svc.update_now(id, patch).await })
-            .await
+        self.detached(async move {
+            svc.refuse_step_intent_id(id).await?;
+            svc.update_now(id, patch).await
+        })
+        .await
     }
 
     pub(super) async fn update_now(
@@ -328,8 +331,11 @@ impl IntentService {
         program: Option<AgentProgram>,
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
-        self.detached(async move { svc.set_program_now(id, program).await })
-            .await
+        self.detached(async move {
+            svc.refuse_step_intent_id(id).await?;
+            svc.set_program_now(id, program).await
+        })
+        .await
     }
 
     pub(super) async fn set_program_now(
@@ -376,8 +382,11 @@ impl IntentService {
         action: ReviewAction,
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
-        self.detached(async move { svc.review_now(id, item_id, action).await })
-            .await
+        self.detached(async move {
+            svc.refuse_step_intent_id(id).await?;
+            svc.review_now(id, item_id, action).await
+        })
+        .await
     }
 
     /// Body of [`Self::review`], run detached from the caller.
@@ -480,6 +489,11 @@ impl IntentService {
             .get_intent(target)
             .await?
             .ok_or_else(|| IntentError::Invalid("the dependency no longer exists".into()))?;
+        if other.flow_step_origin().is_some() {
+            return Err(IntentError::Invalid(
+                crate::flow_step::NOT_A_DEPENDENCY.into(),
+            ));
+        }
         if other.repo_id != intent.repo_id {
             return Err(IntentError::DependencyCrossRepo);
         }
@@ -522,8 +536,11 @@ impl IntentService {
         answer: AnswerInput,
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
-        self.detached(async move { svc.answer_now(id, question_id, answer).await })
-            .await
+        self.detached(async move {
+            svc.refuse_step_intent_id(id).await?;
+            svc.answer_now(id, question_id, answer).await
+        })
+        .await
     }
 
     /// Body of [`Self::answer`], run detached from the caller.
@@ -573,8 +590,11 @@ impl IntentService {
     /// Re-runs the pass recorded in `Phase::Failed`.
     pub async fn retry_polish(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
-        self.detached(async move { svc.retry_polish_now(id).await })
-            .await
+        self.detached(async move {
+            svc.refuse_step_intent_id(id).await?;
+            svc.retry_polish_now(id).await
+        })
+        .await
     }
 
     /// Body of [`Self::retry_polish`], run detached from the caller.
@@ -639,8 +659,11 @@ impl IntentService {
     /// may let intents depending on it start.
     pub async fn resolve(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
-        self.detached(async move { svc.resolve_now(id).await })
-            .await
+        self.detached(async move {
+            svc.refuse_step_intent_id(id).await?;
+            svc.resolve_now(id).await
+        })
+        .await
     }
 
     /// Body of [`Self::resolve`], run detached from the caller.

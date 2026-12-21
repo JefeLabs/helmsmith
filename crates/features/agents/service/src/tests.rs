@@ -33,6 +33,7 @@ use helmsmith_limits_service::WallClock;
 use helmsmith_repositories_service::rows::repos::{write_repo_unreadable, RepoRows};
 use helmsmith_secrets_service::AgentEnvSource;
 
+mod flow_turns;
 mod parts;
 
 /// The world over `harness`, its agents going quiet after `quiet_after`,

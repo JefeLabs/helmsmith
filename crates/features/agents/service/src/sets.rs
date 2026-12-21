@@ -1134,7 +1134,10 @@ impl AgentService {
     /// nor is one with no folder here (a copy that was made in a sandbox).
     /// Each copy is cut from its repository's default branch, which its changes are counted
     /// against; the primary's from `base` when the intent has one, and then its git errors
-    /// pass through as a single worktree's did.
+    /// pass through as a single worktree's did. A flow step's intent cuts every copy from
+    /// `base` (the run's branch, in every repository of the set), checked out with nothing
+    /// of the repository run on it ([`git::Checkout::FromSandbox`]), and its rows are
+    /// marked so.
     ///
     /// # Errors
     ///
@@ -1198,17 +1201,25 @@ impl AgentService {
             .map(|row| row.ord)
             .max()
             .map_or(0, |ord| ord.saturating_add(1));
-        let base_checkout = self.base_checkout(primary, base).await?;
+        // A flow step's intent cuts every copy from its base (the run's branch, which is in
+        // every repository of the set), with nothing of the repository run on it: other
+        // step agents wrote that branch.
+        let every = intent.flow_step_origin().is_some();
+        let base_checkout = if every {
+            git::Checkout::FromSandbox
+        } else {
+            self.base_checkout(primary, base).await?
+        };
         let mut planned = Vec::with_capacity(members.len());
         for (at, (member, name)) in members.iter().zip(&names).enumerate() {
-            let primary_base = base.filter(|_| at == 0);
-            let passes = primary_base.is_some();
+            let member_base = base.filter(|_| at == 0 || every);
+            let passes = member_base.is_some();
             let place = self.place_of(&view, &member.repo, name, passes).await?;
             let copy = IntentCopy {
                 repo: member.repo.clone(),
                 name: name.clone(),
                 place,
-                base: primary_base,
+                base: member_base,
                 base_checkout,
             };
             planned.push(copy.planned(&mut next_ord));
@@ -1227,6 +1238,7 @@ impl AgentService {
             .collect();
         let left_out_meta = meta_id.filter(|id| !members.iter().any(|m| m.repo.id == *id));
         let branch_from_sandbox = boxed
+            || every
             || self
                 .inner
                 .store

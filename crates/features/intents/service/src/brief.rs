@@ -163,12 +163,32 @@ pub const REBASE_IN_EACH: &str = "Before you start: in each repository that has 
 /// The system-prompt append of an intent's agent that works in `set`.
 #[must_use]
 pub fn set_append(set: &SetBrief) -> String {
+    format!(
+        "{} Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
+        set_opening(set)
+    )
+}
+
+/// [`set_append`]'s sentences up to `Run git inside a repository's folder.`:
+/// where the agent starts, its copies, and how to work in them.
+#[must_use]
+pub fn set_opening(set: &SetBrief) -> String {
     let meta = meta_sentence(set, "the intent");
     format!(
-        "You start in `{primary}`, the working copy of this intent's own repository. Its parent folder holds one working copy of each repository of this intent, so each other one is at `../<name>` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
+        "You start in `{primary}`, the working copy of this intent's own repository. Its parent folder holds one working copy of each repository of this intent, so each other one is at `../<name>` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.",
         primary = set.primary_text(),
         list = set.list()
     )
+}
+
+/// A flow step's brief in `set`: [`set_opening`], then the step's own words;
+/// its first message is the step's.
+#[must_use]
+pub fn step_brief(set: &SetBrief, step: &crate::flow_step::StepBrief) -> Brief {
+    Brief {
+        system_append: format!("{} {}", set_opening(set), step.system_append),
+        first_message: step.first_message.clone(),
+    }
 }
 
 /// The system-prompt append of an intent's Strands Box agent that works in `set`: its program
