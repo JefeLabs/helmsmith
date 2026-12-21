@@ -768,8 +768,8 @@ mod tests {
                 "bin.unconfirmed",
                 "app.lock",
                 "app-settings.json",
-                "app-workspaces.json.unreadable",
-                "app-workspaces",
+                "app-layout.json.unreadable",
+                "app-folders",
             ]
             .map(str::to_owned),
         );
@@ -790,8 +790,8 @@ mod tests {
             "state-version.json",
             "users",
             "work",
-            "workspaces",
-            "workspaces.json",
+            "groups",
+            "groups.json",
             "clones",
             "app",
             "bins",
