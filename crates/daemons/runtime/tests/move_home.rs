@@ -264,9 +264,9 @@ async fn an_open_worktree_agent_blocks_the_move() {
     let worktree = open_agent(&user.old(), &user.home().join("shop-web"), "worktree").await;
     open_agent(&user.old(), &user.home().join("shop-docs"), "folder").await;
     let plan = user.plan(&[], 0);
-    assert_eq!(
-        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
-        [working_copy(worktree, "fix-worktree", &user.old())],
+    assert!(
+        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}"))
+            == [working_copy(worktree, "fix-worktree", &user.old())],
         "the open agent is not named"
     );
     assert!(matches!(
@@ -348,9 +348,10 @@ async fn an_older_database_is_read_for_blockers() {
         MovePlan::new(old.clone(), tmp.path().join("new"), vec![], at(0))
             .unwrap_or_else(|e| panic!("{e}")),
     );
-    assert_eq!(
-        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
-        [working_copy(worktree, "a", &old)]
+    assert!(
+        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}"))
+            == [working_copy(worktree, "a", &old)],
+        "the older database's open agent is not named"
     );
 }
 
@@ -525,9 +526,9 @@ async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the
         user.tmp.path(),
         MovePlan::new(user.old(), user.new_home(), pairs, at(1)).unwrap_or_else(|e| panic!("{e}")),
     );
-    assert_eq!(
-        blockers(&paired).await.unwrap_or_else(|e| panic!("{e}")),
-        [working_copy(orphan, "fix-worktree", &w2)],
+    assert!(
+        blockers(&paired).await.unwrap_or_else(|e| panic!("{e}"))
+            == [working_copy(orphan, "fix-worktree", &w2)],
         "the paired home's open agent does not block"
     );
     let mut conn = db(&w2).await;
@@ -604,9 +605,11 @@ async fn a_folder_left_behind_is_not_moved_does_not_block_and_is_listed() {
         .plan(&["w1"], 0)
         .with_left(vec![left.clone()])
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(
-        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
-        [],
+    assert!(
+        blockers(&plan)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty(),
         "a folder left behind blocks"
     );
     let report = move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
