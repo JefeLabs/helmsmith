@@ -653,10 +653,12 @@ impl ProgramService {
 
     /// Gives agy `folders` from its next run on, for every clone of the
     /// service; nothing when it was given none ([`ProgramService::with_agy`]).
-    /// A run under way keeps the folders it started with.
+    /// A run under way keeps the folders it started with. agy's kept plan
+    /// run is forgotten: it read the folders agy no longer runs in.
     pub fn set_agy_folders(&self, folders: AgyFolders) {
         if let Some(agy) = &self.agy {
             *agy.lock().unwrap_or_else(PoisonError::into_inner) = folders;
+            self.plans.last().remove(&AgentProgram::Agy);
         }
     }
 
@@ -2166,6 +2168,51 @@ mod tests {
         };
         assert_eq!(through, own);
         assert_eq!(through.code, ContainerCode::Unavailable);
+    }
+
+    /// A new folder for agy forgets the plan run read in the one before,
+    /// and nothing of another program's.
+    #[tokio::test]
+    async fn new_folders_for_agy_forget_its_kept_plan_run() {
+        let bin = tempfile::TempDir::new().unwrap_or_else(|e| panic!("a temporary folder: {e}"));
+        let manager = PluginManager::start(
+            Store::open_in_memory()
+                .await
+                .unwrap_or_else(|e| panic!("the store opens: {e}")),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![bin.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the manager starts: {e}"));
+        let paths = |home: &str| helmsmith_kernel::paths::Paths {
+            home: PathBuf::from(home),
+        };
+        let programs = ProgramService::new(manager).with_agy(AgyFolders::of(&paths("/path/old")));
+        let kept = PlanRun {
+            answer: PlanRunAnswer::Read(vec![]),
+            at: Utc::now(),
+        };
+        for program in [AgentProgram::Agy, AgentProgram::ClaudeCode] {
+            programs
+                .plans
+                .last()
+                .insert(program, (PathBuf::from("/path/agy"), None, kept.clone()));
+        }
+        programs.set_agy_folders(AgyFolders::of(&paths("/path/new")));
+        assert!(!programs.plans.last().contains_key(&AgentProgram::Agy));
+        assert!(programs
+            .plans
+            .last()
+            .contains_key(&AgentProgram::ClaudeCode));
+        let now = programs
+            .agy_folders()
+            .unwrap_or_else(|| panic!("agy has no folders"));
+        assert!(now.home == paths("/path/new").agy_home() && !now.kept);
     }
 
     #[test]
