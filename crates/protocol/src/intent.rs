@@ -720,7 +720,7 @@ pub struct ProgramDefaults {
 const NAME_CHARS: usize = 120;
 
 /// `name` as a prompt writes it: one line with no hidden character
-/// ([`line`]) and no backtick, so it can neither start a line of its own
+/// ([`line()`]) and no backtick, so it can neither start a line of its own
 /// nor end a code span. Every ordinary name is written as it is.
 pub fn name_text(name: &str) -> String {
     line(name, NAME_CHARS).replace('`', "'")
