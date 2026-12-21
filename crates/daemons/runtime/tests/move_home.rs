@@ -1509,7 +1509,13 @@ async fn a_missing_old_home_is_refused_and_nothing_is_made() {
     }
     assert!(!gone.exists(), "the old home was made");
     // The subcommand says so, in one line that names no path.
-    for mode in ["--check", "--run", "--go-back", "--forget-old"] {
+    for mode in [
+        "--check",
+        "--run",
+        "--list-new-homes",
+        "--go-back",
+        "--forget-old",
+    ] {
         let before = tree(tmp.path());
         let out = move_home_command(
             &user,
@@ -1600,7 +1606,13 @@ fn move_home_never_resolves_a_default_home() {
     fs::create_dir_all(planted.join("nested")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(planted.join("secrets.toml"), "# planted\n").unwrap_or_else(|e| panic!("{e}"));
     let before = snapshot(&planted);
-    for mode in ["--check", "--run", "--go-back", "--forget-old"] {
+    for mode in [
+        "--check",
+        "--run",
+        "--list-new-homes",
+        "--go-back",
+        "--forget-old",
+    ] {
         let out = move_home_command(&scratch_home, &[OsStr::new(mode)]);
         assert_eq!(out.status.code(), Some(2), "{mode}");
         let said = String::from_utf8_lossy(&out.stderr);

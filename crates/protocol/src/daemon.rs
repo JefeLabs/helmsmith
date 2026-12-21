@@ -1152,16 +1152,18 @@ mod tests {
         );
     }
 
+    /// A staging copy holds its own `moved-from`, naming the old home,
+    /// before the switch: it is still never a home.
     #[test]
     fn a_staging_copy_is_never_a_home() {
+        let staging = "/u/.helmsmith/runtime.moving-20261218T000000Z";
         assert_eq!(
             resolve_home(
                 &defaults("/u"),
-                &only(&[
-                    "/u/.smithagents",
-                    "/u/.helmsmith",
-                    "/u/.helmsmith/runtime.moving-20261218T000000Z"
-                ])
+                &only(&["/u/.smithagents", "/u/.helmsmith", staging]).with_file(
+                    "/u/.helmsmith/runtime.moving-20261218T000000Z/moved-from",
+                    &moved_from("/u/.smithagents"),
+                )
             ),
             home("/u/.smithagents", HomeKind::OldNotMoved)
         );
