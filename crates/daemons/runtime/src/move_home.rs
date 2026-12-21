@@ -253,12 +253,9 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
             continue;
         }
         let mut conn = open(&db, true).await?;
-        let rows = sqlx::query(
-            "SELECT id, isolation, sandbox_json IS NOT NULL AS sandboxed, has_set \
-             FROM agents WHERE closed_at IS NULL ORDER BY created_at, id",
-        )
-        .fetch_all(&mut conn)
-        .await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(open_agents_query(&mut conn).await?))
+            .fetch_all(&mut conn)
+            .await?;
         for row in rows {
             let id: String = row.try_get("id")?;
             let Ok(agent) = AgentId::from_str(&id) else {
@@ -278,6 +275,32 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
         conn.close().await?;
     }
     Ok(found)
+}
+
+/// The query of a home's open agents, with each column a later migration
+/// added read as that migration's default when the database is older: an
+/// agent with no isolation works in a worktree unless it has no branch (a
+/// folder agent), and has no sandbox and no set.
+async fn open_agents_query(conn: &mut SqliteConnection) -> Result<String, sqlx::Error> {
+    let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('agents')")
+        .fetch_all(&mut *conn)
+        .await?;
+    let has = |name: &str| columns.iter().any(|column| column == name);
+    let isolation = if has("isolation") {
+        "isolation"
+    } else {
+        "CASE WHEN branch = '' THEN 'folder' ELSE 'worktree' END"
+    };
+    let sandboxed = if has("sandbox_json") {
+        "sandbox_json IS NOT NULL"
+    } else {
+        "0"
+    };
+    let has_set = if has("has_set") { "has_set" } else { "0" };
+    Ok(format!(
+        "SELECT id, {isolation} AS isolation, {sandboxed} AS sandboxed, {has_set} AS has_set \
+         FROM agents WHERE closed_at IS NULL ORDER BY created_at, id"
+    ))
 }
 
 /// Moves the plan's homes, as the module says.

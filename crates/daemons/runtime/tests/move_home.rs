@@ -267,6 +267,88 @@ async fn an_open_worktree_agent_blocks_the_move() {
     assert!(!plan.backups.exists(), "backups were made");
 }
 
+/// A Workspace home an older build last opened has an older `agents`
+/// table: its columns are read as their migrations' defaults.
+#[tokio::test]
+async fn an_older_database_is_read_for_blockers() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let old = tmp.path().join("user").join(".smithagents");
+    fs::create_dir_all(&old).unwrap_or_else(|e| panic!("{e}"));
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(old.join("smithagents.db"))
+        .create_if_missing(true);
+    let mut conn = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let worktree = AgentId::new();
+    for statement in [
+        "CREATE TABLE agents (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, \
+         color_json TEXT NOT NULL, repo_id TEXT NOT NULL, worktree_path TEXT NOT NULL, \
+         branch TEXT NOT NULL, harness_session_id TEXT, state TEXT NOT NULL, \
+         created_at TEXT NOT NULL, closed_at TEXT)"
+            .to_owned(),
+        format!(
+            "INSERT INTO agents VALUES ('{worktree}', 'a', '{{}}', 'r', '/w', 'agent/a', NULL, \
+             'idle', '2026-12-18T00:00:00Z', NULL)"
+        ),
+        format!(
+            "INSERT INTO agents VALUES ('{}', 'b', '{{}}', 'r', '', '', NULL, 'idle', \
+             '2026-12-18T00:00:01Z', NULL)",
+            AgentId::new()
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut conn)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    conn.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let plan = plan_in(
+        tmp.path(),
+        MovePlan::new(old.clone(), tmp.path().join("new"), vec![], at(0))
+            .unwrap_or_else(|e| panic!("{e}")),
+    );
+    assert_eq!(
+        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
+        [Blocker::OpenWorkingCopy { agent: worktree }]
+    );
+}
+
+/// A row still in a home's `-wal` (a connection holds it open, so nothing
+/// checkpoints it) reaches the new home.
+#[tokio::test]
+async fn a_row_still_in_the_wal_is_carried() {
+    let user = User::new();
+    let mut held = db(&user.old()).await;
+    sqlx::query("PRAGMA wal_autocheckpoint = 0")
+        .execute(&mut held)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+        .fetch_one(&mut held)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(mode, "wal", "the daemon's database is in WAL mode");
+    sqlx::query(
+        "INSERT INTO repos (id, path, created_at) VALUES ('in-wal', '/x', '2026-12-18T00:00:00Z')",
+    )
+    .execute(&mut held)
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let wal = fs::metadata(user.old().join("smithagents.db-wal")).map(|m| m.len());
+    assert!(wal.is_ok_and(|len| len > 0), "the row is not in the -wal");
+    move_homes(&user.plan(&[], 0))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut moved = db(&user.new_home()).await;
+    let found: i64 = sqlx::query_scalar("SELECT count(*) FROM repos WHERE id = 'in-wal'")
+        .fetch_one(&mut moved)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found, 1, "the row in the -wal was lost");
+    drop(held);
+}
+
 #[tokio::test]
 async fn the_move_copies_verifies_and_marks_each_home() {
     let user = User::new();

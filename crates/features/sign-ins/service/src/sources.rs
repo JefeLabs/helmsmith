@@ -29,7 +29,7 @@ use super::claude::{
     run_auth_status, unusable_outcome, StatusRun, FOLDER_NOT_MADE, LOGOUT_ARGS, LOGOUT_TIMEOUT,
 };
 use super::declared::{check_secrets, declared_outcome, run_declared};
-use super::folders::{make_own_folder, own_folder};
+use super::folders::{make_own_folder, own_folder, stored_folder_is_there};
 use super::found::{expected_source, ExpectedSource};
 use super::record::{self, upgrade, SignInsRecord};
 use super::rows::{agents_row, ordered, plugin_row, provider_row, AgentsFacts, HoldView};
@@ -79,9 +79,9 @@ const NOT_FOUND: &str = "not found";
 const NOT_RUN: &str = "not run";
 
 /// `env` with the program's folder variable set to the daemon's own folder
-/// of that program (`stored` when the record holds one, else the home's),
-/// which is made (private) first: the one place an environment gets its own
-/// folder. A folder variable `env` already holds
+/// of that program (`stored` when the record holds one, else the home's):
+/// the home's is made (private) first, a stored one only checked, never
+/// made. The one place an environment gets its own folder. A folder variable `env` already holds
 /// (one in `[agent_env]`) is replaced. Answers the environment and the
 /// folder, canonical, to read an answer against; nothing inside the folder
 /// is read, written or removed.
@@ -102,7 +102,11 @@ pub fn with_own_folder(
         .and_then(|rule| rule.folder.as_deref())
         .ok_or_else(unsupported)?;
     let folder = own_folder(stored, home, program).ok_or_else(unsupported)?;
-    make_own_folder(&folder)?;
+    if stored.is_some() {
+        stored_folder_is_there(&folder)?;
+    } else {
+        make_own_folder(&folder)?;
+    }
     let text = folder.to_str().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,

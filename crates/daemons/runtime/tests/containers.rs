@@ -3291,6 +3291,40 @@ async fn the_start_sweep_finds_containers_with_either_label() {
     assert!(!containers.join("left-old").exists());
 }
 
+/// A moved home's start also sweeps what its old home left: the old home's
+/// label, under either key. Another home's container is left.
+#[tokio::test]
+async fn the_start_sweep_also_takes_a_moved_home_s_old_label() {
+    let cx = container_fixture().await;
+    cx.set_default_isolation(Isolation::Container).await;
+    let old_label = "0123456789abcdef";
+    let containers = cx.fake.dir().join("containers");
+    for (name, labels) in [
+        ("moved-new", format!("{HOME_LABEL}={old_label}\n")),
+        ("moved-old", format!("{OLD_HOME_LABEL}={old_label}\n")),
+        ("another", format!("{HOME_LABEL}=fedcba9876543210\n")),
+    ] {
+        let dir = containers.join(name);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("no container folder: {e}"));
+        std::fs::write(dir.join("labels"), labels)
+            .unwrap_or_else(|e| panic!("could not write: {e}"));
+    }
+    cx.programs
+        .engine()
+        .unwrap_or_else(|| panic!("the fixture has an engine"))
+        .sweep_also_home_label(old_label.to_owned());
+    let swept = start_sweep(&cx)
+        .await
+        .unwrap_or_else(|| panic!("the sweep did not run"));
+    assert_eq!((swept.containers, swept.left), (2, 0));
+    assert!(!containers.join("moved-new").exists());
+    assert!(!containers.join("moved-old").exists());
+    assert!(
+        containers.join("another").exists(),
+        "another home's container was removed"
+    );
+}
+
 /// An agent made before the rename has its volumes under the old label
 /// keys: its next turn still finds them.
 #[tokio::test]

@@ -6517,6 +6517,16 @@ async fn after_the_move_an_own_folder_sign_in_keeps_its_old_folder() {
         !new.join("claude-config").exists(),
         "the new home has a claude-config"
     );
+
+    // The person removes the old home: the kept folder is never made again,
+    // so the old home does not come back. Moved aside here, not deleted.
+    p.stop().await;
+    std::fs::rename(&old, dir.join("old-aside")).unwrap_or_else(|e| panic!("moving aside: {e}"));
+    p.start_again().await;
+    let _ = p.client.check_sign_ins(Some(CLAUDE_ROW)).await;
+    let _ = p.client.send_message(agent, "after").await;
+    p.stop().await;
+    assert!(!old.exists(), "the removed old home was made again");
 }
 
 /// agy keeps the folder it ran in (`agy-home`) after the move: the first
@@ -6555,6 +6565,17 @@ async fn after_the_move_agy_keeps_its_old_folder() {
         !new.join("agy-home").exists(),
         "the new home has an agy-home"
     );
+
+    // The person removes the old home: agy's kept folder is never made
+    // again. Moved aside here, not deleted.
+    moved.stop_for_its_whole_log().await;
+    std::fs::rename(&old, dir.join("old-aside")).unwrap_or_else(|e| panic!("moving aside: {e}"));
+    let mut again = spawn_with_agy_on(dir, &new, "again", &agy, &[]);
+    let info = again.wait_for_lockfile(&new).await;
+    let client = helmsmith_client::Client::new(&info);
+    let _ = client.send_message(agent.id, "after").await;
+    again.stop_for_its_whole_log().await;
+    assert!(!old.exists(), "the removed old home was made again");
 }
 
 // Five intents queued behind a limit of one: the first one's turn is

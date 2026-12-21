@@ -750,7 +750,11 @@ async fn settle_a_moved_home(store: &Store, paths: &Paths, engine: &ContainerEng
     }
     let mut folders = AgyFolders::of(paths);
     let record = helmsmith_runtime::sign_ins::record::load(store).await;
-    if let Some(stored) = record.own_folder_of(AgentProgram::Agy) {
+    // Never made again: made, it would bring back the old home it was in.
+    if let Some(stored) = record
+        .own_folder_of(AgentProgram::Agy)
+        .filter(|stored| stored.is_dir())
+    {
         folders.home = stored.to_path_buf();
     }
     folders

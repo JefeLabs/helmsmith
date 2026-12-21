@@ -30,6 +30,33 @@ fn home_own_folder(home: &Path, program: AgentProgram) -> Option<PathBuf> {
     }
 }
 
+/// Checks that a stored folder (one a moved home's program kept signing in
+/// from) is still a folder, never a link. It is never made: made again, it
+/// would bring back the old home it was in, which a person may have
+/// removed.
+///
+/// # Errors
+/// An error that names no path, when it is gone, is a link or is not a
+/// folder.
+pub fn stored_folder_is_there(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the sign-in folder is a link",
+        )),
+        Ok(found) if found.is_dir() => Ok(()),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the sign-in folder is not a folder",
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the sign-in folder is not there",
+        )),
+        Err(e) => Err(e),
+    }
+}
+
 /// Makes `path` (and its parents) and sets its mode to 0700 where the system
 /// has modes, each time it is called. Reads, writes, copies and removes
 /// nothing inside it.
@@ -113,6 +140,18 @@ mod tests {
         let link = tmp.path().join("linked");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(make_own_folder(&link).is_err());
+    }
+
+    #[test]
+    fn a_stored_folder_is_checked_never_made() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gone = tmp.path().join("old").join("claude-config");
+        let e = stored_folder_is_there(&gone).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert!(!tmp.path().join("old").exists(), "the old home was made");
+        assert!(!e.to_string().contains(tmp.path().to_str().unwrap()));
+        std::fs::create_dir_all(&gone).unwrap();
+        stored_folder_is_there(&gone).unwrap();
     }
 
     #[test]
