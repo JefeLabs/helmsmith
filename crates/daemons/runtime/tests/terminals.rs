@@ -36,8 +36,8 @@ use helmsmith_runtime::agents::rows::agents::AgentRows;
 use helmsmith_runtime::api::router;
 use helmsmith_runtime::terminals::{TerminalConfig, TerminalLimits, TerminalService};
 use helmsmith_test_support::{
-    daemon_bin, fake_claude, init_repo, no_agy_or_codex, shell_script, stand_in_shell, stop_daemon,
-    wait_until_ended, without_shell_keys, TestHome, READY_PATIENCE,
+    daemon_bin, drop_shell_keys, fake_claude, init_repo, no_agy_or_codex, shell_script,
+    stand_in_shell, stop_daemon, wait_until_ended, without_shell_keys, TestHome, READY_PATIENCE,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -490,22 +490,47 @@ async fn a_daemon_that_stops_ends_its_terminals() {
     stopping.await.unwrap();
 }
 
-/// A daemon given a file that is no program stops at its start and names no path.
+/// A daemon given a file that is no program stops at its start and names no path. It is
+/// started as every test daemon is, with a scratch home folder and each program's flag, and
+/// waited for within a bound: should the check ever come later, it still runs no real
+/// program and leaves nothing running.
 #[test]
 fn a_shell_that_is_no_program_stops_the_start() {
     let home = TestHome::new();
     let plain = home.scratch().join("plain");
     std::fs::write(&plain, "not a program\n").unwrap();
-    let stopped = Command::new(daemon_bin())
+    let person = home.scratch().join("person");
+    std::fs::create_dir(&person).unwrap();
+    let said_to = home.scratch().join("stderr");
+    let mut command = Command::new(daemon_bin());
+    drop_shell_keys(&mut command)
         .arg("--home")
         .arg(home.path())
-        .arg("--terminal-shell")
+        .arg("--claude-bin")
+        .arg(fake_claude())
+        .args(no_agy_or_codex(home.path()))
+        .args(["--idle-timeout-secs", "5", "--terminal-shell"])
         .arg(&plain)
+        .env("HOME", &person)
+        .env("SHELL", "/bin/sh")
         .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(!stopped.status.success());
-    let said = String::from_utf8_lossy(&stopped.stderr);
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&said_to).unwrap());
+    let mut daemon = command.spawn().unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    let stopped = loop {
+        if let Some(status) = daemon.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+            panic!("the daemon did not stop within {PATIENCE:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(!stopped.success());
+    let said = std::fs::read_to_string(&said_to).unwrap();
     assert!(said.contains("helmsmithd: the terminal shell given is not an executable file\n"));
     assert!(!said.contains(plain.to_str().unwrap()), "it names no path");
     assert!(!home.path().exists(), "nothing was made");
