@@ -1,5 +1,13 @@
 # @helmsmith/taskmaster
 
+## 0.2.5
+
+### Patch Changes
+
+- 418f49c: Dependency updates. Bun 1.5, `js-yaml` 5.6, `marked` 18.4 and `marked-terminal` 8.0.2. `@inquirer/prompts` moves to a patch that supports Node 24.0 to 24.14 again.
+- Updated dependencies [418f49c]
+  - @helmsmith/cli-kit@0.0.2
+
 ## 0.2.4
 
 ### Patch Changes

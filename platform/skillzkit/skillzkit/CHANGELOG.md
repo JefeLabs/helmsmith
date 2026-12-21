@@ -1,5 +1,13 @@
 # @helmsmith/skillzkit
 
+## 0.2.5
+
+### Patch Changes
+
+- 418f49c: Dependency updates. `hono` 4 → 5, with the Lambda adapter now from `@hono/aws-lambda`; the API answers as before. Bun 1.5.
+- Updated dependencies [418f49c]
+  - @helmsmith/cli-kit@0.0.2
+
 ## 0.2.4
 
 ### Patch Changes

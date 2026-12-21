@@ -1,5 +1,13 @@
 # @helmsmith/mech-pencil
 
+## 0.0.6
+
+### Patch Changes
+
+- 418f49c: Dependency update: Bun 1.5. The published bundle now uses React's production JSX runtime instead of the development one.
+- Updated dependencies [418f49c]
+  - @helmsmith/cli-kit@0.0.2
+
 ## 0.0.5
 
 ### Patch Changes

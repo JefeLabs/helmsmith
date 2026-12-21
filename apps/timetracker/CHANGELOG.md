@@ -1,5 +1,11 @@
 # @helmsmith/timetracker
 
+## 0.1.6
+
+### Patch Changes
+
+- 418f49c: Dependency updates. Bun 1.5 and the DynamoDB clients 3.1194. `@inquirer/prompts` moves to a patch that supports Node 24.0 to 24.14 again.
+
 ## 0.1.5
 
 ### Patch Changes

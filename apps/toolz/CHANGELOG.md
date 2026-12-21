@@ -1,5 +1,13 @@
 # @helmsmith/toolz
 
+## 0.1.3
+
+### Patch Changes
+
+- 418f49c: Dependency update: Bun 1.5.
+- Updated dependencies [418f49c]
+  - @helmsmith/cli-kit@0.0.2
+
 ## 0.1.2
 
 ### Patch Changes

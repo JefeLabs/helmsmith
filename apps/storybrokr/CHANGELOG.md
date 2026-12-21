@@ -1,5 +1,14 @@
 # @helmsmith/storybrokr
 
+## 0.4.1
+
+### Patch Changes
+
+- 418f49c: Dependency update: `playwright` 1.66. `check` and `screenshot` download the Chromium it needs on first use.
+- 418f49c: Dependency update: `@modelcontextprotocol/sdk` 1.32.3.
+- Updated dependencies [418f49c]
+  - @helmsmith/cli-kit@0.0.2
+
 ## 0.4.0
 
 ### Minor Changes
