@@ -59,6 +59,7 @@ members = [
     "crates/features/agents/desktop",
     "crates/features/feedback/model",
     "crates/features/feedback/desktop",
+    "crates/features/flows/model",
     "crates/features/intents/model",
     "crates/features/intents/desktop",
     "crates/features/isolation/model",

@@ -4843,6 +4843,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-flows-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-flows-service"
 version = "0.1.0"
 dependencies = [

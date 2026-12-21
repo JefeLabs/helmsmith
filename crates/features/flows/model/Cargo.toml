@@ -1,0 +1,31 @@
+[package]
+name = "helmsmith-flows-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The flows feature's model for the app: the drafts and canvas positions the
+# app keeps on this computer, and the rules of a flow's tab. No GPUI.
+[dependencies]
+helmsmith-desktop-model.workspace = true
+helmsmith-protocol.workspace = true
+# When a draft was kept.
+chrono.workspace = true
+serde.workspace = true
+# `preserve_order`: a flow saved from the app keeps its keys in the order
+# they were read, as flow-spec's own crate does. Named here rather than left
+# to another crate's feature.
+serde_json = { workspace = true, features = ["preserve_order"] }
+# What could not be read of the kept files: counts only.
+tracing.workspace = true
+
+[dev-dependencies]
+# A persistence worker with no thread of its own, run by the test.
+helmsmith-desktop-model = { workspace = true, features = ["test-support"] }
+# The kept files' tests write into a temporary folder.
+tempfile.workspace = true
+futures.workspace = true
