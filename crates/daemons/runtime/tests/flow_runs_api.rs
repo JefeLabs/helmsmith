@@ -914,7 +914,7 @@ async fn the_run_s_pull_request_refuses_what_it_should() {
         (status, body),
         (
             409,
-            json!({"error": "unpushed_commits", "message": "shop-web's branch main has commits that are not on origin. Push them first, so they are not published with the run's work."})
+            json!({"error": "unpushed_commits", "message": format!("shop-web's branch {} holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work.", pr.branch)})
         )
     );
     assert_eq!(pr.origin_tip(&pr.branch), None);
@@ -1079,4 +1079,48 @@ async fn a_copy_cut_from_an_unpushed_commit_is_never_pushed() {
     );
     assert_eq!(pr.origin_tip(&pr.branch), None);
     assert!(pr.creates().is_empty());
+}
+
+/// The press refused as holding another local branch's unpushed commits,
+/// with nothing pushed.
+async fn refused_as_another_branch_s(pr: &PrRun) {
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "unpushed_commits", "message": format!("shop-web's branch {} holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work.", pr.branch)})
+        )
+    );
+    assert_eq!(pr.origin_tip(&pr.branch), None);
+    assert!(pr.creates().is_empty());
+}
+
+#[tokio::test]
+async fn a_commit_of_another_local_branch_merged_into_the_copy_is_never_pushed() {
+    let pr = PrRun::new().await;
+    let web = pr.s.web.path.clone();
+    scratch_git(&web, &["switch", "-q", "-c", "side"]);
+    commit_in(&web, "side.txt");
+    scratch_git(&web, &["switch", "-q", "main"]);
+    pr.commit("hometowns.txt");
+    let copy = pr.s.copy(pr.intent, "shop-web");
+    scratch_git(&copy, &["merge", "-q", "--no-edit", "side"]);
+    pr.stop().await;
+    refused_as_another_branch_s(&pr).await;
+}
+
+#[tokio::test]
+async fn a_base_commit_made_after_the_cut_is_never_pushed_once_the_base_moves() {
+    let pr = PrRun::new().await;
+    let web = pr.s.web.path.clone();
+    commit_in(&web, "local.txt");
+    let copy = pr.s.copy(pr.intent, "shop-web");
+    pr.commit("hometowns.txt");
+    scratch_git(&copy, &["merge", "-q", "--no-edit", "main"]);
+    // The commit stays on a branch of its own; `main` goes back to `origin`'s.
+    scratch_git(&web, &["branch", "keep"]);
+    scratch_git(&web, &["reset", "-q", "--hard", "origin/main"]);
+    pr.stop().await;
+    refused_as_another_branch_s(&pr).await;
 }

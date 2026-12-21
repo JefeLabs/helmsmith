@@ -2350,3 +2350,89 @@ async fn removing_a_clean_worktree_runs_no_hook_of_the_configuration() {
         "a configured hook ran (the test's own git ran it: {fired})"
     );
 }
+
+/// A repository `repo` with one commit on `main`, pushed to a bare
+/// `origin` and fetched, then the run's branch `intent/x` with a commit of
+/// its own: its tip.
+fn repo_with_origin_and_run_branch(tmp: &Path) -> (PathBuf, String) {
+    let origin = tmp.join("origin.git");
+    plain_git(
+        tmp,
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            origin.to_str().unwrap(),
+        ],
+    );
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    plain_git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    plain_git(&repo, &["push", "-q", "origin", "main"]);
+    plain_git(&repo, &["fetch", "-q", "origin"]);
+    plain_git(&repo, &["switch", "-q", "-c", "intent/x"]);
+    std::fs::write(repo.join("run.txt"), "run\n").unwrap();
+    plain_git(&repo, &["add", "run.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "the run's work"]);
+    let tip = plain_git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    (repo, tip)
+}
+
+#[tokio::test]
+async fn a_tip_of_its_own_work_shares_nothing_with_other_branches() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["branch", "other", "main"]);
+    assert!(!unpublished_on_other_branches(&repo, &tip, "intent/x")
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn a_tip_holding_another_branch_s_unpushed_commit_shares_it() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["switch", "-q", "-c", "side", "main"]);
+    std::fs::write(repo.join("side.txt"), "side\n").unwrap();
+    plain_git(&repo, &["add", "side.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "side"]);
+    plain_git(&repo, &["switch", "-q", "intent/x"]);
+    plain_git(&repo, &["merge", "-q", "--no-edit", "side"]);
+    let tip = plain_git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    assert!(unpublished_on_other_branches(&repo, &tip, "intent/x")
+        .await
+        .unwrap());
+    // Once `side` is on `origin`, nothing unpushed is shared.
+    plain_git(&repo, &["push", "-q", "origin", "side"]);
+    assert!(!unpublished_on_other_branches(&repo, &tip, "intent/x")
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn the_other_branches_check_refuses_what_it_cannot_say_safely() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
+    for own in ["", "-x", "intent/*", "intent/[x]", "intent/x?"] {
+        assert!(
+            matches!(
+                unpublished_on_other_branches(&repo, &tip, own).await,
+                Err(GitError::UnsafeArgument)
+            ),
+            "{own}"
+        );
+    }
+    assert!(matches!(
+        unpublished_on_other_branches(&repo, "HEAD", "intent/x").await,
+        Err(GitError::UnsafeArgument)
+    ));
+}

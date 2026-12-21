@@ -6,6 +6,7 @@
 use helmsmith_feedback_service::issue::{no_mentions_in_body, no_mentions_in_title};
 use helmsmith_intents_service::rows::intents::IntentRows;
 use helmsmith_intents_service::UnitCopy;
+use helmsmith_kernel::git;
 use helmsmith_protocol::flow_run::{RunPullRequest, RunPullRequestAnswer, RunState};
 use helmsmith_protocol::ids::FlowRunId;
 use helmsmith_repositories_service::rows::repos::RepoRows;
@@ -118,9 +119,10 @@ impl FlowRuns {
 }
 
 /// The tip of `copy`'s branch and its merge base with the copy's base, once
-/// the local checks pass: the branch has commits past its base, and the
-/// commit the copy was cut from is on `origin` already, whatever its base
-/// branch says now.
+/// the local checks pass: the branch has commits past its base, the commit
+/// the copy was cut from is on `origin` already, whatever its base branch
+/// says now, and none of the branch's commits `origin` has not got is on
+/// another local branch.
 async fn to_deliver(
     git: &MetaGit,
     copy: &UnitCopy,
@@ -157,7 +159,22 @@ async fn to_deliver(
         &sentences.never_fetched,
     )
     .await?;
+    // Nor does the push take another local branch's work along.
+    let shared = git::unpublished_on_other_branches(git.root(), &tip, &copy.branch)
+        .await
+        .map_err(|_| FlowsError::git(READ_REPOSITORY, None))?;
+    if shared {
+        return Err(FlowsError::Unpublished(another_branch_s(&copy.name, &copy.branch)).into());
+    }
     Ok((tip, base))
+}
+
+/// `unpushed_commits` for a branch that holds another local branch's
+/// commits `origin` has not got.
+fn another_branch_s(name: &str, branch: &str) -> String {
+    format!(
+        "{name}'s branch {branch} holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work."
+    )
 }
 
 /// `unpushed_commits` for a copy cut from commits `origin` has not got.

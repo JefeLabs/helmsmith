@@ -223,6 +223,8 @@ It is refused, before anything is pushed:
 - while the run goes: "This run is still going, so its work cannot be delivered yet.";
 - for a repository the run has no copy in: "No working copy {name} is in this run." (`invalid_repository`);
 - for a branch with nothing past its base: "{name}'s branch {branch} has no commits to deliver.";
+- when the commit the copy was cut from is not on `origin`, whatever its base branch says now: "{name}'s copy was cut from commits that are not on origin. Push {base} first, so they are not published with the run's work." (a copy Helmsmith has no record of the cut for is not delivered: "{name}'s copy has no record of the commit it was cut from, so its work is not delivered from here.");
+- when the branch holds commits `origin` has not got that are also on another local branch: "{name}'s branch {branch} holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work.";
 - when the base has commits `origin` has not got: "{name}'s branch {base} has commits that are not on origin. Push them first, so they are not published with the run's work.";
 - for a repository that is public (or may be), until you confirm, on every press: "This repository is public. The run's work will be visible to anyone. Confirm that before opening the pull request."
 
