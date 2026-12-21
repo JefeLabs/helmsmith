@@ -7,7 +7,7 @@ use helmsmith_agents_service::rows::working_copies::{CopyRow, WorkingCopyRows};
 use helmsmith_agents_service::{MergeAnswer, ServiceError};
 use helmsmith_kernel::git::{self, CopyRecord};
 use helmsmith_kernel::paths::UnitKey;
-use helmsmith_protocol::flow_run::{MergeHow, NeedsYouReason};
+use helmsmith_protocol::flow_run::{MergeHow, NeedsYouReason, StepState};
 use helmsmith_protocol::ids::FlowRunId;
 use helmsmith_protocol::intent::Intent;
 use helmsmith_repositories_service::rows::repos::RepoRows;
@@ -119,7 +119,9 @@ impl FlowStepRunner {
     }
 
     /// The merge owed of `step`'s `attempt`, made on the run's queue under the
-    /// step's lock, then reported with none held.
+    /// step's lock, then reported with none held. Only for an attempt that
+    /// runs with its output held, waiting on nothing: never while it waits
+    /// on its approval.
     pub(crate) async fn merge_work(&self, run: FlowRunId, step: &str, attempt: u32) {
         let lock = self.step_lock(run, step);
         let event = {
@@ -128,7 +130,8 @@ impl FlowStepRunner {
                 return;
             };
             let holds = live.row.output_text.is_some() || live.row.output_json.is_some();
-            if live.row.attempt != attempt || !holds {
+            let owed = live.row.state == StepState::Running && live.row.needs_you.is_none();
+            if live.row.attempt != attempt || !holds || !owed {
                 return;
             }
             self.merge_now(run, step).await

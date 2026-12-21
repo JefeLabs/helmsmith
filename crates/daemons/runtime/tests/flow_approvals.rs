@@ -547,3 +547,23 @@ async fn a_step_branch_that_is_gone_is_not_merged() {
     scratch_git(&s.web.path, &["update-ref", branch, &tip]);
     retried_merges(&s, &run).await;
 }
+
+#[tokio::test]
+async fn a_merge_asked_while_an_approval_waits_merges_nothing() {
+    use helmsmith_flows_service::engine::{StepAction, StepRunner};
+    let s = world().await;
+    let run = waiting(&s, a_then_b()).await;
+    let before = s.run_tips(&run, &BOTH);
+    let runner = s.steps.clone().must();
+    runner
+        .act(run.id, "a", 1, StepAction::MergeWork)
+        .await
+        .unwrap_or_else(|e| panic!("refused: {}", e.message));
+    s.queues_drained().await;
+    nothing_merged(&s, &run, &before);
+    let after = s.run(&run).await;
+    assert_eq!(
+        (after.steps[1].state, after.needs_you[0].reason),
+        (StepState::NeedsYou, NeedsYouReason::Approval)
+    );
+}
