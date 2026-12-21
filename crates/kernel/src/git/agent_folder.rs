@@ -286,20 +286,29 @@ pub enum CleanRemoval {
     Gone,
 }
 
-/// Removes the copy `record` names when it is clean, never recursively and
-/// never forced, its branch kept. Its folders come from the record, never
-/// from the copy's `.git` file or its entry's `commondir`, and it is read
-/// under the guarded read in full ([`ContentGit::Guarded`]): `git status
-/// --porcelain=v1 -z --untracked-files=all --ignore-submodules=none` in the
-/// copy; when that prints nothing, `git worktree remove -- <copy>` without
-/// `--force`, run in the repository's registered folder with the same
-/// attributes guard (the repository's empty tree as the only attributes,
-/// no attributes file of the person's or of the system's), so the clean
-/// check git makes again runs no clean filter, and with every hook off. A
-/// copy the guard refuses (no entry, a `.git` file that names another, a
+/// Removes the copy `record` names when it is clean, never recursively, its
+/// branch kept. Its folders come from the record, never from the copy's
+/// `.git` file or its entry's `commondir`, and it is read under the guarded
+/// read in full ([`ContentGit::Guarded`]):
+/// - the hooks the repository's configuration names are read first, each to
+///   be switched off by name; a name that cannot be is `NotChecked`;
+/// - the copy's index is listed (`git ls-files -s -z`): a gitlink (a
+///   repository nested in the copy, whose own configuration and attributes
+///   are the agent's) is `NotChecked`;
+/// - `git status --porcelain=v1 -z --untracked-files=all
+///   --ignore-submodules=dirty` in the copy; anything it prints is
+///   `NotClean`;
+/// - the entry's `commondir` and `gitdir` must be plain files naming the
+///   recorded common folder and this copy, else `NotChecked`;
+/// - then `git worktree remove --force -- <copy>`, run in the repository's
+///   registered folder with the same attributes guard, every hook off, the
+///   common folder pinned (`GIT_COMMON_DIR`), nothing fetched: `--force`,
+///   because the copy was just found clean, so git runs no status of its own
+///   through the entry.
+///
+/// A copy the guard refuses (no entry, a `.git` file that names another, a
 /// non-empty `info/attributes`, `extensions.worktreeConfig` on, a git older
-/// than 2.40) is `NotChecked` and stays; one git finds changes in at the
-/// remove is `NotClean`.
+/// than 2.40) is `NotChecked` and stays, as is one git fails to remove.
 ///
 /// # Errors
 ///
@@ -314,6 +323,12 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
     let Some(repository) = record.repository.clone() else {
         return Ok(CleanRemoval::NotChecked);
     };
+    // The hooks the repository's configuration names, switched off by name
+    // too: a git that runs hooks from its configuration ignores the switch
+    // by event. A name that cannot be switched off leaves the copy as it is.
+    let Ok(hooks) = HooksOff::read_strictly(&repository).await else {
+        return Ok(CleanRemoval::NotChecked);
+    };
     let content = ContentGit::Guarded(record.clone());
     let guard = match content.guard(&record.work_tree, &record.work_tree).await {
         Ok(Some(guard)) => guard,
@@ -321,6 +336,9 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
         Err(e @ (GitError::TimedOut | GitError::NotInstalled)) => return Err(e),
         Err(_) => return Ok(CleanRemoval::NotChecked),
     };
+    if !without_gitlinks(record, &guard).await? {
+        return Ok(CleanRemoval::NotChecked);
+    }
     let status = read_in(
         &record.work_tree,
         &record.work_tree,
@@ -330,7 +348,7 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
             "--porcelain=v1",
             "-z",
             "--untracked-files=all",
-            "--ignore-submodules=none",
+            "--ignore-submodules=dirty",
         ],
     )
     .await?;
@@ -343,38 +361,132 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
     let Some(attr_source) = guard.attr_source.as_deref() else {
         return Ok(CleanRemoval::NotChecked);
     };
-    // The hooks the repository's configuration names, switched off by name
-    // too: a git that runs hooks from its configuration ignores the switch
-    // by event. A name that cannot be switched off leaves the copy as it is.
-    let Ok(hooks) = HooksOff::read_strictly(&repository).await else {
+    // Checked last, just before the remove. What is written in the copy or
+    // its entry between this check and the remove is not seen: a file the
+    // agent writes then is removed with the copy, and an entry rewritten then
+    // leads nowhere, since the remove runs no status through it and is given
+    // the common folder itself.
+    if !entry_is_the_copys(&guard.folders).await {
         return Ok(CleanRemoval::NotChecked);
+    }
+    let removed = run(
+        remove_command(&repository, &hooks, attr_source, &guard.folders),
+        local_timeout(),
+        None,
+        OUTPUT_MAX,
+    )
+    .await?;
+    Ok(if removed.status.success() {
+        CleanRemoval::Removed
+    } else {
+        CleanRemoval::NotChecked
+    })
+}
+
+/// Whether the copy's index, listed under `guard`, holds no gitlink. An
+/// index that cannot be listed, or whose listing reaches [`OUTPUT_MAX`], is
+/// taken as holding one.
+async fn without_gitlinks(record: &CopyRecord, guard: &Guard) -> Result<bool, GitError> {
+    let listed = read_in(
+        &record.work_tree,
+        &record.work_tree,
+        Some(guard),
+        &["ls-files", "-s", "-z"],
+    )
+    .await?;
+    if !listed.status.success() || listed.stdout.len() as u64 >= OUTPUT_MAX {
+        return Ok(false);
+    }
+    Ok(!listed
+        .stdout
+        .split(|b| *b == 0)
+        .any(|entry| entry.starts_with(b"160000 ")))
+}
+
+/// Whether the entry's `commondir` is a plain file naming `folders`' common
+/// folder, and its `gitdir` a plain file naming `<copy>/.git`, each compared
+/// on canonical paths, a relative line read from the entry.
+async fn entry_is_the_copys(folders: &GitFolders) -> bool {
+    let entry = &folders.git_dir;
+    let (Some(common), Some(gitdir)) = (
+        first_line_of(&entry.join("commondir")).await,
+        first_line_of(&entry.join("gitdir")).await,
+    ) else {
+        return false;
     };
-    let place = record.work_tree.to_string_lossy().into_owned();
+    let Some(copy) = gitdir.strip_suffix(b"/.git") else {
+        return false;
+    };
+    let common = entry.join(OsStr::from_bytes(&common));
+    let copy = entry.join(OsStr::from_bytes(copy));
+    match (
+        tokio::fs::canonicalize(common).await,
+        tokio::fs::canonicalize(&folders.common_dir).await,
+        tokio::fs::canonicalize(copy).await,
+        tokio::fs::canonicalize(&folders.work_tree).await,
+    ) {
+        (Ok(named), Ok(recorded), Ok(copy), Ok(work_tree)) => {
+            named == recorded && copy == work_tree
+        }
+        _ => false,
+    }
+}
+
+/// The first line of `path` (at most [`GITDIR_MAX`] of it read), its line
+/// end trimmed, when it is a plain file: never a link, and a pipe is never
+/// waited on.
+async fn first_line_of(path: &Path) -> Option<Vec<u8>> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    options.custom_flags(
+        (rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOFOLLOW)
+            .bits()
+            .cast_signed(),
+    );
+    let file = options.open(path).await.ok()?;
+    if !file.metadata().await.is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let mut text = Vec::new();
+    file.take(GITDIR_MAX).read_to_end(&mut text).await.ok()?;
+    let line = text.split(|b| *b == b'\n').next().unwrap_or_default();
+    Some(line.trim_ascii_end().to_vec())
+}
+
+/// `git worktree remove --force -- <copy>` in `repository`, with `hooks` off
+/// by name, the attributes guard (`attr_source`, no attributes file of the
+/// person's or of the system's), the common folder pinned to the recorded
+/// one, and nothing fetched. Its removal writes no index, so no index hook
+/// has an event to fire on.
+fn remove_command(
+    repository: &Path,
+    hooks: &HooksOff,
+    attr_source: &str,
+    folders: &GitFolders,
+) -> Command {
+    let place = folders.work_tree.to_string_lossy().into_owned();
     let mut cmd = isolated_command_with(
-        &repository,
-        &hooks,
+        repository,
+        hooks,
         &[
             attr_source,
             "-c",
             "core.attributesFile=/dev/null",
             "worktree",
             "remove",
+            "--force",
             "--",
             &place,
         ],
     );
-    stop_above(&mut cmd, &repository);
-    // Its own check of the copy writes no index, so no index hook has an
-    // event to fire on.
+    stop_above(&mut cmd, repository);
     cmd.env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_LFS_SKIP_SMUDGE", "1")
-        .env("GIT_OPTIONAL_LOCKS", "0");
-    let removed = run(cmd, local_timeout(), None, OUTPUT_MAX).await?;
-    Ok(if removed.status.success() {
-        CleanRemoval::Removed
-    } else {
-        CleanRemoval::NotClean
-    })
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_COMMON_DIR", &folders.common_dir)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "");
+    cmd
 }
 
 /// [`isolated_command`] for `args` in `folder`, with `guard`'s options before the command and

@@ -2113,6 +2113,166 @@ async fn a_copy_the_guard_refuses_is_not_checked() {
 }
 
 #[tokio::test]
+async fn a_copy_with_a_nested_repository_is_kept_and_runs_nothing_of_it() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    // A repository nested in the copy, committed as a gitlink, whose own
+    // configuration and `info/attributes` choose a clean filter.
+    let nested = copy.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    plain_git(&nested, &["init", "-q", "-b", "main"]);
+    std::fs::write(nested.join("b.txt"), "b\n").unwrap();
+    plain_git(&nested, &["add", "b.txt"]);
+    plain_git(&nested, &["commit", "-q", "-m", "nested"]);
+    plain_git(&copy, &["add", "nested"]);
+    plain_git(&copy, &["commit", "-q", "-m", "a nested repository"]);
+    let filter = tmp.path().join("clean-filter");
+    script(
+        &filter,
+        &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+    );
+    plain_git(
+        &nested,
+        &["config", "filter.nested.clean", filter.to_str().unwrap()],
+    );
+    let info = nested.join(".git").join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "* filter=nested\n").unwrap();
+    // The positive control: the test's own status looks into it and runs it.
+    make_racy(&nested.join("b.txt"));
+    plain_git(
+        &copy,
+        &["status", "--porcelain", "--ignore-submodules=none"],
+    );
+    assert_eq!(marks_in(&marks), ["filter"]);
+    clear(&marks);
+    make_racy(&nested.join("b.txt"));
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotChecked
+    );
+    assert!(nested.join("b.txt").is_file());
+    assert_eq!(marks_in(&marks), Vec::<String>::new());
+    let (worktrees, _) = listed(&repo);
+    assert!(worktrees.contains("copy"), "{worktrees}");
+}
+
+#[tokio::test]
+async fn a_rewritten_entry_keeps_the_copy_and_runs_nothing() {
+    for case in ["commondir", "commondir link", "gitdir"] {
+        let tmp = TempDir::new().unwrap();
+        let marks = tmp.path().join("marks");
+        std::fs::create_dir(&marks).unwrap();
+        let (repo, copy, record) = repo_with_copy(tmp.path());
+        let entry = repo.join(".git").join("worktrees").join("copy");
+        // A copy of the repository's git folder whose configuration and
+        // `info/attributes` choose a clean filter for every file.
+        let planted = tmp.path().join("planted");
+        let copied = std::process::Command::new("cp")
+            .args([
+                "-R",
+                repo.join(".git").to_str().unwrap(),
+                planted.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(copied.success());
+        let filter = tmp.path().join("clean-filter");
+        script(
+            &filter,
+            &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+        );
+        let planted_config = planted.join("config");
+        plain_git(
+            tmp.path(),
+            &[
+                "config",
+                "--file",
+                planted_config.to_str().unwrap(),
+                "filter.planted.clean",
+                filter.to_str().unwrap(),
+            ],
+        );
+        std::fs::create_dir_all(planted.join("info")).unwrap();
+        std::fs::write(
+            planted.join("info").join("attributes"),
+            "* filter=planted\n",
+        )
+        .unwrap();
+        match case {
+            "commondir" => {
+                std::fs::write(entry.join("commondir"), format!("{}\n", planted.display()))
+                    .unwrap();
+            }
+            "commondir link" => {
+                std::fs::remove_file(entry.join("commondir")).unwrap();
+                let target = tmp.path().join("commondir-target");
+                std::fs::write(&target, format!("{}\n", planted.display())).unwrap();
+                std::os::unix::fs::symlink(&target, entry.join("commondir")).unwrap();
+            }
+            _ => {
+                let other = tmp.path().join("other");
+                std::fs::create_dir_all(&other).unwrap();
+                std::fs::write(
+                    entry.join("gitdir"),
+                    format!("{}\n", other.join(".git").display()),
+                )
+                .unwrap();
+            }
+        }
+        // The positive control: the test's own status in the copy, through
+        // the entry, runs the planted filter (once the entry leads there).
+        if case != "gitdir" {
+            make_racy(&copy.join("a.txt"));
+            plain_git(&copy, &["status", "--porcelain"]);
+            assert_eq!(marks_in(&marks), ["filter"], "{case}");
+            clear(&marks);
+        }
+        make_racy(&copy.join("a.txt"));
+        assert_eq!(
+            remove_worktree_if_clean(&record).await.unwrap(),
+            CleanRemoval::NotChecked,
+            "{case}"
+        );
+        assert!(copy.join("a.txt").is_file(), "{case}");
+        assert_eq!(marks_in(&marks), Vec::<String>::new(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_configured_hook_that_cannot_be_switched_off_keeps_the_copy() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    let note = format!("echo x >> '{}'", marks.join("hook").display());
+    for event in ["post-index-change", "reference-transaction"] {
+        let key = format!("hook.marker {event}");
+        plain_git(&repo, &["config", &format!("{key}.event"), event]);
+        plain_git(&repo, &["config", &format!("{key}.command"), &note]);
+    }
+    // The positive control, where git runs hooks from its configuration:
+    // the test's own status writes the index again and runs it.
+    make_racy(&copy.join("a.txt"));
+    plain_git(&copy, &["status", "--porcelain"]);
+    let fired = !marks_in(&marks).is_empty();
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotChecked
+    );
+    assert!(copy.join("a.txt").is_file());
+    assert_eq!(
+        marks_in(&marks),
+        Vec::<String>::new(),
+        "a configured hook ran (the test's own git ran it: {fired})"
+    );
+}
+
+#[tokio::test]
 async fn removing_a_clean_worktree_runs_no_hook_of_the_configuration() {
     let tmp = TempDir::new().unwrap();
     let marks = tmp.path().join("marks");
