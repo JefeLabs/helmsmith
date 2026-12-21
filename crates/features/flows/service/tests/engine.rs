@@ -44,7 +44,7 @@ async fn the_run_s_lock_is_free_while_the_runner_works() {
     );
     assert_eq!(w.runner.calls(), ["start a 1"]);
     drop(held);
-    begun.await.must().must();
+    within("the run's begin", begun).await.must().must();
 }
 
 /// `a` then `b`, one after the other.
@@ -184,9 +184,9 @@ async fn a_refusal_is_discarded_once_its_attempt_was_written_again() {
     let run_id = w.only_run_id().await;
     // The attempt is still live, but its row is no longer as its start
     // wrote it.
-    w.runs
-        .exits()
-        .report(
+    within(
+        "the report",
+        w.runs.exits().report(
             run_id,
             "a",
             1,
@@ -194,9 +194,10 @@ async fn a_refusal_is_discarded_once_its_attempt_was_written_again() {
                 reason: NeedsYouReason::Agent,
                 message: "Which table?".into(),
             },
-        )
-        .await
-        .must();
+        ),
+    )
+    .await
+    .must();
     drop(held);
     tokio::time::timeout(Duration::from_secs(10), begun)
         .await
@@ -227,11 +228,14 @@ async fn a_refusal_is_applied_only_while_its_attempt_is_unchanged() {
     .await;
     let run_id = w.only_run_id().await;
     let before = w.store.stored_run(run_id).await.must().must();
-    w.runs
-        .exits()
-        .report(run_id, "a", 1, StepEvent::Exited(ok("made")))
-        .await
-        .must();
+    within(
+        "the exit's report",
+        w.runs
+            .exits()
+            .report(run_id, "a", 1, StepEvent::Exited(ok("made"))),
+    )
+    .await
+    .must();
     let after = w.store.stored_run(run_id).await.must().must();
     assert!(after.run.version > before.run.version);
     let b = |stored: &helmsmith_flows_service::rows::runs::StoredRun| {
@@ -239,7 +243,7 @@ async fn a_refusal_is_applied_only_while_its_attempt_is_unchanged() {
     };
     assert_eq!(b(&after), b(&before));
     drop(held);
-    begun.await.must().must();
+    within("the run's begin", begun).await.must().must();
     let run = w.runs.get(run_id, false).await.must();
     let b = &run.steps[2];
     assert_eq!(
@@ -261,13 +265,16 @@ async fn a_refusal_is_applied_only_while_its_attempt_is_unchanged() {
     })
     .await;
     let run_id = w.only_run_id().await;
-    w.runs
-        .exits()
-        .report(run_id, "a", 1, StepEvent::Exited(ok("made")))
-        .await
-        .must();
+    within(
+        "the exit's report",
+        w.runs
+            .exits()
+            .report(run_id, "a", 1, StepEvent::Exited(ok("made"))),
+    )
+    .await
+    .must();
     drop(held);
-    begun.await.must().must();
+    within("the run's begin", begun).await.must().must();
     let lines = floored(log.lines("start refusal discarded"));
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("DEBUG"), "{lines:?}");
@@ -512,7 +519,7 @@ async fn a_stop_never_overtakes_the_start_it_ends() {
     }
     assert_eq!(w.runner.calls(), ["start a 1"]);
     drop(held);
-    begun.await.must().must();
+    within("the run's begin", begun).await.must().must();
     assert_eq!(w.runner.calls(), ["start a 1", "stop a 1"]);
     assert!(w.store.owed_stops().await.must().is_empty());
 }
@@ -531,10 +538,10 @@ async fn a_refusal_after_stop_is_discarded() {
     })
     .await;
     let run_id = w.only_run_id().await;
-    w.runs.stop(run_id).await.must();
+    within("the stop", w.runs.stop(run_id)).await.must();
     let after_stop = w.store.stored_run(run_id).await.must().must();
     drop(held);
-    begun.await.must().must();
+    within("the run's begin", begun).await.must().must();
     let lines = floored(log.lines("start refusal discarded"));
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(

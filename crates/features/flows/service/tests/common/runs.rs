@@ -150,18 +150,27 @@ impl RunWorld {
         new
     }
 
-    /// `flow` begun on the world's intent.
+    /// `flow` begun on the world's intent, within 10 seconds.
     pub async fn begin(&self, flow: Value) -> FlowRun {
-        self.runs.begin_unchecked(self.new_run(flow)).await.must()
+        within(
+            "the run's begin",
+            self.runs.begin_unchecked(self.new_run(flow)),
+        )
+        .await
+        .must()
     }
 
-    /// The runner reports that `step`'s `attempt` exited.
+    /// The runner reports that `step`'s `attempt` exited, within 10
+    /// seconds.
     pub async fn exit(&self, run: &FlowRun, step: &str, attempt: u32, exit: StepExit) {
-        self.runs
-            .exits()
-            .report(run.id, step, attempt, StepEvent::Exited(exit))
-            .await
-            .must();
+        within(
+            "the exit's report",
+            self.runs
+                .exits()
+                .report(run.id, step, attempt, StepEvent::Exited(exit)),
+        )
+        .await
+        .must();
     }
 
     /// The run read again, with its nodes.
@@ -196,6 +205,15 @@ pub async fn wait_until(label: &str, ready: impl Fn() -> bool) {
         tokio::task::yield_now().await;
     }
     panic!("{label} did not happen");
+}
+
+/// `fut`'s answer, or a failure naming `label` when it has not ended
+/// within 10 seconds: a wait that would hang fails instead.
+pub async fn within<T>(label: &str, fut: impl std::future::Future<Output = T>) -> T {
+    match tokio::time::timeout(std::time::Duration::from_secs(10), fut).await {
+        Ok(answer) => answer,
+        Err(_) => panic!("{label} did not end within 10 seconds"),
+    }
 }
 
 /// Captures this thread's log, `debug` lines included.

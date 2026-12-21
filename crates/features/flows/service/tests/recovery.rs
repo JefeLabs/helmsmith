@@ -35,7 +35,10 @@ async fn a_step_the_runner_never_started_is_started_once() {
     let run = w.begin(one_agent()).await;
     let after = w.restart();
     after.runner.set_status("a", 1, AttemptStatus::NotStarted);
-    assert_eq!(after.runs.recover().await.must(), recovered(1, 0, 0));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(1, 0, 0)
+    );
     let started: Vec<(String, u32, String, StartReason)> = after.runner.started();
     assert_eq!(
         started,
@@ -46,7 +49,7 @@ async fn a_step_the_runner_never_started_is_started_once() {
             StartReason::First
         )]
     );
-    after.runs.recover().await.must();
+    within("the recovery", after.runs.recover()).await.must();
     after.runner.set_status("a", 1, AttemptStatus::Running);
     assert_eq!(after.runner.started().len(), 1);
     assert_eq!(after.run(&run).await.executions, 2);
@@ -57,7 +60,10 @@ async fn a_running_step_is_left_to_run_and_its_exit_still_counts() {
     let w = RunWorld::new().await;
     let run = w.begin(one_agent()).await;
     let after = w.restart();
-    assert_eq!(after.runs.recover().await.must(), recovered(1, 0, 0));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(1, 0, 0)
+    );
     assert!(after.runner.started().is_empty());
     assert_eq!(
         states(&after.run(&run).await)[1],
@@ -80,7 +86,7 @@ async fn an_exit_while_the_daemon_was_down_is_applied() {
     after
         .runner
         .set_status("a", 1, AttemptStatus::Exited(ok("done")));
-    after.runs.recover().await.must();
+    within("the recovery", after.runs.recover()).await.must();
     let started = after.runner.started();
     assert_eq!(started.len(), 1);
     assert_eq!(
@@ -115,7 +121,7 @@ async fn a_step_that_needs_you_keeps_its_question() {
             message: "Which colour?".into(),
         },
     );
-    after.runs.recover().await.must();
+    within("the recovery", after.runs.recover()).await.must();
     let read = after.run(&run).await;
     assert_eq!(
         (read.state, states(&read)[1].1),
@@ -129,7 +135,7 @@ async fn a_step_that_needs_you_keeps_its_question() {
     assert_eq!(after.runs.next_wake(), None);
     // Asked again, the same question keeps the run as it is.
     let version = stored.run.version;
-    after.runs.recover().await.must();
+    within("the recovery", after.runs.recover()).await.must();
     assert_eq!(
         after
             .store
@@ -157,10 +163,9 @@ async fn what_the_runner_reported_while_it_was_asked_wins() {
     .await;
     // The runner answers `Running`, but the attempt asked the person
     // meanwhile: that is what holds.
-    after
-        .runs
-        .exits()
-        .report(
+    within(
+        "the report",
+        after.runs.exits().report(
             run.id,
             "a",
             1,
@@ -168,11 +173,15 @@ async fn what_the_runner_reported_while_it_was_asked_wins() {
                 reason: NeedsYouReason::Agent,
                 message: "Which colour?".into(),
             },
-        )
-        .await
-        .must();
+        ),
+    )
+    .await
+    .must();
     drop(held);
-    assert_eq!(recovering.await.must().must(), recovered(1, 0, 0));
+    assert_eq!(
+        within("the recovery", recovering).await.must().must(),
+        recovered(1, 0, 0)
+    );
     let read = after.run(&run).await;
     assert_eq!(states(&read)[1], ("a".into(), StepState::NeedsYou, 1));
 }
@@ -193,13 +202,19 @@ async fn a_stop_the_daemon_never_sent_is_sent_at_recovery() {
     assert_eq!((a.state, a.stop_owed), (StepState::Failed, true));
     // The daemon went down with the stop never returned.
     stopping.abort();
-    assert!(stopping.await.is_err());
+    assert!(within("the stop", stopping).await.is_err());
     drop(held);
     let after = w.restart();
-    assert_eq!(after.runs.recover().await.must(), recovered(0, 0, 1));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(0, 0, 1)
+    );
     assert_eq!(after.runner.stopped(), [("a".to_owned(), 1)]);
     assert!(after.store.owed_stops().await.must().is_empty());
-    assert_eq!(after.runs.recover().await.must(), recovered(0, 0, 0));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(0, 0, 0)
+    );
     assert_eq!(after.runner.stopped().len(), 1);
 }
 
@@ -227,7 +242,7 @@ async fn a_deadline_that_passed_while_down_fires_at_once() {
     w.exit(&run, "b", 1, err("Flaky")).await;
     let after = w.restart();
     after.clock.advance(TimeDelta::minutes(10));
-    after.runs.recover().await.must();
+    within("the recovery", after.runs.recover()).await.must();
     assert_eq!(after.runner.stopped(), [("a".to_owned(), 1)]);
     let started: Vec<(String, u32)> = after
         .runner
@@ -278,7 +293,7 @@ async fn steps_made_ready_before_the_stop_run_after_it() {
         .await
         .must();
     let after = w.restart();
-    after.runs.recover().await.must();
+    within("the recovery", after.runs.recover()).await.must();
     let started: Vec<(String, u32, String)> = after
         .runner
         .started()
@@ -288,7 +303,7 @@ async fn steps_made_ready_before_the_stop_run_after_it() {
     assert_eq!(started, [("b".to_owned(), 1, "from before".to_owned())]);
     let read = after.run(&run).await;
     assert_eq!(states(&read)[2], ("x".into(), StepState::Done, 1));
-    after.runs.recover().await.must();
+    within("the recovery", after.runs.recover()).await.must();
     assert_eq!(after.runner.started().len(), 1);
 }
 
@@ -349,7 +364,7 @@ async fn raw(store: &Store, sql: &'static str, id: FlowRunId) {
 /// changed: its step rows' `stop_owed` was set, then cleared once the stop
 /// was sent.
 async fn stopped_by_columns(after: &RunWorld, id: FlowRunId, was: &[Vec<String>]) {
-    let stopped = after.runs.stop(id).await.must();
+    let stopped = within("the stop", after.runs.stop(id)).await.must();
     assert_eq!(stopped.state, RunState::Stopped);
     let now = rows_of(&after.store, id).await;
     assert_eq!(now.len(), was.len());
@@ -411,7 +426,10 @@ async fn a_run_this_build_cannot_read_is_left_as_stored() {
     let after = w.restart();
     after.runner.not_running(StepKind::Agent);
     let (log, _capturing) = capture_log();
-    assert_eq!(after.runs.recover().await.must(), recovered(0, 5, 0));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(0, 5, 0)
+    );
     // Not even asked of its attempts.
     assert!(
         after.runner.calls().is_empty(),
@@ -489,7 +507,10 @@ async fn a_column_of_the_wrong_type_makes_its_run_unreadable_not_an_error() {
     .await;
     let after = w.restart();
     let (log, _capturing) = capture_log();
-    assert_eq!(after.runs.recover().await.must(), recovered(1, 2, 0));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(1, 2, 0)
+    );
     // The run after them is taken up; they are not asked of.
     assert_eq!(after.runner.calls(), ["status a 1"]);
     let lines = floored(log.lines("a stored flow run cannot be read"));
@@ -515,7 +536,7 @@ async fn a_column_of_the_wrong_type_makes_its_run_unreadable_not_an_error() {
         let was = rows_of(&after.store, *id).await;
         stopped_by_columns(&after, *id, &was).await;
     }
-    after.runs.stop(ids[2]).await.must();
+    within("the stop", after.runs.stop(ids[2])).await.must();
     assert!(may_resolve(&after).await);
 }
 
@@ -536,7 +557,10 @@ async fn a_run_whose_taking_up_fails_is_skipped_and_the_next_is_taken_up() {
     let after = w.restart();
     after.runner.set_status("a", 1, AttemptStatus::NotStarted);
     let (log, _capturing) = capture_log();
-    assert_eq!(after.runs.recover().await.must(), recovered(1, 1, 0));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(1, 1, 0)
+    );
     assert_eq!(
         after.runner.calls(),
         ["status a 1", "status a 1", "start a 1"]
@@ -567,7 +591,10 @@ async fn ended_runs_are_not_taken_up() {
     let before = rows_of(&w.store, run.id).await;
     let after = w.restart();
     let (log, _capturing) = capture_log();
-    assert_eq!(after.runs.recover().await.must(), recovered(0, 0, 0));
+    assert_eq!(
+        within("the recovery", after.runs.recover()).await.must(),
+        recovered(0, 0, 0)
+    );
     assert!(after.runner.calls().is_empty());
     assert_eq!(rows_of(&after.store, run.id).await, before);
     assert!(log.lines("a stored flow run cannot be read").is_empty());
