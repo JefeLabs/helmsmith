@@ -1,0 +1,58 @@
+{
+  "events": [
+    {
+      "event": "open",
+      "round": 1,
+      "flow": {
+        "id": "review-and-ship",
+        "description": "Build, then review.",
+        "nodes": [
+          { "id": "start", "kind": "trigger", "config": { "kind": "manual" } },
+          {
+            "id": "builder",
+            "kind": "agent",
+            "config": { "agent": { "id": "builder", "role": "Builder", "adapter": "claude-code-cli" } }
+          }
+        ],
+        "edges": [{ "from": "start", "to": "builder", "type": "sequence" }]
+      },
+      "layout": { "start": { "x": 0, "y": 40.5 }, "builder": { "x": 260, "y": 40.5 } },
+      "read_only": false
+    },
+    { "event": "ask", "round": 1, "ask": 7 },
+    {
+      "event": "compare",
+      "round": 2,
+      "mine": { "id": "review-and-ship", "nodes": [], "edges": [] },
+      "saved": { "id": "review-and-ship", "description": "Saved elsewhere.", "nodes": [], "edges": [] }
+    },
+    { "event": "end_compare", "round": 2 }
+  ],
+  "messages": [
+    {
+      "kind": "flow",
+      "round": 1,
+      "flow": {
+        "id": "review-and-ship",
+        "nodes": [{ "id": "start", "kind": "trigger", "config": { "kind": "manual" } }],
+        "edges": []
+      },
+      "ask": 7,
+      "unapplied": false
+    },
+    {
+      "kind": "flow",
+      "round": 1,
+      "flow": { "id": "review-and-ship", "nodes": [], "edges": [] },
+      "ask": null,
+      "unapplied": true
+    },
+    { "kind": "layout", "round": 1, "layout": { "start": { "x": -12.25, "y": 300 } } },
+    { "kind": "typing", "round": 1, "text": "{ \"half\": " },
+    { "kind": "typing", "round": 1, "text": null },
+    { "kind": "too_large", "round": 1, "ask": null },
+    { "kind": "too_large", "round": 1, "ask": 8 },
+    { "kind": "cannot_show", "round": 1, "ask": null },
+    { "kind": "cannot_show", "round": 1, "ask": 9 }
+  ]
+}
