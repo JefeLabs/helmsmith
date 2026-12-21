@@ -77,7 +77,8 @@ fn parse(args: &[OsString]) -> Result<(Mode, MovePlan), String> {
                 let (old, new) = text.split_once('=').ok_or("--home-pair is <old>=<new>")?;
                 pairs.push((PathBuf::from(old), PathBuf::from(new)));
             }
-            _ => return Err(format!("unknown argument {word}")),
+            // Never repeated: it may be a path.
+            _ => return Err("an unknown argument was given".into()),
         }
     }
     let mode = mode.ok_or("give one of --check, --run, --go-back and --forget-old")?;
@@ -166,5 +167,13 @@ mod tests {
         assert_eq!(mode, Mode::Run);
         assert_eq!(plan.homes.len(), 2);
         assert!(try_dispatch(&args(&["start"])).is_none());
+    }
+
+    /// An argument it does not know may be a path: it is never repeated.
+    #[test]
+    fn an_unknown_argument_is_not_repeated() {
+        let said = parse(&args(&["--check", "/path/to/somewhere"])).unwrap_err();
+        assert!(said.contains("unknown argument"), "{said}");
+        assert!(!said.contains("/path/to/somewhere"), "{said}");
     }
 }
