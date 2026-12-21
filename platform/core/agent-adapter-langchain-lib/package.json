@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@helmsmith/agent-adapter": "workspace:*",
-    "@langchain/core": "^1.4.1",
-    "@langchain/langgraph": "^1.7.4"
+    "@langchain/core": "^1.5.6",
+    "@langchain/langgraph": "^1.8.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
