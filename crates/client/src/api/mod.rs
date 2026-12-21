@@ -18,6 +18,7 @@ pub mod plugins;
 pub mod programs;
 pub mod secrets;
 pub mod sign_ins;
+pub mod terminals;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -37,6 +38,9 @@ pub use chat::{ReplyChunk, ReplyStream, REPLY_SILENCE};
 pub use events::EventStream;
 pub use feedback::FeedbackFile;
 pub use monitors::{AlertFilter, AlertStates, ShapeQuery};
+pub use terminals::{
+    TerminalEvent, TerminalInput, TerminalOutput, TerminalSocket, TERMINAL_SILENCE,
+};
 
 mod api_types {
     pub use helmsmith_protocol::daemon::Health;
@@ -208,6 +212,27 @@ impl Client {
 
     pub(crate) fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    /// A WebSocket's upgrade request for `path_and_query` on this daemon, its token in the
+    /// header (never in the address).
+    pub(crate) fn socket_request(
+        &self,
+        path_and_query: &str,
+    ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, ClientError> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+        use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+        use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+        let url = format!("ws://127.0.0.1:{}{path_and_query}", self.port);
+        let mut request = url
+            .into_client_request()
+            .map_err(crate::error::from_tungstenite)?;
+        let mut auth = HeaderValue::from_str(&format!("Bearer {}", self.token.expose()))
+            .map_err(|e| ClientError::WebSocket(e.to_string()))?;
+        auth.set_sensitive(true);
+        request.headers_mut().insert(AUTHORIZATION, auth);
+        Ok(request)
     }
 
     pub(crate) fn parse_url(&self, path: &str) -> Result<reqwest::Url, ClientError> {
