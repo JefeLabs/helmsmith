@@ -12,6 +12,7 @@ npm test            # vitest (jsdom); does not build
 npm run typecheck
 npm run build       # outputs dist/
 npm run test:build  # build, then assert both built pages and the built CSS
+npm run build:live  # the throughput test's page alone, into live/dist (see below)
 npm run lint:colors # cargo themegen lint (no literal colors in web source)
 ```
 
@@ -54,3 +55,11 @@ The page makes one harmless `script-src eval` CSP report at load (a dependency's
 Its policy is the one line of `src/document/csp.ts`. The built page's `<meta>` carries it, and the desktop app sends the same text as a header with every file, so the editor's worker is held to it too. No script is inline: the theme bootstrap is `/theme-bootstrap.js`. Styles may be, since Monaco writes its own `<style>` elements.
 
 Monaco is pinned and bundled, with its licence beside the pages; only the editor, its icon font and the languages' colouring are taken, no language service.
+
+## The throughput page
+
+`live/` is a measure, not a page of the app: it is built apart, into `live/dist`, and uPlot is a development dependency. The desktop's bare window streams made-up ticks into it and into a native view, side by side:
+
+```
+cargo run --release -p helmsmith-web-host --example bare -- --live 5000
+```

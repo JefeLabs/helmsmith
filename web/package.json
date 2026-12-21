@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:live": "vite build --config live/vite.config.ts",
     "test": "vitest run",
     "test:build": "vite build && node scripts/check-build.mjs",
     "typecheck": "tsc --noEmit",
@@ -33,6 +34,7 @@
     "jsdom": "31.3.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
+    "uplot": "1.6.32",
     "vite": "8.4.4",
     "vitest": "5.1.2"
   }

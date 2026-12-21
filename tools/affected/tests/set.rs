@@ -745,7 +745,12 @@ fn literal_reads(
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 12] = [
+const NOT_READS: [(&str, &str, &str); 13] = [
+    (
+        "crates/clients/desktop/web-host/examples/bare/live.rs",
+        "web",
+        "the built page a person's run of the throughput test serves; no test runs it",
+    ),
     (
         "crates/clients/desktop/web-host/examples/bare/window.rs",
         "web",
