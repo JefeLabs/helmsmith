@@ -3697,3 +3697,55 @@ async fn a_worktree_on_an_own_branch_is_not_taken_for_the_run_s_copy() {
             .unwrap()
     );
 }
+
+/// A repository whose refs are kept in a reftable (no `logs/` files), its `main` taken as
+/// on `origin`, and the run's branch `intent/x` at `main` in its own copy `run-copy`: the
+/// repository and the copy.
+fn reftable_world(tmp: &Path) -> (PathBuf, PathBuf) {
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(
+        &repo,
+        &["init", "-q", "-b", "main", "--ref-format=reftable"],
+    );
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    let main = plain_git(&repo, &["rev-parse", "main"]);
+    plain_git(&repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    plain_git(&repo, &["branch", "intent/x", "main"]);
+    let copy = tmp.join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    assert!(!repo.join(".git/logs").exists(), "not a reftable");
+    (repo, copy)
+}
+
+#[tokio::test]
+async fn a_worktree_with_no_reflog_file_in_another_ref_store_refuses() {
+    let own = ["intent/x"];
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy) = reftable_world(tmp.path());
+    let foreign = tmp.path().join("foreign");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            foreign.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(foreign.join("left.txt"), "left\n").unwrap();
+    plain_git(&foreign, &["add", "left.txt"]);
+    plain_git(&foreign, &["commit", "-q", "-m", "left"]);
+    let left = plain_git(&foreign, &["rev-parse", "HEAD"]);
+    plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
+    // The foreign worktree's reflog is no file git writes: refused.
+    let answer = unpublished_not_own(&repo, &left, None, &own, &OWN_COPIES).await;
+    assert!(answer.is_err(), "{answer:?}");
+}

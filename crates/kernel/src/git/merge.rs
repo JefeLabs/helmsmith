@@ -584,8 +584,10 @@ const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 /// not the run's own. The reflogs are read as git writes them (`logs/HEAD`
 /// in a git folder, `logs/<ref>` in the common one); `repo_root`'s `HEAD`
 /// reflog that git has but that is not such a file (another ref store) has
-/// no entry that is the run's own. A worktree's file that cannot be read
-/// fails closed (`Failed`). `None` past [`MAX_REFLOGS`] worktrees or
+/// no entry that is the run's own. A linked worktree with no `logs/HEAD` file
+/// is read through git (`worktrees/<entry>/HEAD`), every entry not the run's
+/// own, when the refs are kept as files; in any other ref store it fails
+/// closed (`Failed`), as does a worktree's file that cannot be read. `None` past [`MAX_REFLOGS`] worktrees or
 /// [`OUTPUT_MAX`].
 async fn head_entries(
     repo_root: &Path,
@@ -631,6 +633,7 @@ async fn head_entries(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(GitError::Io(e)),
     };
+    let files_store = ref_store(repo_root).await? == "files";
     let mut read = 0_usize;
     while let Some(listed) = listed.as_mut() {
         let Some(worktree) = listed.next_entry().await.map_err(GitError::Io)? else {
@@ -648,8 +651,22 @@ async fn head_entries(
         if read > MAX_REFLOGS {
             return Ok(None);
         }
-        if let Some(logged) = log_file(&place.join("logs").join("HEAD")).await? {
-            not_own_entries(&logged, &own_lines, &mut entries);
+        match log_file(&place.join("logs").join("HEAD")).await? {
+            Some(logged) => not_own_entries(&logged, &own_lines, &mut entries),
+            // No file: git's own reading, every entry not the run's own; and a
+            // ref store that writes no such file is not read at all.
+            None => {
+                if !files_store {
+                    return Err(GitError::Failed { status: None });
+                }
+                let Some(name) = worktree.file_name().to_str().map(str::to_owned) else {
+                    return Err(GitError::Failed { status: None });
+                };
+                match reflog_of(repo_root, &format!("worktrees/{name}/HEAD")).await? {
+                    Some(all) => entries.push_str(&all),
+                    None => return Ok(None),
+                }
+            }
         }
         if entries.len() as u64 > OUTPUT_MAX {
             return Ok(None);
@@ -659,6 +676,18 @@ async fn head_entries(
         return Ok(None);
     }
     Ok(Some(entries))
+}
+
+/// How `repo_root`'s refs are kept (`files`, `reftable`), as git says
+/// (`rev-parse --show-ref-format`); `files` for a git too old to say, which
+/// knows no other.
+async fn ref_store(repo_root: &Path) -> Result<String, GitError> {
+    let ran = isolated(repo_root, &["rev-parse", "--show-ref-format"]).await?;
+    Ok(if ran.status.success() {
+        ran.stdout_text().trim().to_owned()
+    } else {
+        "files".to_owned()
+    })
 }
 
 /// `repo_root`'s git folder and its common folder, absolute.
