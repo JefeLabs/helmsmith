@@ -485,7 +485,7 @@ async fn a_resolved_intent_s_copy_on_disk_does_not_block_the_move() {
     let done = units.intent("dark-mode", r#"{"title": "Add dark mode"}"#, "resolved", 1);
     let place = units.place("i1", "shop-web");
     fs::create_dir_all(&place).unwrap_or_else(|e| panic!("{e}"));
-    fs::write(place.join("README.md"), "shop\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(place.join("shop.txt"), "shop\n").unwrap_or_else(|e| panic!("{e}"));
     units.copy("intent_id", &done, 0, Some(&place), false);
     units.write().await;
     let plan = user.plan(&[], 0);
@@ -497,10 +497,7 @@ async fn a_resolved_intent_s_copy_on_disk_does_not_block_the_move() {
         "a resolved intent's copy blocks the move"
     );
     move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        place.join("README.md").is_file(),
-        "the old copy is not kept"
-    );
+    assert!(place.join("shop.txt").is_file(), "the old copy is not kept");
 }
 
 /// A session's copy blocks the move while the session is open, named by
