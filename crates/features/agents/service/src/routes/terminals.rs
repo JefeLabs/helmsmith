@@ -162,7 +162,9 @@ async fn stream(
         .await
         .map_err(refused)?;
     Ok(ws
-        .max_message_size(MAX_FRAME_BYTES * 2)
+        // One past the limit is read, to be refused with a word ([`socket::serve`]); a
+        // larger one closes the socket.
+        .max_message_size(MAX_FRAME_BYTES + 1)
         .on_upgrade(move |socket| socket::serve(socket, attachment)))
 }
 

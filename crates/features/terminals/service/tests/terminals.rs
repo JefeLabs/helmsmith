@@ -95,12 +95,15 @@ async fn a_second_attach_takes_over_and_gets_the_replay() {
     second.replay.clear();
     let live = read_until(&mut second, "got:two", PATIENCE).await;
     assert!(!live.contains("got:one"), "a replayed byte came again");
-    while let Some(item) = first.output.recv().await {
-        let Output::Bytes(bytes) = item else {
-            panic!("the terminal has not ended");
-        };
-        assert!(!String::from_utf8_lossy(&bytes).contains("got:two"));
-    }
+    let rest = async {
+        while let Some(item) = first.output.recv().await {
+            let Output::Bytes(bytes) = item else {
+                panic!("the terminal has not ended");
+            };
+            assert!(!String::from_utf8_lossy(&bytes).contains("got:two"));
+        }
+    };
+    timeout(PATIENCE, rest).await.unwrap();
 }
 
 /// What the socket before a takeover still sends reaches the shell no more: neither input

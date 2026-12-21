@@ -163,6 +163,8 @@ impl Line {
         gate: &mut InputGate,
     ) -> Result<Option<u64>, Done> {
         match frame {
+            // Past the limit it is never given to the shell, as one that does not fit.
+            Message::Binary(bytes) if bytes.len() > MAX_FRAME_BYTES => Ok(Some(bytes.len() as u64)),
             Message::Binary(bytes) => Ok(gate.offer(input, bytes)),
             Message::Text(text) => {
                 // One this daemon does not know is a newer client's: skipped.

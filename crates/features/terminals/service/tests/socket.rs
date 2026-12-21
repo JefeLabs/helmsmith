@@ -307,6 +307,32 @@ async fn a_shell_that_reads_nothing_is_told_of_its_dropped_input_once() {
     drop(timeout(PATIENCE, sending).await.unwrap().unwrap());
 }
 
+/// A frame longer than a frame may be is never given to the shell, and the peer is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_input_frame_past_the_limit_is_dropped_and_told() {
+    let world = World::new(ECHO);
+    let agent = AgentId::new();
+    let id = world.open(agent);
+    let mut peer = connect(&serve(&world, agent, id).await).await;
+    replay(&mut peer).await;
+    let mut big = vec![b'a'; MAX_FRAME_BYTES];
+    big.extend_from_slice(b"\r");
+    send(&mut peer, Message::binary(big)).await;
+    let told = loop {
+        if let frame @ Message::Text(_) = next(&mut peer, PATIENCE).await {
+            break server_frame(&frame);
+        }
+    };
+    let bytes = MAX_FRAME_BYTES as u64 + 1;
+    assert_eq!(told, TerminalServerFrame::InputDropped { bytes });
+    send(&mut peer, Message::binary("after\r")).await;
+    let printed = printed(&mut peer, "got:after").await;
+    assert!(
+        !printed.contains("got:aaaa"),
+        "the long frame reached the shell"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn follow_closes_closes_the_terminals_of_a_closed_agent() {
     let world = World::new(IGNORE);

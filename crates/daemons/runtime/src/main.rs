@@ -433,7 +433,8 @@ fn start_terminals(
         let store = store.clone();
         Box::pin(async move {
             // A store that cannot be read says nothing of the agent, and its
-            // terminals are left as they are.
+            // terminals are left as they are: no route reaches them while the
+            // agent is closed, and they end after their ten detached minutes.
             store
                 .get_agent(agent)
                 .await
