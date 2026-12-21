@@ -7,14 +7,16 @@
 use std::sync::PoisonError;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_protocol::ids::FlowRunId;
 
-use super::FlowRuns;
+use super::{FlowRunError, FlowRuns};
 use crate::engine::Event;
 
 /// The timer's longest sleep.
 pub(crate) const MAX_TIMER_SLEEP: Duration = Duration::from_secs(60);
+/// How long after a tick the store could not apply it is tried again.
+const STORE_RETRY: TimeDelta = TimeDelta::seconds(60);
 
 impl FlowRuns {
     /// The earliest time a live run has something to do: a time limit or a
@@ -47,7 +49,8 @@ impl FlowRuns {
     }
 
     /// Applies `Event::Tick` to every run with something due by the clock's
-    /// now.
+    /// now. A run that cannot be read has its wake forgotten; one whose
+    /// tick fails otherwise (the store) is looked at again a minute on.
     pub async fn fire_due(&self) {
         let now = self.parts().clock.now();
         let due: Vec<FlowRunId> = self
@@ -62,8 +65,16 @@ impl FlowRuns {
         for id in due {
             if let Err(e) = self.apply_event(id, Event::Tick).await {
                 tracing::warn!(run_id = %id, code = e.code(), "a run's due time could not be applied");
-                // A run that cannot be taken up has nothing due here.
-                self.set_wake(id, None);
+                match e {
+                    // A run that cannot be taken up has nothing due here.
+                    FlowRunError::RunUnreadable | FlowRunError::RunNotFound(_) => {
+                        self.set_wake(id, None);
+                    }
+                    // Nothing of the tick was written: what was due is
+                    // looked at again a while on, not at once while the
+                    // store fails.
+                    _ => self.set_wake(id, Some(now + STORE_RETRY)),
+                }
             }
         }
     }

@@ -78,6 +78,45 @@ async fn an_exit_after_the_time_limit_is_dropped() {
 }
 
 #[tokio::test]
+async fn a_time_limit_the_store_could_not_apply_is_kept_for_later() {
+    let w = RunWorld::new().await;
+    let _run = w
+        .begin(flow(
+            vec![
+                trigger("t"),
+                with_policy(agent("a"), json!({"timeout": 60000})),
+            ],
+            vec![seq("t", "a")],
+        ))
+        .await;
+    w.clock.advance(TimeDelta::seconds(60));
+    // No run row can be written while the trigger stands.
+    sqlx::query(
+        "CREATE TRIGGER held BEFORE UPDATE ON flow_runs \
+         BEGIN SELECT RAISE(ABORT, 'held'); END",
+    )
+    .execute(w.store.writer())
+    .await
+    .must();
+    w.runs.fire_due().await;
+    assert!(w.runner.stopped().is_empty());
+    // Kept, and looked at again a minute on, not at once.
+    assert_eq!(
+        w.runs.next_wake(),
+        Some(t("2026-12-29T10:01:00Z") + TimeDelta::seconds(60))
+    );
+    sqlx::query("DROP TRIGGER held")
+        .execute(w.store.writer())
+        .await
+        .must();
+    w.runs.fire_due().await;
+    assert!(w.runner.stopped().is_empty());
+    w.clock.advance(TimeDelta::seconds(60));
+    w.runs.fire_due().await;
+    assert_eq!(w.runner.stopped(), [("a".to_owned(), 1)]);
+}
+
+#[tokio::test]
 async fn the_fixed_backoff_waits_its_ms_and_a_zero_wait_starts_at_once() {
     let w = RunWorld::new().await;
     let run = w
