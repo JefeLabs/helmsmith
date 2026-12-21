@@ -114,6 +114,8 @@ Once META is named, the flows already kept on the runtime stay listed and are sa
 
 **`fallbackOn: []`** runs: an empty list asks for no fall-through, which is what Helmsmith does. With `fallbackOn` unset, flow-spec falls through on its default set of failures; Helmsmith does not.
 
+This table says what Helmsmith runs once step agents come. Until then, a flow with an `agent` step, a `publish` step or an `approval` is refused before it starts: see [what the engine runs itself](#what-the-engine-runs-itself).
+
 ## Starting a run
 
 A run starts from a complete intent and a flow kept here. For now runs are reached through [the routes](#for-people-writing-tools); the app's run tab comes later, with the actions named below (Stop, Retry, Step done, Run step again, Open pull request). The checks come in this order, and the first that fails answers with its sentence; nothing is made before the last one passes.
@@ -204,7 +206,7 @@ Runs are kept in the daemon's database and survive a restart. When the daemon st
 
 - every stop it could not send before is sent;
 - each live run is taken up: the step runner is asked about each step that ran, a step it never started is started again with the same input, and an ending it reported meanwhile is applied;
-- time limits and retries that came due while it was down fire at once.
+- time limits and retries that came due while it was down fire at once. A run that only waits (for a retry, say) does not keep the daemon from exiting when it is idle.
 
 A run this Helmsmith cannot read (from a newer one, or with a row that does not read) is kept as it is and never run: "This Helmsmith cannot read this run (it may be from a newer one)." Stop still ends it.
 
@@ -219,6 +221,7 @@ Once a run is done, failed or stopped, **Open pull request** delivers the work o
 It is refused, before anything is pushed:
 
 - while the run goes: "This run is still going, so its work cannot be delivered yet.";
+- for a repository the run has no copy in: "No working copy {name} is in this run." (`invalid_repository`);
 - for a branch with nothing past its base: "{name}'s branch {branch} has no commits to deliver.";
 - when the base has commits `origin` has not got: "{name}'s branch {base} has commits that are not on origin. Push them first, so they are not published with the run's work.";
 - for a repository that is public (or may be), until you confirm, on every press: "This repository is public. The run's work will be visible to anyone. Confirm that before opening the pull request."

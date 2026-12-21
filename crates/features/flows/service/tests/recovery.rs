@@ -324,12 +324,42 @@ async fn rows_of(store: &Store, id: FlowRunId) -> Vec<Vec<String>> {
     all
 }
 
+/// The columns of `flow_runs`, in the order `SELECT *` gives them.
+async fn run_columns(store: &Store) -> Vec<String> {
+    sqlx::query("SELECT name FROM pragma_table_info('flow_runs') ORDER BY cid")
+        .fetch_all(store.reader())
+        .await
+        .must()
+        .iter()
+        .map(|row| row.try_get::<String, _>(0).must())
+        .collect()
+}
+
 async fn raw(store: &Store, sql: &'static str, id: FlowRunId) {
     sqlx::query(sql)
         .bind(id.to_string())
         .execute(store.writer())
         .await
         .must();
+}
+
+/// Stops the run `id` this build cannot read, and checks that of its rows
+/// (`was` before) only the run row's `state`, `ended_at` and `version`
+/// changed: its step rows' `stop_owed` was set, then cleared once the stop
+/// was sent.
+async fn stopped_by_columns(after: &RunWorld, id: FlowRunId, was: &[Vec<String>]) {
+    let stopped = after.runs.stop(id).await.must();
+    assert_eq!(stopped.state, RunState::Stopped);
+    let now = rows_of(&after.store, id).await;
+    assert_eq!(now.len(), was.len());
+    assert_ne!(now[0], was[0]);
+    let names = run_columns(&after.store).await;
+    for (i, name) in names.iter().enumerate() {
+        if !["state", "ended_at", "version"].contains(&name.as_str()) {
+            assert_eq!(now[0][i], was[0][i], "{name}");
+        }
+    }
+    assert_eq!(now[1..], was[1..]);
 }
 
 #[tokio::test]
@@ -418,15 +448,7 @@ async fn a_run_this_build_cannot_read_is_left_as_stored() {
     // Stop still ends them: the run row's state, end and version alone
     // change, and the runner is asked to stop each live attempt.
     for at in [0, 3] {
-        let id = ids[at];
-        let stopped = after.runs.stop(id).await.must();
-        assert_eq!(stopped.state, RunState::Stopped);
-        let now = rows_of(&after.store, id).await;
-        let was = &before[at];
-        assert_eq!(now.len(), was.len());
-        assert_ne!(now[0], was[0]);
-        // `stop_owed` was set, then cleared once the stop was sent.
-        assert_eq!(now[1..], was[1..]);
+        stopped_by_columns(&after, ids[at], &before[at]).await;
     }
     assert_eq!(
         after.runner.stopped(),
