@@ -4628,6 +4628,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/clients/desktop/theme"
+        },
+        {
+          "name": "helmsmith-web-host",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/web-host"
         }
       ]
     }
