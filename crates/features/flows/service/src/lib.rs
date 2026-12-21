@@ -55,7 +55,7 @@ use crate::plumbing::{MetaGit, Refs};
 use crate::runtime_folder::{runtime_revision, RuntimeFile, RuntimeFolder};
 use crate::save::{file_of, meta_holds, require_revision, write_in_folder, write_in_meta, Change};
 
-pub use crate::error::{BranchBlock, FlowsError};
+pub use crate::error::{BranchBlock, FlowsError, META_HOOK_SENTENCE};
 pub use crate::id::FlowId;
 
 /// The `unreadable` line of a META git cannot read.
@@ -342,14 +342,18 @@ impl FlowsService {
                 let seen = Seen::new(FlowsKept::Meta).with_refs(default_of(&repo), &refs);
                 Ok((seen, Some((git, versions))))
             }
-            Err(e @ FlowsError::Git { .. }) => {
+            Err(e @ (FlowsError::Git { .. } | FlowsError::MetaHookNotSwitchable)) => {
                 tracing::warn!(
                     code = e.code(),
                     "the flows could not be read from META: {e}"
                 );
+                let reason = match e {
+                    FlowsError::MetaHookNotSwitchable => META_HOOK_SENTENCE,
+                    _ => META_UNREADABLE,
+                };
                 lines.push(UnreadableFlow {
                     file: "META".to_owned(),
-                    reason: META_UNREADABLE.to_owned(),
+                    reason: reason.to_owned(),
                 });
                 Ok((Seen::new(FlowsKept::Meta), None))
             }

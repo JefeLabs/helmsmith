@@ -107,6 +107,10 @@ pub enum FlowsError {
     /// A push or a `gh` step failed: its own code and sentence.
     #[error("{}", .0.message)]
     Step(FeedbackFailure),
+    /// A hook in META's configuration has a name git cannot be told to
+    /// switch off, so no git runs on META.
+    #[error("{META_HOOK_SENTENCE}")]
+    MetaHookNotSwitchable,
     #[error("git could not {step} ({})", exit_status_text(.status))]
     Git {
         step: &'static str,
@@ -136,6 +140,8 @@ pub const NEVER_FETCHED_SENTENCE: &str = "META has never been fetched from origi
 pub const HEAD_MOVED_SENTENCE: &str =
     "The branch {branch} changed on GitHub since it was pushed. Look at its pull request there.";
 
+/// `meta_hook_not_switchable`'s sentence, and the list's `META` line for it.
+pub const META_HOOK_SENTENCE: &str = "A hook in META's git configuration has a name Helmsmith cannot switch off, so META is not read. Rename the hook to letters, digits, '.', '_' and '-'.";
 /// `no_remote`'s sentence for META.
 pub const NO_ORIGIN: &str = "META has no remote named origin.";
 /// `no_remote`'s sentence without META.
@@ -179,6 +185,7 @@ impl FlowsError {
             FlowsError::PushAtCommitLimit(_) => "flow_branch_at_commit_limit",
             FlowsError::Unpublished(_) => "unpushed_commits",
             FlowsError::Step(failure) => &failure.code,
+            FlowsError::MetaHookNotSwitchable => "meta_hook_not_switchable",
             FlowsError::Git { .. } => "git_failed",
             FlowsError::Io { .. } | FlowsError::Store(_) | FlowsError::Panicked => "internal",
         }
@@ -208,7 +215,8 @@ impl FlowsError {
             | FlowsError::PublicNotAcknowledged(_)
             | FlowsError::OutOfScope(_)
             | FlowsError::PushAtCommitLimit(_)
-            | FlowsError::Unpublished(_) => StatusCode::CONFLICT,
+            | FlowsError::Unpublished(_)
+            | FlowsError::MetaHookNotSwitchable => StatusCode::CONFLICT,
             FlowsError::FetchFailed(_) | FlowsError::Step(_) => StatusCode::BAD_GATEWAY,
             FlowsError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             FlowsError::Git { .. }

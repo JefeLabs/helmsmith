@@ -3813,3 +3813,28 @@ async fn a_foreign_worktree_with_no_reflog_is_judged_by_its_head() {
     std::fs::remove_dir_all(repo.join(".git/worktrees/foreign/logs")).ok();
     assert!(not_own(&repo, &made, None, &own).await.unwrap());
 }
+
+#[tokio::test]
+async fn a_strict_read_of_the_hooks_says_why_it_refuses() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    init_repo(&repo, "main");
+    plain_git(&repo, &["config", "hook.plain.event", "post-commit"]);
+    assert!(HooksOff::read_strictly_why(&repo).await.is_ok());
+    plain_git(&repo, &["config", "hook.odd name.event", "post-commit"]);
+    assert_eq!(
+        HooksOff::read_strictly_why(&repo).await.err(),
+        Some(HooksNotOff::NameNotSwitchable)
+    );
+    assert!(matches!(
+        HooksOff::read_strictly(&repo).await,
+        Err(GitError::NotSafe)
+    ));
+    assert_eq!(
+        HooksOff::read_strictly_why(&tmp.path().join("gone"))
+            .await
+            .err(),
+        Some(HooksNotOff::Unreadable)
+    );
+}

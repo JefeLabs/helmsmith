@@ -82,8 +82,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// working copy.
 /// 25: flows kept by the daemon: GET /v1/flows, POST /v1/flows/fetch, GET,
 /// PUT (with `replace`) and DELETE /v1/flows/{id}, POST
-/// /v1/flows/{id}/pull-request, a refusal's problem (FlowErrorBody), and the
-/// event flows_changed.
+/// /v1/flows/{id}/pull-request, a refusal's problem (FlowErrorBody), the
+/// refusal meta_hook_not_switchable, and the event flows_changed.
 /// 26: flow runs: POST /v1/intents/{id}/flow-run, GET /v1/flow-runs (by
 /// intent) and /v1/flow-runs/{id} (with ?nodes=1), POST …/stop, …/retry and
 /// …/pull-request, POST /v1/flow-runs/{id}/steps/{step}/decision, …/done,

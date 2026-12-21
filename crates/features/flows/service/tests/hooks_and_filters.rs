@@ -6,7 +6,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::*;
-use helmsmith_flows_service::FlowsError;
+use helmsmith_flows_service::{FlowsError, META_HOOK_SENTENCE};
 use helmsmith_kernel::git;
 use helmsmith_test_support::shell_script;
 use serde_json::json;
@@ -49,6 +49,15 @@ async fn no_hook_and_no_filter_runs_on_a_save_a_delete_or_a_read() {
     }
 }
 
+#[test]
+fn the_hook_s_sentence_says_what_to_do() {
+    assert_eq!(
+        META_HOOK_SENTENCE,
+        "A hook in META's git configuration has a name Helmsmith cannot switch off, so META is \
+         not read. Rename the hook to letters, digits, '.', '_' and '-'."
+    );
+}
+
 #[tokio::test]
 async fn a_configured_hook_whose_name_has_a_space_refuses_every_read_and_write() {
     // Git cannot be told to switch such a hook off by name, so nothing runs on META at all.
@@ -69,20 +78,19 @@ async fn a_configured_hook_whose_name_has_a_space_refuses_every_read_and_write()
                 flows.fetch().await.unwrap_err(),
             ] {
                 assert!(
-                    matches!(
-                        e,
-                        FlowsError::Git {
-                            step: "read META",
-                            ..
-                        }
-                    ),
+                    matches!(e, FlowsError::MetaHookNotSwitchable),
                     "{version}: {e:?}"
+                );
+                assert_eq!(
+                    (e.code(), e.status().as_u16(), e.to_string().as_str()),
+                    ("meta_hook_not_switchable", 409, META_HOOK_SENTENCE),
+                    "{version}"
                 );
             }
             let list = flows.list().await.unwrap();
             assert_eq!(
                 (list.flows.len(), unreadable(&list)),
-                (0, vec![("META".to_owned(), META_UNREADABLE.to_owned())]),
+                (0, vec![("META".to_owned(), META_HOOK_SENTENCE.to_owned())]),
                 "{version}"
             );
         })

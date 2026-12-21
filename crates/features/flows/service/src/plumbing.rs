@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use helmsmith_kernel::git::{self, GitError, HooksOff, Ran};
+use helmsmith_kernel::git::{self, GitError, HooksNotOff, HooksOff, Ran};
 use tokio::process::Command;
 
 use crate::error::{FlowsError, FETCH_ORIGIN, MOVE_BRANCH, READ_META, WRITE_COMMIT};
@@ -80,10 +80,21 @@ impl MetaGit {
     ///
     /// # Errors
     ///
-    /// `Git` (`read META`) when the names cannot be read, or one cannot be
-    /// switched off by name (a space, a quote): no command runs on META.
+    /// `Git` (`read META`) when the names cannot be read;
+    /// `MetaHookNotSwitchable` when one cannot be switched off by name (a
+    /// space, a quote). No command runs on META.
     pub(crate) async fn open(root: &Path) -> Result<MetaGit, FlowsError> {
-        Self::open_reading(root, READ_META).await
+        let hooks = HooksOff::read_strictly_why(root)
+            .await
+            .map_err(|why| match why {
+                HooksNotOff::NameNotSwitchable => FlowsError::MetaHookNotSwitchable,
+                HooksNotOff::Unreadable => FlowsError::git(READ_META, None),
+            })?;
+        Ok(MetaGit {
+            root: root.to_owned(),
+            hooks,
+            read: READ_META,
+        })
     }
 
     /// [`Self::open`] for another repository than META: every failure to
