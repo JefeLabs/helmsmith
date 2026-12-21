@@ -1,8 +1,5 @@
 @import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap");
 @import "tailwindcss";
-/* After Tailwind: React Flow 13 ships its styles in a cascade layer, and a layer declared
- * before Tailwind's `base` loses its button and link styles to the preflight reset. */
-@import "@xyflow/react/dist/style.css";
 
 /* ── Theming contract ───────────────────────────────────────────────
  * Every color the designer paints comes from one of these custom

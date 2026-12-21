@@ -1,6 +1,7 @@
 import type { Edge as SpecEdge } from '@helmsmith/flow-spec';
 import type { Connection, OnEdgesChange, OnNodesChange } from '@xyflow/react';
 import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow } from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
 import { useCallback, useMemo, useRef } from 'react';
 import type { DesignerEdge, DesignerNode } from '../graph-model.ts';
 import { StepNode } from './StepNode.tsx';

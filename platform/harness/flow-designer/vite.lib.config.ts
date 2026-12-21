@@ -1,6 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { unlayerReactFlow } from './unlayer-react-flow.ts';
 
 /**
  * Library build — the embeddable `<FlowDesigner>` (the app build in
@@ -20,7 +21,7 @@ import { defineConfig } from 'vite';
  * — the reason raw-source imports could never work for consumers.
  */
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), unlayerReactFlow()],
   build: {
     outDir: 'dist-lib',
     sourcemap: true,
