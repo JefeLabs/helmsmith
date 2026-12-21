@@ -937,6 +937,60 @@ async fn a_failure_after_the_switch_gives_the_new_home_and_the_next_start_finish
     }
 }
 
+/// A nested home that no one opens again (a removed Workspace's) whose
+/// `moved-to` was not written after the switch: the next start of the
+/// MAIN new home finishes it, from the list its `moved-from` holds, so
+/// every old home is marked and Done is offered. It writes only into an
+/// old folder that is there, never over Done.
+#[tokio::test]
+async fn the_main_home_s_start_finishes_every_nested_home_s_marker() {
+    let user = User::new();
+    make_home(user.tmp.path(), &user.old().join("nested").join("w1"));
+    make_home(user.tmp.path(), &user.old().join("nested").join("w2"));
+    let plan = user.plan(&["w1", "w2"], 0);
+    // The nested homes' markers are written first: none is.
+    let report = move_homes_with(&plan, Fault::Before(Step::MovedTo(0)))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.steps_left);
+    assert_eq!(markers(&plan).0, 0, "an old home was marked");
+    // w2's old folder was removed by hand, and w1 was finished with Done
+    // by an older build: neither is written.
+    let (w1_old, w1_new) = plan.homes[1].clone();
+    let w2_old = plan.homes[2].0.clone();
+    fs::rename(&w2_old, user.tmp.path().join("w2-elsewhere")).unwrap_or_else(|e| panic!("{e}"));
+    let done = serde_json::json!({"to": w1_new, "at": "earlier", "done": true}).to_string();
+    fs::write(w1_old.join("moved-to"), &done).unwrap_or_else(|e| panic!("{e}"));
+
+    start_on(&user.new_home()).await;
+    let top = moved_to(&user.old());
+    assert!(top.to == user.new_home() && !top.done, "the top's marker");
+    assert!(
+        fs::read_to_string(w1_old.join("moved-to")).ok() == Some(done),
+        "a marker saying Done was written over"
+    );
+    assert!(!w2_old.exists(), "a removed old folder was made again");
+
+    // With every old folder there and unmarked, all are marked: Done is
+    // offered with only the main home started.
+    let user = User::new();
+    make_home(user.tmp.path(), &user.old().join("nested").join("w1"));
+    let plan = user.plan(&["w1"], 0);
+    move_homes_with(&plan, Fault::Before(Step::MovedTo(0)))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    start_on(&user.new_home()).await;
+    for (old, new) in &plan.homes {
+        let to = moved_to(old);
+        assert!(to.to == *new && !to.done, "an old home was not marked");
+    }
+    assert!(
+        !plan.homes[1].1.join("run").exists(),
+        "the nested home was started"
+    );
+    forget_old(&plan).unwrap_or_else(|e| panic!("Done was not offered: {e}"));
+}
+
 /// Forget-old reads every home's marker before it writes any Done: with a
 /// nested home's marker missing (a step left), it refuses and marks
 /// nothing.
@@ -949,10 +1003,10 @@ async fn a_missing_nested_marker_means_forget_old_marks_nothing() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(report.steps_left);
-    // The nested home's marker is the one left; write `--from`'s as the
-    // next start on the new home would.
+    // The nested home's marker is the one left (its old folder could not be
+    // written); write `--from`'s as a start would.
     start_on(&user.new_home()).await;
-    assert!(!plan.homes[1].0.join("moved-to").exists());
+    fs::remove_file(plan.homes[1].0.join("moved-to")).unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(forget_old(&plan), Err(MoveError::Plan(_))));
     assert!(!moved_to(&user.old()).done, "--from was marked Done");
 }

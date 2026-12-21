@@ -398,19 +398,31 @@ pub struct Home {
 }
 
 /// What `moved-from` holds, in a new home a move made: the old home, its
-/// label hash (the containers' label of the old home), and the move's time.
-/// `Debug` prints no path.
+/// label hash (the containers' label of the old home), the move's time,
+/// and, in the move's main new home only, each nested home it moved with
+/// it, so that home's start can finish their old homes' markers. `Debug`
+/// prints no path.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovedFrom {
     pub from: PathBuf,
     pub label: String,
     pub at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested: Vec<NestedMove>,
+}
+
+/// A nested home a move moved: its old home and its new place.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NestedMove {
+    pub from: PathBuf,
+    pub to: PathBuf,
 }
 
 impl fmt::Debug for MovedFrom {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MovedFrom")
             .field("at", &self.at)
+            .field("nested", &self.nested.len())
             .finish_non_exhaustive()
     }
 }
@@ -1007,6 +1019,7 @@ mod tests {
             from: from.into(),
             label: "label".into(),
             at: "20261218T000000Z".into(),
+            nested: Vec::new(),
         })
         .unwrap()
     }
@@ -1071,7 +1084,11 @@ mod tests {
             MovedFrom {
                 from: "/path/to/old".into(),
                 label: "l".into(),
-                at: "t".into()
+                at: "t".into(),
+                nested: vec![NestedMove {
+                    from: "/path/to/old/nested".into(),
+                    to: "/path/to/new/nested".into(),
+                }],
             }
         );
         assert!(!text.contains("/path/to/old"), "{text}");

@@ -57,7 +57,7 @@ use crate::sign_ins::record::{self, RECORD_VERSION, SIGN_INS_KEY};
 use crate::store::{Store, StoreError};
 use helmsmith_protocol::agent::AgentProgram;
 pub use helmsmith_protocol::daemon::MovedFrom;
-use helmsmith_protocol::daemon::{INSTANCE_LOCK_FILE, MOVED_FROM, MOVED_TO};
+use helmsmith_protocol::daemon::{NestedMove, INSTANCE_LOCK_FILE, MOVED_FROM, MOVED_TO};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sign_ins::SignInChoice;
 
@@ -648,17 +648,7 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
         }
     }
     failed(Step::MovedFrom)?;
-    for (((old, _), staged), label) in plan.homes.iter().zip(&staged).zip(&labels) {
-        let moved = MovedFrom {
-            from: old.clone(),
-            label: label.clone(),
-            at: plan.stamp.clone(),
-        };
-        write_new_private(
-            &staged.join(MOVED_FROM),
-            &serde_json::to_vec(&moved).map_err(io::Error::other)?,
-        )?;
-    }
+    write_moved_from(plan, &staged, &labels)?;
     failed(Step::Switch)?;
     fs::rename(&staging, to)?;
     // The move is done: what follows only marks the old homes.
@@ -667,6 +657,35 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
         report.steps_left = true;
     }
     Ok(report)
+}
+
+/// Each new home's `moved-from`, in its place in the copy (`staged`): its
+/// old home, that home's label and the move's time. The main new home also
+/// lists the nested homes: its start finishes their old homes' markers,
+/// since one the app no longer opens never starts.
+fn write_moved_from(plan: &MovePlan, staged: &[PathBuf], labels: &[String]) -> io::Result<()> {
+    let nested: Vec<NestedMove> = plan
+        .homes
+        .iter()
+        .skip(1)
+        .map(|(from, to)| NestedMove {
+            from: from.clone(),
+            to: to.clone(),
+        })
+        .collect();
+    for (k, (((old, _), staged), label)) in plan.homes.iter().zip(staged).zip(labels).enumerate() {
+        let moved = MovedFrom {
+            from: old.clone(),
+            label: label.clone(),
+            at: plan.stamp.clone(),
+            nested: if k == 0 { nested.clone() } else { Vec::new() },
+        };
+        write_new_private(
+            &staged.join(MOVED_FROM),
+            &serde_json::to_vec(&moved).map_err(io::Error::other)?,
+        )?;
+    }
+    Ok(())
 }
 
 /// Each old home's `moved-to`, the nested homes' first and `--from`'s
@@ -1373,8 +1392,11 @@ pub fn forget_old(plan: &MovePlan) -> Result<(), MoveError> {
     Ok(())
 }
 
-/// At a start on a moved home (one holding `moved-from`): once for that old
-/// home, the sign-in folders that stayed there are stored as the programs'
+/// At a start on a moved home (one holding `moved-from`): its old home's
+/// `moved-to` is finished if a step left it, and the main new home's start
+/// does so for each nested home its marker lists too (one the app no
+/// longer opens never starts), as [`finish_old_marker`] allows. Then,
+/// once for that old home, the sign-in folders that stayed there are stored as the programs'
 /// own folders, so each keeps signing in where it did. Claude Code's is
 /// stored when it signs in from its own folder, agy's when its folder is
 /// there; an entry already stored is kept. The record is written through
@@ -1393,8 +1415,16 @@ pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<Move
     };
     let moved: MovedFrom = serde_json::from_slice(&text)
         .map_err(|_| MoveError::Plan("the home's moved-from marker cannot be read"))?;
-    if finish_old_marker(home, &moved).is_err() {
-        tracing::warn!("a moved home's old marker could not be written");
+    let markers = std::iter::once((moved.from.as_path(), home)).chain(
+        moved
+            .nested
+            .iter()
+            .map(|nested| (nested.from.as_path(), nested.to.as_path())),
+    );
+    for (old, new) in markers {
+        if finish_old_marker(old, new, &moved.at).is_err() {
+            tracing::warn!("a moved home's old marker could not be written");
+        }
     }
     store_kept_folders(store, &moved).await?;
     Ok(Some(moved))
@@ -1434,19 +1464,20 @@ async fn store_kept_folders(store: &Store, moved: &MovedFrom) -> Result<(), Move
     Ok(())
 }
 
-/// The old home's `moved-to`, when the move's step after its switch did not
-/// write it: written only into an old home that is a folder holding none.
-/// Nothing is made when the old home is gone, and a marker that is there
-/// (one saying Done) is never written over.
-fn finish_old_marker(home: &Path, moved: &MovedFrom) -> io::Result<()> {
-    let is_folder = fs::symlink_metadata(&moved.from).is_ok_and(|found| found.is_dir());
-    let marker = moved.from.join(MOVED_TO);
+/// The old home `old`'s `moved-to`, naming its new home `new`, when the
+/// move's step after its switch did not write it: written only into an old
+/// home that is a folder holding none. Nothing is made when the old home
+/// is gone, and a marker that is there (one saying Done) is never written
+/// over.
+fn finish_old_marker(old: &Path, new: &Path, at: &str) -> io::Result<()> {
+    let is_folder = fs::symlink_metadata(old).is_ok_and(|found| found.is_dir());
+    let marker = old.join(MOVED_TO);
     if !is_folder || fs::symlink_metadata(&marker).is_ok() {
         return Ok(());
     }
     let to = MovedTo {
-        to: home.to_path_buf(),
-        at: moved.at.clone(),
+        to: new.to_path_buf(),
+        at: at.to_owned(),
         done: false,
     };
     write_new_private(&marker, &serde_json::to_vec(&to).map_err(io::Error::other)?)?;
