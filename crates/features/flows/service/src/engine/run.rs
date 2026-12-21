@@ -153,7 +153,11 @@ impl Run {
                 return Err(Unreadable::Step);
             }
         }
-        let stored_bytes = stored_size(&stored.state_json, &stored.steps);
+        let stored_bytes = stored_size(
+            &stored.state_json,
+            &stored.steps,
+            stored.run.output_json.as_deref(),
+        );
         Ok(Run {
             row: stored.run,
             flow,

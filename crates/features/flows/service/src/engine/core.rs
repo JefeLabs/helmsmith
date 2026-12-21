@@ -1117,7 +1117,12 @@ impl<'a> Engine<'a> {
         self.run.row.state = RunState::Running;
         self.run.row.ended_at = None;
         self.run.row.failure = None;
-        self.run.row.output_json = None;
+        if let Some(output) = self.run.row.output_json.take() {
+            self.force_grow(Delta {
+                add: 0,
+                remove: output.len(),
+            });
+        }
         if let Some(failed) = self.run.book.failed_step.take() {
             self.force_grow(Delta {
                 add: 0,
@@ -1795,7 +1800,19 @@ impl<'a> Engine<'a> {
                 .iter()
                 .any(|r| r.state == StepState::Waiting && r.retry_at.is_some());
             if !self.run.anything_live() && self.run.book.ready.is_empty() && !retry_waits {
-                let (state, failure, output) = ending(self.run);
+                let (mut state, mut failure, mut output) = ending(self.run);
+                // The flow's output is stored with the run: it counts in its 8 MB.
+                if let Some(text) = &output {
+                    let grown = self.grow(Delta {
+                        add: text.len(),
+                        remove: 0,
+                    });
+                    if grown.is_err() {
+                        state = RunState::Failed;
+                        failure = Some(TOO_LARGE.to_owned());
+                        output = None;
+                    }
+                }
                 self.run.row.state = state;
                 self.run.row.failure = failure;
                 self.run.row.output_json = output;
@@ -1912,7 +1929,7 @@ pub(super) fn first_run(id: FlowRunId, new: &NewRun, now: DateTime<Utc>) -> Run 
     };
     trigger_row.version = 0;
     run.steps.push(trigger_row);
-    run.stored_bytes = stored_size(&state_json(&run.state, &run.book), &run.steps);
+    run.stored_bytes = stored_size(&state_json(&run.state, &run.book), &run.steps, None);
     let mut engine = Engine::new(&mut run, &ctx);
     let done = engine.route_exit(&trigger);
     engine.settle(done, &trigger.id);

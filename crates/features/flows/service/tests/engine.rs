@@ -692,3 +692,29 @@ async fn an_ended_run_leaves_no_lock_or_outbox_behind() {
     assert_eq!(w.run(&run).await.state, RunState::Done);
     assert_eq!(w.runs.held_runs(), (0, 0));
 }
+
+#[tokio::test]
+async fn a_drain_dropped_midway_is_delivered_by_the_next_tick() {
+    let w = RunWorld::new().await;
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("t", "b")],
+    ));
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    // The drain is dropped while the runner works on `start a 1`.
+    begun.abort();
+    let ended = tokio::time::timeout(Duration::from_secs(10), begun)
+        .await
+        .must();
+    assert!(ended.is_err_and(|e| e.is_cancelled()));
+    drop(held);
+    // No other caller: the next tick delivers what was left.
+    within("the tick", w.runs.fire_due()).await;
+    assert_eq!(w.runner.calls(), ["start a 1", "start b 1"]);
+}

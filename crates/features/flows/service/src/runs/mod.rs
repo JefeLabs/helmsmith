@@ -199,6 +199,16 @@ impl FlowRuns {
             .ok_or(FlowRunError::RunNotFound(id))
     }
 
+    /// The run's running size as a rebuild of its stored rows counts it.
+    ///
+    /// # Errors
+    ///
+    /// `RunNotFound`; `RunUnreadable`; `Store`.
+    #[cfg(feature = "test-util")]
+    pub async fn rebuilt_bytes(&self, id: FlowRunId) -> Result<usize, FlowRunError> {
+        Ok(self.load(id).await?.stored_bytes)
+    }
+
     /// Remembers the run's running size, for the size's test.
     fn keep_size(&self, id: FlowRunId, bytes: usize) {
         #[cfg(feature = "test-util")]

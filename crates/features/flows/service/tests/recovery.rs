@@ -603,3 +603,40 @@ async fn ended_runs_are_not_taken_up() {
     assert_eq!(rows_of(&after.store, run.id).await, before);
     assert!(log.lines("a stored flow run cannot be read").is_empty());
 }
+
+#[tokio::test]
+async fn a_run_s_output_is_counted_at_a_rebuild() {
+    let w = RunWorld::new().await;
+    let mut value = flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]);
+    value["output"] = serde_json::json!({"kind": "agent-text"});
+    let run = w.begin(value).await;
+    w.exit(&run, "a", 1, ok(&"x".repeat(10_000))).await;
+    assert_eq!(
+        w.run(&run).await.state,
+        helmsmith_protocol::flow_run::RunState::Done
+    );
+    let stored = w.store.stored_run(run.id).await.must().must();
+    let output = stored.run.output_json.clone().must();
+    let rows: usize = stored
+        .steps
+        .iter()
+        .map(|r| {
+            [
+                &r.input_text,
+                &r.output_text,
+                &r.output_json,
+                &r.error_message,
+                &r.note,
+            ]
+            .iter()
+            .map(|t| t.as_ref().map_or(0, String::len))
+            .sum::<usize>()
+                + r.needs_you.as_ref().map_or(0, |n| n.message.len())
+        })
+        .sum();
+    let again = w.restart();
+    assert_eq!(
+        again.runs.rebuilt_bytes(run.id).await.must(),
+        stored.state_json.len() + rows + output.len()
+    );
+}

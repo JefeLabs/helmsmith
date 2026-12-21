@@ -48,10 +48,32 @@ impl FlowRuns {
         self.inner.wake.notify_one();
     }
 
-    /// Applies `Event::Tick` to every run with something due by the clock's
-    /// now. A run that cannot be read has its wake forgotten; one whose
-    /// tick fails otherwise (the store) is looked at again a minute on.
+    /// The runs whose outbox a drain left holding items when it was
+    /// dropped midway.
+    fn stranded(&self) -> Vec<FlowRunId> {
+        self.inner
+            .outboxes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, outbox)| {
+                outbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_stranded()
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Delivers every outbox a drain left stranded, then applies
+    /// `Event::Tick` to every run with something due by the clock's now. A
+    /// run that cannot be read has its wake forgotten; one whose tick fails
+    /// otherwise (the store) is looked at again a minute on.
     pub async fn fire_due(&self) {
+        for id in self.stranded() {
+            self.deliver(id).await;
+        }
         let now = self.parts().clock.now();
         let due: Vec<FlowRunId> = self
             .inner
@@ -93,12 +115,16 @@ impl FlowRuns {
         tokio::spawn(async move {
             loop {
                 let changed = runs.inner.wake.notified();
-                let wait = runs.next_wake().map_or(MAX_TIMER_SLEEP, |at| {
-                    (at - runs.parts().clock.now())
-                        .to_std()
-                        .unwrap_or(Duration::ZERO)
-                        .min(MAX_TIMER_SLEEP)
-                });
+                let wait = if runs.stranded().is_empty() {
+                    runs.next_wake().map_or(MAX_TIMER_SLEEP, |at| {
+                        (at - runs.parts().clock.now())
+                            .to_std()
+                            .unwrap_or(Duration::ZERO)
+                            .min(MAX_TIMER_SLEEP)
+                    })
+                } else {
+                    Duration::ZERO
+                };
                 tokio::select! {
                     () = cancel.cancelled() => return,
                     () = changed => {}

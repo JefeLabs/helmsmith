@@ -1474,3 +1474,47 @@ async fn a_side_effecting_agent_step_is_not_run_again_in_a_cycle() {
     assert_eq!(requests.len(), 3, "a ran once, b twice");
     assert_eq!(s.fx.harness.requests().len(), 3);
 }
+
+#[tokio::test]
+async fn a_flow_output_past_8_mb_fails_the_run() {
+    const MIB: usize = 1024 * 1024;
+    let s = StepWorld::with_steps().await;
+    // `a`'s JSON (under the 1 MB a JSON output may be), then `x` six times
+    // over: what is stored stays under 8 MB until the flow's output is added.
+    let blob = "a".repeat(MIB / 2 + MIB / 20);
+    s.turn(&json!({ "blob": blob }).to_string());
+    let a = with_output(agent("a"), json!({"kind": "json"}));
+    let fields: serde_json::Map<String, Value> = (1..=6)
+        .map(|n| (format!("k{n}"), path("$.nodes.a")))
+        .collect();
+    let x = transform("x", json!({"kind": "object", "fields": fields}));
+    let mut value = flow(vec![trigger("t"), a, x], vec![seq("t", "a"), seq("a", "x")]);
+    value["output"] = json!({"kind": "structured", "schema": {"type": "object"}});
+    let run = s.start_flow(value).await;
+    let failed = s.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(
+        failed.failure.as_deref(),
+        Some("The run's data grew past 8 MB, so the run stopped.")
+    );
+    assert_eq!(failed.steps[2].state, StepState::Done, "x itself fit");
+    assert_eq!(failed.output, None);
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    assert_eq!(stored.run.output_json, None);
+    let rows: usize = stored
+        .steps
+        .iter()
+        .map(|r| {
+            [
+                &r.input_text,
+                &r.output_text,
+                &r.output_json,
+                &r.error_message,
+                &r.note,
+            ]
+            .iter()
+            .map(|t| t.as_ref().map_or(0, String::len))
+            .sum::<usize>()
+        })
+        .sum();
+    assert!(stored.state_json.len() + rows <= 8 * MIB);
+}

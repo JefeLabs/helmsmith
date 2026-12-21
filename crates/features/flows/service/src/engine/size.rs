@@ -60,7 +60,8 @@ pub(crate) fn row_texts(row: &StepRow) -> usize {
         + row.needs_you.as_ref().map_or(0, |n| n.message.len())
 }
 
-/// Everything stored for a run: its state's JSON and its rows' texts.
-pub(crate) fn stored_size(state_json: &str, rows: &[StepRow]) -> usize {
-    state_json.len() + rows.iter().map(row_texts).sum::<usize>()
+/// Everything stored for a run: its state's JSON, its rows' texts, and the
+/// flow's output once it is kept.
+pub(crate) fn stored_size(state_json: &str, rows: &[StepRow], run_output: Option<&str>) -> usize {
+    state_json.len() + rows.iter().map(row_texts).sum::<usize>() + run_output.map_or(0, str::len)
 }

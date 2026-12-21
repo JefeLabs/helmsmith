@@ -171,7 +171,7 @@ flow-spec does not bound these, so Helmsmith checks each before a run, and a val
 Each is this runtime's own:
 
 - **200 executions** of steps in one run: "This run stopped after 200 steps."
-- **8 MB** of everything stored for a run, its data and its steps' rows together: "The run's data grew past 8 MB, so the run stopped." The engine's own steps keep a preview of 2,000 characters of their output on their row. The flow's output, kept once the run is done, is not counted.
+- **8 MB** of everything stored for a run, its data, its steps' rows and the flow's output together: "The run's data grew past 8 MB, so the run stopped." The engine's own steps keep a preview of 2,000 characters of their output on their row. A flow's output that would pass it ends the run `failed` with that sentence and no output.
 - **Agents at once**, 1 to 16, 4 when not set (`/v1/settings/flow-runs`): how many agent steps of one run work at once, counting those waiting on you. A ready agent step past it waits in its place, with "Waiting: this run already has {n} agents working.", and starts when one ends, oldest first. A change applies to live runs at their next event. Other steps never wait on it.
 
 ## How a run ends

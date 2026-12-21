@@ -42,12 +42,19 @@ pub(crate) enum Outgoing {
 pub(crate) struct Outbox {
     queue: VecDeque<Outgoing>,
     draining: bool,
+    /// A drain was dropped holding items: the next tick delivers them.
+    stranded: bool,
 }
 
 impl Outbox {
     /// Nothing queued and nobody draining.
     pub(crate) fn is_idle(&self) -> bool {
         self.queue.is_empty() && !self.draining
+    }
+
+    /// Left holding items by a drain that was dropped midway.
+    pub(crate) fn is_stranded(&self) -> bool {
+        self.stranded
     }
 }
 
@@ -306,7 +313,7 @@ impl FlowRuns {
     pub(crate) async fn deliver(&self, id: FlowRunId) {
         {
             let outbox = self.outbox_of(id);
-            let Some(mut draining) = Draining::claim(&outbox) else {
+            let Some(mut draining) = Draining::claim(&outbox, &self.inner.wake) else {
                 return;
             };
             while let Some(item) = draining.next() {
@@ -413,6 +420,8 @@ fn still_as_started(run: &Run, step: &str, attempt: u32, version: u64) -> bool {
 /// the outbox is empty, or when the drain is dropped or panics part way.
 struct Draining<'a> {
     outbox: &'a Mutex<Outbox>,
+    /// Wakes the timer when the claim is dropped holding items.
+    wake: &'a tokio::sync::Notify,
     /// Whether the claim is still this caller's to release.
     held: bool,
 }
@@ -420,13 +429,18 @@ struct Draining<'a> {
 impl<'a> Draining<'a> {
     /// Claims the outbox (`draining` false to true); none when another
     /// caller holds it.
-    fn claim(outbox: &'a Mutex<Outbox>) -> Option<Self> {
+    fn claim(outbox: &'a Mutex<Outbox>, wake: &'a tokio::sync::Notify) -> Option<Self> {
         let mut inside = outbox.lock().unwrap_or_else(PoisonError::into_inner);
         if inside.draining {
             return None;
         }
         inside.draining = true;
-        Some(Draining { outbox, held: true })
+        inside.stranded = false;
+        Some(Draining {
+            outbox,
+            wake,
+            held: true,
+        })
     }
 
     /// The next item; or, with none, the claim released, under the same
@@ -447,10 +461,16 @@ impl<'a> Draining<'a> {
 impl Drop for Draining<'_> {
     fn drop(&mut self) {
         if self.held {
-            self.outbox
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .draining = false;
+            let stranded = {
+                let mut inside = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+                inside.draining = false;
+                inside.stranded = !inside.queue.is_empty();
+                inside.stranded
+            };
+            // Dropped or panicked midway: the timer delivers what is left.
+            if stranded {
+                self.wake.notify_one();
+            }
         }
     }
 }
