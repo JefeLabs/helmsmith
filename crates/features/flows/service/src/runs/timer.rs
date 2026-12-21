@@ -71,10 +71,15 @@ impl FlowRuns {
     /// The timer: sleeps toward `next_wake` (at most 60 s at a time), then
     /// calls `fire_due`; a change of any run wakes it to look again. Ends
     /// with the task scope.
+    ///
+    /// Its waiting is not one of the scope's tasks, so a run that waits
+    /// (for a retry, say) never keeps the daemon from its idle exit; each
+    /// `fire_due` runs as one while it works. A wake that came due while the
+    /// daemon was down fires when it starts again ([`FlowRuns::recover`]).
     pub fn spawn_timer(&self) {
         let runs = self.clone();
         let cancel = self.parts().tasks.child_token();
-        self.parts().tasks.spawn(async move {
+        tokio::spawn(async move {
             loop {
                 let changed = runs.inner.wake.notified();
                 let wait = runs.next_wake().map_or(MAX_TIMER_SLEEP, |at| {
@@ -86,7 +91,13 @@ impl FlowRuns {
                 tokio::select! {
                     () = cancel.cancelled() => return,
                     () = changed => {}
-                    () = tokio::time::sleep(wait) => runs.fire_due().await,
+                    () = tokio::time::sleep(wait) => {
+                        let firing = runs.clone();
+                        let fired = runs.parts().tasks.spawn(async move { firing.fire_due().await });
+                        if fired.await.is_err() {
+                            tracing::warn!("the flow runs' timer could not apply what was due");
+                        }
+                    }
                 }
             }
         });

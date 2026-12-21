@@ -632,3 +632,25 @@ async fn the_timer_fires_what_is_due_without_a_sleep_in_the_test() {
     }
     assert_eq!(w.runner.stopped(), [("a".to_owned(), 1)]);
 }
+
+#[tokio::test]
+async fn a_waiting_timer_keeps_no_task_of_the_scope_busy() {
+    let w = RunWorld::new().await;
+    let _run = w
+        .begin(flow(
+            vec![
+                trigger("t"),
+                with_policy(agent("a"), json!({"timeout": 90000})),
+            ],
+            vec![seq("t", "a")],
+        ))
+        .await;
+    w.runs.spawn_timer();
+    for _ in 0..1_000 {
+        tokio::task::yield_now().await;
+    }
+    // The daemon's idle exit counts the scope's tasks: a run that waits
+    // must not keep it up.
+    assert_eq!(w.tasks.active_count(), 0);
+    w.tasks.cancel();
+}

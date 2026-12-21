@@ -95,6 +95,8 @@ pub struct RunWorld {
     pub runner: Arc<FakeRunner>,
     pub runs: FlowRuns,
     pub intent: IntentId,
+    /// The runs' task scope.
+    pub tasks: TaskScope,
 }
 
 impl RunWorld {
@@ -109,10 +111,11 @@ impl RunWorld {
 
     fn over(store: Store, bus: EventBus, clock: Arc<FixedClock>, intent: IntentId) -> RunWorld {
         let runner = FakeRunner::new();
+        let tasks = TaskScope::new();
         let runs = FlowRuns::new(RunParts {
             store: store.clone(),
             bus: bus.clone(),
-            tasks: TaskScope::new(),
+            tasks: tasks.clone(),
             clock: clock.clone(),
             runner: runner.clone(),
             flows: None,
@@ -125,6 +128,7 @@ impl RunWorld {
             runner,
             runs,
             intent,
+            tasks,
         }
     }
 
