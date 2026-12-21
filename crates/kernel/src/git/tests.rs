@@ -3526,3 +3526,43 @@ async fn unpublished_not_own_reads_the_head_of_every_other_worktree() {
             .is_err()
     );
 }
+
+/// Writes the refs `lines` (`create <ref> <id>`, one a line) in `repo` in one
+/// transaction, with no reflog of their own.
+fn create_refs(repo: &Path, lines: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .args(["update-ref", "--stdin"])
+        .current_dir(repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(lines.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success(), "update-ref failed");
+}
+
+#[tokio::test]
+async fn many_refs_read_by_their_tip_alone_are_checked_in_one_batch() {
+    let own = ["intent/x"];
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, kept) = unpushed_world(tmp.path());
+    plain_git(&repo, &["branch", "-D", "keep"]);
+    forget_head_s_reflog(&repo);
+    let main = plain_git(&repo, &["rev-parse", "main"]);
+    let published: String = (0..1_500)
+        .map(|n| format!("create refs/pull/{n}/head {main}\n"))
+        .collect();
+    create_refs(&repo, &published);
+    // 1,500 refs, every one published: the run's work is its own.
+    assert!(!unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
+    // One of them holding a commit that is not on origin: refused.
+    create_refs(&repo, &format!("create refs/pull/1500/head {kept}\n"));
+    assert!(unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
+}

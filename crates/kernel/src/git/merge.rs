@@ -492,9 +492,13 @@ pub async fn unpublished_not_own(
 /// listing does not read: any entry of the reflog of a local branch outside `own`, of
 /// `refs/stash`, and of any ref outside `refs/heads/`, `refs/tags/` and `refs/remotes/`
 /// (`refs/keep/*`, `refs/original/*`, a worktree's own refs), and the tip of each such
-/// ref; and every entry of the reflog of `HEAD` in `repo_root` that is not the run's own
-/// ([`head_entries`]). `None` past [`MAX_REFLOGS`] refs or [`OUTPUT_MAX`] of output.
+/// ref; and every entry of a `HEAD` reflog that is not the run's own ([`head_entries`]).
+/// The tips are read with no count cap, all in the one `rev-list --stdin`, so a
+/// repository with many refs of that kind (`refs/pull/*`, `refs/prefetch/*`) is read
+/// whole; only a ref whose reflog git keeps (a file under `logs/`) has its reflog read.
+/// `None` past [`MAX_REFLOGS`] reflogs or [`OUTPUT_MAX`] of output.
 async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
+    let (git_dir, common_dir) = git_folders(repo_root).await?;
     let refs = ["for-each-ref", "--format=%(refname)"];
     let Some(listed) = run_capped(repo_root, &refs, "", OUTPUT_MAX).await? else {
         return Ok(None);
@@ -510,11 +514,13 @@ async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>,
             } else {
                 others.push(name);
             }
-        } else if !name.starts_with("refs/tags/") && !name.starts_with("refs/remotes/") {
-            if name != "refs/stash" {
-                tips.push(format!("{name}^{{commit}}"));
-            }
+        } else if name == "refs/stash" {
             others.push(name);
+        } else if !name.starts_with("refs/tags/") && !name.starts_with("refs/remotes/") {
+            tips.push(format!("{name}^{{commit}}"));
+            if has_log_file(&git_dir, &common_dir, &name).await {
+                others.push(name);
+            }
         }
     }
     if others.len().saturating_add(owned.len()) > MAX_REFLOGS {
@@ -527,7 +533,7 @@ async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>,
         };
         entries.push_str(&logged);
     }
-    let Some(head) = head_entries(repo_root, &owned).await? else {
+    let Some(head) = head_entries(repo_root, &git_dir, &common_dir, &owned).await? else {
         return Ok(None);
     };
     entries.push_str(&head);
@@ -564,20 +570,12 @@ const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 /// no entry that is the run's own. A worktree's file that cannot be read
 /// fails closed (`Failed`). `None` past [`MAX_REFLOGS`] worktrees or
 /// [`OUTPUT_MAX`].
-async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<String>, GitError> {
-    let dirs = [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-        "--git-common-dir",
-    ];
-    let ran = isolated(repo_root, &dirs).await?;
-    ran.ok()?;
-    let text = ran.stdout_text();
-    let mut folders = text.lines().map(std::path::PathBuf::from);
-    let (Some(git_dir), Some(common_dir)) = (folders.next(), folders.next()) else {
-        return Err(GitError::Failed { status: None });
-    };
+async fn head_entries(
+    repo_root: &Path,
+    git_dir: &Path,
+    common_dir: &Path,
+    owned: &[String],
+) -> Result<Option<String>, GitError> {
     let mut own_lines = std::collections::HashSet::new();
     for name in owned {
         let Some(logged) = log_file(&common_dir.join("logs").join(name)).await? else {
@@ -611,7 +609,7 @@ async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<Strin
             break;
         };
         let place = worktree.path();
-        if place == git_dir {
+        if place == *git_dir {
             continue;
         }
         let head = log_file(&place.join("HEAD")).await?.unwrap_or_default();
@@ -637,6 +635,38 @@ async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<Strin
         return Ok(None);
     }
     Ok(Some(entries))
+}
+
+/// `repo_root`'s git folder and its common folder, absolute.
+async fn git_folders(
+    repo_root: &Path,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), GitError> {
+    let dirs = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ];
+    let ran = isolated(repo_root, &dirs).await?;
+    ran.ok()?;
+    let text = ran.stdout_text();
+    let mut folders = text.lines().map(std::path::PathBuf::from);
+    match (folders.next(), folders.next()) {
+        (Some(git_dir), Some(common_dir)) => Ok((git_dir, common_dir)),
+        _ => Err(GitError::Failed { status: None }),
+    }
+}
+
+/// Whether git keeps a reflog of the ref `name` as a file: under `logs/` in
+/// the common folder, or in the git folder for a worktree's own ref.
+async fn has_log_file(git_dir: &Path, common_dir: &Path, name: &str) -> bool {
+    for folder in [common_dir, git_dir] {
+        let kept = tokio::fs::symlink_metadata(folder.join("logs").join(name)).await;
+        if kept.is_ok_and(|meta| !meta.is_dir()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Adds to `entries` the new commit of every line of the reflog `logged`
