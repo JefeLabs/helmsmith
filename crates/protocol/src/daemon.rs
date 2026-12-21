@@ -917,9 +917,26 @@ mod tests {
         assert_eq!(
             resolve_home(
                 &defaults("/u"),
-                &only(&["/u/.smithagents", "/u/.helmsmith/runtime"])
+                &only(&["/u/.smithagents", "/u/.helmsmith", "/u/.helmsmith/runtime"])
             ),
             home("/u/.smithagents", HomeKind::OldNotMoved)
+        );
+    }
+
+    /// `~/.helmsmith` is the TypeScript tools' folder: there with no
+    /// `runtime` inside, it changes nothing.
+    #[test]
+    fn an_existing_helmsmith_folder_with_no_runtime_changes_nothing() {
+        assert_eq!(
+            resolve_home(
+                &defaults("/u"),
+                &only(&["/u/.smithagents", "/u/.helmsmith"])
+            ),
+            home("/u/.smithagents", HomeKind::OldNotMoved)
+        );
+        assert_eq!(
+            resolve_home(&defaults("/u"), &only(&["/u/.helmsmith"])),
+            home("/u/.helmsmith/runtime", HomeKind::New)
         );
     }
 
@@ -945,6 +962,7 @@ mod tests {
                 &defaults("/u"),
                 &only(&[
                     "/u/.smithagents",
+                    "/u/.helmsmith",
                     "/u/.helmsmith/runtime.moving-20261218T000000Z"
                 ])
             ),
