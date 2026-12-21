@@ -14,6 +14,7 @@ mod drive;
 mod error;
 mod pull_request;
 mod recover;
+mod settings;
 mod start;
 mod timer;
 mod view;
@@ -43,6 +44,7 @@ use self::drive::Outbox;
 pub use self::error::{FlowRunError, RUN_UNREADABLE};
 pub use self::pull_request::STILL_GOING;
 pub use self::recover::Recovered;
+pub use self::settings::{AGENTS_AT_ONCE, FLOW_RUN_SETTINGS_KEY};
 pub use self::start::FLOW_RUNNING;
 pub use crate::engine::NewRun;
 

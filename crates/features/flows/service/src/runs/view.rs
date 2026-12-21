@@ -18,6 +18,15 @@ fn held_note(failed: &str) -> String {
     format!("Waiting: {failed} failed, so nothing new starts until it is tried again.")
 }
 
+/// The note of an agent step that waits on the run's agents at once.
+fn limited_note(working: u32) -> String {
+    if working == 1 {
+        "Waiting: this run already has 1 agent working.".to_owned()
+    } else {
+        format!("Waiting: this run already has {working} agents working.")
+    }
+}
+
 /// flow-spec's word for a step's kind.
 fn kind_word(run: &Run, id: &str) -> String {
     run.node(id)
@@ -40,10 +49,15 @@ fn step_of(run: &Run, id: String, state: StepState, attempt: u32) -> FlowRunStep
     let rows: Vec<&StepRow> = run.attempts_of(&id).collect();
     let last = rows.last().copied();
     let held = state == StepState::Waiting && run.row.failure.is_some() && run.is_held(&id);
-    let note = match (last.and_then(|r| r.note.clone()), held) {
-        (Some(note), _) => Some(note),
-        (None, true) => run.book.failed_step.as_deref().map(held_note),
-        (None, false) => None,
+    // A ready agent step left in the queue waits on the run's agents at once.
+    let limited = state == StepState::Waiting
+        && run.is_agent(&id)
+        && run.book.ready.iter().any(|arrival| arrival.step == id);
+    let note = match (last.and_then(|r| r.note.clone()), held, limited) {
+        (Some(note), _, _) => Some(note),
+        (None, true, _) => run.book.failed_step.as_deref().map(held_note),
+        (None, false, true) => Some(limited_note(run.agents_working())),
+        (None, false, false) => None,
     };
     FlowRunStep {
         kind: kind_word(run, &id),

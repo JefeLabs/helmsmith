@@ -102,6 +102,8 @@ pub(crate) fn state_json(state: &FlowRunState, book: &Book) -> String {
 pub(super) struct Engine<'a> {
     run: &'a mut Run,
     now: DateTime<Utc>,
+    /// The most agent steps that work at once.
+    agents_at_once: u32,
     actions: Vec<Action>,
     /// Whether anything of the run changed.
     dirty: bool,
@@ -114,6 +116,7 @@ impl<'a> Engine<'a> {
         Engine {
             run,
             now: ctx.now,
+            agents_at_once: ctx.agents_at_once,
             actions: Vec::new(),
             dirty: false,
             pending: VecDeque::new(),
@@ -582,7 +585,10 @@ impl<'a> Engine<'a> {
         let Some(mut row) = self.row(step, attempt).cloned() else {
             return Ok(());
         };
+        // Its wait is over: what it may still wait on is the run's agents
+        // at once, which the view says.
         row.retry_at = None;
+        row.note = None;
         self.put_row(row);
         let after = self
             .row(step, attempt.saturating_sub(1))
@@ -977,7 +983,11 @@ impl<'a> Engine<'a> {
         let Some(arrival) = self.run.book.ready.get(at) else {
             return false;
         };
-        !self.busy(&arrival.step, arrival.attempt)
+        if self.busy(&arrival.step, arrival.attempt) {
+            return false;
+        }
+        // An agent step past the run's agents at once waits its turn.
+        !self.run.is_agent(&arrival.step) || self.run.agents_working() < self.agents_at_once
     }
 
     /// Whether an attempt of `step` other than `except` runs, waits on the

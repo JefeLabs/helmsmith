@@ -163,6 +163,23 @@ impl Run {
         self.flow.nodes.iter().find(|n| n.id == id)
     }
 
+    /// Whether the flow's step `id` is an agent step.
+    pub(crate) fn is_agent(&self, id: &str) -> bool {
+        self.node(id)
+            .is_some_and(|node| node.kind() == StepKind::Agent)
+    }
+
+    /// The agent steps' attempts that work now: `running` or `needs_you`.
+    pub(crate) fn agents_working(&self) -> u32 {
+        let working = self
+            .steps
+            .iter()
+            .filter(|r| matches!(r.state, StepState::Running | StepState::NeedsYou))
+            .filter(|r| self.is_agent(&r.step_id))
+            .count();
+        u32::try_from(working).unwrap_or(u32::MAX)
+    }
+
     /// Whether the run has ended.
     pub fn ended(&self) -> bool {
         matches!(

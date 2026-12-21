@@ -503,6 +503,14 @@
     },
     {
       "method": "GET",
+      "path": "/v1/settings/flow-runs"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/settings/flow-runs"
+    },
+    {
+      "method": "GET",
       "path": "/v1/settings/operation-caps"
     },
     {
@@ -16736,6 +16744,23 @@
         "runs"
       ],
       "title": "FlowRunList",
+      "type": "object"
+    },
+    "FlowRunSettings": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`GET` and `PUT /v1/settings/flow-runs`: how many agent steps of one run\nwork at once (1 to 16; 4 when not set). A ready agent step past it\nwaits.",
+      "properties": {
+        "agents_at_once": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agents_at_once"
+      ],
+      "title": "FlowRunSettings",
       "type": "object"
     },
     "FolderEntry": {

@@ -1000,3 +1000,49 @@ async fn the_run_s_push_runs_no_hook_and_no_filter() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_setting_reads_its_default_and_refuses_outside_its_range() {
+    let s = world().await;
+    let app = app_with_runs(&s).await;
+    let path = "/v1/settings/flow-runs";
+    assert_eq!(
+        call(&app, Method::GET, path, None).await,
+        (200, json!({"agents_at_once": 4}))
+    );
+    for wrong in [0, 17] {
+        assert_eq!(
+            call(
+                &app,
+                Method::PUT,
+                path,
+                Some(json!({"agents_at_once": wrong}))
+            )
+            .await,
+            (
+                400,
+                json!({"error": "invalid_flow_run_settings", "message": "A flow run's agents at once is 1 to 16."})
+            ),
+            "{wrong}"
+        );
+    }
+    let (status, body) = call(&app, Method::PUT, path, Some(json!({"agents": 2}))).await;
+    assert_eq!((status, body["error"].as_str()), (400, Some("bad_request")));
+    assert_eq!(
+        call(&app, Method::PUT, path, Some(json!({"agents_at_once": 16}))).await,
+        (200, json!({"agents_at_once": 16}))
+    );
+    assert_eq!(
+        call(&app, Method::GET, path, None).await,
+        (200, json!({"agents_at_once": 16}))
+    );
+    s.fx.store
+        .set_setting("flow_run_settings", &json!({"agents_at_once": 99}))
+        .await
+        .must();
+    assert_eq!(
+        call(&app, Method::GET, path, None).await,
+        (200, json!({"agents_at_once": 4}))
+    );
+    assert!(s.fx.harness.requests().is_empty());
+}

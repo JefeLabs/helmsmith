@@ -242,6 +242,22 @@ pub struct StepMergeRequest {
     pub how: MergeHow,
 }
 
+/// `GET` and `PUT /v1/settings/flow-runs`: how many agent steps of one run
+/// work at once (1 to 16; 4 when not set). A ready agent step past it
+/// waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FlowRunSettings {
+    pub agents_at_once: u32,
+}
+
+impl Default for FlowRunSettings {
+    fn default() -> Self {
+        FlowRunSettings { agents_at_once: 4 }
+    }
+}
+
 /// `POST /v1/flow-runs/{id}/pull-request`: the run's branch in one of its
 /// repositories, by the copy's name, delivered as a draft pull request. A
 /// repository that is (or may be) public needs `public_acknowledged`.

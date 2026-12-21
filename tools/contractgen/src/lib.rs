@@ -29,8 +29,8 @@ use helmsmith_protocol::flow::{
     SaveFlowRequest,
 };
 use helmsmith_protocol::flow_run::{
-    FlowRun, FlowRunList, RetryFlowRunRequest, RunPullRequest, RunPullRequestAnswer,
-    StartFlowRunRequest, StepDecisionRequest, StepMergeRequest,
+    FlowRun, FlowRunList, FlowRunSettings, RetryFlowRunRequest, RunPullRequest,
+    RunPullRequestAnswer, StartFlowRunRequest, StepDecisionRequest, StepMergeRequest,
 };
 use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
@@ -253,6 +253,7 @@ macro_rules! wire_types {
             FlowRecord,
             FlowRun,
             FlowRunList,
+            FlowRunSettings,
             FolderEntry,
             FolderListing,
             Health,

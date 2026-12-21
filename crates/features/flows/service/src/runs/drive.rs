@@ -71,11 +71,16 @@ fn ended_by(event: &Event) -> (String, Option<u32>) {
 }
 
 impl FlowRuns {
-    /// What `apply` reads from outside now.
-    pub(crate) fn ctx(&self) -> Ctx {
+    /// What `apply` reads from outside now: the clock, and the setting (its
+    /// default when it cannot be read).
+    pub(crate) async fn ctx(&self) -> Ctx {
+        let agents_at_once = self
+            .settings()
+            .await
+            .map_or(DEFAULT_AGENTS_AT_ONCE, |settings| settings.agents_at_once);
         Ctx {
             now: self.parts().clock.now(),
-            agents_at_once: DEFAULT_AGENTS_AT_ONCE,
+            agents_at_once,
         }
     }
 
@@ -171,7 +176,7 @@ impl FlowRuns {
                 return Ok(());
             }
         }
-        let ctx = self.ctx();
+        let ctx = self.ctx().await;
         let before = run.row.version;
         let (step, ended) = ended_by(&event);
         let panics = self.take_panic();
