@@ -46,28 +46,42 @@ impl FlowStepRunner {
     }
 
     /// The step's copies, each with the run's copy of its repository, in the
-    /// set's order.
+    /// set's order; `None` when either unit's copies cannot be read.
     async fn pairs(
         &self,
         intent: &Intent,
         run_intent: helmsmith_protocol::ids::IntentId,
-    ) -> Vec<Pair> {
+    ) -> Option<Vec<Pair>> {
         let store = &self.parts.store;
-        let steps = store
-            .live_copies(UnitKey::Intent(intent.id))
-            .await
-            .unwrap_or_default();
-        let runs = store
-            .live_copies(UnitKey::Intent(run_intent))
-            .await
-            .unwrap_or_default();
-        steps
-            .into_iter()
-            .filter_map(|step| {
-                let run = runs.iter().find(|r| r.repo_id == step.repo_id)?.clone();
-                Some(Pair { step, run })
-            })
-            .collect()
+        let steps = store.live_copies(UnitKey::Intent(intent.id)).await.ok()?;
+        let runs = store.live_copies(UnitKey::Intent(run_intent)).await.ok()?;
+        Some(
+            steps
+                .into_iter()
+                .filter_map(|step| {
+                    let run = runs.iter().find(|r| r.repo_id == step.repo_id)?.clone();
+                    Some(Pair { step, run })
+                })
+                .collect(),
+        )
+    }
+
+    /// The registered folder of `pair`'s repository and the step branch's
+    /// tip there, read from the store and the repository itself: `Err` with
+    /// what could not be read, never skipped.
+    async fn step_tip(&self, pair: &Pair) -> Result<(std::path::PathBuf, String), Unread> {
+        let Ok(Some(repo)) = self.parts.store.get_repo(pair.step.repo_id).await else {
+            return Err(Unread::Store);
+        };
+        match git::branch_tip(&repo.path, &pair.step.branch).await {
+            Ok(Some(tip)) => Ok((repo.path, tip)),
+            Ok(None) => Err(Unread::BranchGone),
+            Err(_) => {
+                // git's words name the branch, so only the class is logged.
+                tracing::warn!("a step's branch could not be read through git");
+                Err(Unread::Git)
+            }
+        }
     }
 
     /// The run's own branches in `repo`: its branch, and each of its step
@@ -126,26 +140,27 @@ impl FlowStepRunner {
     /// has commits in: `Release` once every one is merged; `Conflict` (a
     /// conflict, a copy with changes, a merge left unfinished) stops there,
     /// the repositories merged before staying merged; the error `MergeRefused`
-    /// for commits not the run's own, a guard that refuses, or no identity.
+    /// for commits not the run's own, a guard that refuses, no identity, and
+    /// anything of the store or of git that cannot be read (never `Release`).
     pub(crate) async fn merge_now(&self, run: FlowRunId, step: &str) -> StepEvent {
         let Some((intent, read)) = self.step_of(run, step).await else {
-            return StepEvent::Release;
+            return merge_refused(Unread::Store.merge_sentence(step, ""));
+        };
+        let Some(pairs) = self.pairs(&intent, read.row.intent_id).await else {
+            return merge_refused(Unread::Store.merge_sentence(step, ""));
         };
         let message = format!("flow {}: merge step {step}", read.row.flow_id);
         let mut merged = 0_u32;
-        for pair in self.pairs(&intent, read.row.intent_id).await {
-            let Ok(Some(repo)) = self.parts.store.get_repo(pair.step.repo_id).await else {
-                continue;
+        for pair in pairs {
+            let name = pair.run.name.as_str();
+            let (root, from) = match self.step_tip(&pair).await {
+                Ok(read) => read,
+                Err(unread) => return merge_refused(unread.merge_sentence(step, name)),
             };
-            let root = repo.path.as_path();
-            let Ok(Some(from)) = git::branch_tip(root, &pair.step.branch).await else {
-                continue;
-            };
-            if git::is_merged_into(root, &from, &pair.run.branch)
-                .await
-                .unwrap_or(false)
-            {
-                continue;
+            match git::is_merged_into(&root, &from, &pair.run.branch).await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(_) => return merge_refused(Unread::Git.merge_sentence(step, name)),
             }
             let own = self.own_branches(run, read.row.intent_id, &pair).await;
             let answer = self
@@ -237,7 +252,9 @@ impl FlowStepRunner {
         if !held_on_conflict {
             return refused(format!("{step} {}", crate::runs::NOT_WAITING_ON_A_MERGE));
         }
-        let pairs = self.pairs(&intent, read.row.intent_id).await;
+        let Some(pairs) = self.pairs(&intent, read.row.intent_id).await else {
+            return refused(Unread::Store.check_sentence(step, ""));
+        };
         match how {
             MergeHow::AskAgent => self.ask_agent(step, &intent, &pairs).await,
             MergeHow::MergedByMe => {
@@ -309,13 +326,11 @@ impl FlowStepRunner {
                     "{step}'s branch is not merged into {branch} in {name} yet."
                 ))
             };
-            let Ok(Some(repo)) = self.parts.store.get_repo(pair.step.repo_id).await else {
-                return not_merged();
+            let (repo_path, tip) = match self.step_tip(pair).await {
+                Ok(read) => read,
+                Err(unread) => return refused(unread.check_sentence(step, name)),
             };
-            let root = repo.path.as_path();
-            let Ok(Some(tip)) = git::branch_tip(root, &pair.step.branch).await else {
-                continue;
-            };
+            let root = repo_path.as_path();
             if !git::is_merged_into(root, &tip, branch)
                 .await
                 .unwrap_or(false)
@@ -323,7 +338,7 @@ impl FlowStepRunner {
                 return not_merged();
             }
             let record = CopyRecord {
-                repository: Some(repo.path.clone()),
+                repository: Some(repo_path.clone()),
                 entry: pair.run.git_entry.clone(),
                 work_tree: pair.run.path.clone().unwrap_or_default(),
             };
@@ -347,6 +362,47 @@ impl FlowStepRunner {
             }
         }
         Ok(())
+    }
+}
+
+/// What a merge, or the check of the person's own, could not read.
+#[derive(Debug, Clone, Copy)]
+enum Unread {
+    /// The store: the step's or the run's copies, or a repository's row.
+    Store,
+    /// The repository itself, through git.
+    Git,
+    /// The step's branch is not in the repository.
+    BranchGone,
+}
+
+impl Unread {
+    /// The sentence of the error `MergeRefused` for `step`, `name` the
+    /// repository's.
+    fn merge_sentence(self, step: &str, name: &str) -> String {
+        match self {
+            Unread::Store => {
+                format!("{step}'s working copies could not be read, so it was not merged.")
+            }
+            Unread::Git => format!("{name} could not be read, so {step} was not merged."),
+            Unread::BranchGone => {
+                format!("{step}'s branch in {name} is gone, so it was not merged.")
+            }
+        }
+    }
+
+    /// The refusal of the person's own merge for `step`, `name` the
+    /// repository's.
+    fn check_sentence(self, step: &str, name: &str) -> String {
+        match self {
+            Unread::Store => {
+                format!("{step}'s working copies could not be read, so your merge was not checked.")
+            }
+            Unread::Git => format!("{name} could not be read, so your merge was not checked."),
+            Unread::BranchGone => {
+                format!("{step}'s branch in {name} is gone, so your merge was not checked.")
+            }
+        }
     }
 }
 

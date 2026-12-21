@@ -319,6 +319,93 @@ async fn i_merged_it_is_refused_until_the_branch_is_in() {
     );
 }
 
+/// `I merged it` on `run`'s `a`, refused with `sentence`.
+async fn i_merged_it_refused(s: &StepWorld, run: &FlowRun, sentence: &str) {
+    match s.runs.step_merge(run.id, "a", MergeHow::MergedByMe).await {
+        Err(e) => assert_eq!(
+            (e.code(), e.to_string()),
+            ("action_refused", sentence.to_owned())
+        ),
+        Ok(_) => panic!("I merged it was not refused"),
+    }
+}
+
+#[tokio::test]
+async fn i_merged_it_is_refused_when_a_repository_cannot_be_read() {
+    let s = world().await;
+    let run = held_conflict(&s).await;
+    let copy = s.copy(run.intent_id, "shop-web");
+    scratch_git(
+        &copy,
+        &[
+            "merge",
+            "-q",
+            "-X",
+            "ours",
+            "--no-edit",
+            "intent/show-hometowns--a",
+        ],
+    );
+    // The store: the step's copies cannot be read.
+    let step = s.step_of(&run, "a").await;
+    let set_created = |at: String| {
+        sqlx::query("UPDATE working_copies SET created_at = ? WHERE intent_id = ?")
+            .bind(at)
+            .bind(step.to_string())
+    };
+    let kept: String =
+        sqlx::query_scalar("SELECT created_at FROM working_copies WHERE intent_id = ? LIMIT 1")
+            .bind(step.to_string())
+            .fetch_one(s.fx.store.writer())
+            .await
+            .must();
+    set_created("not a time".to_owned())
+        .execute(s.fx.store.writer())
+        .await
+        .must();
+    i_merged_it_refused(
+        &s,
+        &run,
+        "a's working copies could not be read, so your merge was not checked.",
+    )
+    .await;
+    set_created(kept).execute(s.fx.store.writer()).await.must();
+    // git: the repository cannot be read.
+    let git = s.web.path.join(".git");
+    let away = s.web.path.join(".git-away");
+    std::fs::rename(&git, &away).must();
+    i_merged_it_refused(
+        &s,
+        &run,
+        "shop-web could not be read, so your merge was not checked.",
+    )
+    .await;
+    std::fs::rename(&away, &git).must();
+    // The step's branch gone.
+    let branch = "refs/heads/intent/show-hometowns--a";
+    let tip = scratch_git(&s.web.path, &["rev-parse", branch])
+        .trim()
+        .to_owned();
+    scratch_git(&s.web.path, &["update-ref", "-d", branch]);
+    i_merged_it_refused(
+        &s,
+        &run,
+        "a's branch in shop-web is gone, so your merge was not checked.",
+    )
+    .await;
+    scratch_git(&s.web.path, &["update-ref", branch, &tip]);
+    let read = s.run(&run).await;
+    assert_eq!(read.steps[1].state, StepState::NeedsYou);
+    // Put right: the person's merge is taken.
+    s.turn_pending(); // b's
+    s.runs
+        .step_merge(run.id, "a", MergeHow::MergedByMe)
+        .await
+        .must();
+    s.until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+}
+
 #[tokio::test]
 async fn i_merged_it_checks_the_run_s_tip_again() {
     let s = world().await;

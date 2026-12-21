@@ -440,3 +440,110 @@ async fn a_chat_turn_while_an_approval_waits_changes_nothing() {
     assert_eq!(s.run_tips(&run, &BOTH), tips);
     assert!(after.steps[2].attempts.is_empty(), "b never started");
 }
+
+/// Approves `a` of `run`, which waits on its approval, then waits for the run to fail:
+/// `a`'s error, the run read then.
+async fn approved_then_refused(s: &StepWorld, run: &FlowRun) -> FlowRun {
+    s.runs
+        .decide(run.id, "a", decision(StepDecision::Approve, &[]))
+        .await
+        .must();
+    let failed = s.until_run(run, |r| r.state == RunState::Failed).await;
+    assert_eq!(failed.steps[1].state, StepState::Failed);
+    assert_eq!(failed.steps[1].error_name.as_deref(), Some("MergeRefused"));
+    failed
+}
+
+/// Writes `at` as the time every copy of the step intent `step` was made: a time that
+/// is not one makes its copies unreadable.
+async fn set_created(s: &StepWorld, step: helmsmith_protocol::ids::IntentId, at: &str) {
+    sqlx::query("UPDATE working_copies SET created_at = ? WHERE intent_id = ?")
+        .bind(at)
+        .bind(step.to_string())
+        .execute(s.fx.store.writer())
+        .await
+        .must();
+}
+
+/// After a refused merge put right, Retry merges `a` into both repositories with
+/// no new turn.
+async fn retried_merges(s: &StepWorld, run: &FlowRun) {
+    s.turn_pending(); // b's
+    s.runs.retry(run.id, "a").await.must();
+    let after = s
+        .until_run(run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        (after.steps[1].attempt, after.steps[1].state),
+        (2, StepState::Done)
+    );
+    for name in BOTH {
+        assert_eq!(merges_of_a(s, run, name), 1, "{name}");
+    }
+    s.requests(2).await;
+    assert_eq!(s.fx.harness.requests().len(), 2, "a's turn and b's only");
+}
+
+#[tokio::test]
+async fn a_merge_that_cannot_read_the_store_is_refused_and_retried() {
+    let s = world().await;
+    let run = waiting(&s, a_then_b()).await;
+    let before = s.run_tips(&run, &BOTH);
+    let step = s.step_of(&run, "a").await;
+    let kept: String =
+        sqlx::query_scalar("SELECT created_at FROM working_copies WHERE intent_id = ? LIMIT 1")
+            .bind(step.to_string())
+            .fetch_one(s.fx.store.writer())
+            .await
+            .must();
+    set_created(&s, step, "not a time").await;
+    let failed = approved_then_refused(&s, &run).await;
+    assert_eq!(
+        failed.steps[1].error_message.as_deref(),
+        Some("a's working copies could not be read, so it was not merged.")
+    );
+    s.queues_drained().await;
+    nothing_merged(&s, &run, &before);
+    set_created(&s, step, &kept).await;
+    retried_merges(&s, &run).await;
+}
+
+#[tokio::test]
+async fn a_merge_that_cannot_read_git_is_refused_and_retried() {
+    let s = world().await;
+    let run = waiting(&s, a_then_b()).await;
+    let before = s.run_tips(&run, &BOTH);
+    let git = s.web.path.join(".git");
+    let away = s.web.path.join(".git-away");
+    std::fs::rename(&git, &away).must();
+    let failed = approved_then_refused(&s, &run).await;
+    assert_eq!(
+        failed.steps[1].error_message.as_deref(),
+        Some("shop-web could not be read, so a was not merged.")
+    );
+    s.queues_drained().await;
+    std::fs::rename(&away, &git).must();
+    nothing_merged(&s, &run, &before);
+    retried_merges(&s, &run).await;
+}
+
+#[tokio::test]
+async fn a_step_branch_that_is_gone_is_not_merged() {
+    let s = world().await;
+    let run = waiting(&s, a_then_b()).await;
+    let before = s.run_tips(&run, &BOTH);
+    let branch = "refs/heads/intent/show-hometowns--a";
+    let tip = scratch_git(&s.web.path, &["rev-parse", branch])
+        .trim()
+        .to_owned();
+    scratch_git(&s.web.path, &["update-ref", "-d", branch]);
+    let failed = approved_then_refused(&s, &run).await;
+    assert_eq!(
+        failed.steps[1].error_message.as_deref(),
+        Some("a's branch in shop-web is gone, so it was not merged.")
+    );
+    s.queues_drained().await;
+    assert_eq!(s.run_tips(&run, &BOTH), before);
+    scratch_git(&s.web.path, &["update-ref", branch, &tip]);
+    retried_merges(&s, &run).await;
+}
