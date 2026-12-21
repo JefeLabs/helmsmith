@@ -1,15 +1,6 @@
 import type { Edge as SpecEdge } from '@helmsmith/flow-spec';
-import type { Connection, EdgeChange, NodeChange } from '@xyflow/react';
-import {
-  applyEdgeChanges,
-  applyNodeChanges,
-  Background,
-  BackgroundVariant,
-  Controls,
-  MarkerType,
-  ReactFlow,
-} from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
+import type { Connection, OnEdgesChange, OnNodesChange } from '@xyflow/react';
+import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow } from '@xyflow/react';
 import { useCallback, useMemo, useRef } from 'react';
 import type { DesignerEdge, DesignerNode } from '../graph-model.ts';
 import { StepNode } from './StepNode.tsx';
@@ -47,7 +38,7 @@ function edgeStyle(edge: SpecEdge): {
 
 /** DesignerEdge[] → rendered edges with stroke/label/marker styling.
  *  Shared by the main canvas and the read-only subflow preview. */
-export function decorateEdges(edges: DesignerEdge[]) {
+export function decorateEdges(edges: DesignerEdge[]): DesignerEdge[] {
   return edges.map((e) => {
     const s = edgeStyle(e.data.edge);
     return {
@@ -83,25 +74,26 @@ export function Canvas({
   const dragActive = useRef(false);
   const rfEdges = useMemo(() => decorateEdges(edges), [edges]);
 
-  const handleNodesChange = useCallback(
-    (changes: NodeChange<DesignerNode>[]) => {
-      if (changes.some((c) => c.type === 'remove')) onRecordPoint();
-      const dragging = changes.some((c) => c.type === 'position' && c.dragging === true);
+  const handleNodesChange = useCallback<OnNodesChange<DesignerNode>>(
+    (changes) => {
+      if (changes.getByType('remove').length > 0) onRecordPoint();
+      const moves = changes.getByType('position');
+      const dragging = moves.some((c) => c.dragging === true);
       if (dragging && !dragActive.current) {
         dragActive.current = true;
         onRecordPoint(); // one entry per drag, at its start
       }
-      if (changes.some((c) => c.type === 'position' && c.dragging === false)) {
+      if (moves.some((c) => c.dragging === false)) {
         dragActive.current = false;
       }
-      onGraphChange(applyNodeChanges(changes, nodes), edges);
+      onGraphChange(changes.applyTo(nodes), edges);
     },
     [nodes, edges, onGraphChange, onRecordPoint],
   );
-  const handleEdgesChange = useCallback(
-    (changes: EdgeChange<DesignerEdge>[]) => {
-      if (changes.some((c) => c.type === 'remove')) onRecordPoint();
-      onGraphChange(nodes, applyEdgeChanges(changes, edges) as DesignerEdge[]);
+  const handleEdgesChange = useCallback<OnEdgesChange<DesignerEdge>>(
+    (changes) => {
+      if (changes.getByType('remove').length > 0) onRecordPoint();
+      onGraphChange(nodes, changes.applyTo(edges));
     },
     [nodes, edges, onGraphChange, onRecordPoint],
   );
@@ -118,6 +110,8 @@ export function Canvas({
       onEdgeClick={(_ev, edge) => onSelect({ type: 'edge', id: edge.id })}
       onPaneClick={() => onSelect(null)}
       fitView
+      // The theming contract in styles.css is one fixed palette; v13 would follow the OS scheme.
+      forceColorMode="light"
       proOptions={{ hideAttribution: false }}
       deleteKeyCode={['Backspace', 'Delete']}
     >
