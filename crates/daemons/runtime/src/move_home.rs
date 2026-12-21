@@ -398,31 +398,49 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
             continue;
         }
         let mut conn = open(&db, true).await?;
-        let rows = sqlx::query(sqlx::AssertSqlSafe(open_agents_query(&mut conn).await?))
-            .fetch_all(&mut conn)
-            .await?;
-        for row in rows {
-            let id: String = row.try_get("id")?;
-            let Ok(agent) = AgentId::from_str(&id) else {
-                continue;
-            };
-            let name: String = row.try_get("name")?;
-            let isolation: String = row.try_get("isolation")?;
-            let sandboxed: bool = row.try_get("sandboxed")?;
-            let has_set: bool = row.try_get("has_set")?;
-            let home = old.clone();
-            if sandboxed {
-                found.push(Blocker::OpenSandbox { agent, name, home });
-            } else if isolation == "container" {
-                found.push(Blocker::OpenContainer { agent, name, home });
-            } else if isolation == "worktree" || has_set {
-                found.push(Blocker::OpenWorkingCopy { agent, name, home });
-            }
-        }
-        found.extend(live_copies(&mut conn, old).await?);
+        let (units, copies) = live_copies(&mut conn, old).await?;
+        found.extend(open_agents(&mut conn, old, &units).await?);
+        found.extend(copies);
         conn.close().await?;
     }
     found.extend(homes_not_in_plan(plan)?);
+    Ok(found)
+}
+
+/// The open agents of `home` whose work is in it, by agent: in a sandbox, a
+/// container or a working copy. One whose unit of work (`units`, the ids
+/// of the intents and sessions blocked by their copies) is named already
+/// for a working copy is not named again: one blocker per unit.
+async fn open_agents(
+    conn: &mut SqliteConnection,
+    home: &Path,
+    units: &[String],
+) -> Result<Vec<Blocker>, MoveError> {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(open_agents_query(&mut *conn).await?))
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut found = Vec::new();
+    for row in rows {
+        let id: String = row.try_get("id")?;
+        let Ok(agent) = AgentId::from_str(&id) else {
+            continue;
+        };
+        let name: String = row.try_get("name")?;
+        let isolation: String = row.try_get("isolation")?;
+        let sandboxed: bool = row.try_get("sandboxed")?;
+        let has_set: bool = row.try_get("has_set")?;
+        let unit: Option<String> = row.try_get("unit")?;
+        let home = home.to_path_buf();
+        if sandboxed {
+            found.push(Blocker::OpenSandbox { agent, name, home });
+        } else if isolation == "container" {
+            found.push(Blocker::OpenContainer { agent, name, home });
+        } else if (isolation == "worktree" || has_set)
+            && unit.is_none_or(|unit| !units.contains(&unit))
+        {
+            found.push(Blocker::OpenWorkingCopy { agent, name, home });
+        }
+    }
     Ok(found)
 }
 
@@ -432,15 +450,19 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
 /// or a closed session's copy holds nothing: the move copies it, and git's
 /// entry still reaches the old copy, since the old folder is kept. Nor
 /// does a removed copy, one inside a sandbox (it has no folder) or one
-/// outside the home; a database older than working copies has none.
-async fn live_copies(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<Blocker>, MoveError> {
+/// outside the home; a database older than working copies has none. The
+/// units' ids, and their blockers.
+async fn live_copies(
+    conn: &mut SqliteConnection,
+    home: &Path,
+) -> Result<(Vec<String>, Vec<Blocker>), MoveError> {
     let tables: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'working_copies'",
     )
     .fetch_one(&mut *conn)
     .await?;
     if tables == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let rows = sqlx::query(
         "SELECT c.path AS path, c.intent_id IS NOT NULL AS of_intent, \
@@ -477,7 +499,7 @@ async fn live_copies(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<Blo
             Blocker::SessionWorkingCopy { name: title, home }
         });
     }
-    Ok(found)
+    Ok((units, found))
 }
 
 /// The nested homes under `--from` that the plan does not name, and the
@@ -597,7 +619,7 @@ fn old_homes_are_there(plan: &MovePlan) -> Result<(), MoveError> {
 /// The query of a home's open agents, with each column a later migration
 /// added read as that migration's default when the database is older: an
 /// agent with no isolation works in a worktree unless it has no branch (a
-/// folder agent), and has no sandbox and no set.
+/// folder agent), and has no sandbox, no set and no unit of work.
 async fn open_agents_query(conn: &mut SqliteConnection) -> Result<String, sqlx::Error> {
     let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('agents')")
         .fetch_all(&mut *conn)
@@ -614,9 +636,15 @@ async fn open_agents_query(conn: &mut SqliteConnection) -> Result<String, sqlx::
         "0"
     };
     let has_set = if has("has_set") { "has_set" } else { "0" };
+    let unit = match (has("intent_id"), has("work_session_id")) {
+        (true, true) => "COALESCE(intent_id, work_session_id)",
+        (true, false) => "intent_id",
+        (false, true) => "work_session_id",
+        (false, false) => "NULL",
+    };
     Ok(format!(
-        "SELECT id, name, {isolation} AS isolation, {sandboxed} AS sandboxed, {has_set} AS has_set \
-         FROM agents WHERE closed_at IS NULL ORDER BY created_at, id"
+        "SELECT id, name, {isolation} AS isolation, {sandboxed} AS sandboxed, {has_set} AS has_set, \
+         {unit} AS unit FROM agents WHERE closed_at IS NULL ORDER BY created_at, id"
     ))
 }
 

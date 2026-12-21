@@ -386,6 +386,17 @@ impl<'a> Units<'a> {
         (id, agent)
     }
 
+    /// An open agent `name` of the intent `intent`, working in its copies.
+    fn intent_agent(&mut self, intent: &str, name: &str) {
+        self.rows.push(format!(
+            "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, state, \
+             created_at, intent_id, has_set) VALUES ('{}', '{name}', '{{}}', '{}', '', \
+             'work/a', 'idle', '2026-12-18T00:00:00Z', '{intent}', 1)",
+            AgentId::new(),
+            self.repos[0]
+        ));
+    }
+
     /// A copy of the unit `unit` (`unit_column` is `intent_id` or
     /// `work_session_id`) of repository `repo` at `path` (none: inside a
     /// sandbox), removed when `removed`.
@@ -428,7 +439,8 @@ impl<'a> Units<'a> {
 
 /// A working copy of an intent not yet resolved blocks the move, even with
 /// no agent open: git still names the copy's folder there. Each intent is
-/// named once, by its title, else its slug; a removed copy, one inside a
+/// named once, by its title, else its slug, and its open agent is not
+/// named beside it; a removed copy, one inside a
 /// sandbox (no folder) and one outside the home do not block. The line
 /// `--check` prints is the one the app reads.
 #[tokio::test]
@@ -438,6 +450,8 @@ async fn a_live_intent_s_working_copy_blocks_the_move() {
     let mut units = Units::new(&user);
     let titled = units.intent("dark-mode", r#"{"title": "Add dark mode"}"#, "sent", 1);
     let untitled = units.intent("fix-login", r#"{"title": "  "}"#, "draft", 2);
+    // Its open agent is not listed beside it: one blocker per unit.
+    units.intent_agent(&titled, "dark-mode-agent");
     let none = units.intent("old-work", r#"{"title": "Old work"}"#, "queued", 3);
     for (repo, name) in [(0, "shop-web"), (1, "shop-api")] {
         let place = units.place("i1", name);
@@ -500,14 +514,14 @@ async fn a_resolved_intent_s_copy_on_disk_does_not_block_the_move() {
     assert!(place.join("shop.txt").is_file(), "the old copy is not kept");
 }
 
-/// A session's copy blocks the move while the session is open, named by
-/// its agent (whose open agent is named too); a closed session's does not.
+/// A session's copy blocks the move while the session is open, named once,
+/// by its agent; a closed session's does not.
 #[tokio::test]
 async fn a_live_session_s_copy_blocks_the_move_and_a_closed_one_s_does_not() {
     let user = User::new();
     let old = user.old();
     let mut units = Units::new(&user);
-    let (open, agent) = units.session("tidy-docs", false, 1);
+    let (open, _) = units.session("tidy-docs", false, 1);
     let (closed, _) = units.session("old-docs", true, 2);
     let place = units.place("s1", "shop-web");
     units.copy("work_session_id", &open, 0, Some(&place), false);
@@ -521,10 +535,10 @@ async fn a_live_session_s_copy_blocks_the_move_and_a_closed_one_s_does_not() {
         home: old.clone(),
     };
     assert!(
-        found == [working_copy(agent, "tidy-docs", &old), session],
-        "the open session is not named, or the closed one is"
+        found == [session],
+        "the open session is not named once, or the closed one is"
     );
-    let line = serde_json::to_value(&found[1]).unwrap_or_else(|e| panic!("{e}"));
+    let line = serde_json::to_value(&found[0]).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         line == serde_json::json!({"blocker": "session_working_copy", "name": "tidy-docs",
             "home": old}),
@@ -532,7 +546,7 @@ async fn a_live_session_s_copy_blocks_the_move_and_a_closed_one_s_does_not() {
     );
     assert!(matches!(
         move_homes(&plan).await,
-        Err(MoveError::Blocked(2))
+        Err(MoveError::Blocked(1))
     ));
 }
 
