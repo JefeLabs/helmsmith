@@ -343,9 +343,16 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
     let Some(attr_source) = guard.attr_source.as_deref() else {
         return Ok(CleanRemoval::NotChecked);
     };
+    // The hooks the repository's configuration names, switched off by name
+    // too: a git that runs hooks from its configuration ignores the switch
+    // by event. A name that cannot be switched off leaves the copy as it is.
+    let Ok(hooks) = HooksOff::read_strictly(&repository).await else {
+        return Ok(CleanRemoval::NotChecked);
+    };
     let place = record.work_tree.to_string_lossy().into_owned();
-    let mut cmd = isolated_command(
+    let mut cmd = isolated_command_with(
         &repository,
+        &hooks,
         &[
             attr_source,
             "-c",
@@ -357,8 +364,11 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
         ],
     );
     stop_above(&mut cmd, &repository);
+    // Its own check of the copy writes no index, so no index hook has an
+    // event to fire on.
     cmd.env("GIT_ATTR_NOSYSTEM", "1")
-        .env("GIT_LFS_SKIP_SMUDGE", "1");
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0");
     let removed = run(cmd, local_timeout(), None, OUTPUT_MAX).await?;
     Ok(if removed.status.success() {
         CleanRemoval::Removed

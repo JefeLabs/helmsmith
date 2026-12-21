@@ -206,7 +206,9 @@ async fn refused_by(fails: Fails) -> (StartWorld, IntentId, FlowRunError) {
         Fails::Scheduled | Fails::NoProgram | Fails::Number => {}
     }
     s.fx.store.save_intent(&row).await.must();
-    let refused = s.runs.start(intent, request).await.unwrap_err();
+    let Err(refused) = s.runs.start(intent, request).await else {
+        panic!("{fails:?} started a run");
+    };
     (s, intent, refused)
 }
 

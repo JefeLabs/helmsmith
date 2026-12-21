@@ -2111,3 +2111,39 @@ async fn a_copy_the_guard_refuses_is_not_checked() {
         assert!(copy.join("a.txt").is_file(), "{case}");
     }
 }
+
+#[tokio::test]
+async fn removing_a_clean_worktree_runs_no_hook_of_the_configuration() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    let note = format!("echo x >> '{}'", marks.join("hook").display());
+    for event in [
+        "post-index-change",
+        "reference-transaction",
+        "post-checkout",
+    ] {
+        let name = format!("marker-{event}");
+        plain_git(&repo, &["config", &format!("hook.{name}.event"), event]);
+        plain_git(&repo, &["config", &format!("hook.{name}.command"), &note]);
+    }
+    // The positive control: the test's own git runs the configured hook
+    // when its status writes the index again (git that runs hooks from its
+    // configuration).
+    make_racy(&copy.join("a.txt"));
+    plain_git(&copy, &["status", "--porcelain"]);
+    let fired = !marks_in(&marks).is_empty();
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    let answer = remove_worktree_if_clean(&record).await.unwrap();
+    assert!(
+        matches!(answer, CleanRemoval::Removed | CleanRemoval::NotChecked),
+        "{answer:?}"
+    );
+    assert_eq!(
+        marks_in(&marks),
+        Vec::<String>::new(),
+        "a configured hook ran (the test's own git ran it: {fired})"
+    );
+}
