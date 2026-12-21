@@ -19,6 +19,7 @@ use helmsmith_protocol::terminal::{
     TerminalClientFrame, TerminalServerFrame, CLOSE_TAKEN_OVER, MAX_FRAME_BYTES, REPLAY_BYTES,
 };
 use helmsmith_terminals_service::{socket, StillOpen};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 use tokio::time::{timeout, timeout_at, Instant};
@@ -218,14 +219,15 @@ async fn typed_until_echoed(peer: &mut Peer, line: &'static str) -> String {
     printed
 }
 
-/// The first sends without pause, a frame always ready, when the second takes over: it is
-/// told at once, and nothing it sends reaches the shell after the second's own input.
+/// The first sends without pause, its frames batched so the socket always has the next one in
+/// hand, when the second takes over and types at once, before the first has its close: the
+/// first is told within 2 s, and nothing it sends reaches the shell after the second's input.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_socket_that_is_taken_over_is_told_at_once_and_fenced_off() {
     // It prints nothing for the first's lines until the second's has come, so the socket has
     // nothing of its own to send; after that, each of the first's lines prints `late`. It reads
-    // as fast as they come, so the first's input is never full and never dropped. What the
-    // first sent before the takeover is all read before the second's line.
+    // as fast as they come. What the first sent before the takeover is all read before the
+    // second's line.
     let world = World::new(
         "stty -echo; printf 'ready\\n'; exec /usr/bin/awk \
          '/^typed/ { if (seen) { print \"late\"; fflush() } next } \
@@ -236,30 +238,38 @@ async fn a_socket_that_is_taken_over_is_told_at_once_and_fenced_off() {
     let url = serve(&world, agent, id).await;
     let mut first = connect(&url).await;
     replay(&mut first).await;
-    let (mut to, mut from) = first.split();
-    // Small frames without pause, so the socket nearly always has the next one in hand.
-    let frame: Vec<u8> = b"typed\r".to_vec();
-    let typing =
-        tokio::spawn(async move { while to.send(Message::binary(frame.clone())).await.is_ok() {} });
-    // The shell has some of it by now.
+    // Frames written straight to the connection, many megabytes at a time, faster than any
+    // socket reads them: the first's socket always has the next one in hand.
+    let MaybeTlsStream::Plain(tcp) = first.into_inner() else {
+        panic!("not a plain connection");
+    };
+    let (mut from, mut to) = tcp.into_split();
+    let typing = tokio::spawn(async move {
+        // FIN and binary; masked, 6 bytes; a mask of zeros; `typed\r`.
+        let frame = [0x82, 0x86, 0, 0, 0, 0, b't', b'y', b'p', b'e', b'd', b'\r'];
+        let batch = frame.repeat(4 * 1024 * 1024 / frame.len());
+        while to.write_all(&batch).await.is_ok() {}
+    });
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let mut second = connect(&url).await;
     let taken = Instant::now();
-    let close = timeout(Duration::from_secs(2), async {
+    let told = tokio::spawn(async move {
+        // The server's close: unmasked, 12 bytes (`taken_over`), the code first.
+        let [high, low] = CLOSE_TAKEN_OVER.to_be_bytes();
+        let close = [0x88, 12, high, low];
+        let mut read = Vec::new();
+        let mut chunk = vec![0; 64 * 1024];
         loop {
-            match from.next().await {
-                Some(Ok(Message::Close(close))) => break close,
-                Some(Ok(_)) => {}
-                _ => panic!("the socket ended with no close"),
+            match from.read(&mut chunk).await {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => read.extend_from_slice(&chunk[..n]),
+            }
+            if read.windows(close.len()).any(|w| w == close) {
+                return Some(taken.elapsed());
             }
         }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("not told within 2 s"));
-    assert_eq!(u16::from(close.unwrap().code), CLOSE_TAKEN_OVER);
-    assert!(taken.elapsed() < Duration::from_secs(2));
-
+    });
     replay(&mut second).await;
     let mut live = typed_until_echoed(&mut second, "second").await;
     // What else the shell answers for a moment after.
@@ -268,12 +278,15 @@ async fn a_socket_that_is_taken_over_is_told_at_once_and_fenced_off() {
     {
         live.push_str(&String::from_utf8_lossy(&more));
     }
-    let after = &live[live.find("got:second").unwrap_or_default()..];
     assert!(
-        !after.contains("got:typed"),
-        "the first reached the shell after"
+        !live.contains("late"),
+        "the first reached the shell after the second"
     );
+    let told = timeout(Duration::from_secs(5), told).await;
     typing.abort();
+    let told = told.unwrap_or_else(|_| panic!("the first was not told within 5 s"));
+    let after = told.unwrap().unwrap_or_else(|| panic!("no 4001 close"));
+    assert!(after < Duration::from_secs(2), "told after {after:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
