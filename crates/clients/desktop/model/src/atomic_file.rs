@@ -25,6 +25,15 @@ pub fn release_home(home: &Path) {
     }
 }
 
+/// Whether this process gave up `home` for a move ([`release_home`]).
+pub fn is_released(home: &Path) -> bool {
+    RELEASED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|done| done == home)
+}
+
 /// [`io::ErrorKind::PermissionDenied`], naming no path, when `path` is under
 /// a data folder given up for a move.
 fn refuse_released(path: &Path) -> io::Result<()> {

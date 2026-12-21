@@ -342,6 +342,12 @@ impl Recorded {
 }
 
 impl MoveSteps for Recorded {
+    fn released(&self) -> bool {
+        self.app_home
+            .as_deref()
+            .is_some_and(atomic_file::is_released)
+    }
+
     fn release(&self) -> LocalBoxFuture<'static, ()> {
         self.push("release".into());
         if let Some(home) = &self.app_home {
@@ -433,6 +439,9 @@ fn move_my_data_stops_the_local_daemons_before_it_runs_the_move() {
 fn a_daemon_that_does_not_stop_ends_the_press_before_the_move() {
     struct Stuck(Recorded);
     impl MoveSteps for Stuck {
+        fn released(&self) -> bool {
+            self.0.released()
+        }
         fn release(&self) -> LocalBoxFuture<'static, ()> {
             self.0.release()
         }
@@ -639,4 +648,49 @@ fn the_card_says_how_a_press_really_ended() {
     let (lines, text) = after_move(moved);
     assert_eq!(text, MOVED_QUIT);
     assert_eq!(lines, ["The move's report could not be read."]);
+}
+
+/// Once a press let go of the data folder, a press of the other card, left
+/// on its older stage, runs nothing: no second move, no Go back or Done
+/// after a move or a Go back.
+#[test]
+fn a_press_after_the_folder_was_let_go_of_runs_nothing() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    user.home(&folder.old_home(), true);
+    user.home(&workspace_folder(&folder.old_home(), &id), true);
+    let steps = Recorded {
+        app_home: Some(folder.old_home()),
+        report: serde_json::json!({"copied_files": 1, "databases": [], "rewritten": [],
+            "listed": [], "kept_in_place": []})
+        .to_string(),
+        ..Recorded::default()
+    };
+    let plan = plan_to_move(&folder, &list);
+    assert!(!steps.released());
+    block_on(move_my_data(&steps, &plan)).unwrap_or_else(|e| panic!("{}", e.why));
+    assert!(steps.released());
+    let after_first = steps.calls();
+
+    let again = block_on(move_my_data(&steps, &plan));
+    assert_eq!(
+        again.map_err(|failed| failed.why),
+        Err(RELEASED_QUIT.to_owned())
+    );
+    let moved = Moved {
+        plan: plan.clone(),
+        not_started: Vec::new(),
+        steps_left: false,
+        others: Vec::new(),
+    };
+    assert_eq!(
+        block_on(go_back(&steps, &moved)),
+        Err(RELEASED_QUIT.to_owned())
+    );
+    assert_eq!(
+        block_on(forget_old(&steps, &plan)),
+        Err(RELEASED_QUIT.to_owned())
+    );
+    assert_eq!(steps.calls(), after_first, "a press ran a step");
 }

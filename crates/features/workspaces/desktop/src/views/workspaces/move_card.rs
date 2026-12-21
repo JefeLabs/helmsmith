@@ -15,13 +15,14 @@ use gpui_kit::{
     TestSupportExt as _, Window,
 };
 
+use crate::data_folder::MoveSteps as _;
 use crate::data_folder::{
     after_go_back, after_move, check, forget_old, go_back, move_my_data, offer_intro, warnings,
     Checked, MoveState, Moved, CHECK_LABEL, DONE_LABEL, GO_BACK_LABEL, GO_BACK_WARNING,
-    MOVED_INTRO, MOVE_LABEL, NOTHING_TEXT, QUIT_LABEL, SHOW_LABEL, TITLE,
+    MOVED_INTRO, MOVE_LABEL, NOTHING_TEXT, QUIT_LABEL, RELEASED_QUIT, SHOW_LABEL, TITLE,
 };
 use crate::shell::Quit;
-use helmsmith_desktop::data_folder::DataFolderMove;
+use helmsmith_desktop::data_folder::{DaemonSteps, DataFolderMove};
 
 /// Element id of the card.
 pub const DATA_FOLDER_ID: &str = "data-folder";
@@ -161,6 +162,9 @@ impl DataFolderCard {
             return;
         };
         let (plan, steps) = (checked.plan.clone(), moves.steps(cx));
+        if self.let_go_of(&steps, cx) {
+            return;
+        }
         tracing::info!("moving the data folder");
         self.stage = Stage::Running("Stopping the daemons and moving your data…");
         cx.notify();
@@ -189,6 +193,9 @@ impl DataFolderCard {
             return;
         };
         let (moved, steps) = (moved.clone(), moves.steps(cx));
+        if self.let_go_of(&steps, cx) {
+            return;
+        }
         tracing::info!("going back to the old data folder");
         self.stage = Stage::Running("Stopping the daemons and setting the new folder aside…");
         cx.notify();
@@ -217,6 +224,9 @@ impl DataFolderCard {
             return;
         };
         let (kept, plan, steps) = (moved.clone(), moved.plan.clone(), moves.steps(cx));
+        if self.let_go_of(&steps, cx) {
+            return;
+        }
         self.stage = Stage::Running("Forgetting the old folder…");
         cx.notify();
         cx.spawn(async move |card, cx| {
@@ -233,6 +243,21 @@ impl DataFolderCard {
             });
         })
         .detach();
+    }
+
+    /// Whether the app already let go of its data folder (the other card
+    /// was pressed): then this card says so, offers only Quit, and its
+    /// press runs nothing.
+    fn let_go_of(&mut self, steps: &DaemonSteps, cx: &mut Context<Self>) -> bool {
+        if !steps.released() {
+            return false;
+        }
+        self.stage = Stage::Released {
+            lines: Vec::new(),
+            text: RELEASED_QUIT.to_owned(),
+        };
+        cx.notify();
+        true
     }
 
     /// The old folder, in the Finder.

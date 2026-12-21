@@ -72,6 +72,7 @@ impl DataFolderMove {
             self.daemon_bin.clone(),
             Box::new(move || release(&async_cx, root.as_ref(), &app_home)),
         )
+        .with_app_home(self.app_home.clone())
     }
 }
 
@@ -105,6 +106,8 @@ fn release(
 pub struct DaemonSteps {
     daemon_bin: PathBuf,
     release: Box<dyn Fn() -> LocalBoxFuture<'static, ()>>,
+    /// The app home a press lets go of, once known.
+    app_home: Option<PathBuf>,
 }
 
 impl DaemonSteps {
@@ -117,11 +120,26 @@ impl DaemonSteps {
         DaemonSteps {
             daemon_bin,
             release,
+            app_home: None,
         }
+    }
+
+    /// These steps, for the app home `app_home`: once it is let go of, no
+    /// press runs.
+    #[must_use]
+    pub fn with_app_home(mut self, app_home: PathBuf) -> DaemonSteps {
+        self.app_home = Some(app_home);
+        self
     }
 }
 
 impl MoveSteps for DaemonSteps {
+    fn released(&self) -> bool {
+        self.app_home
+            .as_deref()
+            .is_some_and(crate::atomic_file::is_released)
+    }
+
     fn release(&self) -> LocalBoxFuture<'static, ()> {
         (self.release)()
     }

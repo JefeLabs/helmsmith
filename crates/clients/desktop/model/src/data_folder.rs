@@ -62,6 +62,10 @@ pub const STILL_OLD_QUIT: &str = "Your data is still in the old folder. Quit Hel
 /// What the card says when Go back did not finish.
 pub const STILL_NEW_QUIT: &str = "Your data is still in the new folder. Quit Helmsmith and open \
      it again.";
+/// What the card says when the app already let go of its data folder, so
+/// a press runs nothing.
+pub const RELEASED_QUIT: &str = "Helmsmith already let go of its data folder. Quit Helmsmith and \
+     open it again.";
 /// What the card says on a moved home until Done.
 pub const MOVED_INTRO: &str = "Your data was moved to the new folder. The old folder is kept \
      until you press Done.";
@@ -682,6 +686,9 @@ pub fn failure_line(stderr: &str) -> String {
 /// What a move's steps do, given by the app (and by a test, which records
 /// them).
 pub trait MoveSteps {
+    /// Whether the app already let go of its data folder: a press, of this
+    /// card or of the other one, ended. No press runs then.
+    fn released(&self) -> bool;
     /// Stops the app's links to its daemons on this computer and its writes
     /// under the data folder: after it, the app starts and saves nothing
     /// there, until it is opened again. The future ends once each link's
@@ -717,6 +724,9 @@ pub async fn move_my_data(
     plan: &MovePlan,
 ) -> Result<MoveReport, MoveFailed> {
     let before = |why| MoveFailed { why, moved: false };
+    if steps.released() {
+        return Err(before(RELEASED_QUIT.to_owned()));
+    }
     steps.release().await;
     for (home, _) in plan.homes(true) {
         steps.stop_daemon(home).await.map_err(before)?;
@@ -742,6 +752,9 @@ struct NewHomeLine {
 /// that did not stop: then nothing is set aside.
 pub async fn go_back(steps: &dyn MoveSteps, moved: &Moved) -> Result<(), String> {
     let plan = &moved.plan;
+    if steps.released() {
+        return Err(RELEASED_QUIT.to_owned());
+    }
     steps.release().await;
     let listed = steps.run(plan.args(MoveMode::ListNewHomes)).await?;
     let mut homes: Vec<PathBuf> = plan
@@ -768,8 +781,12 @@ pub async fn go_back(steps: &dyn MoveSteps, moved: &Moved) -> Result<(), String>
 /// Done: the old folder is no longer read. It is never deleted.
 ///
 /// # Errors
-/// The program's sentence.
+/// [`RELEASED_QUIT`] once a press let go of the data folder, or the
+/// program's sentence.
 pub async fn forget_old(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<(), String> {
+    if steps.released() {
+        return Err(RELEASED_QUIT.to_owned());
+    }
     steps.run(plan.args(MoveMode::ForgetOld)).await.map(drop)
 }
 
