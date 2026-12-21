@@ -424,8 +424,8 @@ pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>
 /// `refs/heads/`, `refs/tags/` and `refs/remotes/`; or from any entry of the
 /// reflog of such a local branch, of `refs/stash` or of such a ref; or from
 /// an entry of the `HEAD` reflog of `repo_root`, or of any linked worktree
-/// but the run's own copies (`own_copies`, the names of their entries under
-/// the common folder's `worktrees/`, as recorded when each was made), that
+/// but the run's own copies (`own_copies`: each one's entry under the common
+/// folder's `worktrees/` and its folder, as recorded when it was made), that
 /// is not a commit the run made on an own branch ([`head_entries`]). The refs are
 /// listed as `--exclude=<each own> --branches --tags --exclude='origin/*'
 /// --remotes --glob=refs/stas[h]`: an `--exclude` applies to the next
@@ -438,19 +438,19 @@ pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>
 /// # Errors
 ///
 /// `UnsafeArgument` (`tip` or `since` not a full id; an `own` empty,
-/// starting with `-` or holding a glob character; an `own_copies` that is
-/// not a plain name); `TimedOut`, `NotInstalled`, `Failed`.
+/// starting with `-` or holding a glob character; an `own_copies` entry that
+/// is not a plain name); `TimedOut`, `NotInstalled`, `Failed`.
 pub async fn unpublished_not_own(
     repo_root: &Path,
     tip: &str,
     since: Option<&str>,
     own: &[&str],
-    own_copies: &[&str],
+    own_copies: &[(&str, &Path)],
 ) -> Result<bool, GitError> {
     let bad_own = own.iter().any(|name| {
         name.is_empty() || name.starts_with('-') || name.contains(['*', '?', '[', '\\'])
     });
-    let bad_copy = own_copies.iter().any(|name| {
+    let bad_copy = own_copies.iter().any(|(name, _)| {
         let mut parts = Path::new(name).components();
         !matches!(
             (parts.next(), parts.next()),
@@ -510,7 +510,7 @@ pub async fn unpublished_not_own(
 async fn reflog_reach(
     repo_root: &Path,
     own: &[&str],
-    own_copies: &[&str],
+    own_copies: &[(&str, &Path)],
 ) -> Result<Option<Vec<u8>>, GitError> {
     let (git_dir, common_dir) = git_folders(repo_root).await?;
     let files_store = ref_store(repo_root).await? == "files";
@@ -576,9 +576,10 @@ const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 /// The new commit of every entry of a `HEAD` reflog that is not the run's
 /// own, one a line: the reflog of `HEAD` in `repo_root`, of the main
 /// checkout's when `repo_root` is a linked worktree, and of every linked
-/// worktree's `HEAD` but the run's own copies (`own_copies`, the names of
-/// their entries under `worktrees/`, as the caller recorded them; never what
-/// a worktree's `HEAD` names now). Every line of every other reflog is
+/// worktree's `HEAD` but the run's own copies (`own_copies`: an entry under
+/// `worktrees/` and the folder the caller recorded for it, taken as the
+/// copy's only while the entry's `gitdir` still names that folder's `.git`;
+/// never what a worktree's `HEAD` names now). Every line of every other reflog is
 /// judged on its own. An entry is the run's own only when an own branch's
 /// reflog (`owned`, full ref names) holds the very same update: the same line
 /// (old id, new id, who, time and message), its action one that makes a
@@ -598,7 +599,7 @@ async fn head_entries(
     (git_dir, common_dir): (&Path, &Path),
     files_store: bool,
     owned: &[String],
-    own_copies: &[&str],
+    own_copies: &[(&str, &Path)],
 ) -> Result<Option<String>, GitError> {
     let mut own_lines = std::collections::HashSet::new();
     for name in owned {
@@ -643,10 +644,15 @@ async fn head_entries(
             break;
         };
         let place = worktree.path();
-        let own_copy = worktree
-            .file_name()
-            .to_str()
-            .is_some_and(|name| own_copies.contains(&name));
+        let name = worktree.file_name();
+        let recorded = own_copies
+            .iter()
+            .find(|(entry, _)| name.to_str() == Some(*entry))
+            .map(|(_, folder)| *folder);
+        let own_copy = match recorded {
+            Some(folder) => still_the_copy(&place, folder).await,
+            None => false,
+        };
         if place == *git_dir || own_copy {
             continue;
         }
@@ -679,6 +685,31 @@ async fn head_entries(
         return Ok(None);
     }
     Ok(Some(entries))
+}
+
+/// Whether the worktree entry `place` is still the copy made at `folder`:
+/// its `gitdir` file, a plain file, names `<folder>/.git`, compared on
+/// canonical paths. A folder that is gone, or anything that cannot be read,
+/// is not.
+async fn still_the_copy(place: &Path, folder: &Path) -> bool {
+    let gitdir = place.join("gitdir");
+    let Ok(meta) = tokio::fs::symlink_metadata(&gitdir).await else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > 4_096 {
+        return false;
+    }
+    let Ok(text) = tokio::fs::read_to_string(&gitdir).await else {
+        return false;
+    };
+    let named = place.join(text.lines().next().unwrap_or_default().trim_end());
+    match (
+        tokio::fs::canonicalize(named).await,
+        tokio::fs::canonicalize(folder.join(".git")).await,
+    ) {
+        (Ok(named), Ok(recorded)) => named == recorded,
+        _ => false,
+    }
 }
 
 /// How `repo_root`'s refs are kept (`files`, `reftable`), as git says

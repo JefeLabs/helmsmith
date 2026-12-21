@@ -251,9 +251,8 @@ async fn to_deliver(
     }
     // Nor does the push take another ref's work along: another local branch,
     // a tag, the stash, another remote's branch, or a reflog's entry.
-    let branches: Vec<&str> = own.branches.iter().map(String::as_str).collect();
-    let copies: Vec<&str> = own.copies.iter().map(String::as_str).collect();
-    let shared = git::unpublished_not_own(git.root(), &tip, None, &branches, &copies)
+    let shared = own
+        .unpublished(git.root(), &tip, None)
         .await
         .map_err(|_| FlowsError::git(READ_REPOSITORY, None))?;
     if shared {
@@ -262,24 +261,72 @@ async fn to_deliver(
     Ok((tip, base))
 }
 
-/// What is the run's own in `copy`'s repository.
+/// What is the run's own in a repository: its branches, and its live copies
+/// there, each by its git entry and folder as recorded. Shared by the run's
+/// pull request and publish, the flows' merge and "I merged it".
+#[derive(Debug, Default)]
 pub(crate) struct OwnRefs {
     /// The run's branch, and the branch of each copy of the run's step
-    /// intents there.
+    /// intents there, removed ones too.
     pub(crate) branches: Vec<String>,
-    /// The git entries of those copies and of `copy`, as recorded.
-    pub(crate) copies: Vec<String>,
+    /// The git entry and folder of each copy still live: a removed copy's
+    /// entry may since name another worktree.
+    pub(crate) copies: Vec<(String, std::path::PathBuf)>,
 }
 
-/// The run's own branches and copies in `copy`'s repository ([`OwnRefs`]).
+impl OwnRefs {
+    /// Adds a copy of the run's: its `branch` always; its `entry` and
+    /// `folder` only while it is live (`removed` false) and has both.
+    pub(crate) fn add(
+        &mut self,
+        branch: &str,
+        entry: Option<&String>,
+        folder: Option<&std::path::PathBuf>,
+        removed: bool,
+    ) {
+        if !self.branches.iter().any(|own| own == branch) {
+            self.branches.push(branch.to_owned());
+        }
+        if let (false, Some(entry), Some(folder)) = (removed, entry, folder) {
+            self.copies.push((entry.clone(), folder.clone()));
+        }
+    }
+
+    /// `unpublished_not_own(root, tip, since, …)` with what is the run's own.
+    ///
+    /// # Errors
+    ///
+    /// git's, as `unpublished_not_own` gives them.
+    pub(crate) async fn unpublished(
+        &self,
+        root: &std::path::Path,
+        tip: &str,
+        since: Option<&str>,
+    ) -> Result<bool, helmsmith_kernel::git::GitError> {
+        let branches: Vec<&str> = self.branches.iter().map(String::as_str).collect();
+        let copies: Vec<(&str, &std::path::Path)> = self
+            .copies
+            .iter()
+            .map(|(entry, folder)| (entry.as_str(), folder.as_path()))
+            .collect();
+        git::unpublished_not_own(root, tip, since, &branches, &copies).await
+    }
+}
+
+/// The run's own branches and live copies in `copy`'s repository ([`OwnRefs`]).
 pub(crate) async fn own_branches(
     intents: &helmsmith_intents_service::IntentService,
     run: FlowRunId,
     intent: helmsmith_protocol::ids::IntentId,
     copy: &UnitCopy,
 ) -> Result<OwnRefs, FlowRunError> {
-    let mut own = vec![copy.branch.clone()];
-    let mut copies: Vec<String> = copy.git_entry.iter().cloned().collect();
+    let mut own = OwnRefs::default();
+    own.add(
+        &copy.branch,
+        copy.git_entry.as_ref(),
+        copy.path.as_ref(),
+        copy.removed,
+    );
     for step in intents.step_intents(intent).await? {
         if step
             .flow_step_origin()
@@ -288,21 +335,17 @@ pub(crate) async fn own_branches(
             continue;
         }
         for row in intents.unit_copies(step.id).await? {
-            if row.repo_id != copy.repo_id {
-                continue;
-            }
-            if let Some(entry) = row.git_entry {
-                copies.push(entry);
-            }
-            if !own.contains(&row.branch) {
-                own.push(row.branch);
+            if row.repo_id == copy.repo_id {
+                own.add(
+                    &row.branch,
+                    row.git_entry.as_ref(),
+                    row.path.as_ref(),
+                    row.removed,
+                );
             }
         }
     }
-    Ok(OwnRefs {
-        branches: own,
-        copies,
-    })
+    Ok(own)
 }
 
 /// `unpushed_commits` for a branch that holds another local branch's

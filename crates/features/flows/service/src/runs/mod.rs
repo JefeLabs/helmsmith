@@ -37,6 +37,8 @@ use crate::engine::{Event, StepEvent, StepRunner};
 use crate::rows::runs::{FlowRunRows, RunRead};
 use crate::FlowsService;
 
+pub(crate) use self::pull_request::OwnRefs;
+
 pub use self::actions::{
     INTENT_RESOLVED, NOT_A_FAILED_RUN, NOT_RUNNING, NOT_WAITING_ON_A_MERGE, NO_MORE_STEPS,
     STOP_ENDED,

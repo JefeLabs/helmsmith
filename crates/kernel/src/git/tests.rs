@@ -2407,11 +2407,7 @@ async fn a_tip_of_its_own_work_shares_nothing_with_other_branches() {
     let tmp = TempDir::new().unwrap();
     let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
     plain_git(&repo, &["branch", "other", "main"]);
-    assert!(
-        !unpublished_not_own(&repo, &tip, None, &["intent/x"], &OWN_COPIES)
-            .await
-            .unwrap()
-    );
+    assert!(!not_own(&repo, &tip, None, &["intent/x"]).await.unwrap());
 }
 
 #[tokio::test]
@@ -2430,18 +2426,10 @@ async fn a_tip_holding_another_branch_s_unpushed_commit_shares_it() {
     );
     plain_git(&copy, &["merge", "-q", "--no-edit", "side"]);
     let tip = plain_git(&copy, &["rev-parse", "HEAD"]).trim().to_owned();
-    assert!(
-        unpublished_not_own(&repo, &tip, None, &["intent/x"], &OWN_COPIES)
-            .await
-            .unwrap()
-    );
+    assert!(not_own(&repo, &tip, None, &["intent/x"]).await.unwrap());
     // Once `side` is on `origin`, nothing unpushed is shared.
     plain_git(&repo, &["push", "-q", "origin", "side"]);
-    assert!(
-        !unpublished_not_own(&repo, &tip, None, &["intent/x"], &OWN_COPIES)
-            .await
-            .unwrap()
-    );
+    assert!(!not_own(&repo, &tip, None, &["intent/x"]).await.unwrap());
 }
 
 #[tokio::test]
@@ -2451,7 +2439,7 @@ async fn the_other_branches_check_refuses_what_it_cannot_say_safely() {
     for own in ["", "-x", "intent/*", "intent/[x]", "intent/x?"] {
         assert!(
             matches!(
-                unpublished_not_own(&repo, &tip, None, &[own], &OWN_COPIES).await,
+                not_own(&repo, &tip, None, &[own]).await,
                 Err(GitError::UnsafeArgument)
             ),
             "{own}"
@@ -2460,14 +2448,14 @@ async fn the_other_branches_check_refuses_what_it_cannot_say_safely() {
     for copy in ["", "..", "a/b", "/abs"] {
         assert!(
             matches!(
-                unpublished_not_own(&repo, &tip, None, &["intent/x"], &[copy]).await,
+                unpublished_not_own(&repo, &tip, None, &["intent/x"], &[(copy, tmp.path())]).await,
                 Err(GitError::UnsafeArgument)
             ),
             "{copy}"
         );
     }
     assert!(matches!(
-        unpublished_not_own(&repo, "HEAD", None, &["intent/x"], &OWN_COPIES).await,
+        not_own(&repo, "HEAD", None, &["intent/x"]).await,
         Err(GitError::UnsafeArgument)
     ));
 }
@@ -3305,10 +3293,20 @@ fn unpushed_world(tmp: &Path) -> (PathBuf, String, String) {
     (repo, tip, kept)
 }
 
-/// The git entries of the run's own copies in the worlds of these tests: the run's copy
-/// (`run-copy`) and another of its own branch (`own-copy`). A name no worktree has is
-/// passed over.
-const OWN_COPIES: [&str; 2] = ["run-copy", "own-copy"];
+/// [`unpublished_not_own`] with the run's own copies of these tests' worlds, beside the
+/// folder `repo_root` is in: the run's copy (`run-copy`) and another of its own branch
+/// (`own-copy`), each where it was made. One no worktree has is passed over.
+async fn not_own(
+    repo_root: &Path,
+    tip: &str,
+    since: Option<&str>,
+    own: &[&str],
+) -> Result<bool, GitError> {
+    let tmp = repo_root.parent().unwrap();
+    let (run, other) = (tmp.join("run-copy"), tmp.join("own-copy"));
+    let copies = [("run-copy", run.as_path()), ("own-copy", other.as_path())];
+    unpublished_not_own(repo_root, tip, since, own, &copies).await
+}
 
 /// Takes out every entry of `HEAD`'s reflog in `repo`, so only the refs a case plants
 /// can find a commit.
@@ -3322,27 +3320,17 @@ async fn unpublished_not_own_reads_branches_and_their_reflogs() {
     // On `keep` only.
     let tmp = TempDir::new().unwrap();
     let (repo, tip, _) = unpushed_world(tmp.path());
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    // `keep` counted as the run's own.
+    assert!(!not_own(&repo, &tip, None, &["intent/x", "keep"])
         .await
         .unwrap());
-    // `keep` counted as the run's own.
-    assert!(
-        !unpublished_not_own(&repo, &tip, None, &["intent/x", "keep"], &OWN_COPIES)
-            .await
-            .unwrap()
-    );
     // `since` holding the commit.
     let kept = plain_git(&repo, &["rev-parse", "keep"]);
-    assert!(
-        !unpublished_not_own(&repo, &tip, Some(&kept), &own, &OWN_COPIES)
-            .await
-            .unwrap()
-    );
+    assert!(!not_own(&repo, &tip, Some(&kept), &own).await.unwrap());
     // Reset away from `keep`, still in its reflog.
     plain_git(&repo, &["branch", "-f", "keep", "main"]);
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
     // The same with reflogs turned off before: refs alone, so not seen.
     let tmp = TempDir::new().unwrap();
     let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
@@ -3356,9 +3344,7 @@ async fn unpublished_not_own_reads_branches_and_their_reflogs() {
     plain_git(&repo, &["merge", "-q", "--no-edit", "keep"]);
     let tip = plain_git(&repo, &["rev-parse", "HEAD"]);
     plain_git(&repo, &["branch", "-f", "keep", "main"]);
-    assert!(!unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
 }
 
 #[tokio::test]
@@ -3370,26 +3356,20 @@ async fn unpublished_not_own_reads_tags_the_stash_and_other_remotes() {
     plain_git(&repo, &["tag", "v-local", &kept]);
     plain_git(&repo, &["branch", "-D", "keep"]);
     forget_head_s_reflog(&repo);
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable only from another remote's branch.
     let tmp = TempDir::new().unwrap();
     let (repo, tip, kept) = unpushed_world(tmp.path());
     plain_git(&repo, &["update-ref", "refs/remotes/upstream/main", &kept]);
     plain_git(&repo, &["branch", "-D", "keep"]);
     forget_head_s_reflog(&repo);
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable from an `origin` branch: published.
     let tmp = TempDir::new().unwrap();
     let (repo, tip, kept) = unpushed_world(tmp.path());
     plain_git(&repo, &["update-ref", "refs/remotes/origin/feature", &kept]);
     plain_git(&repo, &["branch", "-D", "keep"]);
-    assert!(!unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable only from the stash, then only from `stash@{1}`.
     let tmp = TempDir::new().unwrap();
     let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
@@ -3399,16 +3379,12 @@ async fn unpublished_not_own_reads_tags_the_stash_and_other_remotes() {
     plain_git(&repo, &["merge", "-q", "--no-edit", &stashed]);
     let tip = plain_git(&repo, &["rev-parse", "HEAD"]);
     forget_head_s_reflog(&repo);
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
     std::fs::write(repo.join("other.txt"), "other\n").unwrap();
     plain_git(&repo, &["add", "other.txt"]);
     plain_git(&repo, &["stash", "-q"]);
     forget_head_s_reflog(&repo);
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
     // The worktrees of the run's own branches are never read for their `HEAD`.
     let tmp = TempDir::new().unwrap();
     let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
@@ -3418,14 +3394,10 @@ async fn unpublished_not_own_reads_tags_the_stash_and_other_remotes() {
         &repo,
         &["worktree", "add", "-q", place.to_str().unwrap(), "intent/x"],
     );
-    assert!(!unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
     // A published commit.
     let main = plain_git(&repo, &["rev-parse", "main"]);
-    assert!(!unpublished_not_own(&repo, &main, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(!not_own(&repo, &main, None, &own).await.unwrap());
 }
 
 /// A repository with `origin`, the run's branch `intent/x` at `main` in a copy of its
@@ -3460,13 +3432,9 @@ async fn unpublished_not_own_reads_head_s_reflog_and_any_other_ref() {
     let made = plain_git(&copy, &["rev-parse", "HEAD"]);
     plain_git(&copy, &["merge", "-q", "--no-edit", &left]);
     let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
     // The run's own commit alone is its own.
-    assert!(!unpublished_not_own(&repo, &made, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(!not_own(&repo, &made, None, &own).await.unwrap());
     // Taken onto the run's branch by a fast-forward, or by `reset --hard`: the own
     // branch's reflog holds the commit, but not as a commit the run made.
     for how in [
@@ -3479,20 +3447,13 @@ async fn unpublished_not_own_reads_head_s_reflog_and_any_other_ref() {
         args.push(&left);
         plain_git(&copy, &args);
         assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), left);
-        assert!(
-            unpublished_not_own(&repo, &left, None, &own, &OWN_COPIES)
-                .await
-                .unwrap(),
-            "{how:?}"
-        );
+        assert!(not_own(&repo, &left, None, &own).await.unwrap(), "{how:?}");
     }
     // A commit the run made with `HEAD` on its branch in the repository's own folder
     // is its own.
     let tmp = TempDir::new().unwrap();
     let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
-    assert!(!unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable only from a ref outside the branches, tags, remotes and the stash.
     for custom in ["refs/keep/x", "refs/original/refs/heads/keep"] {
         let tmp = TempDir::new().unwrap();
@@ -3502,17 +3463,10 @@ async fn unpublished_not_own_reads_head_s_reflog_and_any_other_ref() {
         // `HEAD`'s reflog holds the commit too (it was made with `HEAD` on `keep`):
         // taken out, so only the ref is left to find it.
         forget_head_s_reflog(&repo);
-        assert!(
-            unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-                .await
-                .unwrap(),
-            "{custom}"
-        );
+        assert!(not_own(&repo, &tip, None, &own).await.unwrap(), "{custom}");
         plain_git(&repo, &["update-ref", "-d", custom]);
         assert!(
-            !unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-                .await
-                .unwrap(),
+            !not_own(&repo, &tip, None, &own).await.unwrap(),
             "{custom}: the control"
         );
     }
@@ -3549,17 +3503,13 @@ async fn unpublished_not_own_reads_the_head_of_every_other_worktree() {
         &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
     );
     plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
-    assert!(unpublished_not_own(&repo, &left, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &left, None, &own).await.unwrap());
     // The run's own copy is not read for its `HEAD`: a merge made there is the run's.
     let tmp = TempDir::new().unwrap();
     let (repo, tip, _) = unpushed_world(tmp.path());
-    assert!(
-        !unpublished_not_own(&repo, &tip, None, &["intent/x", "keep"], &OWN_COPIES)
-            .await
-            .unwrap()
-    );
+    assert!(!not_own(&repo, &tip, None, &["intent/x", "keep"])
+        .await
+        .unwrap());
     // A worktree's reflog that cannot be read refuses.
     let other = tmp.path().join("other-agent");
     plain_git(
@@ -3576,11 +3526,9 @@ async fn unpublished_not_own_reads_the_head_of_every_other_worktree() {
     let entry = repo.join(".git/worktrees/other-agent/logs/HEAD");
     std::fs::remove_file(&entry).unwrap();
     std::fs::create_dir(&entry).unwrap();
-    assert!(
-        unpublished_not_own(&repo, &tip, None, &["intent/x", "keep"], &OWN_COPIES)
-            .await
-            .is_err()
-    );
+    assert!(not_own(&repo, &tip, None, &["intent/x", "keep"])
+        .await
+        .is_err());
 }
 
 /// Writes the refs `lines` (`create <ref> <id>`, one a line) in `repo` in one
@@ -3617,14 +3565,10 @@ async fn many_refs_read_by_their_tip_alone_are_checked_in_one_batch() {
         .collect();
     create_refs(&repo, &published);
     // 1,500 refs, every one published: the run's work is its own.
-    assert!(!unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
     // One of them holding a commit that is not on origin: refused.
     create_refs(&repo, &format!("create refs/pull/1500/head {kept}\n"));
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
-        .await
-        .unwrap());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
 }
 
 #[tokio::test]
@@ -3647,20 +3591,12 @@ async fn unpublished_not_own_reads_the_main_checkout_from_a_linked_worktree() {
         ],
     );
     plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
-    assert!(
-        unpublished_not_own(&registered, &left, None, &own, &OWN_COPIES)
-            .await
-            .unwrap()
-    );
+    assert!(not_own(&registered, &left, None, &own).await.unwrap());
     // The main checkout's reflog that cannot be read refuses.
     let main_log = repo.join(".git/logs/HEAD");
     std::fs::remove_file(&main_log).unwrap();
     std::fs::create_dir(&main_log).unwrap();
-    assert!(
-        unpublished_not_own(&registered, &left, None, &own, &OWN_COPIES)
-            .await
-            .is_err()
-    );
+    assert!(not_own(&registered, &left, None, &own).await.is_err());
 }
 
 #[tokio::test]
@@ -3691,11 +3627,7 @@ async fn a_worktree_on_an_own_branch_is_not_taken_for_the_run_s_copy() {
     plain_git(&foreign, &["switch", "-q", "intent/x--a"]);
     plain_git(&foreign, &["merge", "-q", "--ff-only", &smuggled]);
     // Its `HEAD` names an own branch now, but it is not the run's copy.
-    assert!(
-        unpublished_not_own(&repo, &smuggled, None, &own, &OWN_COPIES)
-            .await
-            .unwrap()
-    );
+    assert!(not_own(&repo, &smuggled, None, &own).await.unwrap());
 }
 
 /// A repository whose refs are kept in a reftable (no `logs/` files), its `main` taken as
@@ -3746,7 +3678,7 @@ async fn a_worktree_with_no_reflog_file_in_another_ref_store_refuses() {
     let left = plain_git(&foreign, &["rev-parse", "HEAD"]);
     plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
     // The foreign worktree's reflog is no file git writes: refused.
-    let answer = unpublished_not_own(&repo, &left, None, &own, &OWN_COPIES).await;
+    let answer = not_own(&repo, &left, None, &own).await;
     assert!(answer.is_err(), "{answer:?}");
 }
 
@@ -3765,7 +3697,99 @@ async fn a_custom_ref_s_reflog_is_read_through_git_in_another_ref_store() {
     plain_git(&repo, &["update-ref", "refs/keep/x", "main"]);
     plain_git(&copy, &["merge", "-q", "--no-edit", &kept]);
     let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
-    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+}
+
+/// The detached commit a foreign worktree at `place` makes and the run's copy
+/// fast-forwards onto, in a world from [`detached_world`]'s repository: its id.
+fn foreign_commit_taken(repo: &Path, copy: &Path, place: &Path) -> String {
+    plain_git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            place.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(place.join("foreign.txt"), "foreign\n").unwrap();
+    plain_git(place, &["add", "foreign.txt"]);
+    plain_git(place, &["commit", "-q", "-m", "foreign"]);
+    let made = plain_git(place, &["rev-parse", "HEAD"]);
+    plain_git(copy, &["reset", "-q", "--hard", "main"]);
+    plain_git(copy, &["merge", "-q", "--ff-only", &made]);
+    made
+}
+
+#[tokio::test]
+async fn a_recorded_entry_is_the_run_s_only_while_it_is_still_that_copy() {
+    let own = ["intent/x", "intent/x--a"];
+    // A step's copy, removed; a foreign worktree then takes its entry name.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    let step = tmp.path().join("step-copy");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x--a",
+            step.to_str().unwrap(),
+            "main",
+        ],
+    );
+    plain_git(&repo, &["worktree", "remove", step.to_str().unwrap()]);
+    std::fs::create_dir(tmp.path().join("elsewhere")).unwrap();
+    let foreign = tmp.path().join("elsewhere").join("step-copy");
+    let made = foreign_commit_taken(&repo, &copy, &foreign);
+    assert!(repo.join(".git/worktrees/step-copy").is_dir());
+    assert!(
+        unpublished_not_own(
+            &repo,
+            &made,
+            None,
+            &own,
+            &[("run-copy", copy.as_path()), ("step-copy", step.as_path())]
+        )
         .await
-        .unwrap());
+        .unwrap(),
+        "a removed copy's entry name"
+    );
+    // A live copy's folder removed outside Helmsmith, its entry recycled.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    let step = tmp.path().join("step-copy");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x--a",
+            step.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::remove_dir_all(&step).unwrap();
+    plain_git(&repo, &["worktree", "prune"]);
+    std::fs::create_dir(tmp.path().join("elsewhere")).unwrap();
+    let foreign = tmp.path().join("elsewhere").join("step-copy");
+    let made = foreign_commit_taken(&repo, &copy, &foreign);
+    assert!(
+        unpublished_not_own(
+            &repo,
+            &made,
+            None,
+            &own,
+            &[("run-copy", copy.as_path()), ("step-copy", step.as_path())]
+        )
+        .await
+        .unwrap(),
+        "a recycled entry"
+    );
 }

@@ -47,6 +47,8 @@ pub struct UnitCopy {
     /// Its entry under the repository's `worktrees/`, as recorded when it was
     /// made.
     pub git_entry: Option<String>,
+    /// Its folder, as recorded when it was made.
+    pub path: Option<std::path::PathBuf>,
 }
 
 /// Why a resolve may not go on now.
@@ -144,6 +146,7 @@ impl IntentService {
                 start_commit: row.start_commit,
                 created_at: row.created_at,
                 git_entry: row.git_entry,
+                path: row.path,
             })
             .collect())
     }

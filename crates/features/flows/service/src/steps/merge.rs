@@ -17,6 +17,7 @@ use super::queue::QueueItem;
 use super::texts::merge_request;
 use super::{refused, FlowStepRunner};
 use crate::engine::{Refused, StepEvent, StepExit};
+use crate::runs::OwnRefs;
 
 /// One repository of a step's work: the step's copy there, and the run's.
 struct Pair {
@@ -84,17 +85,19 @@ impl FlowStepRunner {
         }
     }
 
-    /// The run's own branches in `repo` (its branch, and each of its step
-    /// intents' branches there), and the git entries of its own copies there
-    /// (the run's copy and its step intents' copies), as recorded.
+    /// What is the run's own in `pair`'s repository ([`OwnRefs`]): its
+    /// branch and its copy there, and each of its step intents' branches and
+    /// live copies there.
     async fn own_branches(
         &self,
         run: FlowRunId,
         run_intent: helmsmith_protocol::ids::IntentId,
         pair: &Pair,
-    ) -> (Vec<String>, Vec<String>) {
-        let mut own = vec![pair.run.branch.clone()];
-        let mut copies: Vec<String> = pair.run.git_entry.iter().cloned().collect();
+    ) -> OwnRefs {
+        let mut own = OwnRefs::default();
+        let r = &pair.run;
+        let live = r.removed_at.is_none();
+        own.add(&r.branch, r.git_entry.as_ref(), r.path.as_ref(), !live);
         let steps = self
             .parts
             .intents
@@ -112,18 +115,18 @@ impl FlowStepRunner {
                 .await
                 .unwrap_or_default();
             for copy in found {
-                if copy.repo_id != pair.step.repo_id {
-                    continue;
-                }
-                if let Some(entry) = copy.git_entry {
-                    copies.push(entry);
-                }
-                if !own.contains(&copy.branch) {
-                    own.push(copy.branch);
+                if copy.repo_id == pair.step.repo_id {
+                    let removed = copy.removed_at.is_some();
+                    own.add(
+                        &copy.branch,
+                        copy.git_entry.as_ref(),
+                        copy.path.as_ref(),
+                        removed,
+                    );
                 }
             }
         }
-        (own, copies)
+        own
     }
 
     /// The merge owed of `step`'s `attempt`, made on the run's queue under the
@@ -173,7 +176,7 @@ impl FlowStepRunner {
                 Ok(false) => {}
                 Err(_) => return merge_refused(Unread::Git.merge_sentence(step, name)),
             }
-            let (own, own_copies) = self.own_branches(run, read.row.intent_id, &pair).await;
+            let own = self.own_branches(run, read.row.intent_id, &pair).await;
             let answer = self
                 .parts
                 .agents
@@ -182,8 +185,8 @@ impl FlowStepRunner {
                     pair.step.repo_id,
                     &from,
                     &message,
-                    &own,
-                    &own_copies,
+                    &own.branches,
+                    &own.copies,
                 )
                 .await;
             let (name, branch) = (pair.run.name.as_str(), pair.run.branch.as_str());
@@ -372,13 +375,8 @@ impl FlowStepRunner {
             let Ok(Some(run_tip)) = git::branch_tip(root, branch).await else {
                 return not_merged();
             };
-            let (own, own_copies) = self.own_branches(run, run_intent, pair).await;
-            let own: Vec<&str> = own.iter().map(String::as_str).collect();
-            let own_copies: Vec<&str> = own_copies.iter().map(String::as_str).collect();
-            if git::unpublished_not_own(root, &run_tip, None, &own, &own_copies)
-                .await
-                .unwrap_or(true)
-            {
+            let own = self.own_branches(run, run_intent, pair).await;
+            if own.unpublished(root, &run_tip, None).await.unwrap_or(true) {
                 return refused(format!("{branch} in {name} now holds commits that are not on origin and are not this run's own, so the run cannot go on with it."));
             }
             // The copy clean, and nothing left half merged in it.
