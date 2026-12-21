@@ -273,7 +273,7 @@ pub fn answered(err: &ClientError, status: u16, code: &str) -> bool {
 
 /// The `origin` of [`github_repo_with_local_origin`]: a GitHub address that
 /// names nobody's repository.
-pub const GITHUB_REMOTE: &str = "https://github.com/smithagents-test-invalid/widgets.git";
+pub const GITHUB_REMOTE: &str = "https://github.com/helmsmith-test-invalid/widgets.git";
 
 /// The fake `gh` and `agent-browser` of `crates/daemons/runtime/tests/bin`, copied to
 /// `<scratch>/bin/{gh,agent-browser}` (mode 0755, in a directory of mode

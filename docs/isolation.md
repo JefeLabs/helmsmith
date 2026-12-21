@@ -119,7 +119,7 @@ Helmsmith asks Docker nothing until Container is chosen or an agent runs in a co
 | Installed, not running | `Docker is installed but not running. Start it, then press Check.` |
 | Too old | `Docker 19.3.0 is older than Helmsmith needs (20.10 or later).` |
 | A file that cannot run | `The Docker program --docker-bin gives (/path/to/docker) is not a file that can be run. Start the daemon with another --docker-bin.` |
-| Looking up is switched off | `Containers do not run here: this daemon was started with SMITHAGENTS_NO_ENGINE_LOOKUP=1 and no --docker-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_ENGINE_LOOKUP=0 to use containers.` |
+| Looking up is switched off | `Containers do not run here: this daemon was started with HELMSMITH_NO_ENGINE_LOOKUP=1 and no --docker-bin (the repository sets that variable for everything cargo runs). Start it with HELMSMITH_NO_ENGINE_LOOKUP=0 to use containers.` |
 
 Other lines the group can show: `Docker has not been checked yet. Press Check.` (Docker is wanted and has not been asked), and `Docker's state could not be read from this runtime.` (the daemon did not answer; **Check** tries again). With Docker not ready, the group shows no image row, so there is no **Build image**. New agent's menu still offers a container: choosing it while Docker cannot be used ends with the daemon's sentence in the notice "Could not create the agent". The entry `<name> in a worktree` stays usable under a Container default.
 
@@ -215,7 +215,7 @@ A sandbox adds to a folder or worktree agent's isolation a limit on what its pro
 
 ## Manual check before release (for testers)
 
-No automated test runs Docker, an agent program or the network. After a build, with `SMITHAGENTS_HOME` set to a scratch directory (`/path/to/scratch`) and Docker installed, check:
+No automated test runs Docker, an agent program or the network. After a build, with `HELMSMITH_RUNTIME_HOME` set to a scratch directory (`/path/to/scratch`) and Docker installed, check:
 
 1. Settings, Isolation: choose Container, press Check: `Docker <version> is ready.`, with Docker Desktop's `docker` found through `/usr/local/bin` or `~/.docker/bin` and no setting. Quit Docker and press Check: `Docker is installed but not running. Start it, then press Check.`
 2. Press Build image and confirm: `Building helmsmith-agent:1…`, then `helmsmith-agent:1 is built.` Then `docker run --rm helmsmith-agent:1 claude --version` and `docker run --rm helmsmith-agent:1 git --version` print their versions, and `docker run --rm --user 1000:1000 helmsmith-agent:1 sh -c 'id -u; stat -c %u /work /home/agent'` prints `1000` three times. Once on an Apple silicon Mac and once on an x86-64 machine.

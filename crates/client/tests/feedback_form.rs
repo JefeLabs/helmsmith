@@ -225,8 +225,7 @@ async fn a_retry_posts_to_the_submission_and_decodes_its_outcome() {
     let req = request();
     let mut expected = outcome(&req);
     expected.pushed = true;
-    expected.issue_url =
-        Some("https://github.com/smithagents-test-invalid/widgets/issues/7".into());
+    expected.issue_url = Some("https://github.com/helmsmith-test-invalid/widgets/issues/7".into());
     let (port, server) = answer_once(200, serde_json::to_value(&expected).unwrap()).await;
 
     let got = tokio::time::timeout(PATIENCE, client(port).retry_feedback(req.submission_id))
@@ -342,9 +341,7 @@ fn idea_intent() -> helmsmith_protocol::intent::Intent {
                     explainer: true,
                     diagrams: false,
                     demo_video: false,
-                    pr_url: Some(
-                        "https://github.com/smithagents-test-invalid/widgets/pull/8".into(),
-                    ),
+                    pr_url: Some("https://github.com/helmsmith-test-invalid/widgets/pull/8".into()),
                     not_done: None,
                     implementation_intent_id: None,
                     pr_commit: Some("89abcdef0123456789abcdef0123456789abcdef".into()),

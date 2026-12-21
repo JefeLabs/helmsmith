@@ -1,5 +1,7 @@
 # SmithAgents: Context Console Architecture (Design)
 
+The product is now Helmsmith: this design is kept as it was written, under the product's earlier name.
+
 Status: draft for approval (revision 3, 2026-11-27; revision 2 was 2026-11-23).
 Predecessor: "Intent IDE" v0.20 (pure TypeScript). This is a Rust rewrite.
 

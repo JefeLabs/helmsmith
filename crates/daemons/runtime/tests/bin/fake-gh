@@ -106,13 +106,13 @@ case "$1 $2" in
   "issue create")
     find_body "$@"
     cp "$body" "$dir/issue-body.md" || exit 1
-    print_or issue-url "https://github.com/smithagents-test-invalid/widgets/issues/7"
+    print_or issue-url "https://github.com/helmsmith-test-invalid/widgets/issues/7"
     echo
     ;;
   "pr create")
     find_body "$@"
     cp "$body" "$dir/pr-body.md" || exit 1
-    echo "https://github.com/smithagents-test-invalid/widgets/pull/8"
+    echo "https://github.com/helmsmith-test-invalid/widgets/pull/8"
     ;;
 esac
 exit 0

@@ -12,7 +12,7 @@ use reqwest::{Method, Url};
 
 use crate::services::{CallPurpose, Rules};
 
-pub(crate) const USER_AGENT: &str = concat!("smithagents/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("helmsmith/", env!("CARGO_PKG_VERSION"));
 
 /// Limits and switches for plugin HTTP. It is built in code only, never read
 /// from a file or the environment.

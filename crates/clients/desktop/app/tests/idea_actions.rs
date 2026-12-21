@@ -41,7 +41,7 @@ use helmsmith_protocol::agent::{Agent, AgentState};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{Intent, IntentState, Phase};
 
-const PR_URL: &str = "https://github.com/smithagents-test-invalid/widgets/pull/8";
+const PR_URL: &str = "https://github.com/helmsmith-test-invalid/widgets/pull/8";
 
 /// The shell with the Intents pane on screen.
 struct Opened {

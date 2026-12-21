@@ -380,7 +380,7 @@ pub struct CommandFinder {
     overrides: BTreeMap<String, CommandOverride>,
     /// The commands found only through an override.
     never: BTreeSet<String>,
-    /// Helmsmith-private mise root (`<SMITHAGENTS_HOME>/mise`).
+    /// Helmsmith-private mise root (`<home>/mise`).
     mise_home: Option<PathBuf>,
     /// Never warns of a folder it skips (the warning names the folder).
     quiet: bool,
@@ -1668,7 +1668,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn the_check_environment_has_the_given_and_no_smithagents_variable() {
+    async fn the_check_environment_has_the_given_and_none_of_the_daemon_s_variables() {
         assert!(
             std::env::var_os("HELMSMITH_NO_PROGRAM_LOOKUP").is_some(),
             "cargo sets one in this test's own environment"

@@ -2209,7 +2209,7 @@ fn idea_actions_are_shown_once_the_agent_is_done() {
 #[test]
 fn only_a_github_pull_request_address_is_shown() {
     assert!(shows_pull_request_url(
-        "https://github.com/smithagents-test-invalid/widgets/pull/8"
+        "https://github.com/helmsmith-test-invalid/widgets/pull/8"
     ));
     for bad in [
         "",

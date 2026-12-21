@@ -7,7 +7,7 @@
 /// Base `-o` option values present on every SSH call (commands and port-forwards).
 ///
 /// `ControlMaster=no` and `ControlPersist=no` prevent `ssh` from spawning a
-/// persistent master inside `smithagents`'s process group while still permitting
+/// persistent master inside Helmsmith's process group while still permitting
 /// reuse of an owner's existing ControlMaster unless `ControlPath=none` is added.
 pub const BASE_OPTION_VALUES: [&str; 6] = [
     "BatchMode=yes",

@@ -66,7 +66,7 @@ The daemon samples CPU use and free memory every 5 seconds, and the free space o
 
 - **CPU use.** Each sample is the use of all cores together over the 5 seconds before it, from 0 to 100% (100% means every core is busy). The limit is judged on the mean of the samples of the last 60 seconds, and holds while that mean is above it. It is CPU use, not the system's load average. After the machine has slept for a minute or more, the samples from before are too old to count, so the figure starts again from one fresh sample, and is a minute's mean again once a minute of samples has built up.
 - **Free memory** is the memory that can be given to a new program now, without swapping: on macOS, free, inactive and purgeable memory less the compressed pages; on Linux, the kernel's `MemAvailable`. It is about what a free-memory tool reports, and lower than Activity Monitor's "Memory Pressure" suggests: macOS keeps memory in use for caches, so a healthy machine can show little free. Look at the figure in Settings before choosing a floor: one chosen without looking can hold the queue for good. The limit is judged on the latest sample.
-- **Free disk space** is what the file system says the daemon's user can still write, as `df` shows it. Finder shows more, because it counts space macOS could purge. Two kinds of folder are read: the daemon's home (`<home>`, the runtime's daemon folder: the app home, `~/.smithagents` or `SMITHAGENTS_HOME` when set, for the built-in Workspace's runtime, and `~/.smithagents/app-workspaces/<id>/` for the runtime on this computer of any other Workspace), where the worktrees and the database are, and the folder of every repository of the daemon (such as `/path/to/repo`). The limit is judged on the latest reading.
+- **Free disk space** is what the file system says the daemon's user can still write, as `df` shows it. Finder shows more, because it counts space macOS could purge. Two kinds of folder are read: the daemon's home (`<home>`, the runtime's daemon folder: the app home, `~/.helmsmith/runtime` (or `~/.smithagents` until the data folder is moved) or `HELMSMITH_RUNTIME_HOME` when set, for the built-in Workspace's runtime, and `~/.helmsmith/runtime/app-workspaces/<id>/` for the runtime on this computer of any other Workspace), where the worktrees and the database are, and the folder of every repository of the daemon (such as `/path/to/repo`). The limit is judged on the latest reading.
 
 **A reading that cannot be taken is not available, and its limit holds nothing.** That is: the system gives no figure, a repository's folder is gone, a disk does not answer within 2 seconds (it is not read again until that read ends), and every reading before the daemon's first sample. The Now block then says "CPU use cannot be read on this machine, so its limit is not applied." (and the same with "Memory", and with "Disk space" when no disk has a reading), and the runtime's popover leaves the number out. The daemon logs once when a reading goes and once when it comes back. The other way, holding until a reading comes, would stop all queued work on a machine where it never comes.
 
@@ -258,10 +258,10 @@ All routes are on the daemon's loopback port and, for a daemon started with `--l
 
 With every limit off, nothing about limits can fail a start. With a limit on, each decision to start reads the usage and the plan's readings from the daemon's database; if that read fails, nothing starts: the queue's pass logs the failure and is run again after the next sample, and a Send answers 500 `store_error`.
 
-To look at it by hand (the daemon writes its port and token to `<home>/run/daemon.json`; `<home>` is the app home for the built-in Workspace's runtime, and `~/.smithagents/app-workspaces/<id>/` for the runtime on this computer of any other Workspace):
+To look at it by hand (the daemon writes its port and token to `<home>/run/daemon.json`; `<home>` is the app home for the built-in Workspace's runtime, and `~/.helmsmith/runtime/app-workspaces/<id>/` for the runtime on this computer of any other Workspace):
 
 ```sh
-home=${SMITHAGENTS_HOME:-$HOME/.smithagents}
+home=${HELMSMITH_RUNTIME_HOME:-$HOME/.helmsmith/runtime}
 # home=$home/app-workspaces/<id>   # for the runtime on this computer of another Workspace
 port=$(jq -r .port "$home/run/daemon.json")
 token=$(jq -r .token "$home/run/daemon.json")
@@ -312,7 +312,7 @@ An agent that runs in a container counts as a running agent for **Agents working
 
 ## Manual check before release (for testers)
 
-No automated test reads the real machine to decide anything, or runs a real agent CLI: the tests use a scripted machine, a fixed clock and a fake CLI. After a build, with `SMITHAGENTS_HOME` set to a scratch directory (`/path/to/scratch`), check:
+No automated test reads the real machine to decide anything, or runs a real agent CLI: the tests use a scripted machine, a fixed clock and a fake CLI. After a build, with `HELMSMITH_RUNTIME_HOME` set to a scratch directory (`/path/to/scratch`), check:
 
 1. The Now block's CPU, memory and disk figures are close to what Activity Monitor and `df -h` show for the home and a repository's folder.
 2. After one real turn, the plan's windows show, with a reset time and a share that match what the agent CLI reports; if none shows, record the turn's rate-limit line (without its content) so its spelling can be read.

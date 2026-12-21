@@ -335,9 +335,9 @@ fn action_error_to_wit(err: PluginError) -> WitActionError {
 macro_rules! export_wasm_plugin {
     ($plugin:ty) => {
         const _: () = {
-            struct SmithagentsWasmPlugin;
+            struct HelmsmithWasmPlugin;
 
-            impl $crate::wasm_guest::Guest for SmithagentsWasmPlugin {
+            impl $crate::wasm_guest::Guest for HelmsmithWasmPlugin {
                 fn sync(
                     req: $crate::wasm_guest::WitSyncRequest,
                 ) -> ::core::result::Result<
@@ -369,7 +369,7 @@ macro_rules! export_wasm_plugin {
             }
 
             $crate::wasm_guest::bindings::export!(
-                SmithagentsWasmPlugin with_types_in $crate::wasm_guest::bindings
+                HelmsmithWasmPlugin with_types_in $crate::wasm_guest::bindings
             );
         };
     };

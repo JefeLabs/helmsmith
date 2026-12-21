@@ -515,7 +515,7 @@ async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
         feedback_lines(&log) > 0,
         "the daemon's log has the feedback lines:\n{log}"
     );
-    for secret in ["LEAK", "smithagents-test-invalid", token.expose(), COMMENT] {
+    for secret in ["LEAK", "helmsmith-test-invalid", token.expose(), COMMENT] {
         assert!(
             !log.contains(secret),
             "the daemon's log holds {secret:?}:\n{log}"

@@ -2,7 +2,7 @@
 //! issue create`, labels, partial failures and Retry, and what the targets
 //! say about GitHub.
 //!
-//! `origin` is `https://github.com/smithagents-test-invalid/widgets.git`;
+//! `origin` is `https://github.com/helmsmith-test-invalid/widgets.git`;
 //! `url.<bare>.insteadOf` sends git to a bare repository in the temp
 //! directory, so a push goes there and nowhere else. `gh` is the fake of
 //! `tests/bin`, found only on the fixture's own finder path: no real `gh` is
@@ -48,9 +48,9 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 const TOKEN: &str = "test-token-123";
-const GITHUB_URL: &str = "https://github.com/smithagents-test-invalid/widgets.git";
-const ISSUE_URL: &str = "https://github.com/smithagents-test-invalid/widgets/issues/7";
-const REPO_ARG: &str = "--repo=github.com/smithagents-test-invalid/widgets";
+const GITHUB_URL: &str = "https://github.com/helmsmith-test-invalid/widgets.git";
+const ISSUE_URL: &str = "https://github.com/helmsmith-test-invalid/widgets/issues/7";
+const REPO_ARG: &str = "--repo=github.com/helmsmith-test-invalid/widgets";
 /// The sign-in check, for github.com only.
 const AUTH: &str = "auth status --hostname=github.com";
 const BRANCH: &str = "feedback/2026-11-26-fix-the-zoom";
@@ -661,7 +661,7 @@ async fn an_issue_submission_pushes_and_creates_the_issue() {
     assert!(!body.starts_with("---"), "{body}");
     assert!(body.starts_with("# Fix the zoom\n"), "{body}");
     let permalink = format!(
-        "https://github.com/smithagents-test-invalid/widgets/blob/{commit}/{FOLDER}/screenshot-1.annotated.png?raw=true"
+        "https://github.com/helmsmith-test-invalid/widgets/blob/{commit}/{FOLDER}/screenshot-1.annotated.png?raw=true"
     );
     assert!(body.contains(&permalink), "{body}");
     assert!(body.ends_with(&marker_of(&req)), "{body}");
@@ -1429,12 +1429,12 @@ async fn a_wrong_answer_from_gh_is_refused() {
     let bad_message = "gh did not print the issue's address";
     for (i, answer) in [
         "https://example.com/x",
-        "http://github.com/smithagents-test-invalid/widgets/issues/7",
-        "https://github.com.evil.example/smithagents-test-invalid/widgets/issues/7",
-        "https://github.com/smithagents-test-invalid/widgets/pull/7",
-        "https://github.com/smithagents-test-invalid/widgets/issues/7x",
-        "https://github.com/smithagents-test-invalid/widgets/issues/",
-        "https://github.com/smithagents-test-invalid/widgets/issues/7/LEAK",
+        "http://github.com/helmsmith-test-invalid/widgets/issues/7",
+        "https://github.com.evil.example/helmsmith-test-invalid/widgets/issues/7",
+        "https://github.com/helmsmith-test-invalid/widgets/pull/7",
+        "https://github.com/helmsmith-test-invalid/widgets/issues/7x",
+        "https://github.com/helmsmith-test-invalid/widgets/issues/",
+        "https://github.com/helmsmith-test-invalid/widgets/issues/7/LEAK",
         "https://github.com/../widgets/issues/7",
         "https://github.com/LEAK owner/widgets/issues/7",
         "LEAK-not-a-url",
@@ -1459,9 +1459,9 @@ async fn a_wrong_answer_from_gh_is_refused() {
     // What `issue create` prints for a renamed or moved repository (its
     // name now) is an issue all the same, and is kept.
     for (i, answer) in [
-        "https://github.com/Smithagents-Test-Invalid/Widgets/issues/12",
+        "https://github.com/Helmsmith-Test-Invalid/Widgets/issues/12",
         "https://github.com/someone-else/widgets/issues/13",
-        "https://github.com/smithagents-test-invalid/gadgets.rs/issues/14",
+        "https://github.com/helmsmith-test-invalid/gadgets.rs/issues/14",
     ]
     .into_iter()
     .enumerate()
@@ -1765,7 +1765,7 @@ async fn targets_report_visibility_and_sign_in() {
     assert_eq!(body["gh"], json!({"ready": true, "reason": null}));
     assert_eq!(
         views(&fx),
-        ["repo view --json=visibility --jq=.visibility -- github.com/smithagents-test-invalid/widgets"]
+        ["repo view --json=visibility --jq=.visibility -- github.com/helmsmith-test-invalid/widgets"]
     );
     // Asked again within 10 minutes: the answer is remembered.
     fx.minutes.store(9, Ordering::SeqCst);
@@ -1784,7 +1784,7 @@ async fn targets_report_visibility_and_sign_in() {
     fx.add_repo_with_origin("widgets", GITHUB_URL).await;
     fx.add_repo_with_origin(
         "gadgets",
-        "git@github.com:smithagents-test-invalid/gadgets.git",
+        "git@github.com:helmsmith-test-invalid/gadgets.git",
     )
     .await;
     fx.fake.set("visibility", "PRIVATE");
@@ -2108,7 +2108,7 @@ async fn a_plain_intent_is_asked_only_for_a_github_repository_that_may_be_public
     let elsewhere = fx
         .add_repo_with_origin(
             "elsewhere",
-            "https://gitlab.com/smithagents-test-invalid/widgets.git",
+            "https://gitlab.com/helmsmith-test-invalid/widgets.git",
         )
         .await;
     let (status, out) = fx
@@ -2260,7 +2260,7 @@ async fn each_github_repository_gets_its_own_answer() {
         let (private, _bare) = fx
             .github_repo_at(
                 "r2",
-                "https://github.com/smithagents-test-invalid/gadgets.git",
+                "https://github.com/helmsmith-test-invalid/gadgets.git",
             )
             .await;
         let (to_private, to_public) = (

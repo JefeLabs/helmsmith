@@ -50,7 +50,7 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 const TOKEN: &str = "test-token-123";
-const GITHUB_URL: &str = "https://github.com/smithagents-test-invalid/widgets.git";
+const GITHUB_URL: &str = "https://github.com/helmsmith-test-invalid/widgets.git";
 const BRANCH: &str = "feedback/2026-11-26-fix-the-zoom";
 const FOLDER: &str = "docs/issues/2026-11-26-fix-the-zoom";
 /// Waits in these tests end long before this unless something is wrong.
@@ -635,7 +635,8 @@ async fn targets_list_repositories_commands_and_the_meta_repository() {
     assert_eq!(body["meta_repo_id"], json!(b.id));
     // gh was asked whether it is signed in each time, and once whether the
     // GitHub repository is public; agent-browser was only looked up.
-    let view = "repo view --json=visibility --jq=.visibility -- github.com/smithagents-test-invalid/widgets";
+    let view =
+        "repo view --json=visibility --jq=.visibility -- github.com/helmsmith-test-invalid/widgets";
     let auth = "auth status --hostname=github.com";
     assert_eq!(fx.fake.calls(), [auth, view, auth]);
 

@@ -266,3 +266,33 @@ while CI was green, because CI runs `pnpm -r --if-present test`. The root script
 matches CI, and the full recursive suite is green locally (exit 0, all 21 package
 suites). Same lesson as the CI section above, mirrored: *local red ≠ actually red* —
 verify with CI's exact command before believing a failure list.
+
+## Moving the data folder (the Rust runtime's rename to Helmsmith)
+
+The Rust runtime was SmithAgents before it was folded into this repository
+and renamed Helmsmith. Its daemon is now `helmsmithd`, and its data folder
+is `~/.helmsmith/runtime`: a folder of its own inside `~/.helmsmith`, which
+the TypeScript tools (the harness) already use. The runtime never reads or
+writes their files, and its variable is `HELMSMITH_RUNTIME_HOME`, never
+`HELMSMITH_HOME`, which stays theirs.
+
+- **Until it is moved**, the app keeps working on the old folder,
+  `~/.smithagents`, exactly as before, and offers the move: the Data folder
+  card on the Workspaces page and in Settings. Nothing moves by itself.
+- **The move** stops the app's daemons on this computer, backs every
+  database up into the old folder's `backups/`, copies the data into
+  `~/.helmsmith/runtime`, checks each copied database against its backup,
+  and switches with one rename. Claude Code's and agy's sign-in folders stay
+  in the old folder, so the sign-ins keep working; each can be moved later
+  from its row in Settings, Sign-ins.
+- **Until Done**, the app offers to go back (the new folder is set aside,
+  never deleted); after Done the old folder is no longer read. It is never
+  deleted by the app.
+- **Kept names.** The database files keep their names (`smithagents.db`,
+  `smithagents-cache.db`); the plugin contract keeps its package name,
+  `smithagents:plugin@1.0.0`; a remote runtime keeps the folder it was
+  given (`~/.smithagents` by default), and only new ones default to
+  `~/.helmsmith/runtime`; the `SMITHAGENTS_*` variables a person set are
+  still read when the new `HELMSMITH_*` one is not set.
+
+The guide for people is [Workspaces, after the rename](workspaces.md#after-the-rename).

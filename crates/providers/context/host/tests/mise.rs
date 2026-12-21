@@ -150,7 +150,7 @@ async fn a_missing_mise_is_downloaded_checked_placed_and_proved() {
     for header in ["authorization:", "cookie:", "proxy-authorization:"] {
         assert!(!head.contains(header), "{head}");
     }
-    assert!(head.contains("user-agent: smithagents/"), "{head}");
+    assert!(head.contains("user-agent: helmsmith/"), "{head}");
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
         "--version\n",

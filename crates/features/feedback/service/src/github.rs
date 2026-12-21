@@ -672,7 +672,7 @@ mod tests {
     use super::*;
 
     fn widgets() -> GithubRepo {
-        GithubRepo::from_remote("https://github.com/smithagents-test-invalid/widgets.git").unwrap()
+        GithubRepo::from_remote("https://github.com/helmsmith-test-invalid/widgets.git").unwrap()
     }
 
     #[test]
@@ -680,28 +680,28 @@ mod tests {
         let repo = widgets();
         assert_eq!(
             repo.full_name(),
-            "github.com/smithagents-test-invalid/widgets"
+            "github.com/helmsmith-test-invalid/widgets"
         );
         for good in [
-            "https://github.com/smithagents-test-invalid/widgets/issues/7",
-            "https://github.com/Smithagents-Test-Invalid/WIDGETS/issues/123456",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/7",
+            "https://github.com/Helmsmith-Test-Invalid/WIDGETS/issues/123456",
         ] {
             assert!(repo.is_issue_url(good), "{good}");
         }
         for bad in [
             "",
             "https://example.com/x",
-            "http://github.com/smithagents-test-invalid/widgets/issues/7",
-            "https://github.com.evil.example/smithagents-test-invalid/widgets/issues/7",
+            "http://github.com/helmsmith-test-invalid/widgets/issues/7",
+            "https://github.com.evil.example/helmsmith-test-invalid/widgets/issues/7",
             "https://github.com/other/widgets/issues/7",
-            "https://github.com/smithagents-test-invalid/gadgets/issues/7",
-            "https://github.com/smithagents-test-invalid/widgets/pull/7",
-            "https://github.com/smithagents-test-invalid/widgets/issues/",
-            "https://github.com/smithagents-test-invalid/widgets/issues/7x",
-            "https://github.com/smithagents-test-invalid/widgets/issues/-7",
-            "https://github.com/smithagents-test-invalid/widgets/issues/7/x",
-            "https://github.com/smithagents-test-invalid/widgets/issues/7?x=1",
-            "https://github.com/smithagents-test-invalid/widgets/issues/123456789012345678901",
+            "https://github.com/helmsmith-test-invalid/gadgets/issues/7",
+            "https://github.com/helmsmith-test-invalid/widgets/pull/7",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/7x",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/-7",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/7/x",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/7?x=1",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/123456789012345678901",
         ] {
             assert!(!repo.is_issue_url(bad), "{bad}");
         }
@@ -788,7 +788,7 @@ mod tests {
     #[test]
     fn an_issue_of_any_repository_is_an_issue_url_for_create() {
         for good in [
-            "https://github.com/smithagents-test-invalid/widgets/issues/7",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/7",
             "https://github.com/someone-else/widgets/issues/7",
             "https://github.com/o/gadgets.rs/issues/1",
             "https://github.com/o_o/r-r/issues/12345678901234567890",
@@ -816,25 +816,24 @@ mod tests {
     #[test]
     fn only_a_pull_request_address_is_a_pull_request_url() {
         let repo = widgets();
-        let ours = "https://github.com/smithagents-test-invalid/widgets/pull/8";
+        let ours = "https://github.com/helmsmith-test-invalid/widgets/pull/8";
         assert!(repo.is_pull_request_url(ours));
-        assert!(repo.is_pull_request_url(
-            "https://github.com/Smithagents-Test-Invalid/WIDGETS/pull/123456"
-        ));
+        assert!(repo
+            .is_pull_request_url("https://github.com/Helmsmith-Test-Invalid/WIDGETS/pull/123456"));
         assert!(is_github_pull_request_url(
             "https://github.com/someone-else/widgets/pull/1"
         ));
         assert!(!repo.is_pull_request_url("https://github.com/someone-else/widgets/pull/1"));
         for bad in [
             "",
-            "http://github.com/smithagents-test-invalid/widgets/pull/8",
-            "https://github.com.evil.example/smithagents-test-invalid/widgets/pull/8",
-            "https://github.com/smithagents-test-invalid/widgets/issues/8",
-            "https://github.com/smithagents-test-invalid/widgets/pulls/8",
-            "https://github.com/smithagents-test-invalid/widgets/pull/",
-            "https://github.com/smithagents-test-invalid/widgets/pull/8x",
-            "https://github.com/smithagents-test-invalid/widgets/pull/8/files",
-            "https://github.com/smithagents-test-invalid/widgets/pull/8#x",
+            "http://github.com/helmsmith-test-invalid/widgets/pull/8",
+            "https://github.com.evil.example/helmsmith-test-invalid/widgets/pull/8",
+            "https://github.com/helmsmith-test-invalid/widgets/issues/8",
+            "https://github.com/helmsmith-test-invalid/widgets/pulls/8",
+            "https://github.com/helmsmith-test-invalid/widgets/pull/",
+            "https://github.com/helmsmith-test-invalid/widgets/pull/8x",
+            "https://github.com/helmsmith-test-invalid/widgets/pull/8/files",
+            "https://github.com/helmsmith-test-invalid/widgets/pull/8#x",
             "https://github.com/../widgets/pull/8",
         ] {
             assert!(!repo.is_pull_request_url(bad), "{bad}");
@@ -894,7 +893,7 @@ mod tests {
         let repo = widgets();
         let ours = "0123456789abcdef0123456789abcdef01234567";
         let other = "fedcba9876543210fedcba9876543210fedcba98";
-        let url = |n: u32| format!("https://github.com/smithagents-test-invalid/widgets/pull/{n}");
+        let url = |n: u32| format!("https://github.com/helmsmith-test-invalid/widgets/pull/{n}");
         let pr = |head: &str, state: &str, n: u32| {
             format!(
                 r#"{{"headRefOid":"{head}","state":"{state}","url":"{}"}}"#,
@@ -941,7 +940,7 @@ mod tests {
             "[".into(),
             "{}".into(),
             "null".into(),
-            r#""https://github.com/smithagents-test-invalid/widgets/pull/5""#.into(),
+            r#""https://github.com/helmsmith-test-invalid/widgets/pull/5""#.into(),
             "[{}]".into(),
             "[] LEAK".into(),
             format!(r#"[{{"state":"OPEN","url":"{}"}}]"#, url(5)),
@@ -957,8 +956,8 @@ mod tests {
             ),
             format!(r#"[{{"headRefOid":5,"state":"OPEN","url":"{}"}}]"#, url(5)),
             bad_url("https://github.com/someone-else/widgets/pull/5"),
-            bad_url("https://github.com/smithagents-test-invalid/widgets/issues/5"),
-            bad_url("https://github.com/smithagents-test-invalid/widgets/pull/5/LEAK"),
+            bad_url("https://github.com/helmsmith-test-invalid/widgets/issues/5"),
+            bad_url("https://github.com/helmsmith-test-invalid/widgets/pull/5/LEAK"),
             // One bad entry spoils the answer, even beside the one wanted.
             list(&[
                 pr(ours, "OPEN", 5),

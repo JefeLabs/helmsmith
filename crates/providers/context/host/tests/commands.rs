@@ -1192,7 +1192,7 @@ async fn a_secret_command_gives_its_first_line_and_errors_carry_no_output() {
         Err(CommandRunError::TooMuchOutput { limit: 64 * 1024 })
     );
     assert_eq!(
-        line(secret_from_argv(&["/nonexistent/smithagents-no-such-program".into()]).await),
+        line(secret_from_argv(&["/nonexistent/helmsmith-no-such-program".into()]).await),
         Err(CommandRunError::NotStarted)
     );
     // Logged with the error's kind only: the program is the file's text.
@@ -1204,7 +1204,7 @@ async fn a_secret_command_gives_its_first_line_and_errors_carry_no_output() {
                 && !l.contains("command=")),
         "{text}"
     );
-    assert!(!text.contains("smithagents-no-such-program"), "{text}");
+    assert!(!text.contains("helmsmith-no-such-program"), "{text}");
     assert_eq!(
         line(secret_from_argv(&[]).await),
         Err(CommandRunError::NotStarted)

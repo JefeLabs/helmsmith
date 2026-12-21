@@ -273,7 +273,7 @@ fn move_my_data_stops_the_local_daemons_before_it_runs_the_move() {
         steps.calls(),
         [
             "release".to_owned(),
-            "stop .smithagents".to_owned(),
+            format!("stop {OLD_HOME_FOLDER}"),
             format!("stop {}", id.as_str()),
             "run --run".to_owned(),
         ]
@@ -329,7 +329,10 @@ fn a_daemon_that_does_not_stop_ends_the_press_before_the_move() {
     let steps = Stuck(Recorded::default());
     let plan = plan_to_move(&folder, &WorkspaceList::local_only());
     assert!(block_on(move_my_data(&steps, &plan)).is_err());
-    assert_eq!(steps.0.calls(), ["release", "stop .smithagents"]);
+    assert_eq!(
+        steps.0.calls(),
+        ["release".to_owned(), format!("stop {OLD_HOME_FOLDER}")]
+    );
 }
 
 /// Go back stops the new homes' daemons, then sets them aside; Done runs

@@ -886,13 +886,13 @@ fn a_public_repository_is_confirmed_every_time(cx: &mut TestAppContext) {
     opened.fake.answer_outcome(Ok(outcome_with_issue(
         id,
         alpha,
-        "https://github.com/smithagents-test-invalid/widgets/issues/7",
+        "https://github.com/helmsmith-test-invalid/widgets/issues/7",
     )));
     frame(cx, window);
     assert_eq!(screen(cx, &opened), FeedbackScreen::Draft);
     assert_eq!(
         text_of(cx, window, FEEDBACK_RESULT_ID).as_deref(),
-        Some("Created https://github.com/smithagents-test-invalid/widgets/issues/7. Files: feedback/2026-11-26-fix-the-zoom (0123abc).")
+        Some("Created https://github.com/helmsmith-test-invalid/widgets/issues/7. Files: feedback/2026-11-26-fix-the-zoom (0123abc).")
     );
     assert!(!setup.draft_dir().exists());
 }

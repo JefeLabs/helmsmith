@@ -30,7 +30,7 @@ use helmsmith_runtime::git::{self, CommitError, GitError};
 use helmsmith_runtime::paths::Paths;
 use tempfile::TempDir;
 
-const GITHUB_URL: &str = "https://github.com/smithagents-test-invalid/widgets.git";
+const GITHUB_URL: &str = "https://github.com/helmsmith-test-invalid/widgets.git";
 const SHOT: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture\x00\xff";
 const ISSUE_MD: &str = "# Fix the zoom\n\nThe page is too big.\n";
 const BRANCH: &str = "feedback/2026-11-26-fix-the-zoom";
@@ -1857,7 +1857,7 @@ async fn origin_url_prefers_the_push_url_and_hides_credentials() {
             "remote",
             "add",
             "origin",
-            "https://someone:LEAK-token@github.com/smithagents-test-invalid/widgets.git",
+            "https://someone:LEAK-token@github.com/helmsmith-test-invalid/widgets.git",
         ],
     );
     assert_eq!(
@@ -1869,12 +1869,12 @@ async fn origin_url_prefers_the_push_url_and_hides_credentials() {
         &[
             "config",
             "remote.origin.pushurl",
-            "https://x-access-token:LEAK@github.com/smithagents-test-invalid/fork.git",
+            "https://x-access-token:LEAK@github.com/helmsmith-test-invalid/fork.git",
         ],
     );
     assert_eq!(
         git::origin_url(fx.root()).await.unwrap().as_deref(),
-        Some("https://github.com/smithagents-test-invalid/fork.git")
+        Some("https://github.com/helmsmith-test-invalid/fork.git")
     );
 }
 

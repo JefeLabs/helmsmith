@@ -784,7 +784,7 @@ mod tests {
             assert_missing(out, state, sentence);
         }
         let gone = Source::File(Pointer::Command(vec![
-            "/nonexistent/smithagents-no-such-program".into(),
+            "/nonexistent/helmsmith-no-such-program".into(),
             "--token".into(),
             "pasted-5ecret".into(),
         ]));
@@ -806,10 +806,7 @@ mod tests {
         // The start that failed was logged, by its kind only.
         assert_eq!(log.lines("a command could not be started").len(), 1);
         assert_eq!(log.lines("5ecret"), Vec::<String>::new());
-        assert_eq!(
-            log.lines("smithagents-no-such-program"),
-            Vec::<String>::new()
-        );
+        assert_eq!(log.lines("helmsmith-no-such-program"), Vec::<String>::new());
     }
 
     #[cfg(unix)]
@@ -845,7 +842,7 @@ mod tests {
         );
         // Found, and its interpreter is missing: the system cannot start it.
         let gh = bin.path().join("gh");
-        fs::write(&gh, "#!/nonexistent/smithagents-no-such-shell\n").unwrap();
+        fs::write(&gh, "#!/nonexistent/helmsmith-no-such-shell\n").unwrap();
         assert_missing(
             memory().follow(&gh_source(help)).await,
             Failed,

@@ -670,7 +670,7 @@ async fn base_branch_and_origin_round_trip() {
     i.base_branch = Some("idea/y".into());
     i.origin = Some(
         origin(Some(
-            "https://github.com/smithagents-test-invalid/widgets/pull/1",
+            "https://github.com/helmsmith-test-invalid/widgets/pull/1",
         ))
         .into(),
     );
@@ -811,7 +811,7 @@ async fn a_submission_round_trips_and_its_id_is_unique() {
 
     s.pushed = true;
     s.intent_id = Some(i.id);
-    s.issue_url = Some("https://github.com/smithagents-test-invalid/widgets/issues/1".into());
+    s.issue_url = Some("https://github.com/helmsmith-test-invalid/widgets/issues/1".into());
     s.updated_at = time("2026-11-26T10:05:00Z");
     // fields the save does not own stay as inserted
     let mut tampered = s.clone();

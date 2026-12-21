@@ -6,7 +6,7 @@
 //! implements the idea from that branch.
 //!
 //! Repositories are temp directories with their own neutral identity. A
-//! GitHub one's `origin` is `https://github.com/smithagents-test-invalid/
+//! GitHub one's `origin` is `https://github.com/helmsmith-test-invalid/
 //! widgets.git`, which `url.<bare>.insteadOf` sends to a bare repository in
 //! the temp directory, so a push goes there and nowhere else. `gh` and
 //! `agent-browser` are the fakes of `tests/bin` on the injected finder only.
@@ -63,9 +63,9 @@ use tower::ServiceExt;
 const TOKEN: &str = "test-token-123";
 const BRANCH: &str = "idea/fix-the-zoom";
 const FOLDER: &str = "docs/issues/2026-11-26-fix-the-zoom";
-const GITHUB_URL: &str = "https://github.com/smithagents-test-invalid/widgets.git";
-const REPO_ARG: &str = "--repo=github.com/smithagents-test-invalid/widgets";
-const PR_URL: &str = "https://github.com/smithagents-test-invalid/widgets/pull/8";
+const GITHUB_URL: &str = "https://github.com/helmsmith-test-invalid/widgets.git";
+const REPO_ARG: &str = "--repo=github.com/helmsmith-test-invalid/widgets";
+const PR_URL: &str = "https://github.com/helmsmith-test-invalid/widgets/pull/8";
 /// What the agent of every idea intent here writes under "Not done".
 const NOT_DONE: &str = "The demo video: the project did not start.";
 /// The refusals of a pull request in a repository that is, or may be,
@@ -1363,7 +1363,7 @@ fn pr_list(prs: &[(&str, &str, u32)]) -> String {
             json!({
                 "headRefOid": head,
                 "state": state,
-                "url": format!("https://github.com/smithagents-test-invalid/widgets/pull/{n}"),
+                "url": format!("https://github.com/helmsmith-test-invalid/widgets/pull/{n}"),
             })
         })
         .collect();
@@ -1379,7 +1379,7 @@ async fn an_existing_pull_request_is_reused() {
     .await;
     let (repo, _bare) = fx.github_repo("r1").await;
     let (idea, _, head) = fx.sent_idea(&repo).await;
-    let existing = "https://github.com/smithagents-test-invalid/widgets/pull/5";
+    let existing = "https://github.com/helmsmith-test-invalid/widgets/pull/5";
     fx.fake.set(
         "pr-list",
         &pr_list(&[(OTHER_HEAD, "CLOSED", 3), (&head, "OPEN", 5)]),
@@ -1492,8 +1492,8 @@ async fn a_pull_request_of_another_repository_or_a_wrong_answer_is_refused() {
         |url: &str| json!([{"headRefOid": head, "state": "OPEN", "url": url}]).to_string();
     for answer in [
         with_url("https://github.com/someone-else/widgets/pull/5"),
-        with_url("https://github.com/smithagents-test-invalid/widgets/pull/5/LEAK"),
-        with_url("https://github.com/smithagents-test-invalid/widgets/issues/5"),
+        with_url("https://github.com/helmsmith-test-invalid/widgets/pull/5/LEAK"),
+        with_url("https://github.com/helmsmith-test-invalid/widgets/issues/5"),
         with_url("LEAK-not-a-url"),
         // Not the JSON list gh writes.
         "LEAK-not-json".to_owned(),
@@ -1794,7 +1794,7 @@ async fn a_repository_without_a_github_remote_cannot_open_one() {
     let (repo, bare) = fx
         .repo_with_origin(
             "r1",
-            "https://gitlab.com/smithagents-test-invalid/widgets.git",
+            "https://gitlab.com/helmsmith-test-invalid/widgets.git",
         )
         .await;
     let (idea, _, _) = fx.sent_idea(&repo).await;
@@ -2551,7 +2551,7 @@ async fn the_implementation_route_needs_the_acknowledgement_on_a_public_reposito
     let (repo, _bare) = fx
         .repo_with_origin(
             "r2",
-            "https://gitlab.com/smithagents-test-invalid/widgets.git",
+            "https://gitlab.com/helmsmith-test-invalid/widgets.git",
         )
         .await;
     let (idea, _, _) = fx.sent_idea(&repo).await;

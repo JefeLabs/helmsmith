@@ -302,7 +302,7 @@ It answers the repository, as every add does. `clone_from` is taken only with th
 
 ## Manual check before release (for testers)
 
-No automated test reaches a host. After a build, with `SMITHAGENTS_HOME` set to a scratch directory (`/path/to/scratch`) and a scratch repository of your own on github.com listed in GitHub's `repositories`, check:
+No automated test reaches a host. After a build, with `HELMSMITH_RUNTIME_HOME` set to a scratch directory (`/path/to/scratch`) and a scratch repository of your own on github.com listed in GitHub's `repositories`, check:
 
 1. **A pull request from a worktree agent.** Push its branch by hand.
    - The host line reads `GitHub · github.com/<you>/<repository>`.
