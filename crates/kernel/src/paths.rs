@@ -104,7 +104,7 @@ impl Paths {
     /// Agent worktrees live under here, one folder per repository (see
     /// [`Paths::repo_worktrees_dir`]).
     pub fn worktrees_dir(&self) -> PathBuf {
-        self.home.join("worktrees")
+        self.home.join(helmsmith_protocol::daemon::WORKTREES_FOLDER)
     }
 
     /// Where `repo`'s agent worktrees are made:
@@ -135,7 +135,8 @@ impl Paths {
     /// A container agent's folders live under here, one folder per agent
     /// ([`Paths::agent_container_dir`]).
     pub fn containers_dir(&self) -> PathBuf {
-        self.home.join("containers")
+        self.home
+            .join(helmsmith_protocol::daemon::CONTAINERS_FOLDER)
     }
 
     /// The folder a container agent's row names as its `worktree_path`:
@@ -148,7 +149,18 @@ impl Paths {
     /// The folders of the agents a sandbox tool keeps the work of, one folder
     /// per agent ([`Paths::sandbox_agent_dir`]).
     pub fn sandboxes_dir(&self) -> PathBuf {
-        self.home.join("sandboxes")
+        self.home.join(helmsmith_protocol::daemon::SANDBOXES_FOLDER)
+    }
+
+    /// The folders of the home an agent can write in: its working copies',
+    /// its container agents' and its sandboxed agents'. A home is never
+    /// looked for inside one.
+    pub fn agent_writable_dirs(&self) -> [PathBuf; 3] {
+        [
+            self.worktrees_dir(),
+            self.containers_dir(),
+            self.sandboxes_dir(),
+        ]
     }
 
     /// The folder a sandboxed worktree agent's row names as its

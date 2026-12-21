@@ -344,6 +344,18 @@ pub const RUNTIME_FOLDER: &str = "runtime";
 pub const MOVED_TO: &str = "moved-to";
 /// The marker a move writes into a new home: where it came from.
 pub const MOVED_FROM: &str = "moved-from";
+/// A home's folder of its agents' working copies.
+pub const WORKTREES_FOLDER: &str = "worktrees";
+/// A home's folder of its container agents' folders.
+pub const CONTAINERS_FOLDER: &str = "containers";
+/// A home's folder of its sandboxed agents' folders.
+pub const SANDBOXES_FOLDER: &str = "sandboxes";
+/// The folders of a home an agent can write in: a home is never looked
+/// for inside one.
+pub const AGENT_WRITABLE_FOLDERS: [&str; 3] =
+    [WORKTREES_FOLDER, CONTAINERS_FOLDER, SANDBOXES_FOLDER];
+/// The file in a home's `run/` folder whose lock a running daemon holds.
+pub const INSTANCE_LOCK_FILE: &str = "daemon.lock";
 
 /// What the home is resolved from.
 #[derive(Debug, Clone, PartialEq, Eq)]

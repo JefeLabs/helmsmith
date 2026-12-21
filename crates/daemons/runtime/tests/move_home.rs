@@ -1058,6 +1058,43 @@ async fn go_back_is_refused_while_a_home_made_after_the_move_is_held() {
     assert_eq!(user.beside_new("gone-back").len(), 1);
 }
 
+/// A home is never looked for where an agent can write (a home's working
+/// copies, containers' and sandboxes' folders), and a folder elsewhere is a
+/// home only with a real `run/` folder and a lock file that is no link:
+/// such a folder is never listed or locked, and going back is not held by
+/// it; a linked lock file's target is never made.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_home_planted_where_an_agent_writes_is_never_listed_or_locked() {
+    use helmsmith_runtime::lifecycle::acquire_instance_lock;
+    use helmsmith_runtime::paths::Paths;
+    let user = User::new();
+    let plan = user.plan(&[], 0);
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    let new = user.new_home();
+    let mut held = Vec::new();
+    for agent_folder in ["worktrees", "containers", "sandboxes"] {
+        let planted = new.join(agent_folder).join("shop-web-1").join("fake");
+        fs::create_dir_all(planted.join("run")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(planted.join("smithagents.db"), b"db").unwrap_or_else(|e| panic!("{e}"));
+        held.push(
+            acquire_instance_lock(&Paths { home: planted }).unwrap_or_else(|e| panic!("{e}")),
+        );
+    }
+    let linked = new.join("stash").join("n3");
+    fs::create_dir_all(linked.join("run")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(linked.join("smithagents.db"), b"db").unwrap_or_else(|e| panic!("{e}"));
+    let outside = user.tmp.path().join("outside.lock");
+    std::os::unix::fs::symlink(&outside, linked.join("run").join("daemon.lock"))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let listed = new_homes(&plan).unwrap_or_else(|e| panic!("{e}"));
+    assert!(listed == [new.clone()], "a planted home was listed");
+    go_back(&plan).unwrap_or_else(|e| panic!("going back was held: {e}"));
+    assert!(!outside.exists(), "a linked lock file's target was made");
+    drop(held);
+}
+
 /// The first start's step stores the folders that stayed once: a folder
 /// cleared on purpose afterwards stays cleared at the next start.
 #[tokio::test]

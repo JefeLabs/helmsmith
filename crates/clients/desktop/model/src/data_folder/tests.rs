@@ -6,6 +6,7 @@ use futures::FutureExt as _;
 
 use super::*;
 use crate::atomic_file;
+use helmsmith_protocol::daemon::{AGENT_WRITABLE_FOLDERS, INSTANCE_LOCK_FILE};
 
 /// A user's home in a scratch folder, with its data folders.
 struct User {
@@ -27,12 +28,14 @@ impl User {
     }
 
     /// Makes `home` a runtime's home: a state database and, when `started`,
-    /// a run folder.
+    /// a run folder with its lock file.
     fn home(&self, home: &Path, started: bool) {
         fs::create_dir_all(home).unwrap_or_else(|e| panic!("{e}"));
         fs::write(home.join(STATE_DATABASE), b"db").unwrap_or_else(|e| panic!("{e}"));
         if started {
             fs::create_dir_all(home.join(RUN_FOLDER)).unwrap_or_else(|e| panic!("{e}"));
+            fs::write(home.join(RUN_FOLDER).join(INSTANCE_LOCK_FILE), b"")
+                .unwrap_or_else(|e| panic!("{e}"));
         }
     }
 
@@ -544,6 +547,7 @@ fn go_back_stops_every_daemon_under_the_new_folder_first() {
     let made_after = WorkspaceId::random();
     user.home(&workspace_folder(&new, &made_after), true);
     let found = new.join("stash").join("n2");
+    user.home(&found, true);
     let steps = Recorded {
         report: [&new, &found]
             .map(|home| serde_json::json!({ "home": home }).to_string())
@@ -575,6 +579,70 @@ fn go_back_stops_every_daemon_under_the_new_folder_first() {
         unreadable.calls(),
         ["release".to_owned(), "run --list-new-homes".to_owned()],
         "a daemon was stopped, or the folder set aside, with no list"
+    );
+}
+
+/// Go back stops a home it is told of only when that home is in the new
+/// folder, outside every folder an agent can write in, with a real run
+/// folder and a lock file that is no link: a home planted by an agent is
+/// never stopped.
+#[cfg(unix)]
+#[test]
+fn go_back_never_stops_a_home_planted_where_an_agent_writes() {
+    let user = User::new();
+    let (list, _) = studio();
+    let folder = user.folder(HomeKind::New);
+    let (old, new) = (folder.old_home(), folder.new_home());
+    user.home(&old, false);
+    user.moved(&old, &new, true);
+    let planted: Vec<PathBuf> = AGENT_WRITABLE_FOLDERS
+        .iter()
+        .map(|agents| new.join(agents).join("shop-web-1").join("fake"))
+        .collect();
+    for home in &planted {
+        user.home(home, true);
+    }
+    let made_after = WorkspaceId::random();
+    let in_agents = workspace_folder(&new.join("worktrees").join("x"), &made_after);
+    user.home(&in_agents, true);
+    let linked = new.join("stash").join("linked");
+    user.home(&linked, false);
+    fs::create_dir_all(linked.join(RUN_FOLDER)).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(
+        user.tmp.path().join("outside"),
+        linked.join(RUN_FOLDER).join(INSTANCE_LOCK_FILE),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let elsewhere = user.tmp.path().join("elsewhere");
+    user.home(&elsewhere, true);
+    let real = new.join("stash").join("n2");
+    user.home(&real, true);
+    let told: Vec<&PathBuf> = planted
+        .iter()
+        .chain([&in_agents, &linked, &elsewhere, &real, &new])
+        .collect();
+    let steps = Recorded {
+        report: told
+            .iter()
+            .map(|home| serde_json::json!({ "home": home }).to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        ..Recorded::default()
+    };
+    let MoveState::Moved(moved) = move_state(&folder, &new, &list) else {
+        panic!("a moved home offers nothing");
+    };
+    block_on(go_back(&steps, &moved)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        steps.calls(),
+        [
+            "release".to_owned(),
+            "run --list-new-homes".to_owned(),
+            "stop runtime".to_owned(),
+            "stop n2".to_owned(),
+            "run --go-back".to_owned(),
+        ],
+        "a planted home was stopped"
     );
 }
 

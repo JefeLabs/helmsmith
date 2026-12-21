@@ -6,21 +6,20 @@
 
 use std::any::Any;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo};
+use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo, INSTANCE_LOCK_FILE};
 use rand::rngs::SysRng;
 use rand::TryRng;
 use tokio::time::Instant;
 
 use crate::paths::{ensure_private_dir, write_private_file, Paths};
 
-const INSTANCE_LOCK_FILE: &str = "daemon.lock";
 const LOCK_RETRY_ATTEMPTS: usize = 5;
 const LOCK_RETRY_DELAY: Duration = Duration::from_millis(50);
 const TOKEN_BYTES: usize = 32;
@@ -98,18 +97,16 @@ pub struct InstanceLock {
 }
 
 /// Takes an exclusive, non-blocking lock on `<home>/run/daemon.lock`, creating
-/// `run/` with mode 0700 if needed.
+/// `run/` with mode 0700 if needed. A lock file that is a link is never
+/// followed: the lock is refused ([`LockError::Io`]), and nothing is made
+/// where it points.
 ///
 /// Retries briefly on contention so a concurrent client liveness probe (which
 /// transiently locks `daemon.lock` for a moment to check whether a daemon is
 /// alive) does not cause a spurious [`LockError::AlreadyRunning`].
 pub fn acquire_instance_lock(paths: &Paths) -> Result<InstanceLock, LockError> {
     let dir = ensure_run_dir(paths)?;
-    let mut opts = OpenOptions::new();
-    opts.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let file = opts.open(dir.join(INSTANCE_LOCK_FILE))?;
+    let file = open_lock_file(&dir.join(INSTANCE_LOCK_FILE))?;
     let contended = fs2::lock_contended_error().raw_os_error();
     for attempt in 0..LOCK_RETRY_ATTEMPTS {
         match fs2::FileExt::try_lock_exclusive(&file) {
@@ -123,6 +120,29 @@ pub fn acquire_instance_lock(paths: &Paths) -> Result<InstanceLock, LockError> {
         }
     }
     Err(LockError::AlreadyRunning)
+}
+
+/// The lock file at `path`, made `0600` if missing, never through a link.
+#[cfg(unix)]
+fn open_lock_file(path: &std::path::Path) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
+    let fd = rustix::fs::open(
+        path,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    Ok(File::from(fd))
+}
+
+/// The lock file at `path`, made if missing.
+#[cfg(not(unix))]
+fn open_lock_file(path: &std::path::Path) -> io::Result<File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
 }
 
 /// Removes what is in `<run dir>/turn-settings/`: files a daemon that was stopped without
@@ -413,6 +433,22 @@ mod tests {
         assert_eq!(read_lockfile(&paths.home).unwrap(), None);
         // Removing again is harmless.
         remove_lockfile(&paths);
+    }
+
+    /// A `daemon.lock` that is a link is never followed: taking the lock is
+    /// refused, and nothing is made where the link points.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_file_that_is_a_link_is_refused_and_never_followed() {
+        let (tmp, paths) = temp_paths();
+        std::fs::create_dir_all(paths.run_dir()).unwrap();
+        let outside = tmp.path().join("outside");
+        std::os::unix::fs::symlink(&outside, paths.run_dir().join("daemon.lock")).unwrap();
+        assert!(
+            acquire_instance_lock(&paths).is_err(),
+            "a linked lock file was taken"
+        );
+        assert!(!outside.exists(), "the link's target was made");
     }
 
     #[test]

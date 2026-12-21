@@ -57,7 +57,7 @@ use crate::sign_ins::record::{self, RECORD_VERSION, SIGN_INS_KEY};
 use crate::store::{Store, StoreError};
 use helmsmith_protocol::agent::AgentProgram;
 pub use helmsmith_protocol::daemon::MovedFrom;
-use helmsmith_protocol::daemon::{MOVED_FROM, MOVED_TO};
+use helmsmith_protocol::daemon::{INSTANCE_LOCK_FILE, MOVED_FROM, MOVED_TO};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sign_ins::SignInChoice;
 
@@ -358,7 +358,7 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     old_homes_are_there(plan)?;
     let mut found = Vec::new();
     for (old, _) in &plan.homes {
-        if old.join("run").join("daemon.lock").exists() {
+        if old.join("run").join(INSTANCE_LOCK_FILE).exists() {
             match acquire_instance_lock(&Paths { home: old.clone() }) {
                 Ok(lock) => drop(lock),
                 Err(LockError::AlreadyRunning) => {
@@ -428,9 +428,11 @@ fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
 
 /// The homes nested under `top` (never `top` itself), sorted, each known by
 /// what it holds ([`is_a_home`]), never by its folder's name. Links are
-/// never followed; what a home leaves out of its copy is not searched in
-/// `top`, in each of `roots` or in a home found; a folder of `skip` is not
-/// searched at all.
+/// never followed. In `top`, in each of `roots` and in each home found,
+/// neither what a home leaves out of its copy nor a folder an agent can
+/// write in ([`Paths::agent_writable_dirs`]) is searched: a home planted
+/// there by an agent is never found. A folder of `skip` is not searched at
+/// all.
 fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     let mut found: Vec<PathBuf> = Vec::new();
     let mut folders = vec![top.to_path_buf()];
@@ -443,10 +445,16 @@ fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<V
             found.push(folder.clone());
         }
         let is_root = is_home || folder == top || roots.contains(&folder);
+        let agents = Paths {
+            home: folder.clone(),
+        }
+        .agent_writable_dirs();
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
             let name = entry.file_name();
-            if is_root && LEFT_OUT.contains(&name.to_string_lossy().as_ref()) {
+            let not_searched = LEFT_OUT.contains(&name.to_string_lossy().as_ref())
+                || agents.contains(&entry.path());
+            if is_root && not_searched {
                 continue;
             }
             if entry.file_type()?.is_dir() {
@@ -458,15 +466,18 @@ fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<V
     Ok(found)
 }
 
-/// Whether `folder` is a home: it holds a state database and a run folder.
+/// Whether `folder` is a home: it holds a state database, a run folder and
+/// its lock file, none of them a link.
 fn is_a_home(folder: &Path) -> bool {
     let kind = |path: PathBuf| {
         fs::symlink_metadata(path)
             .ok()
             .map(|found| found.file_type())
     };
+    let run = folder.join("run");
     kind(folder.join(DATABASES[0])).is_some_and(|found| found.is_file())
-        && kind(folder.join("run")).is_some_and(|found| found.is_dir())
+        && kind(run.clone()).is_some_and(|found| found.is_dir())
+        && kind(run.join(INSTANCE_LOCK_FILE)).is_some_and(|found| found.is_file())
 }
 
 /// [`MoveError::Plan`] unless every old home of `plan` is a folder: no mode
@@ -1267,7 +1278,7 @@ pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
     // it. The homes with a lock file come first: a held one has one, so a
     // refusal comes before any lock file is made.
     let mut homes = new_homes(plan)?;
-    homes.sort_by_key(|home| !home.join("run").join("daemon.lock").exists());
+    homes.sort_by_key(|home| !home.join("run").join(INSTANCE_LOCK_FILE).exists());
     let _locks = homes
         .into_iter()
         .map(|home| {

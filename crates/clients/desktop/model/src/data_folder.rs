@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 
 use futures::future::LocalBoxFuture;
 use helmsmith_protocol::daemon::{
-    HomeKind, MovedFrom, HELMSMITH_FOLDER, MOVED_FROM, MOVED_TO, OLD_HOME_FOLDER, RUNTIME_FOLDER,
+    HomeKind, MovedFrom, AGENT_WRITABLE_FOLDERS, HELMSMITH_FOLDER, INSTANCE_LOCK_FILE, MOVED_FROM,
+    MOVED_TO, OLD_HOME_FOLDER, RUNTIME_FOLDER,
 };
 use serde::Deserialize;
 
@@ -742,10 +743,36 @@ struct NewHomeLine {
     home: PathBuf,
 }
 
+/// Whether Go back stops the daemon of `home`, one it was told of (a
+/// Workspace's made since the move, or one the daemon found): only when it
+/// is in the new folder `new`, outside every folder an agent can write in,
+/// with a real run folder and a lock file that is no link. A home an agent
+/// planted is never stopped.
+fn may_stop(home: &Path, new: &Path) -> bool {
+    let Ok(inside) = home.strip_prefix(new) else {
+        return false;
+    };
+    let planted = inside.components().any(|part| {
+        matches!(part, std::path::Component::ParentDir)
+            || AGENT_WRITABLE_FOLDERS
+                .iter()
+                .any(|agents| part.as_os_str() == *agents)
+    });
+    let kind = |path: PathBuf| {
+        fs::symlink_metadata(path)
+            .ok()
+            .map(|found| found.file_type())
+    };
+    let run = home.join(RUN_FOLDER);
+    !planted
+        && kind(run.clone()).is_some_and(|found| found.is_dir())
+        && kind(run.join(INSTANCE_LOCK_FILE)).is_some_and(|found| found.is_file())
+}
+
 /// Go back to the old folder: the app lets go of the new folder, stops the
 /// daemon of every home in it (the moved ones, the Workspaces' made since,
-/// and any other the daemon finds there by what it holds), then sets the
-/// new folder aside.
+/// and any other the daemon finds there by what it holds, each as
+/// [`may_stop`] allows), then sets the new folder aside.
 ///
 /// # Errors
 /// The program's sentence, why its list could not be read, or a daemon
@@ -762,12 +789,13 @@ pub async fn go_back(steps: &dyn MoveSteps, moved: &Moved) -> Result<(), String>
         .into_iter()
         .map(|(home, _)| home)
         .collect();
-    homes.extend(moved.others.iter().cloned());
+    let mut told = moved.others.clone();
     for line in listed.lines().filter(|line| !line.trim().is_empty()) {
         let read: NewHomeLine = serde_json::from_str(line)
             .map_err(|_| "The list of the new folder's homes could not be read.".to_owned())?;
-        homes.push(read.home);
+        told.push(read.home);
     }
+    homes.extend(told.into_iter().filter(|home| may_stop(home, &plan.to)));
     let mut stopped: Vec<PathBuf> = Vec::new();
     for home in homes {
         if !stopped.contains(&home) {
