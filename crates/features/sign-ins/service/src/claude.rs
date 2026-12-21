@@ -431,7 +431,7 @@ pub async fn run_auth_status_from(
 /// formatted.
 async fn run_status(mut cmd: Command, timeout: Duration) -> StatusRun {
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    let spawned = cmd.spawn();
+    let spawned = helmsmith_kernel::process::spawn(&mut cmd);
     drop(cmd);
     let mut child = match spawned {
         Ok(child) => child,

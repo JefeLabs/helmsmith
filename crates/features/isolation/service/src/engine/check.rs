@@ -301,7 +301,7 @@ async fn run_engine(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(|_| RunFailed::Start)?;
+    let mut child = helmsmith_kernel::process::spawn(&mut cmd).map_err(|_| RunFailed::Start)?;
     // After the child, so it is dropped first.
     let mut group = GroupKiller::of(child.id());
     let stdout = child.stdout.take();

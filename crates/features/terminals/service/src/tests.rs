@@ -462,3 +462,53 @@ fn an_error_says_its_own_sentence_and_code() {
     }
     assert_eq!(TerminalError::InputFull.code(), "terminal_input_full");
 }
+
+/// No PTY is made while the daemon starts a program, which would inherit it.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_terminal_opens_while_a_program_starts() {
+    let world = World::new(IGNORE);
+    let agent = AgentId::new();
+    let starting = helmsmith_kernel::process::starting();
+    let service = world.service.clone();
+    let folder = world.folder();
+    let opening = tokio::task::spawn_blocking(move || service.open(agent, &folder, SIZE));
+    sleep(Duration::from_millis(300)).await;
+    assert!(
+        !opening.is_finished(),
+        "a PTY was made while a program started"
+    );
+    drop(starting);
+    timeout(PATIENCE, opening).await.unwrap().unwrap().unwrap();
+}
+
+/// Many times over, a program starts at the moment a terminal's PTY is made, and none of
+/// them holds a terminal past its standard descriptors.
+#[test]
+fn no_program_inherits_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let fds: Vec<String> = (3..64).map(|fd| fd.to_string()).collect();
+    let body = format!(
+        "for fd in {}; do if [ -t \"$fd\" ]; then printf 'tty:%s\\n' \"$fd\"; fi; done",
+        fds.join(" ")
+    );
+    let looks = shell_script(&dir.path().join("looks"), &body);
+    for _ in 0..200 {
+        let both = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let at_once = std::sync::Arc::clone(&both);
+        let making = std::thread::spawn(move || {
+            at_once.wait();
+            crate::session::open_pty(SIZE).unwrap()
+        });
+        both.wait();
+        let mut command = std::process::Command::new(&looks);
+        command
+            .env_clear()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let child = helmsmith_kernel::process::spawn_std(&mut command).unwrap();
+        let said = child.wait_with_output().unwrap();
+        drop(making.join().unwrap());
+        assert!(said.stdout.is_empty(), "a program held a terminal");
+    }
+}

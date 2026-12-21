@@ -9,9 +9,12 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use helmsmith_kernel::child_env::{leader_has_ended, GroupKiller};
+use helmsmith_kernel::process;
 use helmsmith_protocol::ids::TerminalId;
 use helmsmith_protocol::terminal::{TerminalSize, MAX_TERMINAL_SIDE};
-use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
+use portable_pty::{
+    native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtyPair, PtySize,
+};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -316,9 +319,7 @@ pub(crate) fn spawn(
     slot: &Arc<Slot>,
     on_end: impl FnOnce() + Send + 'static,
 ) -> Result<(mpsc::Sender<Control>, TerminalInput), io::ErrorKind> {
-    let pty = native_pty_system()
-        .openpty(pty_size(size))
-        .map_err(|e| kind_of(&e))?;
+    let pty = open_pty(size)?;
     let from_shell = pty.master.try_clone_reader().map_err(|e| kind_of(&e))?;
     let to_shell = pty.master.take_writer().map_err(|e| kind_of(&e))?;
 
@@ -339,6 +340,7 @@ pub(crate) fn spawn(
         .spawn(move || write_all_of(to_shell, frames, &shared, running))
         .map_err(|e| e.kind())?;
 
+    let starting = process::starting();
     let child = pty
         .slave
         .spawn_command(command(config, folder))
@@ -346,6 +348,7 @@ pub(crate) fn spawn(
             input.end();
             kind_of(&e)
         })?;
+    drop(starting);
     // The shell alone holds it now, so its end is seen as the output's.
     drop(pty.slave);
 
@@ -369,6 +372,14 @@ pub(crate) fn spawn(
     };
     tokio::spawn(pump.run(on_end));
     Ok((control, input))
+}
+
+/// A new PTY of `size`. Its two descriptors are marked to close when a program starts only
+/// just after they are opened, so it is made while no program starts: a child that kept
+/// them could read the person's terminal and type into its shell.
+pub(crate) fn open_pty(size: TerminalSize) -> Result<PtyPair, io::ErrorKind> {
+    process::with_no_program_starting(|| native_pty_system().openpty(pty_size(size)))
+        .map_err(|e| kind_of(&e))
 }
 
 /// The shell of `config` as a login shell in `folder`, with the configured environment and

@@ -148,7 +148,8 @@ pub async fn call_with_input(
     .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(|e| CallFailed::Start(e.kind()))?;
+    let mut child =
+        helmsmith_kernel::process::spawn(&mut cmd).map_err(|e| CallFailed::Start(e.kind()))?;
     // After the child, so it is dropped first (and kills the group).
     let mut group = GroupKiller::of(child.id());
     let stdout = child.stdout.take();
