@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use crate::data_folder::{
-    check, forget_old, go_back, move_my_data, offer_intro, warnings, Blocker, MoveState, Moved,
+    check, forget_old, go_back, move_my_data, offer_intro, warnings, Checked, MoveState, Moved,
     CHECK_LABEL, DONE_LABEL, GO_BACK_LABEL, GO_BACK_WARNING, MOVED_INTRO, MOVED_QUIT, MOVE_LABEL,
     NOTHING_TEXT, QUIT_LABEL, SHOW_LABEL, TITLE, WENT_BACK_QUIT,
 };
@@ -40,9 +40,10 @@ pub const QUIT_ID: &str = "data-folder-quit";
 
 /// What the card shows.
 enum Stage {
-    /// The move is offered: what the last check found, while none runs.
+    /// The move is offered: what the last check found, with the plan to
+    /// press it with, while none runs.
     Offer {
-        checked: Option<Result<Vec<Blocker>, String>>,
+        checked: Option<Result<Checked, String>>,
         checking: bool,
     },
     /// Move my data, Go back or Done runs.
@@ -145,13 +146,21 @@ impl DataFolderCard {
         .detach();
     }
 
-    /// Move my data: the app lets go of its folder, the daemons stop, the
-    /// move runs; then only Quit is offered.
+    /// Move my data, with the plan the last check answered: the app lets
+    /// go of its folder, the daemons stop, the move runs; then only Quit is
+    /// offered.
     fn move_data(&mut self, cx: &mut Context<Self>) {
-        let Some(moves) = cx.try_global::<DataFolderMove>() else {
+        let (
+            Some(moves),
+            Stage::Offer {
+                checked: Some(Ok(checked)),
+                ..
+            },
+        ) = (cx.try_global::<DataFolderMove>(), &self.stage)
+        else {
             return;
         };
-        let (plan, steps) = (moves.plan_to_move(cx), moves.steps(cx));
+        let (plan, steps) = (checked.plan.clone(), moves.steps(cx));
         tracing::info!("moving the data folder");
         self.stage = Stage::Running("Stopping the daemons and moving your data…");
         cx.notify();
@@ -267,7 +276,7 @@ impl DataFolderCard {
     /// The offer: what macOS asks again, what holds the move, Move my data
     /// and Check again.
     fn offer_parts(
-        checked: Option<&Result<Vec<Blocker>, String>>,
+        checked: Option<&Result<Checked, String>>,
         checking: bool,
         paint: Paint,
         cx: &Context<Self>,
@@ -279,11 +288,11 @@ impl DataFolderCard {
             body = body.child(line(warning, paint.muted));
         }
         let holds = match checked {
-            Some(Ok(blockers)) => {
-                for blocker in blockers {
-                    body = body.child(line(blocker.sentence(), paint.foreground));
+            Some(Ok(checked)) => {
+                for each in checked.lines() {
+                    body = body.child(line(each, paint.foreground));
                 }
-                blockers.iter().any(Blocker::stops_the_move)
+                checked.holds()
             }
             Some(Err(why)) => {
                 body = body.child(line(why.clone(), paint.danger));

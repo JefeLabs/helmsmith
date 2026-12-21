@@ -231,11 +231,12 @@ async fn open_agent(home: &Path, path: &Path, isolation: &str) -> AgentId {
     agent
 }
 
-/// The blocker of an open worktree agent `agent` named `name`.
-fn working_copy(agent: AgentId, name: &str) -> Blocker {
+/// The blocker of an open worktree agent `agent` named `name`, in `home`.
+fn working_copy(agent: AgentId, name: &str, home: &Path) -> Blocker {
     Blocker::OpenWorkingCopy {
         agent,
         name: name.to_owned(),
+        home: home.to_path_buf(),
     }
 }
 
@@ -265,7 +266,7 @@ async fn an_open_worktree_agent_blocks_the_move() {
     let plan = user.plan(&[], 0);
     assert_eq!(
         blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
-        [working_copy(worktree, "fix-worktree")],
+        [working_copy(worktree, "fix-worktree", &user.old())],
         "the open agent is not named"
     );
     assert!(matches!(
@@ -349,7 +350,7 @@ async fn an_older_database_is_read_for_blockers() {
     );
     assert_eq!(
         blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
-        [working_copy(worktree, "a")]
+        [working_copy(worktree, "a", &old)]
     );
 }
 
@@ -504,7 +505,7 @@ async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the
         matches!(&found[0], Blocker::HomeNotInPlan { home } if *home == w2),
         "the unpaired home is not named"
     );
-    assert!(!found.contains(&working_copy(orphan, "fix-worktree")));
+    assert!(!found.contains(&working_copy(orphan, "fix-worktree", &w2)));
     let before = snapshot(&user.old());
     assert!(matches!(
         move_homes(&plan).await,
@@ -526,7 +527,7 @@ async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the
     );
     assert_eq!(
         blockers(&paired).await.unwrap_or_else(|e| panic!("{e}")),
-        [working_copy(orphan, "fix-worktree")],
+        [working_copy(orphan, "fix-worktree", &w2)],
         "the paired home's open agent does not block"
     );
     let mut conn = db(&w2).await;
@@ -572,6 +573,80 @@ async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(from.from == w2, "the nested home's moved-from");
     assert!(w2.join("moved-to").is_file());
+}
+
+/// A folder the plan leaves behind (`--leave`: a removed Workspace's, with
+/// open agents) is neither moved nor read: its agents do not block, it is
+/// not a home outside the plan, it stays in the old folder with no marker,
+/// a path into it keeps naming it there, and the report lists it.
+#[tokio::test]
+async fn a_folder_left_behind_is_not_moved_does_not_block_and_is_listed() {
+    let user = User::new();
+    let kept = user.old().join("nested").join("w1");
+    make_home(user.tmp.path(), &kept);
+    let left = user.old().join("nested").join("gone");
+    make_home(user.tmp.path(), &left);
+    open_agent(&left, &user.home().join("shop-web"), "worktree").await;
+    let pointer = format!("{}/notes", left.display());
+    fs::write(user.old().join("notes.txt"), format!("{pointer}\n"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let blocked = user.plan(&["w1", "gone"], 0);
+    assert_eq!(
+        blockers(&blocked)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .len(),
+        1,
+        "the open agent in the folder does not block while it is moved"
+    );
+    let before = snapshot(&left);
+    let plan = user
+        .plan(&["w1"], 0)
+        .with_left(vec![left.clone()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
+        [],
+        "a folder left behind blocks"
+    );
+    let report = move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        report.left_behind == [left.clone()],
+        "the folder is not listed"
+    );
+    assert!(
+        !user.new_home().join("nested").join("gone").exists(),
+        "the folder left behind was moved"
+    );
+    assert!(user
+        .new_home()
+        .join("nested")
+        .join("w1")
+        .join("moved-from")
+        .is_file());
+    assert!(snapshot(&left) == before, "the folder left behind changed");
+    let notes =
+        fs::read_to_string(user.new_home().join("notes.txt")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        notes.contains(&pointer),
+        "a path into the folder left behind changed"
+    );
+
+    // Each folder left behind is inside --from and is no home of the plan.
+    for bad in [
+        user.home().join("elsewhere"),
+        user.old(),
+        kept,
+        user.old().join("nested"),
+    ] {
+        assert!(
+            matches!(
+                user.plan(&["w1"], 1).with_left(vec![bad]),
+                Err(MoveError::Plan(_))
+            ),
+            "a folder left behind that is not one was taken"
+        );
+    }
 }
 
 /// A link is copied as it is, never followed or changed; one whose target

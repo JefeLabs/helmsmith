@@ -62,6 +62,9 @@ pub const MOVED_INTRO: &str = "Your data was moved to the new folder. The old fo
 /// What Go back warns of.
 pub const GO_BACK_WARNING: &str = "Going back discards what was done in the new folder since \
      the move: it is set aside, not deleted.";
+/// What the card says when a removed Workspace's folder stays behind.
+pub const LEFT_BEHIND: &str = "A removed Workspace's folder had open agents, so it stays in the \
+     old folder.";
 /// What Settings' section says when there is nothing to offer.
 pub const NOTHING_TEXT: &str = "Your data is in Helmsmith's folder.";
 /// The buttons.
@@ -146,18 +149,23 @@ impl fmt::Debug for MoveHome {
 }
 
 /// What the app gives `helmsmithd move-home`: the data folder, its new
-/// place, and each Workspace's home inside it.
+/// place, each Workspace's home inside it, and the removed Workspaces'
+/// folders it leaves where they are.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MovePlan {
     pub from: PathBuf,
     pub to: PathBuf,
     pub nested: Vec<MoveHome>,
+    /// Removed Workspaces' folders with open agents: never moved
+    /// (`--leave`).
+    pub left: Vec<PathBuf>,
 }
 
 impl fmt::Debug for MovePlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MovePlan")
             .field("nested", &self.nested)
+            .field("left", &self.left.len())
             .finish_non_exhaustive()
     }
 }
@@ -221,7 +229,23 @@ impl MovePlan {
             args.push("--home-pair".into());
             args.push(pair);
         }
+        for folder in &self.left {
+            args.push("--leave".into());
+            args.push(folder.clone().into());
+        }
         args
+    }
+
+    /// This plan with the removed Workspace's folder `old` left where it
+    /// is; any other folder is not this plan's to leave.
+    fn leaving(&mut self, old: &Path) {
+        let removed = self
+            .nested
+            .iter()
+            .position(|home| home.old == old && home.name == HomeName::Removed);
+        if let Some(at) = removed {
+            self.left.push(self.nested.remove(at).old);
+        }
     }
 
     /// The name of the home at `path`, old or new; `None` for any other.
@@ -248,7 +272,12 @@ pub fn plan_to_move(folder: &DataFolder, list: &WorkspaceList) -> MovePlan {
             name: HomeName::of(list, &id),
         })
         .collect();
-    MovePlan { from, to, nested }
+    MovePlan {
+        from,
+        to,
+        nested,
+        left: Vec::new(),
+    }
 }
 
 /// What the card offers.
@@ -268,7 +297,9 @@ pub enum MoveState {
 pub struct Moved {
     /// The move's plan, as the new homes' markers say it.
     pub plan: MovePlan,
-    /// The homes whose daemon has not started on the new folder yet.
+    /// The homes whose daemon has not started on the new folder yet: the
+    /// built-in Workspace's and the listed Workspaces', never a removed
+    /// one's, which nothing starts again.
     pub not_started: Vec<HomeName>,
     /// An old home has no `moved-to` yet: the next start of its daemon
     /// writes it.
@@ -276,7 +307,8 @@ pub struct Moved {
 }
 
 impl Moved {
-    /// Done is offered once each new home has started and no step is left.
+    /// Done is offered once each new home of the built-in and the listed
+    /// Workspaces has started, and no step is left.
     pub fn done_offered(&self) -> bool {
         self.not_started.is_empty() && !self.steps_left
     }
@@ -352,11 +384,12 @@ fn moved_state(folder: &DataFolder, app_home: &Path, list: &WorkspaceList) -> Mo
         from: old,
         to: new,
         nested,
+        left: Vec::new(),
     };
     let not_started = plan
         .homes(false)
         .into_iter()
-        .filter(|(home, _)| !home.join(RUN_FOLDER).is_dir())
+        .filter(|(home, name)| *name != HomeName::Removed && !home.join(RUN_FOLDER).is_dir())
         .map(|(_, name)| name)
         .collect();
     let steps_left = plan
@@ -420,36 +453,75 @@ impl Blocker {
 #[derive(Deserialize)]
 #[serde(tag = "blocker", rename_all = "snake_case")]
 enum CheckLine {
-    OpenWorkingCopy { name: String },
-    OpenContainer { name: String },
-    OpenSandbox { name: String },
+    OpenWorkingCopy { name: String, home: PathBuf },
+    OpenContainer { name: String, home: PathBuf },
+    OpenSandbox { name: String, home: PathBuf },
     DaemonRunning { home: PathBuf },
     HomeNotInPlan {},
 }
 
-/// The blockers `move-home --check` printed for `plan`, one JSON line each.
+/// What a check found: what holds the move, and the plan to press it with,
+/// which leaves each removed Workspace's folder with open agents where it
+/// is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    pub blockers: Vec<Blocker>,
+    pub plan: MovePlan,
+}
+
+impl Checked {
+    /// Whether something keeps Move my data from being pressed.
+    pub fn holds(&self) -> bool {
+        self.blockers.iter().any(Blocker::stops_the_move)
+    }
+
+    /// The card's lines: each blocker, then whether a folder stays behind.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self.blockers.iter().map(Blocker::sentence).collect();
+        if !self.plan.left.is_empty() {
+            lines.push(LEFT_BEHIND.to_owned());
+        }
+        lines
+    }
+}
+
+/// What `move-home --check` printed for `plan`, one JSON line each. An
+/// open agent in a removed Workspace's folder holds nothing: that folder is
+/// left where it is.
 ///
 /// # Errors
 /// A sentence, naming nothing of what was printed, when a line is not one.
-pub fn read_check(stdout: &str, plan: &MovePlan) -> Result<Vec<Blocker>, String> {
-    stdout
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let read: CheckLine = serde_json::from_str(line)
-                .map_err(|_| "The check's answer could not be read.".to_owned())?;
-            Ok(match read {
-                CheckLine::OpenWorkingCopy { name } => Blocker::WorkingCopy(name),
-                CheckLine::OpenContainer { name } => Blocker::Container(name),
-                CheckLine::OpenSandbox { name } => Blocker::Sandbox(name),
-                CheckLine::DaemonRunning { home } => match plan.name_of(&home) {
-                    Some(name) => Blocker::DaemonRunning(name),
-                    None => Blocker::UnknownHome,
-                },
-                CheckLine::HomeNotInPlan {} => Blocker::UnknownHome,
-            })
-        })
-        .collect()
+pub fn read_check(stdout: &str, plan: &MovePlan) -> Result<Checked, String> {
+    let mut checked = Checked {
+        blockers: Vec::new(),
+        plan: plan.clone(),
+    };
+    for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
+        let read: CheckLine = serde_json::from_str(line)
+            .map_err(|_| "The check's answer could not be read.".to_owned())?;
+        let (agent, home) = match read {
+            CheckLine::OpenWorkingCopy { name, home } => (Blocker::WorkingCopy(name), home),
+            CheckLine::OpenContainer { name, home } => (Blocker::Container(name), home),
+            CheckLine::OpenSandbox { name, home } => (Blocker::Sandbox(name), home),
+            CheckLine::DaemonRunning { home } => {
+                checked.blockers.push(
+                    plan.name_of(&home)
+                        .map_or(Blocker::UnknownHome, Blocker::DaemonRunning),
+                );
+                continue;
+            }
+            CheckLine::HomeNotInPlan {} => {
+                checked.blockers.push(Blocker::UnknownHome);
+                continue;
+            }
+        };
+        if plan.name_of(&home) == Some(HomeName::Removed) {
+            checked.plan.leaving(&home);
+        } else {
+            checked.blockers.push(agent);
+        }
+    }
+    Ok(checked)
 }
 
 /// What a move did, by its counts: the report's paths are never kept.
@@ -460,6 +532,7 @@ pub struct MoveReport {
     pub rewritten: usize,
     pub listed: usize,
     pub kept_in_place: usize,
+    pub left_behind: usize,
     pub steps_left: bool,
 }
 
@@ -470,6 +543,8 @@ struct ReportLine {
     rewritten: Vec<Rewrite>,
     listed: Vec<serde_json::Value>,
     kept_in_place: Vec<serde_json::Value>,
+    #[serde(default)]
+    left_behind: Vec<serde_json::Value>,
     #[serde(default)]
     steps_left: bool,
 }
@@ -492,6 +567,7 @@ pub fn read_report(stdout: &str) -> Result<MoveReport, String> {
         rewritten: read.rewritten.iter().map(|place| place.count).sum(),
         listed: read.listed.len(),
         kept_in_place: read.kept_in_place.len(),
+        left_behind: read.left_behind.len(),
         steps_left: read.steps_left,
     })
 }
@@ -521,6 +597,9 @@ impl MoveReport {
                 "The sign-in folders stay in the old folder, so the sign-ins keep working."
                     .to_owned(),
             );
+        }
+        if self.left_behind > 0 {
+            lines.push(LEFT_BEHIND.to_owned());
         }
         if self.steps_left {
             lines.push(
@@ -561,18 +640,18 @@ pub trait MoveSteps {
     fn run(&self, args: Vec<OsString>) -> LocalBoxFuture<'static, Result<String, String>>;
 }
 
-/// Check again: what holds the move.
+/// Check again: what holds the move, and the plan to press it with.
 ///
 /// # Errors
 /// The program's sentence, or why its answer could not be read.
-pub async fn check(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<Vec<Blocker>, String> {
+pub async fn check(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<Checked, String> {
     let out = steps.run(plan.args(MoveMode::Check)).await?;
     read_check(&out, plan)
 }
 
 /// Move my data: the app lets go of the folder, stops each daemon on the
 /// old homes (the built-in runtime's, then each Workspace's), then runs the
-/// move.
+/// move. `plan` is the one the last check answered ([`Checked::plan`]).
 ///
 /// # Errors
 /// A daemon that did not stop, the program's sentence, or why its report

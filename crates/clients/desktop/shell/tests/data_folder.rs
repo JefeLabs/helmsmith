@@ -70,11 +70,12 @@ fn the_check_runs_move_home_with_every_path_given() {
     let (folder, list) = old_folder(dir);
     let plan = plan_to_move(&folder, &list);
     let line = serde_json::json!({"blocker": "open_working_copy",
-        "agent": "0e6f5c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6", "name": "fix-login"});
+        "agent": "0e6f5c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6", "name": "fix-login",
+        "home": folder.old_home()});
     let bin = stand_in(dir, &line.to_string(), false);
     let steps = DaemonSteps::new(bin, Box::new(|| async {}.boxed_local()));
     let found = block_on(check(&steps, &plan)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(found, [Blocker::WorkingCopy("fix-login".into())]);
+    assert_eq!(found.blockers, [Blocker::WorkingCopy("fix-login".into())]);
     let args = args_given(dir);
     assert_eq!(args[..2], ["move-home", "--check"]);
     let given = |flag: &str| {

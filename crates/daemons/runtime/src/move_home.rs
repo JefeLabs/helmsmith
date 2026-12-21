@@ -7,7 +7,9 @@
 //!    working copy, a container or a sandbox) or a daemon running, or a
 //!    nested home under `--from` is not in the plan ([`blockers`]); it
 //!    takes each old home's instance lock first, reads the rest under them,
-//!    and holds them while it runs;
+//!    and holds them while it runs. A folder the caller leaves behind
+//!    ([`MovePlan::with_left`]) is neither read nor copied: it stays where
+//!    it is, and the report lists it;
 //! 2. backs each home's databases up with `VACUUM INTO`, and its `app-*.json`
 //!    files and `secrets.toml` by copy, into the plan's backups folder;
 //! 3. copies each home into `<new>.moving-<time>`, leaving out `run/`,
@@ -84,20 +86,35 @@ pub struct MovePlan {
     pub backups: PathBuf,
     /// The time this move is named by (`20261218T000000Z`).
     pub stamp: String,
+    /// The folders under `--from` the move leaves where they are: never
+    /// read, copied or marked ([`MovePlan::with_left`]).
+    pub left: Vec<PathBuf>,
 }
 
 /// Why a move cannot start, by agent or by home. An agent is given by its
-/// id and the name its row holds, so the app can name it in a home it is
-/// not connected to.
+/// id, the name its row holds and its home, so the app can name it, and
+/// the home it is in, while it is not connected to that home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "blocker", rename_all = "snake_case")]
 pub enum Blocker {
     /// An open agent with a working copy in the home.
-    OpenWorkingCopy { agent: AgentId, name: String },
+    OpenWorkingCopy {
+        agent: AgentId,
+        name: String,
+        home: PathBuf,
+    },
     /// An open agent that works in a container.
-    OpenContainer { agent: AgentId, name: String },
+    OpenContainer {
+        agent: AgentId,
+        name: String,
+        home: PathBuf,
+    },
     /// An open agent that works in a sandbox.
-    OpenSandbox { agent: AgentId, name: String },
+    OpenSandbox {
+        agent: AgentId,
+        name: String,
+        home: PathBuf,
+    },
     /// A daemon holds the home.
     DaemonRunning { home: PathBuf },
     /// A nested home under the old home that the plan does not name.
@@ -138,6 +155,9 @@ pub struct MoveReport {
     pub listed: Vec<PathFound>,
     /// The sign-in folders left in the old homes.
     pub kept_in_place: Vec<PathBuf>,
+    /// The folders the plan left behind ([`MovePlan::left`]), still in the
+    /// old home.
+    pub left_behind: Vec<PathBuf>,
     /// The switch was made, but a step after it (an old home's `moved-to`)
     /// failed: the move is done, and the next start on the new home
     /// finishes it.
@@ -259,7 +279,40 @@ impl MovePlan {
             homes,
             backups,
             stamp,
+            left: Vec::new(),
         })
+    }
+
+    /// This plan, leaving the folders `left` where they are (`--leave`): a
+    /// folder the caller will never open again, with open agents. Each is
+    /// inside `--from`, never `--from` itself, and neither a home of the
+    /// plan, nor inside one but `--from`, nor holding one.
+    ///
+    /// # Errors
+    /// [`MoveError::Plan`] when a folder is not one the move can leave.
+    pub fn with_left(mut self, left: Vec<PathBuf>) -> Result<MovePlan, MoveError> {
+        let (from, _) = self.top();
+        let from = from.to_path_buf();
+        for folder in left {
+            let folder = by_parts(&folder)?;
+            if folder == from || !folder.starts_with(&from) {
+                return Err(MoveError::Plan("a folder left behind is not inside --from"));
+            }
+            let crosses = self
+                .homes
+                .iter()
+                .skip(1)
+                .any(|(old, _)| folder.starts_with(old) || old.starts_with(&folder));
+            if crosses {
+                return Err(MoveError::Plan(
+                    "a folder left behind is a home of the plan, inside one or holding one",
+                ));
+            }
+            if !self.left.contains(&folder) {
+                self.left.push(folder);
+            }
+        }
+        Ok(self)
     }
 
     /// `--from` and `--to`: copied whole, every other home inside them.
@@ -342,12 +395,13 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
             let isolation: String = row.try_get("isolation")?;
             let sandboxed: bool = row.try_get("sandboxed")?;
             let has_set: bool = row.try_get("has_set")?;
+            let home = old.clone();
             if sandboxed {
-                found.push(Blocker::OpenSandbox { agent, name });
+                found.push(Blocker::OpenSandbox { agent, name, home });
             } else if isolation == "container" {
-                found.push(Blocker::OpenContainer { agent, name });
+                found.push(Blocker::OpenContainer { agent, name, home });
             } else if isolation == "worktree" || has_set {
-                found.push(Blocker::OpenWorkingCopy { agent, name });
+                found.push(Blocker::OpenWorkingCopy { agent, name, home });
             }
         }
         conn.close().await?;
@@ -360,12 +414,16 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
 /// copies such a home as plain files, with no lock, no check and no kept
 /// folders, so it is refused. A nested home is known by what it holds (a
 /// state database and a run folder), never by its folder's name; links are
-/// never followed, and what a home leaves out of its copy is not searched.
+/// never followed, and what a home leaves out of its copy, or the plan
+/// leaves behind, is not searched.
 fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     let (from, _) = plan.top();
     let mut found: Vec<PathBuf> = Vec::new();
     let mut folders = vec![from.to_path_buf()];
     while let Some(folder) = folders.pop() {
+        if plan.left.contains(&folder) {
+            continue;
+        }
         let is_home = folder == from || is_a_home(&folder);
         if is_home && folder != from && !plan.homes.iter().any(|(old, _)| *old == folder) {
             found.push(folder.clone());
@@ -488,6 +546,7 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
     make_parent(&staging)?;
     Copy {
         roots: &roots,
+        left: &plan.left,
         old_forms: old_forms(plan),
         tops: (from, to),
         stop_after,
@@ -738,6 +797,8 @@ fn old_forms(plan: &MovePlan) -> Vec<PathBuf> {
 struct Copy<'a> {
     /// The old homes: in each, [`LEFT_OUT`] and the databases are skipped.
     roots: &'a BTreeSet<PathBuf>,
+    /// The folders the plan leaves behind: skipped, and listed.
+    left: &'a [PathBuf],
     /// The old homes, as given and canonical: a link into one is listed.
     old_forms: Vec<PathBuf>,
     /// `--from` and `--to`: a listed link's place is from `--from`, under
@@ -768,6 +829,10 @@ impl Copy<'_> {
                 continue;
             }
             let (source, target) = (entry.path(), to.join(&name));
+            if self.left.contains(&source) {
+                self.report.left_behind.push(source);
+                continue;
+            }
             let kind = fs::symlink_metadata(&source)?.file_type();
             if kind.is_symlink() {
                 let points_to = fs::read_link(&source)?;
@@ -828,9 +893,11 @@ fn is_database_file(name: &str) -> bool {
 }
 
 /// The rewrite of old homes' paths: each old home, as given and canonical,
-/// with its new place, the longest first.
+/// with its new place, the longest first; a path into a folder the plan
+/// leaves behind still names it where it stays.
 struct Rewriter {
     homes: Vec<(String, String)>,
+    left: Vec<String>,
 }
 
 /// What a text held of the old homes' paths.
@@ -856,7 +923,26 @@ impl Rewriter {
             }
         }
         homes.sort_by_key(|(old, _)| std::cmp::Reverse(old.len()));
-        Rewriter { homes }
+        let mut left = Vec::new();
+        for folder in &plan.left {
+            left.push(folder.to_string_lossy().into_owned());
+            if let Ok(canonical) = fs::canonicalize(folder) {
+                if canonical != *folder {
+                    left.push(canonical.to_string_lossy().into_owned());
+                }
+            }
+        }
+        Rewriter { homes, left }
+    }
+
+    /// The length of the path at the start of `rest` that names a folder
+    /// left behind (that folder, or a path inside it), if one does.
+    fn left_at(&self, rest: &str) -> Option<usize> {
+        self.left.iter().find_map(|folder| {
+            let after = rest.strip_prefix(folder.as_str())?;
+            let next = after.chars().next();
+            (next.is_none_or(|c| c == '/' || !is_path_char(c))).then_some(folder.len())
+        })
     }
 
     /// `text` with each whole old home's path rewritten, but where it names a
@@ -872,6 +958,11 @@ impl Rewriter {
                 .chars()
                 .next_back()
                 .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')));
+            if let Some(len) = self.left_at(&text[at..]).filter(|_| starts) {
+                out.push_str(&text[at..at + len]);
+                at += len;
+                continue 'scan;
+            }
             for (old, new) in self.homes.iter().filter(|_| starts) {
                 if !text[at..].starts_with(old.as_str()) {
                     continue;
@@ -1381,21 +1472,23 @@ mod tests {
     fn a_home_s_path_is_rewritten_but_where_it_names_a_folder_that_stays() {
         let rewriter = Rewriter {
             homes: vec![("/o/home".into(), "/n/home".into())],
+            left: vec!["/o/home/gone".into()],
         };
         let (text, found) = rewriter.apply(
-            "a = \"/o/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /o/home\ne = \"/o/home/agy-home/x\"\n",
+            "a = \"/o/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /o/home\ne = \"/o/home/agy-home/x\"\nf = /o/home/gone/x /o/home/gone2\n",
         );
         assert_eq!(
             text,
-            "a = \"/n/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /n/home\ne = \"/o/home/agy-home/x\"\n"
+            "a = \"/n/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /n/home\ne = \"/o/home/agy-home/x\"\nf = /o/home/gone/x /n/home/gone2\n"
         );
-        assert_eq!((found.rewritten, found.listed), (2, 1));
+        assert_eq!((found.rewritten, found.listed), (3, 1));
         // A longer old home is matched first.
         let nested = Rewriter {
             homes: vec![
                 ("/o/home/nested/w".into(), "/n/home/nested/w".into()),
                 ("/o/home".into(), "/n/home".into()),
             ],
+            left: vec![],
         };
         let (text, _) = nested.apply("/o/home/nested/w/claude-config /o/home/nested/w/x");
         assert_eq!(text, "/o/home/nested/w/claude-config /n/home/nested/w/x");

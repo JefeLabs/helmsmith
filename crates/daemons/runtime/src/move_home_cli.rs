@@ -5,8 +5,12 @@
 //!
 //! ```text
 //! helmsmithd move-home (--check | --run | --go-back | --forget-old)
-//!     --from <old> --to <new> [--home-pair <old>=<new>]...
+//!     --from <old> --to <new> [--home-pair <old>=<new>]... [--leave <folder>]...
 //! ```
+//!
+//! `--leave` names a folder under `--from` the move leaves where it is (one
+//! the app will never open again, with open agents): it is never read,
+//! copied or marked, and the report lists it.
 //!
 //! `--check` prints each blocker as a JSON line; `--run` prints the report
 //! as JSON; `--go-back` and `--forget-old` print nothing. A failure is one
@@ -52,7 +56,7 @@ pub fn try_dispatch(args: &[OsString]) -> Option<ExitCode> {
 /// The mode and the plan of `args`.
 fn parse(args: &[OsString]) -> Result<(Mode, MovePlan), String> {
     let mut mode = None;
-    let (mut from, mut to, mut pairs) = (None, None, Vec::new());
+    let (mut from, mut to, mut pairs, mut left) = (None, None, Vec::new(), Vec::new());
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let word = arg.to_str().ok_or("an argument is not text")?;
@@ -77,6 +81,7 @@ fn parse(args: &[OsString]) -> Result<(Mode, MovePlan), String> {
                 let (old, new) = text.split_once('=').ok_or("--home-pair is <old>=<new>")?;
                 pairs.push((PathBuf::from(old), PathBuf::from(new)));
             }
+            "--leave" => left.push(value()?),
             // Never repeated: it may be a path.
             _ => return Err("an unknown argument was given".into()),
         }
@@ -85,7 +90,9 @@ fn parse(args: &[OsString]) -> Result<(Mode, MovePlan), String> {
     let (Some(from), Some(to)) = (from, to) else {
         return Err("needs --from and --to: it never moves a default home".into());
     };
-    let plan = MovePlan::new(from, to, pairs, chrono::Utc::now()).map_err(|e| e.to_string())?;
+    let plan = MovePlan::new(from, to, pairs, chrono::Utc::now())
+        .and_then(|plan| plan.with_left(left))
+        .map_err(|e| e.to_string())?;
     Ok((mode, plan))
 }
 
@@ -166,6 +173,21 @@ mod tests {
         .unwrap();
         assert_eq!(mode, Mode::Run);
         assert_eq!(plan.homes.len(), 2);
+        let (_, plan) = parse(&args(&[
+            "--run",
+            "--from",
+            "/a/old",
+            "--to",
+            "/b/new",
+            "--leave",
+            "/a/old/nested/gone",
+        ]))
+        .unwrap();
+        assert_eq!(plan.left, [PathBuf::from("/a/old/nested/gone")]);
+        assert!(
+            usage(&["--run", "--from", "/a/o", "--to", "/b/n", "--leave", "/c"])
+                .contains("not usable")
+        );
         assert!(try_dispatch(&args(&["start"])).is_none());
     }
 

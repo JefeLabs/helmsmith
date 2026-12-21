@@ -165,9 +165,12 @@ fn blockers_are_listed_by_agent_name_not_path() {
     let plan = plan_to_move(&folder, &list);
     let agent = "0e6f5c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6";
     let lines = [
-        serde_json::json!({"blocker": "open_working_copy", "agent": agent, "name": "fix-login"}),
-        serde_json::json!({"blocker": "open_container", "agent": agent, "name": "build-image"}),
-        serde_json::json!({"blocker": "open_sandbox", "agent": agent, "name": "try-it"}),
+        serde_json::json!({"blocker": "open_working_copy", "agent": agent, "name": "fix-login",
+            "home": folder.old_home()}),
+        serde_json::json!({"blocker": "open_container", "agent": agent, "name": "build-image",
+            "home": workspace_folder(&folder.old_home(), &id)}),
+        serde_json::json!({"blocker": "open_sandbox", "agent": agent, "name": "try-it",
+            "home": folder.old_home()}),
         serde_json::json!({"blocker": "daemon_running", "home": folder.old_home()}),
         serde_json::json!({"blocker": "daemon_running",
             "home": workspace_folder(&folder.old_home(), &id)}),
@@ -176,7 +179,9 @@ fn blockers_are_listed_by_agent_name_not_path() {
     ]
     .map(|line| line.to_string())
     .join("\n");
-    let blockers = read_check(&lines, &plan).unwrap_or_else(|e| panic!("{e}"));
+    let blockers = read_check(&lines, &plan)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .blockers;
     assert_eq!(
         blockers,
         [
@@ -201,7 +206,121 @@ fn blockers_are_listed_by_agent_name_not_path() {
     let stopping: Vec<bool> = blockers.iter().map(Blocker::stops_the_move).collect();
     assert_eq!(stopping, [true, true, true, false, false, true]);
     assert!(read_check("not a line", &plan).is_err());
-    assert_eq!(read_check("", &plan), Ok(vec![]));
+    assert_eq!(
+        read_check("", &plan).map(|checked| checked.blockers),
+        Ok(vec![])
+    );
+}
+
+/// A removed Workspace's folder with open agents is left in the old
+/// folder (`--leave`), and its agents do not hold the move; one with none
+/// moves with the rest. The card and the report say so, with no path.
+#[test]
+fn a_removed_workspace_s_folder_with_open_agents_is_left_behind() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    let removed = WorkspaceId::random();
+    let (studio_home, removed_home) = (
+        workspace_folder(&folder.old_home(), &id),
+        workspace_folder(&folder.old_home(), &removed),
+    );
+    user.home(&folder.old_home(), true);
+    user.home(&studio_home, true);
+    user.home(&removed_home, false);
+    let plan = plan_to_move(&folder, &list);
+    let agent = "0e6f5c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6";
+
+    // No open agent there: the removed Workspace's folder moves.
+    let checked = read_check("", &plan).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(checked.plan.nested.len(), 2);
+    assert!(checked.plan.left.is_empty() && !checked.holds());
+    assert!(!checked.plan.args(MoveMode::Run).contains(&"--leave".into()));
+
+    let lines = [
+        serde_json::json!({"blocker": "open_working_copy", "agent": agent, "name": "old-fix",
+            "home": removed_home}),
+        serde_json::json!({"blocker": "open_sandbox", "agent": agent, "name": "old-try",
+            "home": removed_home}),
+        serde_json::json!({"blocker": "open_container", "agent": agent, "name": "build-image",
+            "home": studio_home}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    let checked = read_check(&lines, &plan).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        checked.blockers,
+        [Blocker::Container("build-image".into())],
+        "an agent of a removed Workspace's folder holds the move"
+    );
+    assert!(checked.plan.left == [removed_home.clone()]);
+    assert!(checked
+        .plan
+        .nested
+        .iter()
+        .all(|home| home.old != removed_home));
+    let args = checked.plan.args(MoveMode::Run);
+    let at = args
+        .iter()
+        .position(|arg| arg == "--leave")
+        .unwrap_or_else(|| panic!("no --leave"));
+    assert!(args[at + 1] == removed_home.as_os_str());
+    let said = checked.lines();
+    assert_eq!(said.last().map(String::as_str), Some(LEFT_BEHIND));
+    let user_home = user.tmp.path().to_string_lossy().into_owned();
+    assert!(
+        said.iter().all(|line| !line.contains(&user_home)),
+        "a line names a path"
+    );
+    assert!(!format!("{:?}", checked.plan).contains(&user_home));
+
+    let report = read_report(
+        &serde_json::json!({"copied_files": 3, "databases": [], "rewritten": [],
+            "listed": [], "kept_in_place": [], "left_behind": [removed_home],
+            "steps_left": false})
+        .to_string(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.lines().iter().any(|line| line == LEFT_BEHIND));
+}
+
+/// Done waits for the built-in Workspace's home and each listed one's to
+/// have started once, never for a removed Workspace's, which nothing
+/// starts again.
+#[test]
+fn a_removed_workspace_s_folder_never_holds_back_done() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::New);
+    let (old, new) = (folder.old_home(), folder.new_home());
+    let removed = WorkspaceId::random();
+    user.home(&old, false);
+    user.moved(&old, &new, true);
+    for (each, started) in [(&id, true), (&removed, false)] {
+        user.home(&workspace_folder(&old, each), false);
+        user.moved(
+            &workspace_folder(&old, each),
+            &workspace_folder(&new, each),
+            started,
+        );
+        user.marker(
+            &workspace_folder(&old, each).join(MOVED_TO),
+            serde_json::json!({"to": workspace_folder(&new, each), "at": "x"}),
+        );
+    }
+    user.marker(
+        &old.join(MOVED_TO),
+        serde_json::json!({"to": new, "at": "x"}),
+    );
+    let MoveState::Moved(moved) = move_state(&folder, &new, &list) else {
+        panic!("a moved home offers nothing");
+    };
+    assert_eq!(moved.plan.nested.len(), 2);
+    assert!(
+        moved.not_started.is_empty(),
+        "a removed Workspace is waited for"
+    );
+    assert!(moved.done_offered() && moved.done_waits().is_none());
 }
 
 /// What the recording steps were asked, in order.
@@ -287,6 +406,7 @@ fn move_my_data_stops_the_local_daemons_before_it_runs_the_move() {
             rewritten: 3,
             listed: 0,
             kept_in_place: 1,
+            left_behind: 0,
             steps_left: false,
         }
     );
