@@ -2961,6 +2961,133 @@ async fn a_hook_in_a_conditional_include_never_runs_and_refuses_the_merge() {
     .await;
 }
 
+/// `program` run in `dir` with `home` as its `HOME` (so the person's configuration is
+/// `home`'s `.gitconfig`), no system configuration and the hooks folder off.
+fn home_git(program: &Path, home: &Path, dir: &Path, args: &[&str]) -> std::process::ExitStatus {
+    std::process::Command::new(program)
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap()
+        .status
+}
+
+#[tokio::test]
+async fn a_hook_only_the_copy_s_git_sees_is_switched_off_in_the_merge_and_its_abort() {
+    on_each_git(
+        "a_hook_only_the_copy_s_git_sees_is_switched_off_in_the_merge_and_its_abort",
+        |program, version| async move {
+            let tmp = TempDir::new().unwrap();
+            let marks = tmp.path().join("marks");
+            std::fs::create_dir(&marks).unwrap();
+            let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+            let theirs = commit_on(&repo, "other", "main", "a.txt", "theirs\n");
+            let control = tmp.path().join("control");
+            plain_git(
+                &repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "intent/control",
+                    control.to_str().unwrap(),
+                    "intent/x",
+                ],
+            );
+            // The person's own configuration (not the repository's, which the guard would
+            // refuse) includes hooks in every linked worktree's git folder: the copy's git
+            // sees them, the repository's folder does not.
+            let mut hooks = String::new();
+            for event in INCLUDED_EVENTS {
+                hooks += &format!(
+                    "[hook \"person-{event}\"]\n\tevent = {event}\n\tcommand = \"touch '{}'\"\n",
+                    marks.join(event).display()
+                );
+            }
+            let included = tmp.path().join("person-hooks.inc");
+            std::fs::write(&included, hooks).unwrap();
+            let home = tmp.path().join("home");
+            std::fs::create_dir(&home).unwrap();
+            std::fs::write(
+                home.join(".gitconfig"),
+                format!(
+                    "[includeIf \"gitdir:**/worktrees/**\"]\n\tpath = {}\n",
+                    included.display()
+                ),
+            )
+            .unwrap();
+            let with_home = tmp.path().join("git-with-home");
+            script(
+                &with_home,
+                &format!(
+                    "HOME='{}' exec '{}' \"$@\"",
+                    home.display(),
+                    program.display()
+                ),
+            );
+            let listed = |dir: &Path| {
+                home_git(
+                    &program,
+                    &home,
+                    dir,
+                    &["config", "--get-regexp", "^hook\\."],
+                )
+            };
+            assert!(listed(&copy).success(), "{version}: the copy sees no hook");
+            assert_eq!(
+                listed(&repo).code(),
+                Some(1),
+                "{version}: a hook at the root"
+            );
+            // The positive control: the hooks run in a linked worktree.
+            let merged = home_git(
+                &program,
+                &home,
+                &control,
+                &["merge", "--no-edit", "-q", &tip],
+            );
+            assert!(merged.success(), "{version}: the control's merge failed");
+            let fired = taken(&marks);
+            if runs_hooks_from_configuration(&version) {
+                assert!(
+                    fired.contains(&"post-merge".to_owned()),
+                    "{version}: the plant did not fire: {fired:?}"
+                );
+            }
+
+            // The guarded merge, by the same git: merged, no hook run.
+            let merged =
+                with_git_program(with_home.clone(), merge_into_copy(&record, &tip, "m")).await;
+            assert_eq!(taken(&marks), Vec::<String>::new(), "{version}");
+            assert!(
+                matches!(merged, Ok(MergeOutcome::Merged { .. })),
+                "{version}: {merged:?}"
+            );
+
+            // A conflict left in the copy: aborted, no hook run.
+            std::fs::write(copy.join("a.txt"), "ours\n").unwrap();
+            plain_git(&copy, &["commit", "-q", "-am", "ours"]);
+            let ours = plain_git(&copy, &["rev-parse", "HEAD"]);
+            let conflicted = control_git(&program, &copy, &["merge", "--no-edit", "-q", &theirs]);
+            assert!(!conflicted.success(), "{version}: no conflict");
+            clear(&marks);
+            let aborted =
+                with_git_program(with_home.clone(), abort_merge(&record, &ours, &theirs)).await;
+            assert_eq!(taken(&marks), Vec::<String>::new(), "{version}");
+            assert!(aborted.unwrap(), "{version}: not aborted");
+        },
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn the_hooks_switched_off_by_name_are_read_where_the_copy_s_git_runs() {
     let tmp = TempDir::new().unwrap();
