@@ -6,7 +6,7 @@
 /// can leave the link's crate with its feature.
 #[test]
 fn the_features_commands_use_only_the_link_s_runner() {
-    let files: [(&str, &str); 14] = [
+    let files: [(&str, &str); 15] = [
         (
             "agent_tools",
             include_str!("../../../../../../features/agents/desktop/src/link/agent_tools.rs"),
@@ -22,6 +22,10 @@ fn the_features_commands_use_only_the_link_s_runner() {
         (
             "feedback",
             include_str!("../../../../../../features/feedback/desktop/src/link/feedback.rs"),
+        ),
+        (
+            "flows",
+            include_str!("../../../../../../features/flows/desktop/src/link/flows.rs"),
         ),
         (
             "hosts",

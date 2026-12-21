@@ -5,6 +5,7 @@ pub use helmsmith_desktop::link::*;
 
 pub use helmsmith_agents_desktop::link::{agent_tools, agents, chat};
 pub use helmsmith_feedback_desktop::link::feedback;
+pub use helmsmith_flows_desktop::link::flows;
 pub use helmsmith_intents_desktop::link::intents;
 pub use helmsmith_isolation_desktop::link::sandboxes;
 pub use helmsmith_monitors_desktop::link::monitors;
@@ -22,6 +23,7 @@ pub use agent_tools::{AgentToolCommands, AgentToolCommandsOf};
 pub use agents::{AgentCommands, AgentCommandsOf, AgentLinkCommands};
 pub use chat::{ChatCommands, ChatCommandsOf, ReplyChunks};
 pub use feedback::{FeedbackCommands, FeedbackCommandsOf, FeedbackLinkCommands};
+pub use flows::{FlowAnswer, FlowCommands, FlowCommandsOf};
 pub use hosts::{HostCommands, HostCommandsOf};
 pub use intents::{IntentAnswer, IntentCommands, IntentCommandsOf, IntentLinkCommands};
 pub use monitors::{MonitorCommands, MonitorCommandsOf};

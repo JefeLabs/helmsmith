@@ -12,6 +12,7 @@
 //! [`AppConfig`], picks the engine and calls [`run`].
 
 pub use helmsmith_feedback_desktop::feedback;
+pub use helmsmith_flows_model::keep as flows_keep;
 pub mod link;
 pub mod shell_state;
 pub mod views;

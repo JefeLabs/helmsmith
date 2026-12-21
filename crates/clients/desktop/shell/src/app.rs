@@ -107,7 +107,7 @@ pub fn shell_options(
             &workspace.id,
             &runtime.id,
         )),
-        given: (features.given)(folder),
+        given: (features.given)(folder, &runtime.id),
         ..Default::default()
     }
 }

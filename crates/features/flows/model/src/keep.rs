@@ -150,6 +150,15 @@ impl FlowFiles {
         }
     }
 
+    /// Files kept nowhere: nothing is read or written.
+    pub fn nowhere() -> Self {
+        Self {
+            folder: None,
+            worker: None,
+            in_memory: true,
+        }
+    }
+
     /// Writes go through `worker`.
     #[must_use]
     pub fn with_worker(self, worker: Arc<PersistenceWorker>) -> Self {
@@ -451,6 +460,14 @@ mod tests {
         files.write_draft("a", Some(&draft(json!({}))));
         files.write_layout("a", Some(&layout(1.0)));
         assert!(!dir.path().join("app-flows").exists());
+    }
+
+    #[test]
+    fn files_kept_nowhere_read_and_write_nothing() {
+        let files = FlowFiles::nowhere();
+        assert!(files.is_in_memory());
+        files.write_draft("a", Some(&draft(json!({}))));
+        assert_eq!(load(&files), Kept::default());
     }
 
     #[test]

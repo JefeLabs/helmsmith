@@ -36,6 +36,8 @@ helmsmith-secrets-model.workspace = true
 helmsmith-sign-ins-model.workspace = true
 helmsmith-agents-desktop.workspace = true
 helmsmith-feedback-desktop.workspace = true
+helmsmith-flows-desktop.workspace = true
+helmsmith-flows-model.workspace = true
 helmsmith-intents-desktop.workspace = true
 helmsmith-isolation-desktop.workspace = true
 helmsmith-limits-desktop.workspace = true
@@ -68,6 +70,7 @@ test-support = [
     "helmsmith-desktop-model/test-support",
     "helmsmith-agents-desktop/test-support",
     "helmsmith-feedback-desktop/test-support",
+    "helmsmith-flows-desktop/test-support",
     "helmsmith-intents-desktop/test-support",
     "helmsmith-isolation-desktop/test-support",
     "helmsmith-limits-desktop/test-support",

@@ -57,6 +57,7 @@ use crate::app::shell_state::agents::{
     action_taker as agents_actions, center_watch as agents_center_watch,
     event_subscriber as agents_events, shell_watch as agents_shell_watch, AgentViewReads,
 };
+use crate::app::shell_state::flows::FlowsOf;
 use crate::app::shell_state::hosts::{
     action_taker as hosts_actions, batch_hook as hosts_batch, HostsOf,
 };
@@ -129,12 +130,20 @@ pub const FEATURES: Features = Features {
     start_page: crate::app::views::workspaces::start_page,
     workspace_card: crate::app::views::workspaces::workspace_card,
     connect_reads,
-    given: crate::app::feedback::state::shell_given,
+    given,
     // The platform's capturer and file dialog are given by `main` alone
     // (`with_platform`), so no shell a test opens with these features gets
     // them.
     with_platform: |_| {},
 };
+
+/// What the features give the shell of runtime `runtime`, whose Workspace's
+/// folder on this computer is `folder`: feedback's draft store and the
+/// flows' files, in that folder.
+fn given(folder: &std::path::Path, runtime: &crate::app::workspaces::RuntimeId) -> Given {
+    let given = crate::app::feedback::state::shell_given(folder);
+    helmsmith_flows_desktop::shell_given(given, folder, runtime)
+}
 
 /// What each feature's link reads besides what a connect needs, in the
 /// order the link sends them: the plugins', then the secrets', sign-ins'
@@ -241,6 +250,7 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     crate::app::shell_state::secrets::provide(parts, cx);
     crate::app::shell_state::sign_ins::provide(parts, cx);
     crate::app::shell_state::hosts::provide(parts, cx);
+    crate::app::shell_state::flows::provide(parts, cx);
     crate::app::shell_state::chats::provide(parts, cx);
 }
 
@@ -296,6 +306,9 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     registry.on_event(agents_events(&services.agents()));
     registry.on_event(intents_events(&services.intents()));
     registry.on_event(plugins_events(&services.plugins()));
+    registry.on_event(crate::app::shell_state::flows::event_subscriber(
+        &services.flows(),
+    ));
     registry.on_shell_actions(agents_actions(&services.agents()));
     registry.on_shell_actions(intents_actions(&services.intents()));
     registry.on_shell_actions(secrets_actions(&services.secrets()));

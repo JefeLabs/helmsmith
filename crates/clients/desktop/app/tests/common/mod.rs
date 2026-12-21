@@ -23,6 +23,7 @@ pub mod chat;
 pub mod documents;
 pub mod feedback;
 pub mod feedback_submit;
+pub mod flows;
 pub mod hosts;
 pub mod intents;
 pub mod monitors;

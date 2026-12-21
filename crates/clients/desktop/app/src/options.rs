@@ -13,11 +13,12 @@ use crate::app::app_root::Features;
 use crate::app::app_state::AppStateStore;
 use crate::app::engine::Engine;
 use crate::app::feedback::state::FeedbackOptions;
+use crate::app::flows_keep::FlowFiles;
 use crate::app::layout_store::LayoutStore;
 use crate::app::link::{
-    AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, HostCommands, IntentCommands,
-    LinkConfig, MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands,
-    SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, FlowCommands, HostCommands,
+    IntentCommands, LinkConfig, MonitorCommands, OperationCommands, ProgramCommands,
+    SandboxCommands, SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::app::model::{Action, ShellModel};
 use crate::app::notifier::Notifier;
@@ -68,6 +69,10 @@ pub struct ShellOptions {
     pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     pub host_commands: Option<Rc<dyn HostCommands>>,
     pub sandbox_commands: Option<Rc<dyn SandboxCommands>>,
+    pub flow_commands: Option<Rc<dyn FlowCommands>>,
+    /// The flows' drafts and canvas positions on this computer; none: kept
+    /// in memory only.
+    pub flow_files: Option<FlowFiles>,
     pub notifier: Option<Rc<dyn Notifier>>,
     pub clock: Option<Clock>,
     /// The feedback draft's directory, capturer, file picker and frame hop.
@@ -115,6 +120,8 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             agent_tool_commands,
             host_commands,
             sandbox_commands,
+            flow_commands,
+            flow_files,
             notifier,
             clock,
             feedback,
@@ -142,6 +149,8 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, agent_tool_commands);
         give(&mut given, host_commands);
         give(&mut given, sandbox_commands);
+        give(&mut given, flow_commands);
+        give(&mut given, flow_files);
         give(&mut given, feedback);
         Self {
             model,

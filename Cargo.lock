@@ -4699,6 +4699,8 @@ dependencies = [
  "helmsmith-desktop-app",
  "helmsmith-desktop-model",
  "helmsmith-feedback-desktop",
+ "helmsmith-flows-desktop",
+ "helmsmith-flows-model",
  "helmsmith-intents-desktop",
  "helmsmith-intents-model",
  "helmsmith-isolation-desktop",
@@ -4840,6 +4842,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "helmsmith-flows-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-flows-model",
+ "helmsmith-protocol",
+ "tracing",
 ]
 
 [[package]]

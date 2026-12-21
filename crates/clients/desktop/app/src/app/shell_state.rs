@@ -4,6 +4,7 @@
 pub use helmsmith_desktop::shell_state::*;
 
 pub use helmsmith_agents_desktop::shell_state::{agents, chats};
+pub use helmsmith_flows_desktop::shell_state::flows;
 pub use helmsmith_intents_desktop::shell_state::intents;
 pub use helmsmith_monitors_desktop::shell_state::monitors;
 pub use helmsmith_operations_desktop::shell_state::operations;
@@ -14,6 +15,7 @@ pub use helmsmith_sign_ins_desktop::shell_state::sign_ins;
 
 pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 pub use chats::{ChatNotice, ChatsEvent, ChatsState};
+pub use flows::FlowsState;
 pub use hosts::{HostsEvent, HostsState};
 pub use intents::IntentsState;
 pub use plugins::{PluginsEvent, PluginsState};
