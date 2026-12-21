@@ -213,9 +213,8 @@ async fn a_socket_that_is_taken_over_is_told_by_its_close_code() {
     }
     replay(&mut second).await;
     let close = loop {
-        match next(&mut first, PATIENCE).await {
-            Message::Close(close) => break close.unwrap(),
-            _ => {}
+        if let Message::Close(close) = next(&mut first, PATIENCE).await {
+            break close.unwrap();
         }
     };
     assert_eq!(u16::from(close.code), CLOSE_TAKEN_OVER);
