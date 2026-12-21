@@ -4,8 +4,9 @@
 //! Every path comes from the caller ([`MovePlan::new`]): nothing here
 //! resolves a default home. A move:
 //! 1. is refused while a home has an open agent whose work is in the home (a
-//!    working copy, a container or a sandbox) or a daemon running
-//!    ([`blockers`]), and holds each old home's instance lock while it runs;
+//!    working copy, a container or a sandbox) or a daemon running, or a
+//!    Workspace home under `--from` is not in the plan ([`blockers`]), and
+//!    holds each old home's instance lock while it runs;
 //! 2. backs each home's databases up with `VACUUM INTO`, and its `app-*.json`
 //!    files and `secrets.toml` by copy, into the plan's backups folder;
 //! 3. copies each home into `<new>.moving-<time>`, leaving out `run/`,
@@ -66,6 +67,8 @@ pub const KEPT_FOLDERS: [&str; 2] = ["claude-config", "agy-home"];
 const LEFT_OUT: [&str; 6] = ["run", "tmp", "backups", "mise", "claude-config", "agy-home"];
 /// A home's databases, copied with `VACUUM INTO`, never as files.
 const DATABASES: [&str; 2] = ["smithagents.db", "smithagents-cache.db"];
+/// The folder of a home that holds its Workspaces' homes.
+const WORKSPACES: &str = "app-workspaces";
 /// What SQLite keeps beside a database.
 const DATABASE_SIDE_FILES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
@@ -95,6 +98,8 @@ pub enum Blocker {
     OpenSandbox { agent: AgentId },
     /// A daemon holds the home.
     DaemonRunning { home: PathBuf },
+    /// A Workspace home under the old home that the plan does not name.
+    HomeNotInPlan { home: PathBuf },
 }
 
 /// One copied database, verified against its backup.
@@ -265,7 +270,8 @@ fn beside(path: &Path, what: &str, stamp: &str) -> Result<PathBuf, MoveError> {
 }
 
 /// What holds the plan's homes: open agents whose work is in a home, by
-/// agent, and a daemon running on a home. Each state database is opened
+/// agent, a daemon running on a home, and a Workspace home under `--from`
+/// that the plan does not name. Each state database is opened
 /// read-only; a home without one holds nothing.
 ///
 /// # Errors
@@ -310,7 +316,36 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
         }
         conn.close().await?;
     }
+    found.extend(homes_not_in_plan(plan)?);
     Ok(found)
+}
+
+/// The Workspace homes under `--from` (each folder of `app-workspaces/`
+/// holding a state database) that the plan does not name: a move copies
+/// such a home as plain files, with no lock, no check and no kept folders,
+/// so it is refused.
+fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
+    let (from, _) = plan.top();
+    let workspaces = from.join(WORKSPACES);
+    let entries = match fs::read_dir(&workspaces) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut found: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let home = entry?.path();
+        let is_home = fs::symlink_metadata(&home).is_ok_and(|kind| kind.is_dir())
+            && home.join(DATABASES[0]).is_file();
+        if is_home && !plan.homes.iter().any(|(old, _)| *old == home) {
+            found.push(home);
+        }
+    }
+    found.sort();
+    Ok(found
+        .into_iter()
+        .map(|home| Blocker::HomeNotInPlan { home })
+        .collect())
 }
 
 /// [`MoveError::Plan`] unless every old home of `plan` is a folder: no mode

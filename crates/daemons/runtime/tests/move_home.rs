@@ -442,6 +442,97 @@ async fn the_move_copies_verifies_and_marks_each_home() {
     }
 }
 
+/// Every Workspace home under the old home goes through the move's own
+/// path, or the move refuses: one the plan does not name (a removed
+/// Workspace whose folder was kept) is a blocker, and `--run` refuses; one it
+/// names is moved like the top home: its open agents block, its sign-in
+/// folders stay, its pointers to them are left, and its database is
+/// verified.
+#[tokio::test]
+async fn a_workspace_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the_top() {
+    let user = User::new();
+    let workspaces = user.old().join("app-workspaces");
+    for id in ["w1", "w2"] {
+        make_home(user.tmp.path(), &workspaces.join(id));
+    }
+    // A folder there that is no home (no database) is not one.
+    fs::create_dir_all(workspaces.join("notes")).unwrap_or_else(|e| panic!("{e}"));
+    let orphan = open_agent(
+        &workspaces.join("w2"),
+        &user.home().join("shop-web"),
+        "worktree",
+    )
+    .await;
+    let plan = user.plan(&["w1"], 0);
+    let found = blockers(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found.len(), 1, "the unpaired home is not the one blocker");
+    assert!(
+        matches!(&found[0], Blocker::HomeNotInPlan { home } if *home == workspaces.join("w2")),
+        "the unpaired home is not named"
+    );
+    assert!(!found.contains(&Blocker::OpenWorkingCopy { agent: orphan }));
+    let before = snapshot(&user.old());
+    assert!(matches!(
+        move_homes(&plan).await,
+        Err(MoveError::Blocked(1))
+    ));
+    assert!(!user.new_home().exists(), "the new home was made");
+    assert!(snapshot(&user.old()) == before, "the old home changed");
+
+    // Paired, the same home is moved like the top one.
+    let w2 = workspaces.join("w2");
+    let paired = user.plan(&["w1", "w2"], 1);
+    assert_eq!(
+        blockers(&paired).await.unwrap_or_else(|e| panic!("{e}")),
+        [Blocker::OpenWorkingCopy { agent: orphan }],
+        "the paired home's open agent does not block"
+    );
+    let mut conn = db(&w2).await;
+    sqlx::query("UPDATE agents SET closed_at = '2026-12-18T00:00:00Z'")
+        .execute(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    conn.close().await.unwrap_or_else(|e| panic!("{e}"));
+    for kept in ["claude-config", "agy-home"] {
+        fs::create_dir_all(w2.join(kept)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let pointer = format!("{}/claude-config", w2.display());
+    fs::write(
+        w2.join("secrets.toml"),
+        format!("[agent_env]\nCLAUDE_CONFIG_DIR = {{ value = \"{pointer}\" }}\n"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let report = move_homes(&paired).await.unwrap_or_else(|e| panic!("{e}"));
+    let new_w2 = user.new_home().join("app-workspaces").join("w2");
+    for kept in ["claude-config", "agy-home"] {
+        assert!(w2.join(kept).is_dir(), "{kept} left the old Workspace home");
+        assert!(!new_w2.join(kept).exists(), "{kept} was copied");
+        assert!(
+            report.kept_in_place.contains(&w2.join(kept)),
+            "{kept} is not listed as kept"
+        );
+    }
+    assert!(!new_w2.join("run").exists(), "the run folder was copied");
+    let moved = fs::read_to_string(new_w2.join("secrets.toml")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        moved.contains(&pointer),
+        "the pointer to claude-config changed"
+    );
+    assert!(
+        report
+            .databases
+            .iter()
+            .any(|check| check.home == new_w2 && check.file == "smithagents.db"),
+        "the Workspace home's database was not verified"
+    );
+    let from: MovedFrom = serde_json::from_slice(
+        &fs::read(new_w2.join("moved-from")).unwrap_or_else(|e| panic!("{e}")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(from.from == w2, "the Workspace home's moved-from");
+    assert!(w2.join("moved-to").is_file());
+}
+
 #[tokio::test]
 async fn a_home_s_own_path_in_secrets_toml_is_rewritten() {
     let user = User::new();
