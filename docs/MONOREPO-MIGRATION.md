@@ -283,8 +283,8 @@ writes their files, and its variable is `HELMSMITH_RUNTIME_HOME`, never
   database up into the old folder's `backups/`, copies the data into
   `~/.helmsmith/runtime`, checks each copied database against its backup,
   and switches with one rename. Claude Code's and agy's sign-in folders stay
-  in the old folder, so the sign-ins keep working; each can be moved later
-  from its row in Settings, Sign-ins.
+  in the old folder, so a sign-in kept in one goes on working; each can be
+  moved later from its row in Settings, Sign-ins.
 - **Until Done**, the app offers to go back (the new folder is set aside,
   never deleted); after Done the old folder is no longer read for the data,
   but it still holds the kept sign-in folders and the move's backups, so it

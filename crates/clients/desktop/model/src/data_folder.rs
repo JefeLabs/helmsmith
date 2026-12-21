@@ -666,7 +666,8 @@ impl MoveReport {
         }
         if self.kept_in_place > 0 {
             lines.push(
-                "The sign-in folders stay in the old folder, so the sign-ins keep working."
+                "The sign-in folders stay in the old folder, so a sign-in kept in one goes on \
+                 working from there."
                     .to_owned(),
             );
         }

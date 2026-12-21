@@ -847,3 +847,24 @@ fn done_says_the_old_folder_still_holds_the_sign_ins_and_the_backups() {
          sign-in folders and the move's backups, so keep it until you move each sign-in."
     );
 }
+
+/// The report says only what the kept folders do: a sign-in kept in one goes
+/// on working from there; one that used no kept folder was never in the move.
+#[test]
+fn the_report_says_a_sign_in_kept_in_a_folder_goes_on_working() {
+    let report = MoveReport {
+        copied_files: 3,
+        databases: 1,
+        kept_in_place: 2,
+        ..MoveReport::default()
+    };
+    assert_eq!(
+        report.lines(),
+        [
+            "Copied 3 files, and checked 1 databases against their backups.".to_owned(),
+            "The sign-in folders stay in the old folder, so a sign-in kept in one goes on \
+             working from there."
+                .to_owned(),
+        ]
+    );
+}
