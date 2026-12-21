@@ -6,6 +6,8 @@
 //! The engine is macOS only, as the native view is; the scheme and the edits
 //! a page is asked for are plain Rust.
 
+pub mod boot;
+pub mod bridge;
 pub mod edit;
 pub mod menu;
 pub mod scheme;

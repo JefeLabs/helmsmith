@@ -60,6 +60,76 @@ pub struct FileDiff {
     pub modified: DiffSide,
 }
 
+/// Which document of an agent's folder a tab shows. Not a wire type. `Debug` prints its kind
+/// only: a path is the person's own.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DocumentRef {
+    /// A file, its path from the agent's folder as Files names it.
+    File { path: String },
+    /// One changed file of a working copy: its path from the copy, and a rename's old path.
+    Diff {
+        copy: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
+}
+
+impl DocumentRef {
+    /// The document's path, from the agent's folder or from its copy.
+    pub fn path(&self) -> &str {
+        match self {
+            Self::File { path } | Self::Diff { path, .. } => path,
+        }
+    }
+
+    /// The last segment of its path: the file's name.
+    pub fn name(&self) -> &str {
+        let path = self.path();
+        path.rsplit('/').next().unwrap_or(path)
+    }
+}
+
+impl std::fmt::Debug for DocumentRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::File { .. } => "DocumentRef::File",
+            Self::Diff { .. } => "DocumentRef::Diff",
+        })
+    }
+}
+
+/// What a document tab's page shows: a file, both sides of a diff, or the sentence of a read
+/// that failed. Not a wire type: the app gives it to its page. Here, and not with the page's
+/// host, so a client with no window can make one. `Debug` prints its state only.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DocumentContent {
+    File {
+        name: String,
+        text: FileText,
+    },
+    Diff {
+        name: String,
+        original: DiffSide,
+        modified: DiffSide,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+impl std::fmt::Debug for DocumentContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::File { .. } => "DocumentContent::File",
+            Self::Diff { .. } => "DocumentContent::Diff",
+            Self::Failed { .. } => "DocumentContent::Failed",
+        })
+    }
+}
+
 /// What an entry of a folder is. A link is never followed: it is listed as a link, whatever
 /// it points at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +314,59 @@ mod tests {
                 truncated: true
             }
         );
+    }
+
+    #[test]
+    fn a_document_ref_prints_its_kind_only() {
+        let file = DocumentRef::File {
+            path: "src/login.rs".into(),
+        };
+        let diff = DocumentRef::Diff {
+            copy: "shop-web".into(),
+            path: "src/login.rs".into(),
+            from: Some("src/old.rs".into()),
+        };
+        for printed in [format!("{file:?}"), format!("{diff:?}")] {
+            assert!(!printed.contains("login"), "{printed}");
+            assert!(!printed.contains("shop"), "{printed}");
+            assert!(!printed.contains("old"), "{printed}");
+        }
+        assert_eq!(format!("{file:?}"), "DocumentRef::File");
+    }
+
+    #[test]
+    fn a_document_ref_knows_its_name() {
+        let file = DocumentRef::File {
+            path: "src/login.rs".into(),
+        };
+        assert_eq!((file.path(), file.name()), ("src/login.rs", "login.rs"));
+        let diff = DocumentRef::Diff {
+            copy: "shop-web".into(),
+            path: "plan.txt".into(),
+            from: None,
+        };
+        assert_eq!((diff.path(), diff.name()), ("plan.txt", "plan.txt"));
+        let wire = serde_json::to_value(&diff).unwrap();
+        assert_eq!(
+            wire,
+            json!({"kind": "diff", "copy": "shop-web", "path": "plan.txt"})
+        );
+    }
+
+    #[test]
+    fn document_content_prints_its_state_only() {
+        let content = DocumentContent::File {
+            name: "login.rs".into(),
+            text: FileText::Text {
+                text: "fn login() {}".into(),
+                truncated: false,
+            },
+        };
+        assert_eq!(format!("{content:?}"), "DocumentContent::File");
+        let failed = DocumentContent::Failed {
+            message: "a login sentence".into(),
+        };
+        assert_eq!(format!("{failed:?}"), "DocumentContent::Failed");
     }
 
     #[test]

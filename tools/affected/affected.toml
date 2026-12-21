@@ -76,6 +76,7 @@ extra-edges = [
 "tools/**/*.rs" = ["contractgen"]
 "tools/**/Cargo.toml" = ["contractgen", "helmsmith-web-host"]
 "web/src/document/csp.ts" = ["helmsmith-web-host"]
+"web/src/document/fixtures/**" = ["helmsmith-center-host"]
 "web/src/generated/wire.ts" = ["contractgen"]
 
 # daemon track

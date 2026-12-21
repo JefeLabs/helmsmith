@@ -1,14 +1,17 @@
 import { expect, test } from "vitest";
+import contents from "./fixtures/contents.json";
 import {
   CUT_NOTE,
   documentView,
   editorColour,
   languageOf,
   sizeWords,
+  type DocumentContent,
   type Language,
 } from "./view";
 
 const LANGS: Language[] = [
+  { id: "plaintext", extensions: [".txt"] },
   { id: "rust", extensions: [".rs"] },
   { id: "typescript", extensions: [".ts", ".tsx"] },
   { id: "dockerfile", extensions: [".dockerfile"], filenames: ["Dockerfile"] },
@@ -152,4 +155,10 @@ test("the theme's hex colours are Monaco's, anything else is not", () => {
     null,
     null,
   ]);
+});
+
+test("the host's contents are read as the page expects", () => {
+  for (const { content, expected } of contents) {
+    expect(documentView(content as DocumentContent, LANGS)).toEqual(expected);
+  }
 });

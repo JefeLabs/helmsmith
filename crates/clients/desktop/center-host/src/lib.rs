@@ -2,6 +2,8 @@
 //! tabs, plus the page boot data and the navigation policy. Pure: no GUI deps.
 
 use helmsmith_protocol::agent::{Agent, ChatMessage};
+pub use helmsmith_protocol::agent_files::DocumentContent;
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::AgentId;
@@ -13,16 +15,54 @@ use url::Url;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TabId(pub u64);
 
+/// A document tab's page, under the page's origin.
+pub const DOCUMENT_PAGE: &str = "document.html";
+
+/// What a center tab shows: an agent's chat, or a document of its folder. `Debug` names a
+/// document's kind only.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabKind {
-    Chat { agent_id: String },
+    Chat {
+        agent_id: String,
+    },
+    Document {
+        agent_id: String,
+        document: DocumentRef,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl TabKind {
+    /// The agent the tab is of.
+    pub fn agent_id(&self) -> &str {
+        match self {
+            Self::Chat { agent_id } | Self::Document { agent_id, .. } => agent_id,
+        }
+    }
+
+    /// The kind's name, for a log: never what it shows.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Chat { .. } => "chat",
+            Self::Document { .. } => "document",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub struct TabSpec {
     pub id: TabId,
     pub kind: TabKind,
     pub title: String,
+}
+
+/// The title left out: a document's title is its file's name.
+impl std::fmt::Debug for TabSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TabSpec")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where the center content area is, for the engine's view.
@@ -63,7 +103,11 @@ pub enum HostError {
 pub enum TabEvent {
     AgentUpdated(Agent),
     MessageAppended(ChatMessage),
-    AgentClosed { agent_id: AgentId },
+    AgentClosed {
+        agent_id: AgentId,
+    },
+    /// What a document tab's page shows.
+    Document(DocumentContent),
 }
 
 impl TabEvent {
@@ -307,17 +351,20 @@ pub fn page_boot(
         return Err(HostError::InvalidPort);
     }
     let origin = validated_origin(page_origin)?;
-    let TabKind::Chat { agent_id } = &spec.kind;
+    let agent_id = spec.kind.agent_id();
     if token.is_empty() || agent_id.is_empty() {
         return Err(HostError::EmptyBootValue);
     }
     let theme_json = script_json(theme)?;
     let base_url = format!("http://127.0.0.1:{daemon_port}");
     Ok(PageBoot {
-        page_url: format!("{origin}/index.html"),
+        page_url: match spec.kind {
+            TabKind::Chat { .. } => format!("{origin}/index.html"),
+            TabKind::Document { .. } => format!("{origin}/{DOCUMENT_PAGE}"),
+        },
         daemon_port,
         token: DaemonToken::new(token),
-        agent_id: agent_id.clone(),
+        agent_id: agent_id.to_owned(),
         host_script: script(&theme_json, &base_url, token, agent_id)?,
         redacted_script: script(&theme_json, &base_url, "REDACTED", agent_id)?,
         ipc_host_script: format!("window.__SMITH_THEME__={theme_json};"),

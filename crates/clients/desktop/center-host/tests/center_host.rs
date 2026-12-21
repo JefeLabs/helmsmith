@@ -1,4 +1,5 @@
 use helmsmith_center_host::*;
+use helmsmith_protocol::agent_files::{DiffSide, DocumentRef, FileText};
 use helmsmith_test_support::node::node_program;
 use helmsmith_theme::state::ThemeState;
 use helmsmith_theme::tokens::Appearance;
@@ -497,4 +498,95 @@ process.stdout.write(JSON.stringify({got:b.got}));"#;
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["got"]["type"], "agent_closed");
+}
+
+fn document_spec(path: &str, title: &str) -> TabSpec {
+    TabSpec {
+        id: TabId(7),
+        kind: TabKind::Document {
+            agent_id: "agent-1".into(),
+            document: DocumentRef::File { path: path.into() },
+        },
+        title: title.into(),
+    }
+}
+
+#[test]
+fn a_document_boot_loads_the_document_page() {
+    let spec = document_spec("src/login.rs", "login.rs");
+    let boot = page_boot(&spec, 4000, "tok", &theme(), ORIGIN).unwrap();
+    assert_eq!(boot.page_url(), "helmsmith://app/document.html");
+    assert_eq!(boot.agent_id(), "agent-1");
+    assert!(!boot.ipc_host_script().contains("login"));
+    assert!(boot
+        .ipc_host_script()
+        .starts_with("window.__SMITH_THEME__="));
+    assert_eq!(spec.kind.agent_id(), "agent-1");
+    for printed in [format!("{spec:?}"), format!("{boot:?}")] {
+        assert!(!printed.contains("login"), "{printed}");
+    }
+}
+
+#[test]
+fn a_document_event_is_tagged() {
+    let event = TabEvent::Document(DocumentContent::Failed {
+        message: "x".into(),
+    });
+    assert_eq!(
+        serde_json::to_value(&event).unwrap(),
+        serde_json::json!({"type": "document", "data": {"state": "failed", "message": "x"}})
+    );
+}
+
+/// One content of each state, as the page's fixture names them.
+fn contents() -> Vec<DocumentContent> {
+    let text = |text: &str, truncated| FileText::Text {
+        text: text.into(),
+        truncated,
+    };
+    vec![
+        DocumentContent::File {
+            name: "login.rs".into(),
+            text: text("fn main() {}\n", false),
+        },
+        DocumentContent::File {
+            name: "notes.txt".into(),
+            text: text("the start", true),
+        },
+        DocumentContent::File {
+            name: "logo.png".into(),
+            text: FileText::Binary { size: 2048 },
+        },
+        DocumentContent::Diff {
+            name: "new.ts".into(),
+            original: DiffSide::Absent,
+            modified: DiffSide::Text {
+                text: "export {};\n".into(),
+                truncated: false,
+            },
+        },
+        DocumentContent::Failed {
+            message: "Could not read the agent's files. Press ↻ to try again.".into(),
+        },
+    ]
+}
+
+#[test]
+fn document_contents_match_the_page_fixture() {
+    let path = helmsmith_test_support::repo_root().join("web/src/document/fixtures/contents.json");
+    let fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(path).unwrap_or_else(|e| panic!("no page fixture: {e}")),
+    )
+    .unwrap();
+    let given: Vec<serde_json::Value> = fixture
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["content"].clone())
+        .collect();
+    let ours: Vec<serde_json::Value> = contents()
+        .iter()
+        .map(|content| serde_json::to_value(content).unwrap())
+        .collect();
+    assert_eq!(ours, given);
 }

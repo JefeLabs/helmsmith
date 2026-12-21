@@ -23,6 +23,7 @@ cognitive_complexity = "warn"
 [dependencies]
 futures.workspace = true
 gpui-kit.workspace = true
+helmsmith-center-host.workspace = true
 # A page's request for its menu.
 serde.workspace = true
 serde_json.workspace = true
@@ -33,10 +34,12 @@ url.workspace = true
 wry.workspace = true
 
 [dev-dependencies]
+# The tests of a document page's boot.
+helmsmith-protocol.workspace = true
 # The bare window's dock takes a tab dropped over a page as the app's does.
 helmsmith-desktop.workspace = true
 helmsmith-test-support.workspace = true
-# The bare window's document page: its theme.
+# A theme: the bare window's document page's, and the boot tests'.
 helmsmith-theme.workspace = true
 tempfile.workspace = true
 toml.workspace = true
