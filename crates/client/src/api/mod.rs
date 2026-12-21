@@ -24,10 +24,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken, ErrorBody};
+use helmsmith_protocol::text;
 use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
-use smithagents_core::daemon::{DaemonInfo, DaemonToken, ErrorBody};
-use smithagents_core::text;
 use tokio::time::Instant;
 
 use crate::error::{from_reqwest, ClientError};
@@ -39,8 +39,8 @@ pub use feedback::FeedbackFile;
 pub use monitors::{AlertFilter, AlertStates, ShapeQuery};
 
 mod api_types {
-    pub use smithagents_core::daemon::Health;
-    pub use smithagents_core::plugin::PluginItemsParams;
+    pub use helmsmith_protocol::daemon::Health;
+    pub use helmsmith_protocol::plugin::PluginItemsParams;
 }
 
 /// Bounds connecting, so a port nobody answers on cannot stall a call.
@@ -164,7 +164,7 @@ impl Client {
     /// Creates a client whose HTTP and WebSocket connections go through the
     /// Unix-domain socket `socket`, while still reporting `info.port`.
     #[cfg(unix)]
-    pub(crate) fn over_unix(info: &DaemonInfo, socket: PathBuf) -> Client {
+    pub fn over_unix(info: &DaemonInfo, socket: PathBuf) -> Client {
         let http = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -219,13 +219,19 @@ impl Client {
     }
 
     /// [`Client::health`], giving up after `timeout`.
-    pub(crate) async fn health_within(&self, timeout: Duration) -> Result<Health, ClientError> {
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Timeout`] when no answer came within `timeout`; another
+    /// [`ClientError`] when the request failed, the daemon answered an error, or its
+    /// answer could not be read.
+    pub async fn health_within(&self, timeout: Duration) -> Result<Health, ClientError> {
         self.fetch_with_timeout(self.http.get(self.url("/v1/health")), timeout)
             .await
     }
 
     /// What the daemon's limits monitor knows now.
-    pub async fn limits(&self) -> Result<smithagents_core::limits::LimitsStatus, ClientError> {
+    pub async fn limits(&self) -> Result<helmsmith_protocol::limits::LimitsStatus, ClientError> {
         self.fetch_read(self.http.get(self.url("/v1/limits"))).await
     }
 

@@ -1,5 +1,5 @@
 [package]
-name = "smithagents-plugins-tool"
+name = "helmsmith-plugins-tool"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,14 +9,14 @@ publish.workspace = true
 workspace = true
 
 [lib]
-name = "smithagents_plugins_tool"
+name = "helmsmith_plugins_tool"
 
 [[bin]]
-name = "smithagents-plugins"
+name = "helmsmith-plugins"
 path = "src/main.rs"
 
 [dependencies]
-smithagents-plugin-protocol = { path = "../../crates/plugin-protocol" }
+helmsmith-plugin-protocol.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 

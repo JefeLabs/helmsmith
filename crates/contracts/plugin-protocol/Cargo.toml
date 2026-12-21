@@ -1,0 +1,26 @@
+[package]
+name = "helmsmith-plugin-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Forwarded to `helmsmith-plugin-sdk/wasm-guest` for compatibility; guest
+# crates should depend directly on `helmsmith-plugin-sdk` to keep host
+# dependencies (`toml`, `semver`, `url`) out of `wasm32-wasip2` builds.
+wasm-guest = ["helmsmith-plugin-sdk/wasm-guest"]
+test-util = []
+
+[dependencies]
+helmsmith-plugin-sdk.workspace = true
+chrono.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+url.workspace = true

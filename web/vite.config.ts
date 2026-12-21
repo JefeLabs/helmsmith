@@ -27,7 +27,7 @@ const CSP = (hash: string) =>
 
 function themeBootstrap(): Plugin {
   return {
-    name: "smithagents-theme-bootstrap",
+    name: "helmsmith-theme-bootstrap",
     transformIndexHtml: {
       order: "post",
       handler(html, ctx) {

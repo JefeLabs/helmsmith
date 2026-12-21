@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::process::Command;
 
-use smithagents_theme::tokens::ThemeSet;
+use helmsmith_theme::tokens::ThemeSet;
 use themegen::bootstrap::render_bootstrap;
 
 #[test]
 fn bootstrap_basics() {
     let js = render_bootstrap(ThemeSet::embedded());
-    assert!(js.contains("__smithagentsApplyTheme"));
+    assert!(js.contains("__helmsmithApplyTheme"));
     assert!(js.contains("smith-light"));
     assert_eq!(js, render_bootstrap(ThemeSet::embedded()));
     for kw in ["import ", "export "] {

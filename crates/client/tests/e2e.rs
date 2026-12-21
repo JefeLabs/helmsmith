@@ -1,5 +1,5 @@
-//! End to end: the real `smithagentsd`, found or started through
-//! `ensure_daemon_with`, running turns with `crates/server/tests/bin/fake-claude`
+//! End to end: the real `helmsmithd`, found or started through
+//! `ensure_daemon_with`, running turns with `crates/daemons/runtime/tests/bin/fake-claude`
 //! standing in for `claude`.
 //!
 //! A daemon's environment is fixed when it starts, so what fake-claude does on
@@ -16,22 +16,22 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use futures::{Stream, StreamExt};
-use serde_json::Value;
-use smithagents_client::{Client, EventStreamError, ReplyChunk, SpawnOptions};
-use smithagents_core::agent::{
+use helmsmith_client::{Client, EventStreamError, ReplyChunk, SpawnOptions};
+use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Role, TurnMode,
 };
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::hosts::OpenPullRequest;
-use smithagents_core::ids::AgentId;
-use smithagents_core::palette::palette;
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::hosts::OpenPullRequest;
+use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::palette::palette;
+use serde_json::Value;
 
 use common::{
     claude_fixture, claude_tool_fixture, daemon_bin, ensure_ready, fake_claude, git, init_repo,
     no_agy_or_codex, pid_alive, shell_script, TestHome,
 };
-use smithagents_core::program::{GitState, ProgramState};
+use helmsmith_protocol::program::{GitState, ProgramState};
 
 /// Bounds each wait: a hang is a failure, not a stuck run.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -567,7 +567,7 @@ async fn the_programs_status_is_read_and_checked() {
         assert!(!claude.installable);
         assert_eq!(
             claude.message.as_deref(),
-            Some("Claude Code did not say its version; SmithAgents runs it anyway.")
+            Some("Claude Code did not say its version; Helmsmith runs it anyway.")
         );
         assert_eq!(checked.git.state, GitState::Ok);
         assert_eq!(checked.git.version.as_deref(), Some("2.47.1"));
@@ -912,7 +912,7 @@ async fn an_agent_is_made_with_the_program_asked() {
             .create_agent_with_program(repo.id, AgentProgram::Codex)
             .await
         {
-            Err(smithagents_client::ClientError::Api { status, code, .. }) => {
+            Err(helmsmith_client::ClientError::Api { status, code, .. }) => {
                 assert_eq!((status, code.as_str()), (409, "program_unavailable"));
             }
             other => panic!("expected a refusal, got {other:?}"),
@@ -924,7 +924,7 @@ async fn an_agent_is_made_with_the_program_asked() {
 
 #[tokio::test]
 async fn an_agent_starts_from_a_local_branch_and_nothing_runs() {
-    use smithagents_core::agent::RepoMatch;
+    use helmsmith_protocol::agent::RepoMatch;
     let bin = daemon_bin();
     let home = TestHome::new();
     bounded(TEST_DEADLINE, async {
@@ -992,7 +992,7 @@ async fn an_agent_starts_from_a_local_branch_and_nothing_runs() {
             git(&repo_dir, &["rev-parse", "refs/heads/main"])
         );
         match client.create_agent_from_branch(repo.id, "gone").await {
-            Err(smithagents_client::ClientError::Api { status, code, .. }) => {
+            Err(helmsmith_client::ClientError::Api { status, code, .. }) => {
                 assert_eq!((status, code.as_str()), (409, "branch_not_found"));
             }
             other => panic!("expected a refusal, got {other:?}"),
@@ -1015,7 +1015,7 @@ const SMOKE_DEADLINE: Duration = Duration::from_secs(300);
 /// logged in; it makes one small real API call. Run it from a plain terminal
 /// (the daemon and the CLI inherit this process's environment) with
 ///
-/// `cargo test -p smithagents-client --test e2e -- --ignored real_claude_smoke --nocapture`
+/// `cargo test -p helmsmith-client --test e2e -- --ignored real_claude_smoke --nocapture`
 ///
 /// The temporary home and repo are deleted afterwards; the CLI's own session
 /// record under `~/.claude/projects/` (named after the worktree path) stays.
@@ -1071,14 +1071,14 @@ async fn real_claude_smoke() {
 /// with a panic, since the smoke test never retries).
 async fn poll_intent(
     client: &Client,
-    id: smithagents_core::ids::IntentId,
+    id: helmsmith_protocol::ids::IntentId,
     what: &str,
-    wanted: impl Fn(&smithagents_core::intent::Intent) -> bool,
-) -> smithagents_core::intent::Intent {
+    wanted: impl Fn(&helmsmith_protocol::intent::Intent) -> bool,
+) -> helmsmith_protocol::intent::Intent {
     let deadline = Instant::now() + Duration::from_secs(150);
     loop {
         let intent = client.get_intent(id).await.unwrap();
-        if let smithagents_core::intent::Phase::Failed { pass, message } = &intent.phase {
+        if let helmsmith_protocol::intent::Phase::Failed { pass, message } = &intent.phase {
             panic!("pass {pass} failed while waiting for {what}: {message}");
         }
         if wanted(&intent) {
@@ -1092,13 +1092,13 @@ async fn poll_intent(
 /// Manual smoke of the polish passes against the real `claude` CLI (see
 /// `real_claude_smoke` for the setup). It makes one short chat turn and two
 /// small structured calls (polish passes 1 and 2, on the model named by
-/// `SMITHAGENTS_POLISH_MODEL=haiku`). It does not Send, so no agent runs.
+/// `HELMSMITH_POLISH_MODEL=haiku`). It does not Send, so no agent runs.
 ///
-/// `cargo test -p smithagents-client --test e2e -- --ignored real_claude_polish_smoke --nocapture`
+/// `cargo test -p helmsmith-client --test e2e -- --ignored real_claude_polish_smoke --nocapture`
 #[tokio::test]
 #[ignore = "calls the real claude CLI, which must be installed and logged in"]
 async fn real_claude_polish_smoke() {
-    use smithagents_core::intent::{
+    use helmsmith_protocol::intent::{
         AnswerInput, CreateIntentRequest, IntentState, ItemStatus, Phase, SeedInput,
     };
 
@@ -1108,7 +1108,7 @@ async fn real_claude_polish_smoke() {
     bounded(SMOKE_DEADLINE, async {
         let options = SpawnOptions {
             args: Vec::new(),
-            env: vec![("SMITHAGENTS_POLISH_MODEL".into(), "haiku".into())],
+            env: vec![("HELMSMITH_POLISH_MODEL".into(), "haiku".into())],
         };
         let client = ensure(&home, bin, &options).await;
         let mut events = client.events(None).await.unwrap();
@@ -1189,7 +1189,7 @@ async fn real_claude_polish_smoke() {
 
 #[tokio::test]
 async fn a_repository_s_host_is_read_through_the_client() {
-    use smithagents_core::hosts::{RepoHost, RepoHostState};
+    use helmsmith_protocol::hosts::{RepoHost, RepoHostState};
     let bin = daemon_bin();
     let home = TestHome::new();
     bounded(TEST_DEADLINE, async {
@@ -1231,7 +1231,7 @@ async fn a_repository_s_host_is_read_through_the_client() {
 
 #[tokio::test]
 async fn an_agent_s_pull_request_is_refused_through_the_client_when_no_plugin_serves_its_host() {
-    use smithagents_client::ClientError;
+    use helmsmith_client::ClientError;
     let bin = daemon_bin();
     let home = TestHome::new();
     bounded(TEST_DEADLINE, async {
@@ -1305,13 +1305,13 @@ async fn an_agent_without_a_sandbox_has_no_records_and_a_missing_one_is_not_foun
             .unwrap_or_else(|e| panic!("the records: {e}"));
         assert!(rows.is_empty());
         match client.sandbox_record(agent.id, 1).await {
-            Err(smithagents_client::ClientError::Api {
+            Err(helmsmith_client::ClientError::Api {
                 status: 404, code, ..
             }) => assert_eq!(code, "not_found"),
             other => panic!("not a 404: {:?}", other.map(|record| record.id)),
         }
         match client.sandbox_records(AgentId::new(), None, None).await {
-            Err(smithagents_client::ClientError::Api {
+            Err(helmsmith_client::ClientError::Api {
                 status: 404, code, ..
             }) => assert_eq!(code, "agent_not_found"),
             other => panic!("not a 404: {:?}", other.map(|rows| rows.len())),

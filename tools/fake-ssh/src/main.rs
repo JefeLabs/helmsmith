@@ -70,7 +70,7 @@ use std::process::{Command, ExitCode};
 use std::thread;
 use std::time::Duration;
 
-use smithagents_ssh_options::{
+use helmsmith_ssh_options::{
     ALL_KNOWN_OPTIONS, BASE_OPTION_VALUES, COMMAND_MAY_VALUES, COMMAND_ONLY_VALUES,
     FORWARD_ONLY_VALUES, OWN_CONNECTION_VALUES,
 };
@@ -522,7 +522,7 @@ mod tests {
     use super::*;
 
     /// The options of every call but `-G`, as the runner passes them.
-    const CALL: [&str; 13] = smithagents_ssh_options::OPTIONS;
+    const CALL: [&str; 13] = helmsmith_ssh_options::OPTIONS;
 
     /// [`CALL`], then `rest`.
     fn call(rest: &[&'static str]) -> Vec<&'static str> {
@@ -539,7 +539,7 @@ mod tests {
     }
 
     /// What a forward adds to [`CALL`] before its `-L`.
-    const FORWARD: [&str; 7] = smithagents_ssh_options::FORWARD_OPTIONS;
+    const FORWARD: [&str; 7] = helmsmith_ssh_options::FORWARD_OPTIONS;
 
     /// [`CALL`] with a forward's options, `-L spec`, `--` and a destination.
     fn forward_call(spec: &'static str) -> Vec<&'static str> {
@@ -562,17 +562,10 @@ mod tests {
 
     #[test]
     fn the_destination_comes_after_the_options() {
-        let words = command_call(&[
-            "--",
-            "dev@build.example",
-            "sh",
-            "-c",
-            "'true'",
-            "smithagents",
-        ]);
+        let words = command_call(&["--", "dev@build.example", "sh", "-c", "'true'", "helmsmith"]);
         assert_eq!(
             read(&words).unwrap(),
-            run_on("dev@build.example", "sh -c 'true' smithagents")
+            run_on("dev@build.example", "sh -c 'true' helmsmith")
         );
         // A destination after "--" that looks like an option is still the
         // destination.
@@ -607,14 +600,11 @@ mod tests {
     #[test]
     fn a_forward_reads_its_socket_and_its_loopback_end() {
         assert_eq!(
-            read(&forward_call(
-                "/tmp/smithagents-0a1b/forward:127.0.0.1:7443"
-            ))
-            .unwrap(),
+            read(&forward_call("/tmp/helmsmith-0a1b/forward:127.0.0.1:7443")).unwrap(),
             Call {
                 destination: "dev@build.example".into(),
                 ask: Ask::Forward {
-                    socket: PathBuf::from("/tmp/smithagents-0a1b/forward"),
+                    socket: PathBuf::from("/tmp/helmsmith-0a1b/forward"),
                     remote: 7443
                 }
             }

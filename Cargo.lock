@@ -119,6 +119,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "affected"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-test-support",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1341,11 +1353,12 @@ name = "contractgen"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "helmsmith-protocol",
  "schemars",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "smithagents-core",
+ "syn 2.0.119",
  "uuid",
 ]
 
@@ -2309,7 +2322,7 @@ dependencies = [
 name = "fake-ssh"
 version = "0.1.0"
 dependencies = [
- "smithagents-ssh-options",
+ "helmsmith-ssh-options",
 ]
 
 [[package]]
@@ -3980,6 +3993,1336 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "helmsmith-agent-agy"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "helmsmith-agent-run",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-plugin-host",
+ "helmsmith-protocol",
+ "semver",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-agent-claude"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "helmsmith-agent-claude",
+ "helmsmith-agent-run",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "helmsmith-test-support",
+ "semver",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-agent-run"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "helmsmith-agent-run",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "rustix 1.1.6",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-agents-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-desktop",
+ "helmsmith-repositories-model",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-agents-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-model",
+ "serde",
+]
+
+[[package]]
+name = "helmsmith-agents-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-agent-claude",
+ "helmsmith-agent-run",
+ "helmsmith-agents-service",
+ "helmsmith-contracts",
+ "helmsmith-isolation-service",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-programs-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-secrets-service",
+ "helmsmith-sign-ins-service",
+ "helmsmith-test-support",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-capture"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "objc2-core-graphics",
+ "raw-window-handle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "xcap",
+]
+
+[[package]]
+name = "helmsmith-center-host"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
+name = "helmsmith-client"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "fs2",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-plugins-tool",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "helmsmith-test-support",
+ "hmac 0.12.1",
+ "rand 0.10.4",
+ "rcgen",
+ "reqwest",
+ "rustix 1.1.6",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
+ "tracing",
+ "tracing-subscriber",
+ "zstd",
+]
+
+[[package]]
+name = "helmsmith-contracts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "helmsmith-plugin-protocol",
+ "helmsmith-protocol",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-center-host",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "helmsmith-test-support",
+ "helmsmith-theme",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "helmsmith-desktop-app"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "fs2",
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-capture",
+ "helmsmith-center-host",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-app",
+ "helmsmith-desktop-model",
+ "helmsmith-feedback-desktop",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-monitors-desktop",
+ "helmsmith-monitors-model",
+ "helmsmith-operations-desktop",
+ "helmsmith-operations-model",
+ "helmsmith-plugin-host",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-desktop",
+ "helmsmith-repositories-model",
+ "helmsmith-runtime-ssh",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-test-support",
+ "helmsmith-theme",
+ "helmsmith-workspaces-desktop",
+ "hmac 0.12.1",
+ "image",
+ "log",
+ "raw-window-handle",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-desktop-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "helmsmith-client",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "unicode-segmentation",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-feedback-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-capture",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-feedback-desktop",
+ "helmsmith-feedback-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-feedback-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-feedback-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-agent-run",
+ "helmsmith-agents-service",
+ "helmsmith-feedback-service",
+ "helmsmith-intents-service",
+ "helmsmith-kernel",
+ "helmsmith-plugin-host",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-intents-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-limits-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-intents-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-agents-model",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-sign-ins-model",
+]
+
+[[package]]
+name = "helmsmith-intents-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-agents-service",
+ "helmsmith-contracts",
+ "helmsmith-intents-service",
+ "helmsmith-isolation-service",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-programs-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-secrets-service",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-isolation-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-isolation-docker-sandboxes"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-isolation-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "serde_json",
+]
+
+[[package]]
+name = "helmsmith-isolation-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-isolation-service",
+ "helmsmith-kernel",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "helmsmith-secrets-service",
+ "helmsmith-test-support",
+ "semver",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-isolation-strands-box"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "semver",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml_edit 0.25.21+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-kernel"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "axum",
+ "chrono",
+ "fs2",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "helmsmith-test-support",
+ "hyper",
+ "hyper-util",
+ "rand 0.10.4",
+ "rcgen",
+ "rustix 1.1.6",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "subtle",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-limits-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui-kit",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-desktop",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-limits-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+]
+
+[[package]]
+name = "helmsmith-limits-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "helmsmith-agent-agy",
+ "helmsmith-agent-claude",
+ "helmsmith-agent-run",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-monitors-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-monitors-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-monitors-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-monitors-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "helmsmith-kernel",
+ "helmsmith-plugin-fixture",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "helmsmith-secrets-service",
+ "helmsmith-test-support",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-operations-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-agents-model",
+ "helmsmith-desktop",
+ "helmsmith-intents-desktop",
+ "helmsmith-monitors-desktop",
+ "helmsmith-operations-desktop",
+ "helmsmith-operations-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-operations-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-operations-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "helmsmith-agent-run",
+ "helmsmith-agents-service",
+ "helmsmith-intents-service",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-monitors-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-programs-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-secrets-service",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-plugin-fixture"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "helmsmith-plugin-fixture-wasm"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-plugin-fixture",
+ "helmsmith-plugin-sdk",
+]
+
+[[package]]
+name = "helmsmith-plugin-fixture-wasm-fs"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-plugin-sdk",
+]
+
+[[package]]
+name = "helmsmith-plugin-github"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "helmsmith-plugin-github-wasm"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-plugin-github",
+ "helmsmith-plugin-sdk",
+]
+
+[[package]]
+name = "helmsmith-plugin-host"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-plugin-fixture",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-tool",
+ "helmsmith-protocol",
+ "hmac 0.12.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rand 0.10.4",
+ "rcgen",
+ "reqwest",
+ "roxmltree 0.21.2",
+ "rustix 1.1.6",
+ "rustls",
+ "semver",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+ "wasm-encoder 0.263.0",
+ "wasmparser 0.263.0",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wasmtime-wasi-io",
+]
+
+[[package]]
+name = "helmsmith-plugin-protocol"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "url",
+]
+
+[[package]]
+name = "helmsmith-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "helmsmith-plugin-workbrokr"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-plugin-protocol",
+]
+
+[[package]]
+name = "helmsmith-plugins-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "helmsmith-plugins-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "helmsmith-test-support",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-plugins-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-plugin-github",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugin-workbrokr",
+ "helmsmith-plugins-service",
+ "helmsmith-plugins-tool",
+ "helmsmith-protocol",
+ "helmsmith-test-support",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-plugins-tool"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-plugin-protocol",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml_edit 0.25.21+spec-1.1.0",
+]
+
+[[package]]
+name = "helmsmith-programs-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-isolation-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-programs-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+]
+
+[[package]]
+name = "helmsmith-programs-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "helmsmith-agent-agy",
+ "helmsmith-contracts",
+ "helmsmith-isolation-service",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "helmsmith-secrets-service",
+ "semver",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-protocol"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-plugin-protocol",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-repositories-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-desktop",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-repositories-model",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-repositories-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "helmsmith-repositories-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-isolation-service",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-secrets-service",
+ "helmsmith-test-support",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "helmsmith-runtime"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "flate2",
+ "fs2",
+ "futures",
+ "helmsmith-agent-agy",
+ "helmsmith-agent-claude",
+ "helmsmith-agent-run",
+ "helmsmith-agents-service",
+ "helmsmith-client",
+ "helmsmith-contracts",
+ "helmsmith-feedback-service",
+ "helmsmith-intents-service",
+ "helmsmith-isolation-docker-sandboxes",
+ "helmsmith-isolation-service",
+ "helmsmith-isolation-strands-box",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-monitors-service",
+ "helmsmith-operations-service",
+ "helmsmith-plugin-fixture",
+ "helmsmith-plugin-github",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugin-workbrokr",
+ "helmsmith-plugins-service",
+ "helmsmith-plugins-tool",
+ "helmsmith-programs-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-runtime",
+ "helmsmith-runtime-ssh",
+ "helmsmith-secrets-service",
+ "helmsmith-sign-ins-service",
+ "helmsmith-test-support",
+ "hmac 0.12.1",
+ "http-body-util",
+ "hyper",
+ "log",
+ "rand 0.10.4",
+ "rcgen",
+ "rustix 1.1.6",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "toml_edit 0.25.21+spec-1.1.0",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zstd",
+]
+
+[[package]]
+name = "helmsmith-runtime-ssh"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "helmsmith-client",
+ "helmsmith-contracts",
+ "helmsmith-plugin-host",
+ "helmsmith-protocol",
+ "helmsmith-ssh-options",
+ "helmsmith-test-support",
+ "rand 0.10.4",
+ "rustix 1.1.6",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "socket2",
+ "subtle",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-secrets-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-plugins-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "helmsmith-secrets-model"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-client",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+]
+
+[[package]]
+name = "helmsmith-secrets-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-protocol",
+ "rustix 1.1.6",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml_edit 0.25.21+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-programs-desktop",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-desktop",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-secrets-model",
+]
+
+[[package]]
+name = "helmsmith-sign-ins-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-agent-agy",
+ "helmsmith-contracts",
+ "helmsmith-kernel",
+ "helmsmith-limits-service",
+ "helmsmith-plugin-host",
+ "helmsmith-plugin-protocol",
+ "helmsmith-plugins-service",
+ "helmsmith-programs-service",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "helmsmith-secrets-service",
+ "helmsmith-test-support",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-ssh-options"
+version = "0.1.0"
+
+[[package]]
+name = "helmsmith-test-support"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "helmsmith-client",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "rustix 1.1.6",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "helmsmith-theme"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "helmsmith-workspaces-desktop"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-isolation-model",
+ "helmsmith-limits-model",
+ "helmsmith-protocol",
+ "helmsmith-runtime-ssh",
+ "helmsmith-secrets-model",
+ "helmsmith-sign-ins-desktop",
+ "helmsmith-sign-ins-model",
+ "helmsmith-workspaces-desktop",
+ "tracing",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4025,17 +5368,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
-]
-
-[[package]]
-name = "host-desktop"
-version = "0.1.0"
-dependencies = [
- "log",
- "smithagents-app",
- "smithagents-core",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -7881,353 +9213,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "smithagents-app"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "fs2",
- "futures",
- "gpui-kit",
- "hmac 0.12.1",
- "image",
- "raw-window-handle",
- "rustix 1.1.6",
- "same-file",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "signal-hook",
- "smithagents-app",
- "smithagents-capture",
- "smithagents-center-host",
- "smithagents-client",
- "smithagents-core",
- "smithagents-plugin-host",
- "smithagents-test-support",
- "smithagents-theme",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "unicode-segmentation",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "smithagents-capture"
-version = "0.1.0"
-dependencies = [
- "image",
- "objc2-core-graphics",
- "raw-window-handle",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "xcap",
-]
-
-[[package]]
-name = "smithagents-center-host"
-version = "0.1.0"
-dependencies = [
- "raw-window-handle",
- "serde",
- "serde_json",
- "smithagents-core",
- "smithagents-theme",
- "tempfile",
- "thiserror 2.0.21",
- "url",
-]
-
-[[package]]
-name = "smithagents-client"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "flate2",
- "fs2",
- "futures",
- "hmac 0.12.1",
- "rand 0.10.4",
- "rcgen",
- "reqwest",
- "rustix 1.1.6",
- "rustls",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "smithagents-core",
- "smithagents-plugin-host",
- "smithagents-plugins-tool",
- "smithagents-ssh-options",
- "smithagents-test-support",
- "socket2",
- "subtle",
- "tar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite 0.30.0",
- "tracing",
- "tracing-subscriber",
- "zstd",
-]
-
-[[package]]
-name = "smithagents-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "schemars",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "smithagents-plugin-protocol",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "smithagents-plugin-fixture"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "smithagents-plugin-sdk",
-]
-
-[[package]]
-name = "smithagents-plugin-fixture-wasm"
-version = "0.1.0"
-dependencies = [
- "smithagents-plugin-fixture",
- "smithagents-plugin-sdk",
-]
-
-[[package]]
-name = "smithagents-plugin-fixture-wasm-fs"
-version = "0.1.0"
-dependencies = [
- "smithagents-plugin-sdk",
-]
-
-[[package]]
-name = "smithagents-plugin-github"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "smithagents-plugin-protocol",
- "smithagents-plugin-sdk",
-]
-
-[[package]]
-name = "smithagents-plugin-github-wasm"
-version = "0.1.0"
-dependencies = [
- "smithagents-plugin-github",
- "smithagents-plugin-sdk",
-]
-
-[[package]]
-name = "smithagents-plugin-host"
-version = "0.1.0"
-dependencies = [
- "arc-swap",
- "async-trait",
- "axum",
- "base64 0.23.1",
- "chrono",
- "futures",
- "hmac 0.12.1",
- "http-body-util",
- "hyper",
- "hyper-util",
- "rand 0.10.4",
- "rcgen",
- "reqwest",
- "roxmltree 0.21.2",
- "rustix 1.1.6",
- "rustls",
- "semver",
- "serde_json",
- "sha2 0.10.9",
- "smithagents-core",
- "smithagents-plugin-fixture",
- "smithagents-plugin-protocol",
- "smithagents-plugins-tool",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
- "wasm-encoder 0.263.0",
- "wasmparser 0.263.0",
- "wasmtime",
- "wasmtime-wasi",
- "wasmtime-wasi-io",
-]
-
-[[package]]
-name = "smithagents-plugin-protocol"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "semver",
- "serde",
- "serde_json",
- "smithagents-plugin-sdk",
- "thiserror 2.0.21",
- "toml 1.2.3+spec-1.1.0",
- "url",
-]
-
-[[package]]
-name = "smithagents-plugin-sdk"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "wit-bindgen 0.63.0",
-]
-
-[[package]]
-name = "smithagents-plugin-workbrokr"
-version = "0.1.0"
-dependencies = [
- "smithagents-plugin-protocol",
-]
-
-[[package]]
-name = "smithagents-plugins-tool"
-version = "0.1.0"
-dependencies = [
- "smithagents-plugin-protocol",
- "tempfile",
- "thiserror 2.0.21",
- "toml_edit 0.25.21+spec-1.1.0",
-]
-
-[[package]]
-name = "smithagents-server"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "async-trait",
- "axum",
- "chrono",
- "flate2",
- "fs2",
- "futures",
- "hmac 0.12.1",
- "http-body-util",
- "hyper",
- "hyper-util",
- "log",
- "rand 0.10.4",
- "rcgen",
- "rustix 1.1.6",
- "rustls",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "smithagents-client",
- "smithagents-core",
- "smithagents-plugin-fixture",
- "smithagents-plugin-github",
- "smithagents-plugin-host",
- "smithagents-plugin-protocol",
- "smithagents-plugin-workbrokr",
- "smithagents-plugins-tool",
- "smithagents-server",
- "smithagents-test-support",
- "sqlx",
- "subtle",
- "sysinfo",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tokio-tungstenite 0.30.0",
- "tokio-util",
- "toml_edit 0.25.21+spec-1.1.0",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zstd",
-]
-
-[[package]]
-name = "smithagents-ssh-options"
-version = "0.1.0"
-
-[[package]]
-name = "smithagents-test-support"
-version = "0.1.0"
-dependencies = [
- "futures",
- "rustix 1.1.6",
- "serde_json",
- "smithagents-client",
- "smithagents-core",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "smithagents-theme"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "smithagents-core",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "smithagentsd"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "fs2",
- "futures",
- "log",
- "rustix 1.1.6",
- "rustls",
- "serde",
- "serde_json",
- "smithagents-client",
- "smithagents-core",
- "smithagents-plugin-host",
- "smithagents-server",
- "smithagents-test-support",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite 0.30.0",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "smol"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8805,11 +9790,11 @@ dependencies = [
 name = "themegen"
 version = "0.1.0"
 dependencies = [
+ "helmsmith-theme",
  "ignore",
  "regex",
  "serde",
  "serde_json",
- "smithagents-theme",
  "tempfile",
  "thiserror 2.0.21",
 ]

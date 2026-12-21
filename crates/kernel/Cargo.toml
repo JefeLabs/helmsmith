@@ -1,0 +1,60 @@
+[package]
+name = "helmsmith-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# For other crates' tests: the stand-in clock and machine probe, the event
+# bus's channel count, the test log, the store's pools, warned keys and
+# failing read-backs, the HTTPS listener's harness and slots, and git's
+# program and timeout overrides, its test programs and EVENT_SWITCH_SINCE.
+test-util = ["dep:tracing-subscriber"]
+
+# What every part of the daemon uses and no feature owns. This crate depends
+# on the protocol and the contracts only, never on a host, a provider or a
+# feature.
+[dependencies]
+helmsmith-contracts.workspace = true
+helmsmith-protocol.workspace = true
+aho-corasick.workspace = true
+axum.workspace = true
+chrono.workspace = true
+fs2.workspace = true
+futures.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rand.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+rustix = { workspace = true, features = ["process", "fs"] }
+serde.workspace = true
+serde_json.workspace = true
+semver.workspace = true
+sqlx = { workspace = true, features = ["macros"] }
+subtle.workspace = true
+# The machine's CPU use and memory, for the limits. 0.31.4 is the copy GPUI
+# already brings into `Cargo.lock`, so the lock keeps one.
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The crate's own test hooks, so its own tests of them run too.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# Writes the git tests' stand-in programs.
+helmsmith-test-support.workspace = true
+# A client limited to TLS 1.2, to see the HTTPS listener refuse it.
+rustls = { workspace = true, features = ["tls12"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite.workspace = true

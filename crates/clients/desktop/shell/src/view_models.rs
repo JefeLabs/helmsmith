@@ -1,0 +1,879 @@
+//! Pure view models for the shell: what the views show, computed without
+//! GPUI so it can be unit-tested.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use helmsmith_center_host::PixelRect;
+use helmsmith_client::ClientError;
+use helmsmith_protocol::agent::{AddSourceControl, Agent, Isolation, Repo, MAX_SET_COPIES};
+use helmsmith_protocol::feedback::{effective_meta_repo, FeedbackSettings};
+use helmsmith_protocol::hosts::RepoHost;
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::intent::AgentDefaults;
+use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_theme::regions::RegionColors;
+use helmsmith_theme::state::{SidePaneText, ThemeChoice};
+use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
+
+pub use crate::desktop_model::banners::{
+    connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle, StateKind, SPLIT_BAND,
+};
+pub use crate::desktop_model::choices::{
+    create_wait_placed, CONTAINER_COMMAND_TIMEOUT, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
+};
+pub use crate::desktop_model::words::{
+    agent_initial, repo_error_text, repo_title, version_mismatch_text, DAEMON_UNREACHABLE_TEXT,
+    FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, NOT_INSTALLED_HINT,
+    OLDER_HINT, REPO_ADD_FAILED_TEXT,
+};
+
+use crate::desktop_model::link_types::{LinkError, LinkFailure};
+use crate::desktop_model::words::{repo_host_line, UNNAMED_AGENT_TEXT};
+use crate::model::Connection;
+use crate::tabs::TabError;
+use crate::update::UpdateState;
+
+/// The text of [`connection_banner`].
+pub fn banner_text(
+    runtime: &str,
+    connection: &Connection,
+    failure: Option<&LinkFailure>,
+) -> Option<String> {
+    connection_banner(runtime, connection, failure).map(|banner| banner.text)
+}
+
+// ---- Status bar --------------------------------------------------------------
+
+/// How a status message is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    Info,
+    Error,
+}
+
+/// One line for the status bar's center.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusMessage {
+    pub text: String,
+    pub kind: StatusKind,
+}
+
+impl StatusMessage {
+    /// An `Info` message. All whitespace, newlines included, collapses to
+    /// single spaces: the bar shows one line.
+    pub fn info(text: impl AsRef<str>) -> Self {
+        Self::new(text.as_ref(), StatusKind::Info)
+    }
+
+    /// An `Error` message, normalised like [`StatusMessage::info`].
+    pub fn error(text: impl AsRef<str>) -> Self {
+        Self::new(text.as_ref(), StatusKind::Error)
+    }
+
+    fn new(text: &str, kind: StatusKind) -> Self {
+        Self {
+            text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            kind,
+        }
+    }
+}
+
+/// What the status bar's center shows. While the connection is not
+/// `Connected` that is the connection's own status (the banner's wording on
+/// one line, the link's error after a colon; an error when the banner is
+/// one, its lines joined by a space), which a transient message never
+/// replaces; otherwise the transient message, if any. The banner's hint is
+/// never part of it.
+pub fn status_to_show(
+    runtime: &str,
+    connection: &Connection,
+    failure: Option<&LinkFailure>,
+    transient: Option<&StatusMessage>,
+) -> Option<StatusMessage> {
+    match connection_banner(runtime, connection, failure) {
+        Some(banner) => Some(match banner.severity {
+            BannerSeverity::Warning => StatusMessage::info(banner.text.replacen('\n', ": ", 1)),
+            // An error's lines are sentences: joined by one space.
+            BannerSeverity::Error => StatusMessage::error(&banner.text),
+        }),
+        None => transient.cloned(),
+    }
+}
+
+/// The status line for a repository that was added.
+pub fn repository_added_text(path: &Path) -> String {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    format!("Repository added: {name}")
+}
+
+/// The version as the status bar shows it.
+pub fn version_text(version: &str) -> String {
+    format!("v{version}")
+}
+
+/// The update chip in the title bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateButtonVm {
+    pub label: String,
+    pub enabled: bool,
+    /// The accessible name, which includes the version.
+    pub a11y_label: String,
+}
+
+/// The update chip for `state`, or `None` when there is nothing to
+/// install.
+pub fn update_button(state: &UpdateState) -> Option<UpdateButtonVm> {
+    let (label, enabled, version) = match state {
+        UpdateState::UpToDate => return None,
+        UpdateState::Available { version } => ("Update available", true, version),
+        UpdateState::Installing { version } => ("Installing…", false, version),
+        UpdateState::Failed { version, .. } => ("Update failed, retry", true, version),
+        UpdateState::RestartRequired { version } => ("Restart to update", true, version),
+    };
+    Some(UpdateButtonVm {
+        label: label.to_owned(),
+        enabled,
+        a11y_label: format!("{label}: {}", version_text(version)),
+    })
+}
+
+/// The title of an agent's center tab: its name.
+pub fn tab_title(agent: &Agent) -> String {
+    agent.name.clone()
+}
+
+/// The center content area's rectangle for the web engine.
+///
+/// Input: GPUI's window-relative logical pixels (origin at the top-left of the
+/// window's content area) and the window's scale factor. Output: **device
+/// pixels**, each coordinate multiplied by the scale, with `scale` carried
+/// along so a host that positions views in points can divide it back out.
+///
+/// Defensive against bad input, so a host never receives a nonsense frame: a
+/// non-finite coordinate becomes 0, a negative or non-finite size becomes 0,
+/// and a scale that is not a finite positive number is treated as 1.
+pub fn center_rect(x: f32, y: f32, w: f32, h: f32, scale: f32) -> PixelRect {
+    let finite = |v: f32| if v.is_finite() { f64::from(v) } else { 0.0 };
+    let scale = if scale.is_finite() && scale > 0.0 {
+        f64::from(scale)
+    } else {
+        1.0
+    };
+    PixelRect {
+        x: finite(x) * scale,
+        y: finite(y) * scale,
+        w: finite(w).max(0.0) * scale,
+        h: finite(h).max(0.0) * scale,
+        scale,
+    }
+}
+
+/// The left pane's two modes. It is never hidden: compact is a narrow,
+/// fixed-width strip (markers only), expanded is the resizable full pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LeftPaneMode {
+    #[default]
+    Expanded,
+    Compact,
+}
+
+impl LeftPaneMode {
+    /// The other mode: what the left-pane toggle switches to.
+    pub fn toggled(self) -> Self {
+        match self {
+            LeftPaneMode::Expanded => LeftPaneMode::Compact,
+            LeftPaneMode::Compact => LeftPaneMode::Expanded,
+        }
+    }
+
+    /// The persisted spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LeftPaneMode::Expanded => "expanded",
+            LeftPaneMode::Compact => "compact",
+        }
+    }
+
+    /// Reads [`LeftPaneMode::as_str`]'s spelling; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "expanded" => Some(LeftPaneMode::Expanded),
+            "compact" => Some(LeftPaneMode::Compact),
+            _ => None,
+        }
+    }
+}
+
+// ---- Agents pane -------------------------------------------------------------
+
+/// How many working copies a new agent's set is made of, as far as the app can tell: the
+/// repositories of `repos` with source control, at least 1 and at most [`MAX_SET_COPIES`].
+pub fn new_set_copies(repos: &[Repo]) -> usize {
+    repos
+        .iter()
+        .filter(|repo| !repo.is_plain())
+        .count()
+        .clamp(1, MAX_SET_COPIES)
+}
+
+/// How long a create of a chat agent with no sandbox chosen (the runtime's default applies) is
+/// waited for, a set of one copy when it gets one: [`create_wait_placed`].
+pub fn create_wait(
+    isolation: Option<Isolation>,
+    has_source_control: bool,
+    defaults: Option<&AgentDefaults>,
+    command_timeout: Duration,
+) -> Duration {
+    create_wait_placed(
+        isolation,
+        None,
+        has_source_control,
+        1,
+        defaults,
+        command_timeout,
+    )
+}
+
+/// What a command says when the daemon took the request but never answered
+/// in time, or the connection dropped while it waited.
+pub const DAEMON_SILENT_TEXT: &str = "The daemon did not answer";
+/// What New agent says while its create makes working copies of two or more repositories.
+pub const MAKING_COPIES_TEXT: &str = "Making a working copy of each repository\u{2026}";
+
+/// The title of the notification for a chat tab that did not open, and the
+/// start of its status line ("Cannot open the chat: <error>").
+pub const OPEN_CHAT_FAILED: &str = "Cannot open the chat";
+
+/// A tab that did not open, as the notification's sentence: the error's
+/// words with a capital first letter ([`NOT_CONNECTED_TEXT`] when there is
+/// no connection). Never carries the token: no [`TabError`] does.
+pub fn tab_error_text(error: &TabError) -> String {
+    match error {
+        TabError::NotConnected => NOT_CONNECTED_TEXT.to_owned(),
+        error => {
+            let text = error.to_string();
+            let mut chars = text.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect(),
+                None => text,
+            }
+        }
+    }
+}
+
+/// A failed command as one line for a notification: the daemon's own message
+/// when it sent one, else the error.
+pub fn command_error_text(error: &LinkError) -> String {
+    match error {
+        LinkError::NotConnected => NOT_CONNECTED_TEXT.to_owned(),
+        LinkError::Stopped => "The daemon link has stopped".to_owned(),
+        LinkError::Client(ClientError::Api { message, .. }) if !message.trim().is_empty() => {
+            message.trim().to_owned()
+        }
+        LinkError::Client(_) => error.to_string(),
+    }
+}
+
+/// What the close question says of an agent with a worktree, a set of one working copy or none
+/// among them: one working copy is one worktree.
+pub const CLOSE_WORKTREE_TEXT: &str =
+    "Its chat tab closes and it leaves the list. Its worktree stays on disk.";
+/// What the close question says of an agent with a set of two or more working copies.
+pub const CLOSE_SET_TEXT: &str =
+    "Its chat tab closes and it leaves the list. Its working copies stay on disk.";
+/// What it says of an agent that works in place (`Agent::works_in_place`).
+pub const CLOSE_IN_PLACE_TEXT: &str =
+    "Its chat tab closes and it leaves the list. The folder is not touched.";
+/// What it says of an agent in a container: its work is removed with the container.
+pub const CLOSE_CONTAINER_TEXT: &str = "Its chat tab closes and it leaves the list. Its container's work is removed after it is closed. Deliver it first if you want to keep it.";
+/// What it says of a Strands Box agent with a worktree.
+pub const CLOSE_BOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; Helmsmith keeps the records.";
+/// What it says of a Strands Box agent with a set, of one working copy or more: its copies
+/// stay, and its box can no longer write to them.
+pub const CLOSE_BOX_SET_TEXT: &str = "Its chat tab closes and it leaves the list. Its working copies stay on disk. Its Strands Box profile is removed, so the box can no longer write to them.";
+/// What it says of a Strands Box agent that works in place.
+pub const CLOSE_BOX_IN_PLACE_TEXT: &str = "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; Helmsmith keeps the records.";
+/// What it says of a Docker Sandboxes agent on a branch: its sandbox goes, its branch stays.
+pub const CLOSE_SANDBOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branch stays on this computer.";
+/// What it says of a Docker Sandboxes agent with working copies of two or more repositories:
+/// its sandbox goes, each repository's branch stays.
+pub const CLOSE_SANDBOX_SET_TEXT: &str = "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branches stay on this computer.";
+/// What it says of a Docker Sandboxes agent that works in place.
+pub const CLOSE_SANDBOX_IN_PLACE_TEXT: &str =
+    "Its chat tab closes and it leaves the list. The folder is not touched. Its sandbox is removed.";
+/// The danger button of the second question, which asks about work that was not delivered.
+pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
+
+/// What closing `agent` does, for the close question's text: a container agent's, else by its
+/// sandbox's tool and whether it works in place; an agent with no sandbox and a set gets
+/// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one or none,
+/// a Docker Sandboxes agent with a set of two or more [`CLOSE_SANDBOX_SET_TEXT`], and a
+/// Strands Box agent with a set, of any size, [`CLOSE_BOX_SET_TEXT`].
+pub fn close_description(agent: &Agent) -> &'static str {
+    if agent.isolation == Isolation::Container {
+        return CLOSE_CONTAINER_TEXT;
+    }
+    let in_place = agent.works_in_place();
+    let several = agent.has_set && agent.working_copies.len() >= 2;
+    match agent.sandbox.map(|sandbox| sandbox.provider) {
+        Some(SandboxKind::StrandsBox) if agent.has_set => CLOSE_BOX_SET_TEXT,
+        Some(SandboxKind::StrandsBox) if in_place => CLOSE_BOX_IN_PLACE_TEXT,
+        Some(SandboxKind::StrandsBox) => CLOSE_BOX_WORKTREE_TEXT,
+        Some(SandboxKind::DockerSandboxes) if several => CLOSE_SANDBOX_SET_TEXT,
+        Some(SandboxKind::DockerSandboxes) if in_place => CLOSE_SANDBOX_IN_PLACE_TEXT,
+        Some(SandboxKind::DockerSandboxes) => CLOSE_SANDBOX_WORKTREE_TEXT,
+        None if several => CLOSE_SET_TEXT,
+        None if agent.has_set => CLOSE_WORKTREE_TEXT,
+        None if in_place => CLOSE_IN_PLACE_TEXT,
+        None => CLOSE_WORKTREE_TEXT,
+    }
+}
+
+/// The second question's title: "Discard the work of {name}?"; a missing or blank name
+/// reads as "Unnamed agent".
+pub fn discard_title(name: Option<&str>) -> String {
+    let name = name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(UNNAMED_AGENT_TEXT);
+    format!("Discard the work of {name}?")
+}
+
+/// Whether `error` is the daemon's answer that a container agent holds work that was not
+/// delivered (`undelivered_work`), which a person may choose to discard.
+pub fn is_undelivered_work(error: &LinkError) -> bool {
+    matches!(error, LinkError::Client(ClientError::Api { code, .. }) if code == "undelivered_work")
+}
+
+// ---- Settings pane -----------------------------------------------------------
+
+/// A collapsible section of the Settings pane, top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsSection {
+    /// App scope: theme, text size, font, side pane text.
+    Appearance,
+    /// Workspace scope: the limit on agents working at once. The limits, in
+    /// the same record, have a section of their own.
+    AgentDefaults,
+    /// Runtime scope: what the runtime's daemon is signed in to, and Check
+    /// now, Check all and Check every.
+    SignIns,
+    /// Workspace scope: where the daemon's secrets point and whether each
+    /// resolves (never a value).
+    Secrets,
+    /// Workspace scope: the daemon's source repositories.
+    Repositories,
+    /// Workspace scope: the limits that hold the queue, and what the daemon
+    /// measures. They are part of the same record as Agent defaults.
+    Limits,
+    /// Runtime scope: the daemon's prompt-based operations, a person's own
+    /// with Edit… and Delete….
+    PromptOperations,
+    /// App scope: the move of the data folder from the folder the app used
+    /// before it was renamed. Drawn last, and only in an app that found its
+    /// data folder by default, so it is not in [`SettingsSection::ALL`].
+    DataFolder,
+}
+
+impl SettingsSection {
+    /// Every section of every app, in the pane's order (the order is the
+    /// scroll index); [`SettingsSection::DataFolder`] comes after them when
+    /// it is drawn.
+    pub const ALL: [SettingsSection; 7] = [
+        SettingsSection::Appearance,
+        SettingsSection::AgentDefaults,
+        SettingsSection::SignIns,
+        SettingsSection::Secrets,
+        SettingsSection::Repositories,
+        SettingsSection::Limits,
+        SettingsSection::PromptOperations,
+    ];
+
+    /// The section's heading, also its accessible group name.
+    pub fn title(self) -> &'static str {
+        match self {
+            SettingsSection::Appearance => "Appearance",
+            SettingsSection::AgentDefaults => "Agent defaults",
+            SettingsSection::SignIns => "Sign-ins",
+            SettingsSection::Secrets => "Secrets",
+            SettingsSection::Repositories => "Source repositories",
+            SettingsSection::Limits => "Limits",
+            SettingsSection::PromptOperations => "Prompt-based operations",
+            SettingsSection::DataFolder => "Data folder",
+        }
+    }
+
+    /// The persisted spelling (in `app-state.json`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SettingsSection::Appearance => "appearance",
+            SettingsSection::AgentDefaults => "agent_defaults",
+            SettingsSection::SignIns => "sign_ins",
+            SettingsSection::Secrets => "secrets",
+            SettingsSection::Repositories => "repositories",
+            SettingsSection::Limits => "limits",
+            SettingsSection::PromptOperations => "prompt_operations",
+            SettingsSection::DataFolder => "data_folder",
+        }
+    }
+
+    /// Reads [`SettingsSection::as_str`]'s spelling; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .chain([SettingsSection::DataFolder])
+            .find(|section| section.as_str() == text)
+    }
+
+    /// The section's position in the pane.
+    pub fn index(self) -> usize {
+        match self {
+            SettingsSection::Appearance => 0,
+            SettingsSection::AgentDefaults => 1,
+            SettingsSection::SignIns => 2,
+            SettingsSection::Secrets => 3,
+            SettingsSection::Repositories => 4,
+            SettingsSection::Limits => 5,
+            SettingsSection::PromptOperations => 6,
+            SettingsSection::DataFolder => 7,
+        }
+    }
+}
+
+/// What the theme choice calls following the OS appearance.
+pub const SYSTEM_THEME_LABEL: &str = "System";
+
+/// What a card of the theme gallery stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardKind {
+    /// Following the OS between the light and the dark theme.
+    System,
+    /// A theme that comes with the app.
+    BuiltIn,
+    /// A theme of the person's own.
+    Own,
+}
+
+/// A theme the gallery can show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GalleryTheme {
+    pub id: String,
+    pub name: String,
+    pub kind: CardKind,
+    pub appearance: Appearance,
+    /// The colour of each part of the window in the theme.
+    pub regions: RegionColors,
+}
+
+/// A card's picture of the window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PictureVm {
+    /// The window in one theme's colours.
+    Whole(RegionColors),
+    /// System's: the light theme's window on the left half, the dark
+    /// theme's on the right.
+    Halves {
+        light: RegionColors,
+        dark: RegionColors,
+    },
+}
+
+/// One card of the theme gallery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThemeCardVm {
+    pub choice: ThemeChoice,
+    pub label: String,
+    pub kind: CardKind,
+    pub selected: bool,
+    pub picture: PictureVm,
+}
+
+/// The set's themes as BuiltIn, each with its native's regions, in the set's
+/// order. A theme whose colours do not convert (a validated set has none)
+/// has no colours to picture ([`missing_picture_colours`] counts it).
+pub fn built_in_themes(set: &ThemeSet) -> Vec<GalleryTheme> {
+    set.themes
+        .iter()
+        .map(|theme| GalleryTheme {
+            id: theme.id.clone(),
+            name: theme.name.clone(),
+            kind: CardKind::BuiltIn,
+            appearance: theme.appearance,
+            regions: set
+                .native(&theme.id)
+                .ok()
+                .flatten()
+                .map(|native| native.regions)
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// How many of the gallery's pictures would show no colours: each theme in
+/// `themes` whose colours did not convert, and each of `pair`'s halves that
+/// names no theme in `themes`. A validated set has none.
+pub fn missing_picture_colours(pair: &SystemPair, themes: &[GalleryTheme]) -> usize {
+    let blank = RegionColors::default();
+    let unconverted = themes.iter().filter(|theme| theme.regions == blank).count();
+    let missing_halves = [&pair.light, &pair.dark]
+        .into_iter()
+        .filter(|id| !themes.iter().any(|theme| theme.id == **id))
+        .count();
+    unconverted + missing_halves
+}
+
+/// System (Halves of the pair's light and dark entries in `themes`), then
+/// BuiltIn with the light ones first (set order within), then Own by name,
+/// case ignored. `current` naming no theme in `themes` selects System, as
+/// the controller resolves such a choice to the system pair too. A half
+/// whose theme `themes` lacks has no colours to picture
+/// ([`missing_picture_colours`] counts it).
+pub fn theme_gallery(
+    pair: &SystemPair,
+    themes: &[GalleryTheme],
+    current: &ThemeChoice,
+) -> Vec<ThemeCardVm> {
+    let regions = |id: &str| {
+        themes
+            .iter()
+            .find(|theme| theme.id == id)
+            .map(|theme| theme.regions.clone())
+            .unwrap_or_default()
+    };
+    let mut built_in: Vec<&GalleryTheme> = themes
+        .iter()
+        .filter(|theme| theme.kind == CardKind::BuiltIn)
+        .collect();
+    built_in.sort_by_key(|theme| theme.appearance != Appearance::Light);
+    let mut own: Vec<&GalleryTheme> = themes
+        .iter()
+        .filter(|theme| theme.kind == CardKind::Own)
+        .collect();
+    own.sort_by_cached_key(|theme| theme.name.to_lowercase());
+    let themed: Vec<ThemeCardVm> = built_in
+        .into_iter()
+        .chain(own)
+        .map(|theme| ThemeCardVm {
+            choice: ThemeChoice::Id(theme.id.clone()),
+            label: theme.name.clone(),
+            kind: theme.kind,
+            selected: matches!(current, ThemeChoice::Id(id) if *id == theme.id),
+            picture: PictureVm::Whole(theme.regions.clone()),
+        })
+        .collect();
+    let system = ThemeCardVm {
+        choice: ThemeChoice::System,
+        label: SYSTEM_THEME_LABEL.to_owned(),
+        kind: CardKind::System,
+        selected: !themed.iter().any(|card| card.selected),
+        picture: PictureVm::Halves {
+            light: regions(&pair.light),
+            dark: regions(&pair.dark),
+        },
+    };
+    std::iter::once(system).chain(themed).collect()
+}
+
+/// `value` in hundredths, for exact step arithmetic.
+fn hundredths(value: f64) -> i64 {
+    (value * 100.0).round() as i64
+}
+
+/// The text sizes the keys step through: `min` to `max` in 0.05 steps, each
+/// rounded to two decimals, plus `max` itself and the default (clamped into
+/// the bounds) when they fall between steps; sorted, without repeats. Bounds
+/// that are not finite or are inverted give only the default (or 1.0).
+pub fn text_scale_steps(scale: &TextScale) -> Vec<f64> {
+    let bounds = text_scale_bounds(scale);
+    let default = default_hundredths(scale, bounds);
+    let Some((min, max)) = bounds else {
+        return vec![default as f64 / 100.0];
+    };
+    let mut steps: Vec<i64> = (min..=max).step_by(5).collect();
+    steps.push(max);
+    steps.push(default);
+    steps.sort_unstable();
+    steps.dedup();
+    steps.into_iter().map(|c| c as f64 / 100.0).collect()
+}
+
+/// The default text size as [`text_scale_steps`] holds it, the size the
+/// text size's reset returns to: rounded to two decimals and clamped into
+/// the bounds; 1.0 for a default that is not a number, and the default
+/// alone when the bounds are not finite or are inverted.
+pub fn default_text_scale(scale: &TextScale) -> f64 {
+    default_hundredths(scale, text_scale_bounds(scale)) as f64 / 100.0
+}
+
+/// `scale`'s bounds in hundredths, when they are finite and in order.
+fn text_scale_bounds(scale: &TextScale) -> Option<(i64, i64)> {
+    (scale.min.is_finite() && scale.max.is_finite() && scale.min <= scale.max)
+        .then(|| (hundredths(scale.min), hundredths(scale.max)))
+}
+
+/// `scale`'s default in hundredths (1.0 for one that is not a number),
+/// clamped into `bounds` when there are any.
+fn default_hundredths(scale: &TextScale, bounds: Option<(i64, i64)>) -> i64 {
+    let default = if scale.default.is_finite() {
+        scale.default
+    } else {
+        1.0
+    };
+    let default = hundredths(default);
+    bounds.map_or(default, |(min, max)| default.clamp(min, max))
+}
+
+/// The step closest to `value`; `default` when `value` is not finite, lies
+/// outside the steps' range, or there are no steps.
+pub fn nearest_step(steps: &[f64], value: f64, default: f64) -> f64 {
+    const SLACK: f64 = 1e-9;
+    let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
+        return default;
+    };
+    if !value.is_finite() || value < first - SLACK || value > last + SLACK {
+        return default;
+    }
+    steps
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - value).abs().total_cmp(&(b - value).abs()))
+        .unwrap_or(default)
+}
+
+/// The step after (or before) the one nearest `current`; `None` at either
+/// end, where the keys change nothing.
+pub fn stepped_text_scale(steps: &[f64], current: f64, up: bool) -> Option<f64> {
+    let nearest = nearest_step(steps, current, f64::NAN);
+    let ix = steps.iter().position(|step| *step == nearest)?;
+    let next = if up {
+        ix.checked_add(1)?
+    } else {
+        ix.checked_sub(1)?
+    };
+    steps.get(next).copied()
+}
+
+/// A text scale as it shows on the Settings caption's line, above the
+/// presets: "100%".
+pub fn text_scale_label(scale: f64) -> String {
+    let scale = if scale.is_finite() { scale } else { 1.0 };
+    format!("{}%", hundredths(scale))
+}
+
+/// The text size presets of the Settings pane, by name and scale. Each is a
+/// whole number of the keys' 5% steps, so the keys move on from a preset in
+/// their own steps.
+pub const TEXT_SIZE_PRESETS: [(&str, f64); 4] = [
+    ("Small", 0.90),
+    ("Default", 1.00),
+    ("Large", 1.15),
+    ("Larger", 1.30),
+];
+
+/// One preset of the text size choice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSizePresetVm {
+    pub label: &'static str,
+    pub scale: f64,
+    pub selected: bool,
+}
+
+/// The text size presets, in order. One is selected only when `current`
+/// equals its scale at two decimals (as the size shows); none for a size
+/// between presets or one that is not finite.
+pub fn text_size_presets(current: f64) -> Vec<TextSizePresetVm> {
+    let current = current.is_finite().then(|| hundredths(current));
+    TEXT_SIZE_PRESETS
+        .into_iter()
+        .map(|(label, scale)| TextSizePresetVm {
+            label,
+            scale,
+            selected: current == Some(hundredths(scale)),
+        })
+        .collect()
+}
+
+/// The side pane text levels of the Settings pane, by name, from the
+/// strongest.
+pub const SIDE_PANE_TEXT_OPTIONS: [(SidePaneText, &str); 4] = [
+    (SidePaneText::SameAsMain, "Same as main"),
+    (SidePaneText::Soft, "Soft"),
+    (SidePaneText::Muted, "Muted"),
+    (SidePaneText::Faint, "Faint"),
+];
+
+/// One entry of the font choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontOptionVm {
+    pub id: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+/// Each font of `set` by its label; `current`, or the first font when
+/// `current` is unknown (as the controller resolves it), is selected.
+pub fn font_options(set: &ThemeSet, current: &str) -> Vec<FontOptionVm> {
+    let fonts = &set.base.fonts;
+    let selected = fonts
+        .iter()
+        .position(|font| font.id == current)
+        .unwrap_or(0);
+    fonts
+        .iter()
+        .enumerate()
+        .map(|(ix, font)| FontOptionVm {
+            id: font.id.clone(),
+            label: font.label.clone(),
+            selected: ix == selected,
+        })
+        .collect()
+}
+
+/// The choices of the "Add repository" form, in the order it offers them;
+/// the first is selected until another is chosen. The git choices are always
+/// offered: the daemon runs no git before it is asked, so only its answer
+/// (`git_not_installed`) says that git cannot run.
+pub const ADD_CHOICES: [(AddSourceControl, &str); 4] = [
+    (AddSourceControl::None, "A folder, no source control"),
+    (AddSourceControl::Git, "An existing git repository"),
+    (AddSourceControl::NewGit, "A new git repository"),
+    (AddSourceControl::Clone, "A clone of a hosted repository"),
+];
+
+/// One row of the Source repositories list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoRowVm {
+    pub id: RepoId,
+    /// The folder's name ([`repo_title`]).
+    pub name: String,
+    /// The full path, for display.
+    pub path: String,
+    /// The line under the path: "Source control: None", or "Source control:
+    /// Git, default branch <name>".
+    pub source_control: String,
+    /// `false` for a plain folder.
+    pub has_source_control: bool,
+    /// Intents and feedback go to this repository
+    /// ([`effective_meta_repo`]).
+    pub is_meta: bool,
+    /// The row offers "Use for intents and feedback": it has source control,
+    /// it is not the meta repository, there is a choice to make (two
+    /// repositories or more with source control), and the settings are
+    /// loaded.
+    pub can_set_meta: bool,
+    /// The repository's host line ([`repo_host_line`]); `None` for a plain folder, or while
+    /// the hosts are not known or do not list it.
+    pub host: Option<String>,
+}
+
+/// The daemon's repositories by name (ignoring case), then path. Names and
+/// paths are shown as they are, spaces and any script included. `settings`
+/// is `None` until the daemon's feedback settings are loaded: then nothing
+/// is stored, and no row can be chosen. A plain folder is never the meta
+/// repository and never offers to become it.
+pub fn repo_rows(
+    repos: &[Repo],
+    settings: Option<&FeedbackSettings>,
+    hosts: Option<&[RepoHost]>,
+) -> Vec<RepoRowVm> {
+    let meta = effective_meta_repo(settings.and_then(|s| s.meta_repo_id), repos);
+    let eligible = repos.iter().filter(|repo| !repo.is_plain()).count();
+    let mut rows: Vec<RepoRowVm> = repos
+        .iter()
+        .map(|repo| {
+            let is_meta = meta == Some(repo.id);
+            let has_source_control = !repo.is_plain();
+            RepoRowVm {
+                id: repo.id,
+                name: repo_title(&repo.path),
+                path: repo.path.display().to_string(),
+                source_control: match repo.default_branch() {
+                    Some(branch) => format!("Source control: Git, default branch {branch}"),
+                    None => "Source control: None".to_owned(),
+                },
+                has_source_control,
+                is_meta,
+                can_set_meta: settings.is_some() && has_source_control && !is_meta && eligible >= 2,
+                host: hosts
+                    .and_then(|hosts| hosts.iter().find(|host| host.repo_id == repo.id))
+                    .map(repo_host_line)
+                    .filter(|line| !line.is_empty()),
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    rows
+}
+
+/// Whether `repo` (a path the daemon reports for a newly added repository) is
+/// the one an add was sent for: the same path, or, as the daemon records the
+/// git top level of the canonical path, `sent_canonical` inside it.
+pub fn repo_matches_sent_path(sent: &Path, sent_canonical: Option<&Path>, repo: &Path) -> bool {
+    sent == repo || sent_canonical.is_some_and(|canonical| canonical.starts_with(repo))
+}
+
+/// What the path field says when it is empty.
+pub const ENTER_A_PATH_TEXT: &str = "Enter a path";
+/// What the path field says about a relative path.
+pub const ABSOLUTE_PATH_TEXT: &str = "Enter an absolute path";
+/// What the path field says about an address typed in it: a clone has its own choice.
+pub const CLONE_UNSUPPORTED_TEXT: &str =
+    "Enter a local folder here. To clone from an address, choose A clone of a hosted repository.";
+/// What the Source repositories section says when there is none.
+pub const NO_REPOS_TEXT: &str =
+    "No repositories yet. Add a folder or a git repository to create agents.";
+
+/// [`validate_repo_path_input_in`] with the user's home directory.
+pub fn validate_repo_path_input(raw: &str) -> Result<PathBuf, &'static str> {
+    validate_repo_path_input_in(raw, std::env::home_dir().as_deref())
+}
+
+/// The path to send to the daemon for the typed `raw`, or the line to show
+/// under the field. It trims, rejects an empty field and a URL (a clone is
+/// asked for with its own choice), expands a leading `~` or `~/` to `home`,
+/// and requires an absolute path. Whether the path exists and is a git
+/// repository is the daemon's call: its answer is shown the same way.
+pub fn validate_repo_path_input_in(
+    raw: &str,
+    home: Option<&Path>,
+) -> Result<PathBuf, &'static str> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err(ENTER_A_PATH_TEXT);
+    }
+    if looks_like_url(text) {
+        return Err(CLONE_UNSUPPORTED_TEXT);
+    }
+    let path = match text.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            let home = home.ok_or(ABSOLUTE_PATH_TEXT)?;
+            match rest.trim_start_matches('/') {
+                "" => home.to_path_buf(),
+                rest => home.join(rest),
+            }
+        }
+        _ => PathBuf::from(text),
+    };
+    if !path.is_absolute() {
+        return Err(ABSOLUTE_PATH_TEXT);
+    }
+    Ok(path)
+}
+
+/// A git remote rather than a local path: a URL scheme git clones from, or
+/// the scp-like `git@host:` form.
+fn looks_like_url(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    ["http://", "https://", "ssh://", "git://", "git@"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}

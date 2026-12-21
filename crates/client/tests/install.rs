@@ -24,12 +24,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use smithagents_client::remote::{
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
     install_stops, run_install, tar_len, BinFolder, BinOthers, Bundle, BundleRoots, Connector,
-    DaemonFound, InstallEvent, InstallKind, MachineCheck, PathInUse, Remote, RemoteError,
-    SshRemote, Step, StepNote, Unanswered,
+    DaemonFound, InstallEvent, InstallKind, MachineCheck, PathInUse, ReadBundle, Remote,
+    RemoteError, SshRemote, Step, StepNote, Unanswered,
 };
-use smithagents_core::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 
 use common::{
     connect_patiently, https_on, machine_check, pid_alive, runs_the_daemon_of, scripted_config,
@@ -75,7 +75,7 @@ fn info(pid: u32) -> DaemonInfo {
 }
 
 /// Where bundles are looked for: `<scratch>/daemons`, holding, when `bytes`
-/// is given, `linux-x86_64/smithagentsd` of that many bytes (the kind of
+/// is given, `linux-x86_64/helmsmithd` of that many bytes (the kind of
 /// machine [`machine_check`] describes) and nothing else.
 fn daemons(bytes: Option<u64>) -> (tempfile::TempDir, BundleRoots) {
     let scratch = tempfile::tempdir().unwrap();
@@ -84,7 +84,7 @@ fn daemons(bytes: Option<u64>) -> (tempfile::TempDir, BundleRoots) {
     if let Some(bytes) = bytes {
         let kind = daemons_dir.join("linux-x86_64");
         std::fs::create_dir(&kind).unwrap();
-        std::fs::File::create(kind.join("smithagentsd"))
+        std::fs::File::create(kind.join("helmsmithd"))
             .unwrap()
             .set_len(bytes)
             .unwrap();
@@ -122,8 +122,8 @@ fn sent<F: Future + Send>(future: F) -> F {
 
 /// What the owner was asked: `unanswered`, and whether the question said
 /// that nothing runs there.
-fn asked(unanswered: Unanswered, nothing_runs: bool) -> smithagents_client::remote::Asked {
-    smithagents_client::remote::Asked {
+fn asked(unanswered: Unanswered, nothing_runs: bool) -> helmsmith_runtime_ssh::Asked {
+    helmsmith_runtime_ssh::Asked {
         unanswered,
         nothing_runs,
     }
@@ -157,7 +157,7 @@ async fn run_asked(
     remote: &dyn Remote,
     kind: InstallKind,
     bundles: &BundleRoots,
-    asked: smithagents_client::remote::Asked,
+    asked: helmsmith_runtime_ssh::Asked,
 ) -> (Result<DaemonInfo, (Step, RemoteError)>, Vec<InstallEvent>) {
     let events = Mutex::new(Vec::new());
     let answer = sent(run_install(
@@ -366,7 +366,7 @@ async fn an_install_on_an_older_daemon_asks_for_the_upgrade() {
 }
 
 /// Which script each call of `calls` ran: stdin scripts run
-/// `sh -s -- '<nonce>' ...`, `copy` runs `sh -c '...' smithagents ...`,
+/// `sh -s -- '<nonce>' ...`, `copy` runs `sh -c '...' helmsmith ...`,
 /// and a port-forward (`-N`) runs none (`"forward"`).
 fn scripts_run(calls: &[Vec<String>]) -> Vec<&'static str> {
     let mut seen_copy = false;
@@ -461,9 +461,9 @@ async fn an_upgrade_whose_copy_fails_leaves_the_old_daemon_running() {
     let home = fake.daemon_home();
     let remote = SshRemote::new(fake.config(None));
     let running = start_patiently(&remote, &fake, &home).await;
-    let program = home.join("bin").join("smithagentsd");
+    let program = home.join("bin").join("helmsmithd");
     let before = std::fs::read(&program).unwrap();
-    let bundles = daemons_holding(&fake, fake.bundle_script("smithagentsd 0.1.0 protocol 99"));
+    let bundles = daemons_holding(&fake, fake.bundle_script("helmsmithd 0.1.0 protocol 99"));
     let folder = bundles.daemons_dir.join(format!(
         "{}-{}",
         std::env::consts::OS,
@@ -477,7 +477,7 @@ async fn an_upgrade_whose_copy_fails_leaves_the_old_daemon_running() {
             Copy,
             RemoteError::WrongBundle {
                 folder,
-                got: Some("smithagentsd 0.1.0 protocol 99".into()),
+                got: Some("helmsmithd 0.1.0 protocol 99".into()),
                 needed: this(),
             }
         ))
@@ -513,11 +513,11 @@ fn files_of(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     found
 }
 
-/// A `bin` in the chosen folder that is not SmithAgents' own (here it holds
+/// A `bin` in the chosen folder that is not Helmsmith's own (here it holds
 /// the daemon and a program of the owner's: an owner who put the daemon on
 /// their `PATH` by hand, in a folder they share): a reinstall stops before
 /// a byte is copied, that `bin` is as it was, and its daemon runs on. Taken
-/// away, the program leaves a folder that is SmithAgents' own, and the same
+/// away, the program leaves a folder that is Helmsmith's own, and the same
 /// reinstall goes through.
 #[tokio::test]
 async fn a_reinstall_never_touches_a_bin_that_is_not_smithagents_own() {
@@ -619,7 +619,7 @@ async fn install_stops_names_every_stop_in_order() {
     // Whether the home can be written, not read: nothing stops.
     roomless.machine.writable = None;
     assert_eq!(install_stops(&roomless, Install, &bundles, &this()), NONE);
-    // A `bin` that is SmithAgents' own, none, or one not read: nothing
+    // A `bin` that is Helmsmith's own, none, or one not read: nothing
     // stops. One that is not stops the copy, alone.
     for bin in [Some(BinFolder::Ours), Some(BinFolder::Absent), None] {
         roomless.machine.bin = bin;
@@ -1573,7 +1573,7 @@ async fn the_progress_ends_at_its_total() {
 #[cfg(debug_assertions)]
 mod over_counting {
     use futures::future::BoxFuture;
-    use smithagents_client::remote::{CheckReport, DaemonLog, Forward, RemoteConfig, Route};
+    use helmsmith_runtime_ssh::{CheckReport, DaemonLog, Forward, RemoteConfig, Route};
 
     use super::*;
 
@@ -1677,7 +1677,7 @@ async fn an_install_over_ssh_works_end_to_end() {
         scripts_run(&fake.ssh().calls()),
         ["machine", "tools", "own connection", "copy", "activate"]
     );
-    assert!(home.join("bin").join("smithagentsd").is_file());
+    assert!(home.join("bin").join("helmsmithd").is_file());
     assert!(home.join("bin/plugins/fixture/lib.so").is_file());
     assert!(home.join("bin/plugins/fixture/plugin.toml").is_file());
     assert!(!home.join("bin.new").exists());

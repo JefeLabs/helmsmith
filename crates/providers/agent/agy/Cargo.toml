@@ -1,0 +1,31 @@
+[package]
+name = "helmsmith-agent-agy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# agy's harness: its folders, its command line, the parser of its lines and
+# its plan run. This crate depends on the protocol, the contracts, the
+# kernel, the plugin host and the agent programs' shared runner only, never
+# on a feature or another program's provider.
+[dependencies]
+helmsmith-agent-run.workspace = true
+helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

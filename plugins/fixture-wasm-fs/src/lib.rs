@@ -2,7 +2,7 @@
 //! The host must refuse to load it. Empty on native targets.
 #![cfg(target_arch = "wasm32")]
 
-use smithagents_plugin_sdk::{HostApi, Plugin, PluginError, SyncPage, SyncRequest};
+use helmsmith_plugin_sdk::{HostApi, Plugin, PluginError, SyncPage, SyncRequest};
 
 #[derive(Default)]
 struct ReadsFiles;
@@ -18,4 +18,4 @@ impl Plugin for ReadsFiles {
     }
 }
 
-smithagents_plugin_sdk::export_wasm_plugin!(ReadsFiles);
+helmsmith_plugin_sdk::export_wasm_plugin!(ReadsFiles);

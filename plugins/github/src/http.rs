@@ -2,10 +2,10 @@
 //! Also the write request an action plans, which the plugin never sends.
 
 use chrono::{DateTime, Utc};
-use serde_json::Value;
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_sdk::{
     Auth, HostApi, HttpError, HttpMethod, HttpRequest, HttpResponse, PluginError,
 };
+use serde_json::Value;
 
 pub const API_PREFIX: &str = "https://api.github.com/";
 
@@ -213,7 +213,7 @@ fn headers() -> Vec<(String, String)> {
     vec![
         ("Accept".into(), "application/vnd.github+json".into()),
         ("X-GitHub-Api-Version".into(), "2022-11-28".into()),
-        ("User-Agent".into(), "smithagents".into()),
+        ("User-Agent".into(), "helmsmith".into()),
     ]
 }
 

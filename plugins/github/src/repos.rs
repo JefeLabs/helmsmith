@@ -1,8 +1,8 @@
 //! The `repository` resource: one repository per call, with GitHub's clone
 //! address when it is the repository's own.
 
+use helmsmith_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 use serde_json::{json, Value};
-use smithagents_plugin_sdk::{HostApi, Item, PluginError, SyncPage};
 
 use crate::cursor::{normalize_ts, Cursor};
 use crate::{

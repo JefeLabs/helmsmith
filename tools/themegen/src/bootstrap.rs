@@ -1,12 +1,12 @@
 //! Page-side theme bootstrap script.
 //!
 //! The generated JavaScript mirrors the resolution rules of
-//! `smithagents_theme::state`: an unknown theme id falls back to the system pair for the
+//! `helmsmith_theme::state`: an unknown theme id falls back to the system pair for the
 //! current color scheme, an unknown font to the first font, and a non-finite text scale to
 //! the default; finite scales are clamped to the bounds.
 
+use helmsmith_theme::tokens::{Appearance, ThemeSet};
 use serde::Serialize;
-use smithagents_theme::tokens::{Appearance, ThemeSet};
 
 const TEMPLATE: &str = r#"(function () {
   "use strict";
@@ -65,7 +65,7 @@ const TEMPLATE: &str = r#"(function () {
   }
 
   try {
-    window.__smithagentsApplyTheme = apply;
+    window.__helmsmithApplyTheme = apply;
     apply(window.__SMITH_THEME__);
   } catch (e) {}
 })();

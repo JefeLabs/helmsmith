@@ -8,9 +8,10 @@ workspace = true
 
 [dependencies]
 chrono.workspace = true
+helmsmith-protocol = { workspace = true, features = ["schema"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-smithagents-core = { path = "../../crates/core", features = ["schema"] }
+syn = { version = "2.0.119", features = ["full", "visit"] }
 uuid.workspace = true

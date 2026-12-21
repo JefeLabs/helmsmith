@@ -2,12 +2,12 @@
 //! `work plugin sync` is asked to print (the fixtures: made-up values, never
 //! the output of a real `work`).
 
-use smithagents_plugin_protocol::semver::Version;
-use smithagents_plugin_protocol::serde_json::json;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_protocol::semver::Version;
+use helmsmith_plugin_protocol::serde_json::json;
+use helmsmith_plugin_protocol::{
     ArgError, Effect, HostMode, Item, Manifest, Role, SyncPage, SyncPageCommandExt,
 };
-use smithagents_plugin_workbrokr::{COMMAND, MANIFEST, PLUGIN_ID};
+use helmsmith_plugin_workbrokr::{COMMAND, MANIFEST, PLUGIN_ID};
 
 fn effort_item() -> Item {
     let page = SyncPage::from_command_output(include_bytes!("fixtures/effort-page.json")).unwrap();

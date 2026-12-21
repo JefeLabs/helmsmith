@@ -1,11 +1,11 @@
-//! Feedback through the client, against the real `smithagentsd`: a
+//! Feedback through the client, against the real `helmsmithd`: a
 //! submission becomes an intent whose agent has the files, or a GitHub issue
 //! whose failed push is retried, or an idea whose draft pull request and
 //! implementation intent follow; work on the default branch that `origin`
 //! has not got is never published.
 //!
 //! Nothing leaves the machine and nothing real runs:
-//! - `gh` and `agent-browser` are the fakes of `crates/server/tests/bin`,
+//! - `gh` and `agent-browser` are the fakes of `crates/daemons/runtime/tests/bin`,
 //!   copied into a scratch `bin` that leads the daemon's `PATH`. The daemon
 //!   also looks in the usual install places, where a real, signed-in `gh`
 //!   may be: before the daemon starts, each test checks that the fakes are
@@ -23,7 +23,7 @@
 //! Not covered here: the daemon stopping between a commit and its record.
 //! The daemon binary has no point to stop it there (`gh` runs before the
 //! commit or after the record, and git runs no hook), and the case is not
-//! faked by editing the store; `crates/server/tests/feedback_api.rs` covers
+//! faked by editing the store; `crates/daemons/runtime/tests/feedback_api.rs` covers
 //! it in process.
 #![cfg(unix)]
 
@@ -38,18 +38,18 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use futures::{Stream, StreamExt};
-use serde_json::{json, Value};
-use smithagents_client::{Client, ClientError, EventStreamError, FeedbackFile, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentState};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::{
+use helmsmith_client::{Client, ClientError, EventStreamError, FeedbackFile, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, Agent, AgentState};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackBox, FeedbackKind, FeedbackRequest, FeedbackStep,
     IdeaOptions, SendAs, SubmissionId,
 };
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{AnswerInput, Intent, IntentKind, IntentState, ItemStatus, Phase};
-use smithagents_core::plugin::PluginState;
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{AnswerInput, Intent, IntentKind, IntentState, ItemStatus, Phase};
+use helmsmith_protocol::plugin::PluginState;
+use serde_json::{json, Value};
 
 use common::{
     claude_fixture, daemon_bin, ensure_ready, fake_claude, fake_commands, git,
@@ -58,7 +58,7 @@ use common::{
 
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The feedback plugin's secret as the daemon gets it: `gh` must never see it.
-const SECRET_VAR: &str = "SMITHAGENTS_SECRET_FEEDBACK__TOKEN";
+const SECRET_VAR: &str = "HELMSMITH_SECRET_FEEDBACK__TOKEN";
 const SECRET: &str = "LEAK-secret";
 /// The comment of the uploaded screenshot's box.
 const COMMENT: &str = "The toolbar covers the zoom buttons";
@@ -480,8 +480,23 @@ async fn agent_done(
     .await
 }
 
+/// How many of the daemon's own lines in `log` speak of feedback: lines
+/// logged under a target of this workspace's crates (a word that starts with
+/// `helmsmith_` and ends with `:`), whichever crate the feedback's code is
+/// in, whose message names `feedback`.
+fn feedback_lines(log: &str) -> usize {
+    log.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.find(|word| word.starts_with("helmsmith_") && word.ends_with(':'))?;
+            Some(words.collect::<Vec<_>>().join(" "))
+        })
+        .filter(|said| said.contains("feedback"))
+        .count()
+}
+
 /// Review Focus 3, at the end of every test: nothing secret, remote or
-/// written by the user is in the daemon's log, `gh` got no `SMITHAGENTS_`
+/// written by the user is in the daemon's log, `gh` got no `HELMSMITH_` or `SMITHAGENTS_`
 /// variable, nothing is left in the staging directory, and once the home is
 /// dropped no daemon of it runs.
 async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
@@ -497,10 +512,10 @@ async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
         .token;
     let log = home.log();
     assert!(
-        log.contains("smithagents_server::feedback"),
+        feedback_lines(&log) > 0,
         "the daemon's log has the feedback lines:\n{log}"
     );
-    for secret in ["LEAK", "smithagents-test-invalid", token.expose(), COMMENT] {
+    for secret in ["LEAK", "helmsmith-test-invalid", token.expose(), COMMENT] {
         assert!(
             !log.contains(secret),
             "the daemon's log holds {secret:?}:\n{log}"
@@ -509,7 +524,11 @@ async fn nothing_leaks_and_nothing_is_left_behind(fx: Fx) {
     let env = fs::read_to_string(gh_dir.join("env.log")).expect("the fake gh ran");
     let leaked: Vec<&str> = env
         .lines()
-        .filter(|line| line.starts_with("SMITHAGENTS_") || line.contains(SECRET))
+        .filter(|line| {
+            line.starts_with("SMITHAGENTS_")
+                || line.starts_with("HELMSMITH_")
+                || line.contains(SECRET)
+        })
         .collect();
     assert!(leaked.is_empty(), "gh got {leaked:?}");
     let staging = home.path().join("tmp").join("feedback");

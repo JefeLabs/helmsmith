@@ -1,0 +1,98 @@
+//! What Settings says about a repository's host and about the hosts git is given a secret
+//! for, as one line each; and what a clone says: its labels and sentences, how long it is
+//! waited for ([`clone_wait`]) and the words of a refusal ([`clone_error_text`]).
+
+use std::time::Duration;
+
+use helmsmith_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
+use helmsmith_protocol::intent::AgentDefaults;
+
+use helmsmith_desktop_model::choices::gets_a_set;
+use helmsmith_desktop_model::link_types::LinkError;
+use helmsmith_desktop_model::words::{repo_error_text, shown_text, MAX_SHOWN_MESSAGE_CHARS};
+
+pub use helmsmith_desktop_model::words::{git_hosts_line, repo_host_line};
+
+/// The add form's choice of a clone of a hosted repository.
+pub const CLONE_CHOICE_LABEL: &str = "A clone of a hosted repository";
+/// The label and accessible name of the clone's address field.
+pub const ADDRESS_LABEL: &str = "Address";
+/// What the clone's address field says when it is empty.
+pub const ADDRESS_PLACEHOLDER: &str = "https://git.example.com/team/alpha.git";
+/// What is said under the clone's address field.
+pub const ADDRESS_HELP: &str = "The repository's https address. It is cloned into the folder above, which must be missing or empty and outside Helmsmith's own folder. A plugin that serves the host gives its sign-in; a public repository needs none.";
+/// The add form's button with the clone choice.
+pub const CLONE_LABEL: &str = "Clone";
+/// What the record's clone dialog says when the record no longer offers the clone the dialog
+/// was opened for, whether the record or the hosts it reads changed: nothing was sent.
+pub const CLONE_RECORD_CHANGED_TEXT: &str = "Nothing was cloned: this record no longer offers the same clone. Close this and try again once it does.";
+/// What the record's clone dialog says about an address typed in its folder box.
+pub const CLONE_ADDRESS_IN_FOLDER_TEXT: &str =
+    "This box takes a folder on the runtime; the address comes from the record.";
+/// How long a clone is waited for: the client's own bound on it.
+pub const CLONE_WAIT: Duration = LONG_OP_TOTAL_TIMEOUT;
+
+/// How long a clone sent with the shell's command `timeout` is waited for: [`CLONE_WAIT`], or
+/// the command timeout when that is longer.
+#[must_use]
+pub fn clone_wait(timeout: Duration) -> Duration {
+    CLONE_WAIT.max(timeout)
+}
+
+/// `Cloning <identity>…`
+#[must_use]
+pub fn cloning_text(identity: &str) -> String {
+    format!("Cloning {identity}…")
+}
+
+/// The codes of the clone's six refusals, whose sentences the daemon writes whole.
+const CLONE_CODES: [&str; 6] = [
+    "clone_not_https",
+    "invalid_clone_source",
+    "clone_in_progress",
+    "clone_hooks_would_run",
+    "clone_refused",
+    "clone_failed",
+];
+
+/// A clone's refusal: the clone's six codes as the daemon writes them, through
+/// `shown_text` at `MAX_SHOWN_MESSAGE_CHARS`; anything else as `repo_error_text` reads it.
+#[must_use]
+pub fn clone_error_text(error: &LinkError) -> String {
+    if let LinkError::Client(ClientError::Api { code, message, .. }) = error {
+        if CLONE_CODES.contains(&code.as_str()) {
+            let shown = shown_text(message, MAX_SHOWN_MESSAGE_CHARS);
+            if !shown.is_empty() {
+                return shown;
+            }
+        }
+    }
+    repo_error_text(error)
+}
+
+/// Under META's tag in Settings, Source repositories, while new agents get working copies.
+pub const META_HOLDS_A_COPY: &str = "Every agent's folder holds a working copy of it.";
+
+/// [`gets_a_set`] of a new agent made with the runtime's defaults in a repository with source control.
+pub fn new_agents_get_a_set(defaults: Option<&AgentDefaults>) -> bool {
+    gets_a_set(None, true, defaults)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clone_waits_the_clients_whole_bound() {
+        assert_eq!(CLONE_WAIT, LONG_OP_TOTAL_TIMEOUT);
+    }
+
+    #[test]
+    fn the_wait_is_the_longer_of_the_clone_bound_and_the_command_timeout() {
+        assert_eq!(clone_wait(Duration::from_secs(60)), CLONE_WAIT);
+        assert_eq!(clone_wait(Duration::ZERO), CLONE_WAIT);
+        let longer = CLONE_WAIT + Duration::from_secs(1);
+        assert_eq!(clone_wait(longer), longer);
+        assert_eq!(clone_wait(CLONE_WAIT), CLONE_WAIT);
+    }
+}

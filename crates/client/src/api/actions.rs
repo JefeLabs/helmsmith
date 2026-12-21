@@ -1,10 +1,10 @@
 //! Plugin action-run endpoints.
 
-use smithagents_core::action::{
+use helmsmith_protocol::action::{
     ActionBatch, ActionRun, ApproveBatch, ApproveRun, RunApproval, RunFilter, RunState,
     StartRunsRequest,
 };
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
 
 use super::Client;
 use crate::error::ClientError;

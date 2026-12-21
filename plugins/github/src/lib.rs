@@ -35,11 +35,11 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, Duration, Utc};
 use cursor::Cursor;
-use serde_json::{json, Value};
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_sdk::{
     is_web_url, HostApi, Item, Plugin, PluginError, SyncPage, SyncRequest, MAX_FIELDS_BYTES,
     MAX_TITLE_CHARS, MAX_URL_BYTES,
 };
+use serde_json::{json, Value};
 
 /// A sanity cap; what a cursor can actually hold (a mark per repository in
 /// 4 KiB) is checked against the configured names by `Cursor::check_fits`.
@@ -162,18 +162,18 @@ impl Plugin for GitHub {
     fn plan_action(
         &self,
         host: &dyn HostApi,
-        req: smithagents_plugin_sdk::ActionRequest,
-    ) -> Result<smithagents_plugin_sdk::ActionPlan, PluginError> {
+        req: helmsmith_plugin_sdk::ActionRequest,
+    ) -> Result<helmsmith_plugin_sdk::ActionPlan, PluginError> {
         actions::plan(host, &req)
     }
 
     fn complete_action(
         &self,
         _host: &dyn HostApi,
-        req: smithagents_plugin_sdk::ActionRequest,
-        _plan: smithagents_plugin_sdk::ActionPlan,
-        responses: Vec<smithagents_plugin_sdk::HttpResponse>,
-    ) -> Result<smithagents_plugin_sdk::ActionOutcome, PluginError> {
+        req: helmsmith_plugin_sdk::ActionRequest,
+        _plan: helmsmith_plugin_sdk::ActionPlan,
+        responses: Vec<helmsmith_plugin_sdk::HttpResponse>,
+    ) -> Result<helmsmith_plugin_sdk::ActionOutcome, PluginError> {
         actions::complete(&req, &responses)
     }
 }

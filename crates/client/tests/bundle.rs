@@ -14,8 +14,9 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use smithagents_client::remote::{
-    megabytes, tar_len, write_tar, Bundle, BundleError, BundleFile, BundleRoots, OwnDaemon,
+use helmsmith_runtime_ssh::{
+    megabytes, tar_len, write_tar, Bundle, BundleError, BundleFile, BundleRoots, FindBundle,
+    OwnDaemon, ReadBundle,
 };
 use tar::{Archive, EntryType};
 use tempfile::TempDir;
@@ -30,11 +31,11 @@ fn put(path: &Path, bytes: &[u8], mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// A bundle in `folder`: a smithagentsd, and `plugins/a/` with `lib.so`
+/// A bundle in `folder`: a helmsmithd, and `plugins/a/` with `lib.so`
 /// (0755, as `cargo plugins pack` makes a library) and `plugin.toml` (0644).
 fn bundle_in(folder: &Path) {
     put(
-        &folder.join("smithagentsd"),
+        &folder.join("helmsmithd"),
         b"#!/bin/sh\necho daemon\n",
         0o755,
     );
@@ -144,7 +145,7 @@ fn the_first_bundle_wins_and_a_missing_one_names_its_folder() {
     assert!(matches!(roots.find("linux", &long),
                      Err(BundleError::NoBundle { folder: Some(f) }) if f == d.join(format!("linux-{long}"))));
 
-    // The app's own folder without a smithagentsd: the daemons folder's
+    // The app's own folder without a helmsmithd: the daemons folder's
     // bundle of this kind, and without that, the daemons folder is named.
     let empty = scratch.path().join("empty-own");
     fs::create_dir_all(empty.join("plugins")).unwrap();
@@ -174,7 +175,7 @@ fn the_first_bundle_wins_and_a_missing_one_names_its_folder() {
     );
 
     let home = scratch.path().join("home");
-    let bin = scratch.path().join("app").join("smithagentsd");
+    let bin = scratch.path().join("app").join("helmsmithd");
     let for_app = BundleRoots::for_app(&home, &bin, Some("/path/to/elsewhere".into()));
     assert_eq!(for_app.daemons_dir, PathBuf::from("/path/to/elsewhere"));
     assert_eq!(for_app.own, Some(own(&scratch.path().join("app"))));
@@ -245,7 +246,7 @@ fn only_the_daemon_and_its_plugins_are_taken() {
     let a = scratch.path().join("MacOS");
     bundle_in(&a);
     // The rest of the app's own folder is never taken.
-    put(&a.join("host-desktop"), b"the app", 0o755);
+    put(&a.join("helmsmith"), b"the app", 0o755);
     put(&a.join("deps/libother.so"), b"other", 0o755);
     put(&a.join(".hidden"), b"x", 0o644);
     let roots = BundleRoots {
@@ -263,7 +264,7 @@ fn only_the_daemon_and_its_plugins_are_taken() {
         Bundle {
             folder: a.clone(),
             files: vec![
-                entry("smithagentsd", false, daemon, 0o700),
+                entry("helmsmithd", false, daemon, 0o700),
                 entry("plugins", true, 0, 0o700),
                 entry("plugins/a", true, 0, 0o700),
                 entry("plugins/a/lib.so", false, lib, 0o700),
@@ -274,12 +275,12 @@ fn only_the_daemon_and_its_plugins_are_taken() {
     );
     assert_eq!(Bundle::read(&a).unwrap(), bundle);
 
-    // Without plugins/, the bundle is its smithagentsd alone.
+    // Without plugins/, the bundle is its helmsmithd alone.
     let bare = scratch.path().join("bare");
-    put(&bare.join("smithagentsd"), b"d", 0o755);
+    put(&bare.join("helmsmithd"), b"d", 0o755);
     assert_eq!(
         Bundle::read(&bare).unwrap().files,
-        [entry("smithagentsd", false, 1, 0o700)]
+        [entry("helmsmithd", false, 1, 0o700)]
     );
 }
 
@@ -289,7 +290,7 @@ fn modes_are_sent_by_one_rule_and_names_in_order() {
     let b = scratch.path().join("b");
     // On disk: set-user-id, a sticky folder, group- and other-writable files,
     // a daemon that is not executable there.
-    put(&b.join("smithagentsd"), b"d", 0o644);
+    put(&b.join("helmsmithd"), b"d", 0o644);
     put(&b.join("plugins/z.so"), b"z", 0o4775);
     put(&b.join("plugins/b/x"), b"x", 0o666);
     put(&b.join("plugins/b.txt"), b"t", 0o604);
@@ -305,7 +306,7 @@ fn modes_are_sent_by_one_rule_and_names_in_order() {
     assert_eq!(
         bundle.files,
         [
-            entry("smithagentsd", false, 1, 0o700),
+            entry("helmsmithd", false, 1, 0o700),
             entry("plugins", true, 0, 0o700),
             entry("plugins/b", true, 0, 0o700),
             entry("plugins/b/x", false, 1, 0o600),
@@ -354,20 +355,20 @@ fn a_link_or_special_file_in_a_bundle_is_refused() {
             "plugins/a/up",
         ),
         (
-            "smithagentsd a link",
+            "helmsmithd a link",
             |b, outside| {
-                fs::remove_file(b.join("smithagentsd")).unwrap();
-                symlink(outside.join("secret"), b.join("smithagentsd")).unwrap();
+                fs::remove_file(b.join("helmsmithd")).unwrap();
+                symlink(outside.join("secret"), b.join("helmsmithd")).unwrap();
             },
-            "smithagentsd",
+            "helmsmithd",
         ),
         (
-            "smithagentsd a folder",
+            "helmsmithd a folder",
             |b, _| {
-                fs::remove_file(b.join("smithagentsd")).unwrap();
-                fs::create_dir(b.join("smithagentsd")).unwrap();
+                fs::remove_file(b.join("helmsmithd")).unwrap();
+                fs::create_dir(b.join("helmsmithd")).unwrap();
             },
-            "smithagentsd",
+            "helmsmithd",
         ),
         (
             "plugins a link",
@@ -438,7 +439,7 @@ fn a_hard_link_is_sent_as_the_file_it_is() {
     let scratch = TempDir::new().unwrap();
     let b = scratch.path().join("b");
     bundle_in(&b);
-    // As cargo's target/debug/smithagentsd is a second name of a file in
+    // As cargo's target/debug/helmsmithd is a second name of a file in
     // deps/: a hard link is a regular file, whatever its other name.
     put(
         &scratch.path().join("elsewhere.so"),
@@ -642,7 +643,7 @@ fn a_file_ustar_cannot_size_is_refused_and_a_bundle_has_no_limit_of_its_own() {
 
     let bundle = Bundle::read(&b).unwrap();
     assert!(bundle.size > 2 * USTAR_MAX_SIZE);
-    // A header and a block of data each for smithagentsd, lib.so and
+    // A header and a block of data each for helmsmithd, lib.so and
     // plugin.toml; a header each for plugins/ and plugins/a/; a header and
     // the data padded to whole blocks for each large file; two end blocks.
     let large = 512 + USTAR_MAX_SIZE.div_ceil(512) * 512;
@@ -692,7 +693,7 @@ fn the_bundles_own_folder_may_be_a_link() {
 fn the_tar_stream_has_the_modes_and_nothing_else() {
     let scratch = TempDir::new().unwrap();
     let b = scratch.path().join("b");
-    put(&b.join("smithagentsd"), b"#!/bin/sh\necho daemon\n", 0o755);
+    put(&b.join("helmsmithd"), b"#!/bin/sh\necho daemon\n", 0o755);
     for size in [0usize, 1, 511, 512, 513] {
         let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
         put(&b.join(format!("plugins/sizes/f{size}")), &bytes, 0o644);
@@ -794,14 +795,14 @@ fn tar_len_is_the_streams_length_for_every_shape() {
     // An empty plugins/; no plugins/ at all; files of 0, 1, 511, 512 and 513
     // bytes each alone.
     let empty = scratch.path().join("empty-plugins");
-    put(&empty.join("smithagentsd"), b"d", 0o755);
+    put(&empty.join("helmsmithd"), b"d", 0o755);
     fs::create_dir(empty.join("plugins")).unwrap();
     let none = scratch.path().join("no-plugins");
-    put(&none.join("smithagentsd"), b"", 0o755);
+    put(&none.join("helmsmithd"), b"", 0o755);
     let mut folders = vec![empty, none];
     for size in [0usize, 1, 511, 512, 513] {
         let b = scratch.path().join(format!("one-{size}"));
-        put(&b.join("smithagentsd"), &vec![7; size], 0o755);
+        put(&b.join("helmsmithd"), &vec![7; size], 0o755);
         put(&b.join("plugins/f"), &vec![9; size], 0o644);
         folders.push(b);
     }
@@ -814,8 +815,8 @@ fn tar_len_is_the_streams_length_for_every_shape() {
         fs::create_dir(&unpacked).unwrap();
         untar(&out, &unpacked);
         assert_eq!(
-            fs::read(unpacked.join("smithagentsd")).unwrap(),
-            fs::read(b.join("smithagentsd")).unwrap()
+            fs::read(unpacked.join("helmsmithd")).unwrap(),
+            fs::read(b.join("helmsmithd")).unwrap()
         );
     }
 }
@@ -915,7 +916,7 @@ fn a_bundle_made_by_hand_cannot_send_a_path_out_of_place() {
         "../secret",
         "/etc/hosts",
         "plugins/../../secret",
-        "./smithagentsd",
+        "./helmsmithd",
         "",
     ] {
         let mut bundle = read.clone();

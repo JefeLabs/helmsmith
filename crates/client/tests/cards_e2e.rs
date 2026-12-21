@@ -1,7 +1,7 @@
-//! End to end, Claude Code's recorded card turns: the real `smithagentsd`,
+//! End to end, Claude Code's recorded card turns: the real `helmsmithd`,
 //! found or started through `ensure_daemon_with`, with
-//! `crates/server/tests/bin/fake-claude` replaying each scrubbed fixture of
-//! `crates/server/tests/fixtures/` as a Claude Code the daemon has read at
+//! `crates/daemons/runtime/tests/bin/fake-claude` replaying each scrubbed fixture of
+//! `crates/daemons/runtime/tests/fixtures/` as a Claude Code the daemon has read at
 //! 2.1.341, whose configuration folder is the fixtures' invented `/config`.
 //! What `/chat` streamed is what a reload reads, the rows are the cards the
 //! design draws, and the plan file's folder is in none of the daemon's own
@@ -19,13 +19,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::StreamExt;
+use helmsmith_client::{Client, EventStream, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, AgentState, ChatMessage, Role};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::parts::PartKind;
 use serde_json::{json, Value};
-use smithagents_client::{Client, EventStream, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, AgentState, ChatMessage, Role};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::parts::PartKind;
 
 use common::{
     daemon_bin, ensure_ready, fake_claude, init_repo, no_agy_or_codex, shell_script, TestHome,
@@ -195,8 +195,8 @@ async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
 
 /// The path of the fixture `name`.
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../server/tests/fixtures")
+    helmsmith_test_support::repo_root()
+        .join("crates/daemons/runtime/tests/fixtures")
         .join(name)
 }
 

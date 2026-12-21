@@ -1,4 +1,4 @@
-//! A plugin's actions through the client, against the real `smithagentsd`
+//! A plugin's actions through the client, against the real `helmsmithd`
 //! started as the tree's helpers start one: a packed WebAssembly fixture,
 //! installed under a manifest of this test's that declares two actions, has
 //! a run proposed, approved and stopped at its missing secret, before any
@@ -6,7 +6,7 @@
 //!
 //! Nothing reaches the network: the fixture's address is
 //! `fixture.invalid`, and its secret `token` has no value (the daemon is
-//! started with `SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN` empty, which counts
+//! started with `HELMSMITH_SECRET_FIXTURE_WASM__TOKEN` empty, which counts
 //! as unset), so the send stops at it, before any connection. No command is
 //! run.
 //!
@@ -18,13 +18,13 @@ mod common;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-use smithagents_client::{Client, SpawnOptions};
-use smithagents_core::action::{
+use helmsmith_client::{Client, SpawnOptions};
+use helmsmith_protocol::action::{
     ActionRun, Credential, RunApproval, RunFilter, RunPlan, RunState, StartRunsRequest,
 };
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::ids::{ActionBatchId, ActionRunId};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::ids::{ActionBatchId, ActionRunId};
+use serde_json::json;
 
 use common::{
     answered, daemon_bin, ensure_ready, fake_claude, install_fixture, no_agy_or_codex, TestHome,
@@ -95,7 +95,7 @@ async fn a_wasm_plugins_action_is_proposed_approved_and_stopped_before_any_conne
     args.extend(no_agy_or_codex(home.path()));
     let options = SpawnOptions {
         args,
-        env: vec![("SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
+        env: vec![("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
     };
     let client = ensure_ready(&home, bin, &options).await;
     let log = || home.log();
@@ -312,7 +312,7 @@ async fn the_daemon_stays_up_while_a_run_runs() {
     args.extend(["--idle-timeout-secs".into(), "3".into()]);
     let options = SpawnOptions {
         args,
-        env: vec![("SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
+        env: vec![("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".into(), "".into())],
     };
     let client = ensure_ready(&home, bin, &options).await;
     // A client on the events stream holds the daemon up while this sets up.

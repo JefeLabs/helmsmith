@@ -1,7 +1,7 @@
 # Plugins
 
-A plugin lets SmithAgents show records from another service, such as the
-repositories, issues and pull requests of GitHub. The daemon (`smithagentsd`)
+A plugin lets Helmsmith show records from another service, such as the
+repositories, issues and pull requests of GitHub. The daemon (`helmsmithd`)
 runs plugins on a schedule, stores what they return, and serves it over its
 local API. This guide describes what is built today, how to write a plugin
 against it, and what is not built yet.
@@ -70,7 +70,7 @@ credential masked ([actions](#actions) says how).
 
 ## The contract
 
-Rust plugins implement one trait from `smithagents-plugin-protocol`:
+Rust plugins implement one trait from `helmsmith-plugin-protocol`:
 
 ```rust
 pub trait Plugin: Send + Sync {
@@ -205,6 +205,11 @@ action ([runs and approval](#actions)), through the routes of
   and `complete-action`, and imports the `host-v3` interface. Its manifest
   should declare `contract = 3`. A native plugin's entry symbol is
   unchanged: the envelope gains two calls and two replies.
+- The contract's package is `smithagents:plugin@1.0.0`, its historical
+  name: it was named before the product was renamed Helmsmith, and it is
+  frozen. Every compiled WebAssembly plugin imports and exports by that
+  name, so a plugin built before the rename still loads; a plugin built
+  now uses the same name.
 
 ## The manifest
 
@@ -219,7 +224,7 @@ name = "GitHub"
 version = "0.1.0"             # semantic version
 contract = 1                  # the contract version this plugin was written for
 host = "dylib"                # "dylib", "wasm" or "command"; "process" and "in-process" are not loadable
-entry = "libsmithagents_plugin_github_dylib.dylib"   # a plain file name, no path
+entry = "libhelmsmith_plugin_github_dylib.dylib"     # a plain file name, no path
 icon = "github"               # optional: a catalog name, or { file = "icons/github.svg" }
 hosts = ["api.github.com"]    # the only hosts the plugin may call
 
@@ -353,7 +358,7 @@ plugin does not load; where the reason goes is said below):
 | `type`, `tone`, `placement`, a sort's `dir` | one of the words listed in this guide; any other refuses the manifest |
 | `from_command.command` | must name one of the manifest's `[[commands]]`, and not one that has `env` |
 | a secret's `hosts` | each must be one of the manifest's `hosts`; may be left out when the manifest has exactly one host, which the secret is then bound to, or when a command's `env` names the secret, which then has none, whatever the manifest's hosts (see [a command's secrets](#secrets)) |
-| an agent provider's sign-in variable, its folder variable (`sign_in_folder`), a `fixed_env` name | `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, and not reserved: none that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, nor `PATH` or `HOME`. At most 32 sign-in variables and 8 `fixed_env` variables. The sign-in variables and the folder variable are each named once, and a `fixed_env` name is none of them |
+| an agent provider's sign-in variable, its folder variable (`sign_in_folder`), a `fixed_env` name | `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, and not reserved: none that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, none of the daemon's own `HELMSMITH_*` names, nor `PATH` or `HOME`. At most 32 sign-in variables and 8 `fixed_env` variables. The sign-in variables and the folder variable are each named once, and a `fixed_env` name is none of them |
 | `default_model` | 1 to 100 ASCII letters, digits and `. _ : / @ [ ] -`, not starting with `-` |
 | an agent provider's `modes` | 1 to 8 words, one of them `agent`, and each of `ask`, `plan` and `agent` at most once |
 | an agent provider's `[[provides.agent.models]]` | at most 32; each `id` a model name, as `default_model`'s rule says, and named once; each `label` 1 to 60 characters and each `note` 1 to 30, not blank, no hidden character (below) |
@@ -383,7 +388,7 @@ variation selector U+FE0F are hidden too, so a label holding a joined emoji
 is refused, and the app shows such an emoji in a record as its parts.
 
 The id and the secret key rules are chosen so that the environment variable
-for a secret, `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`, names one plugin and key
+for a secret, `HELMSMITH_SECRET_<PLUGIN>__<KEY>`, names one plugin and key
 only (see [secrets](#secrets)). A manifest file larger than 256 KiB is
 refused.
 
@@ -719,7 +724,7 @@ listed meanwhile; a value of theirs that does not fit its new type reads as
 the item. The rebuild reads every stored item of the resource, so a very
 large store makes that start slower; a rebuild that fails is logged and
 tried again at the next start. A resource the manifest no longer declares
-is removed at the start, with its items. A build of SmithAgents from before
+is removed at the start, with its items. A build of Helmsmith from before
 this one does not open a database this one has opened, whatever it holds (the
 migration that stores
 [overrides](#overrides-of-the-vocabulary) is applied at the first start): it
@@ -1839,6 +1844,14 @@ by each purge.
   and a list read again tell nobody. The notification appears only in a
   built app, never in a run from `cargo`: the status bar and the Alerts entry
   work in both.
+- **Notifications after the rename.** macOS keeps the notifications setting
+  by the app's bundle id, which changed with its name: the first
+  notification of Helmsmith asks again whether to allow them. The old app's
+  entry, SmithAgents, stays in **System Settings → Notifications**. To stop
+  it, select it there and turn **Allow notifications** off, or delete the
+  old app: it must not be opened again in any case, since it would go on
+  using the old data folder ([after the
+  rename](workspaces.md#after-the-rename)).
 - **The rail's dots.** A tool's button on the rail carries a dot in the tone
   of its worst open alert that is not muted (`warn` or `alert`) for a record
   or a resource its view shows; where the plugin's own state has a mark too,
@@ -3268,7 +3281,7 @@ resolved, that every address it has is public.
 ## Secrets
 
 A plugin declares the secrets it needs with `[[secrets]]`; the owner says
-where each one is found. SmithAgents keeps no secret. The daemon's secrets
+where each one is found. Helmsmith keeps no secret. The daemon's secrets
 service follows a **pointer** when a secret is needed: a variable's name, a
 command, or a reference a provider resolves. A value is never written to
 disk, put in the database or sent to the app; it is held only in the
@@ -3276,17 +3289,20 @@ daemon's memory, for a short while (see below).
 
 **The order.** A plugin's secret is looked for in this order:
 
-1. Its entry in `<home>/secrets.toml` (default home `~/.smithagents`; for
+1. Its entry in `<home>/secrets.toml` (default home `~/.helmsmith/runtime`, or `~/.smithagents` until the data folder is moved; for
    the runtime on this computer of a Workspace other than the built-in
    one, that Workspace's folder, see [Workspaces](workspaces.md)).
    **An entry decides alone, also when it resolves to nothing**: an empty
    variable, a command that prints nothing or fails, or a provider that
    cannot answer leaves the secret missing. The daemon does not fall back to
    the variable below or to the plugin's own command.
-2. The daemon's variable `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`, when it is set
+2. The daemon's variable `HELMSMITH_SECRET_<PLUGIN>__<KEY>`, when it is set
    and not empty: upper case, `-` written as `_`, and a **double** underscore
    between the plugin and the key. For plugin `fixture-dylib` and key
-   `api-key`: `SMITHAGENTS_SECRET_FIXTURE_DYLIB__API_KEY`.
+   `api-key`: `HELMSMITH_SECRET_FIXTURE_DYLIB__API_KEY`. Its name before
+   the rename, `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`, is still read when the
+   new one is not set; the daemon's log then names the old variable once,
+   never its value.
 3. For a built-in plugin, the secret's `from_command`, if it has one (see
    [commands](#commands)). An installed plugin's is never run.
 4. Else nothing: the secret is `not_set`.
@@ -3308,7 +3324,7 @@ plugin declares is listed as `unused`, below). The one other table,
 | `{ provider = "<plugin id>", reference = "<text>" }` | What a plugin that provides secrets answers for the reference. | The provider is a plugin id. The reference is 1 to 1024 characters, holds no control character and does not begin with `-`. |
 
 ```toml
-# Where SmithAgents finds secrets. Pointers only: never put a value here.
+# Where Helmsmith finds secrets. Pointers only: never put a value here.
 
 [github]                                   # a plugin's secrets, by key
 token = { command = ["/opt/homebrew/bin/gh", "auth", "token"] }
@@ -3321,24 +3337,24 @@ token = { provider = "fake-vault", reference = "team/jira-token" }
 ```
 
 The first line is the one the daemon writes at the top of a file it makes.
-A command entry runs without a shell, in the daemon's working directory,
-under the rules of every command the daemon runs (see
-[commands](#commands)): stdin closed, stderr discarded, no `SMITHAGENTS_*`
-variable, for at most 10 seconds and 64 KiB of output. Use an absolute path
-for its program, such as `/path/to/acme-cli`: a daemon started from the app
-may not have your shell's `PATH`. The value is the first line it prints
-(up to the first `\n`, without a `\r` before it), trimmed of white space at
-both ends as Unicode counts it; bytes of it that are not UTF-8 are replaced
-(with U+FFFD), not refused. So a secret that begins or ends with a space,
-or that is not text, cannot be given this way. A provider entry is resolved
-by its provider's command, whose output is read more strictly: see
-**Providers** below.
+A command entry runs without a shell, in the daemon's working directory, under
+the rules of every command the daemon runs (see [commands](#commands)): stdin
+closed, stderr discarded, none of the daemon's own variables (`SMITHAGENTS_*`
+and its `HELMSMITH_*` names but `HELMSMITH_HOME`), for at most 10 seconds and
+64 KiB of output. Use an absolute path for its program, such as
+`/path/to/acme-cli`: a daemon started from the app may not have your shell's
+`PATH`. The value is the first line it prints (up to the first `\n`, without a
+`\r` before it), trimmed of white space at both ends as Unicode counts it;
+bytes of it that are not UTF-8 are replaced (with U+FFFD), not refused. So a
+secret that begins or ends with a space, or that is not text, cannot be given
+this way. A provider entry is resolved by its provider's command, whose output
+is read more strictly: see **Providers** below.
 
 **The file is yours.** The daemon reads it, and writes it only for an edit
 asked for through the routes below.
 
 - It must not be writable by group or others:
-  `chmod 600 ~/.smithagents/secrets.toml`. It must be a file, in UTF-8, and
+  `chmod 600 ~/.helmsmith/runtime/secrets.toml`. It must be a file, in UTF-8, and
   never larger than 1 MiB. A missing file is no entries.
 - It is read again whenever it has changed (its modification time, size,
   device, inode or permission bits differ from the last read), at the next
@@ -3366,7 +3382,7 @@ asked for through the routes below.
   - `TABLE.KEY: a reference is 1 to 1024 characters, holds no control character and does not begin with -`
   - `TABLE.KEY: a provider is named by its plugin id`
   - `agent_env.NAME: this name is not a variable's name (a letter or _, then up to 127 letters, digits or _)`
-  - `agent_env.NAME: the name is reserved (SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME)`
+  - `agent_env.NAME: the name is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME)`
   - `agent_env has more than 64 variables`
 
   A sentence names a table, a key or a line, never what a line holds, which
@@ -3572,7 +3588,7 @@ runs `fake-vault get team/jira-token`.
   fulfilled by the plugin's own code needs a function in the contract, and
   so waits for a later contract version.
 - **A provider's own secrets come from the machine**: its entry's variable
-  or command, the daemon's variable (`SMITHAGENTS_SECRET_FAKE_VAULT__CONFIG`)
+  or command, the daemon's variable (`HELMSMITH_SECRET_FAKE_VAULT__CONFIG`)
   or its own `from_command`, by the order above. They never point at a
   provider: the `PUT` route refuses it (`invalid_pointer`), and an entry
   written by hand fails with
@@ -3606,8 +3622,8 @@ fails:
    secrets as variables, under every rule commands have (see
    [commands](#commands)): standard input `/dev/null`, standard error
    discarded, in a process group of its own that is stopped after
-   `timeout_secs`. Its environment is the daemon's own without any
-   `SMITHAGENTS_*` variable, as for every command the daemon runs, plus the
+   `timeout_secs`. Its environment is the daemon's own without any of the
+   daemon's own variables, as for every command the daemon runs, plus the
    provider's own declared secrets, and last
    `MISE_NOT_FOUND_AUTO_INSTALL=false` (see [commands](#commands)):
    nothing resolved for the plugin that asked is given to it.
@@ -3727,18 +3743,20 @@ given its `config` as `FAKE_VAULT_CONFIG`.
 - A secret reaches a command only as a variable, never as an argument:
   arguments show in the process list.
 - A variable's name matches `^[A-Za-z_][A-Za-z0-9_]{0,127}$` and is not
-  reserved: one that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, and
-  `PATH` and `HOME` (compared as written: `Path` is another variable). At
-  most 16 per command, and each names a secret the manifest declares. A
-  manifest that breaks this is refused.
+  reserved: one that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, the
+  daemon's own `HELMSMITH_*` names, and `PATH` and `HOME` (compared as
+  written: `Path` is another variable). At most 16 per command, and each
+  names a secret the manifest declares. A manifest that breaks this is
+  refused.
 - The command's environment is built in layers: one snapshot of the
   daemon's environment, then its `env` secrets (which replace a daemon
   variable of the same name), then what the daemon's own code sets for the
   run, which wins over both; last `MISE_NOT_FOUND_AUTO_INSTALL=false`,
   which wins over all three, for every run but an install's own `mise use`
-  (see **Lookup** under [commands](#commands)). Every `SMITHAGENTS_*` name
-  is left out, whichever layer
-  set it.
+  (see **Lookup** under [commands](#commands)). Every one of the daemon's
+  own names (each `SMITHAGENTS_*`, and its `HELMSMITH_*` names but
+  `HELMSMITH_HOME`, the TypeScript tools' folder) is left out, whichever
+  layer set it.
 - They are resolved by variable name, and none after the first that does
   not resolve: then the command is not run. The caller is told which
   secret did not resolve and why (through the API, `409 plugin_not_ready`
@@ -3753,17 +3771,17 @@ given its `config` as `FAKE_VAULT_CONFIG`.
   daemon, and the two would wait on each other.
 
 The daemon's own environment reaches agents and `git`, except every
-`SMITHAGENTS_SECRET_*` variable, which the daemon removes from the processes
+`HELMSMITH_SECRET_*` variable, which the daemon removes from the processes
 it starts, and, for an agent whose program's sign-in `[agent_env]` assigns,
 the sign-in variables of that program (see
 [the agent's environment](#the-agents-environment)). So a `{ env = "NAME" }`
 pointer names a variable that agents still inherit, unless `NAME` starts
-with `SMITHAGENTS_SECRET_`. For anything sensitive prefer a
+with `HELMSMITH_SECRET_`. For anything sensitive prefer a
 `{ command = [...] }` or a provider pointer, the daemon's variable
-`SMITHAGENTS_SECRET_<PLUGIN>__<KEY>` above, or an `env` pointer that reads a
-variable named `SMITHAGENTS_SECRET_…`, such as
-`{ env = "SMITHAGENTS_SECRET_WORK_NPM" }`. Give such a name no `__`, so that
-it is no plugin's variable: `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>` also gives
+`HELMSMITH_SECRET_<PLUGIN>__<KEY>` above, or an `env` pointer that reads a
+variable named `HELMSMITH_SECRET_…`, such as
+`{ env = "HELMSMITH_SECRET_WORK_NPM" }`. Give such a name no `__`, so that
+it is no plugin's variable: `HELMSMITH_SECRET_<PLUGIN>__<KEY>` also gives
 that plugin its secret when the plugin's table has no entry for it.
 
 Secrets are bound to hosts. The `hosts` list inside a `[[secrets]]` table
@@ -3839,7 +3857,7 @@ The overview:
   `{"kind": "env", "name": "WORK_NPM_TOKEN"}`,
   `{"kind": "command", "program": "/opt/homebrew/bin/gh", "args": 2}`,
   `{"kind": "provider", "provider": "fake-vault", "reference": "team/jira-token"}`,
-  `{"kind": "daemon_variable", "name": "SMITHAGENTS_SECRET_GITHUB__TOKEN"}` or
+  `{"kind": "daemon_variable", "name": "HELMSMITH_SECRET_GITHUB__TOKEN"}` or
   `{"kind": "plugin_command", "command": "gh", "label": "GitHub CLI"}`. A
   command's arguments are counted, never sent: a person may have pasted a
   token into one. While the file cannot be used, the origin is shown as if
@@ -3852,9 +3870,9 @@ The overview:
   with its `origin`, `state`, `message` and `checked_at` as a secret has
   them (`unchecked` until it is resolved), and its `warning`, `null` but
   for an `env` pointer that reads a variable every agent inherits (one not
-  named `SMITHAGENTS_SECRET_…`, and not the variable the entry sets, which
+  named `HELMSMITH_SECRET_…`, and not the variable the entry sets, which
   it only sets again): then
-  `Agents of every daemon started from the same environment can read the variable this points at. Point at a variable named SMITHAGENTS_SECRET_…, a command or a provider.`
+  `Agents of every daemon started from the same environment can read the variable this points at. Point at a variable named HELMSMITH_SECRET_…, a command or a provider.`
   It names nothing, and the log never holds it. The list is empty while
   the file is missing or cannot be used.
 - `unused` lists the file's entries that no loaded plugin declares, most often
@@ -3864,7 +3882,7 @@ The overview:
 | Status | Code | Message |
 | --- | --- | --- |
 | 400 | `bad_request` | `PUT`: `the body must be {"kind": "env", "name": ...} or {"kind": "provider", "provider": ..., "reference": ...}`; a check: `the body must be {}, {"plugin_id": "<id>"} or {"agent_env": true}`, also for a `null` member and for a body that names two scopes. Fixed: a parser's own message could quote a value pasted into the wrong field. |
-| 400 | `invalid_variable` | A variable's `PUT`: `A variable's name is a letter or _, then up to 127 letters, digits or _.`, `The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME are the daemon's: an agent's variable cannot have one.` or `This daemon's agents are given at most 64 variables.` (a new name, with 64 already there). The name is not repeated. |
+| 400 | `invalid_variable` | A variable's `PUT`: `A variable's name is a letter or _, then up to 127 letters, digits or _.`, `The names SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME are the daemon's: an agent's variable cannot have one.` or `This daemon's agents are given at most 64 variables.` (a new name, with 64 already there). The name is not repeated. |
 | 400 | `invalid_pointer` | `A command pointer is written in secrets.toml on the daemon's machine.`, `A variable's name is a letter or _, then up to 127 letters, digits or _.`, `A reference is 1 to 1024 characters, holds no control character and does not begin with -.`, `A provider is named by its plugin id.` or `A provider's own secret cannot point at a provider.` |
 | 400 | `unknown_provider` | `no plugin by that name provides secrets`: no loaded built-in plugin of that id provides secrets. The id is not repeated. |
 | 401 | `unauthorized` | `missing or invalid bearer token` |
@@ -3911,22 +3929,21 @@ key is a variable's name, each value one of the three pointers:
 ```toml
 [agent_env]                                # what every agent's process is given
 GH_TOKEN = { provider = "fake-vault", reference = "team/github-token" }
-NPM_TOKEN = { env = "SMITHAGENTS_SECRET_WORK_NPM" }   # no agent inherits it
+NPM_TOKEN = { env = "HELMSMITH_SECRET_WORK_NPM" }   # no agent inherits it
 ```
 
 - It is the one table that is not a plugin's: a plugin id has no `_`. A
   variable has its entry and nothing else: neither a daemon's variable of
-  the `SMITHAGENTS_SECRET_<PLUGIN>__<KEY>` kind nor a plugin's command
+  the `HELMSMITH_SECRET_<PLUGIN>__<KEY>` kind nor a plugin's command
   stands in for it, as they do for a plugin's secret (its entry may still
-  read a `SMITHAGENTS_SECRET_…` variable, below).
+  read a `HELMSMITH_SECRET_…` variable, below).
 - A name matches `^[A-Za-z_][A-Za-z0-9_]{0,127}$` and is not reserved: one
-  that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, and `PATH` and `HOME`.
-  Those decide which code a process loads, or where it finds its programs
-  and its home, and the daemon's own are what the agent's program is found
-  and run with. At most
-  64 variables. A file that breaks this cannot be used (its reasons are
-  under **The file is yours**), and the `PUT` route refuses it
-  (`invalid_variable`).
+  that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, the daemon's own
+  `HELMSMITH_*` names, and `PATH` and `HOME`. Those decide which code a
+  process loads, or where it finds its programs and its home, and the daemon's
+  own are what the agent's program is found and run with. At most 64
+  variables. A file that breaks this cannot be used (its reasons are under
+  **The file is yours**), and the `PUT` route refuses it (`invalid_variable`).
 - **Every variable named is required**: one that does not resolve stops
   the work that needs it (below); nothing runs without it.
 - There is no literal form. A value that is not a secret (`AWS_REGION`) is
@@ -3934,10 +3951,10 @@ NPM_TOKEN = { env = "SMITHAGENTS_SECRET_WORK_NPM" }   # no agent inherits it
   named, such as a folder for `CLAUDE_CONFIG_DIR`, takes a command that
   prints it: `CLAUDE_CONFIG_DIR = { command = ["/usr/bin/printf", "%s", "/path/to/studio-claude"] }`.
 - **Point an `env` entry at a variable no agent inherits.** An agent
-  inherits the daemon's environment but every `SMITHAGENTS_SECRET_*`
+  inherits the daemon's environment but every `HELMSMITH_SECRET_*`
   variable (below), so the value of a variable named
-  `SMITHAGENTS_SECRET_…` reaches an agent only as the variable its entry
-  sets: `CLAUDE_CODE_OAUTH_TOKEN = { env = "SMITHAGENTS_SECRET_WORK_CLAUDE" }`.
+  `HELMSMITH_SECRET_…` reaches an agent only as the variable its entry
+  sets: `CLAUDE_CODE_OAUTH_TOKEN = { env = "HELMSMITH_SECRET_WORK_CLAUDE" }`.
   Give the name no `__`, so that it is no plugin's variable. An `env`
   entry that reads any other variable gives every agent that variable as
   well, under its own name; a command or a provider pointer keeps the value
@@ -3948,7 +3965,7 @@ NPM_TOKEN = { env = "SMITHAGENTS_SECRET_WORK_NPM" }   # no agent inherits it
 **What an agent's process is given**, in this order, the later winning:
 
 1. One snapshot of the daemon's environment, without any
-   `SMITHAGENTS_SECRET_*` variable, and without the variables of the agent
+   `HELMSMITH_SECRET_*` variable, and without the variables of the agent
    program's sign-in rule when `[agent_env]` assigns that program a sign-in
    or its sign-in choice is its own folder (below).
 2. Each variable of `[agent_env]`, set to its value, replacing an inherited
@@ -4010,13 +4027,13 @@ Claude Code's documentation as read on 2026-11-29, are in three groups:
   `CLAUDE_CONFIG_DIR` unless it is named, since it also holds Claude Code's
   settings, history and plugins.
 - An `env` pointer's own variable is inherited like any other of the
-  daemon's, unless its name starts with `SMITHAGENTS_SECRET_`:
+  daemon's, unless its name starts with `HELMSMITH_SECRET_`:
   `CLAUDE_CODE_OAUTH_TOKEN = { env = "WORK_TOKEN" }` gives the agent
   `WORK_TOKEN` as well. Every daemon the app starts on this computer has
   the app's environment, so the agents of every daemon there inherit
   each daemon's variable: Claude Code reads only its own names, but an
   agent's tools can read the rest. Point at a variable named
-  `SMITHAGENTS_SECRET_…` (above), a command or a provider instead: each
+  `HELMSMITH_SECRET_…` (above), a command or a provider instead: each
   keeps the token out of the environment agents inherit.
 - **Daemons on one computer are no wall between their agents.** Their
   agents run as one user, with the agent program's permission checks
@@ -4024,7 +4041,7 @@ Claude Code's documentation as read on 2026-11-29, are in three groups:
   entry names, read another daemon's files (its `secrets.toml`, and its
   `run/daemon.json`, which holds its token) and read another agent's or
   daemon's process environment (a daemon's holds every
-  `SMITHAGENTS_SECRET_…` variable the app was started with). What a pointer chooses is only whether the token is
+  `HELMSMITH_SECRET_…` variable the app was started with). What a pointer chooses is only whether the token is
   in the environment agents inherit. A wall needs a machine of its own,
   or a container, for each daemon.
 
@@ -4091,7 +4108,7 @@ The sentence names each variable that did not resolve, by name, with its
 own sentence (one of the states' sentences above), or gives the file's:
 
 > the agent's environment could not be put together: GH_TOKEN (Fake Vault
-> is not signed in); NPM_TOKEN (the variable SMITHAGENTS_SECRET_WORK_NPM is
+> is not signed in); NPM_TOKEN (the variable HELMSMITH_SECRET_WORK_NPM is
 > not set). See Settings, Secrets.
 
 > the agent's environment could not be put together: secrets.toml cannot
@@ -4135,7 +4152,7 @@ There the part of a value on the kept side of the cut is masked too, when it
 is 4 bytes or more. In a stderr tail, each line that is a whole line, of 8
 bytes or more, of a value of several lines (a key) is masked too.
 **What masking cannot do**, as the masking module
-(`crates/server/src/secrets/mask.rs`) says it:
+(`crates/kernel/src/mask.rs`) says it:
 
 - Only an exact occurrence of a value is recognised. A value an agent
   prints transformed (in base64, reversed, one character per line, split by
@@ -4210,7 +4227,7 @@ sends `secrets_updated`, which wakes the queue (above).
   whose settings have one signs in with what that helper prints; and the
   settings' `env` block sets variables inside Claude Code after the daemon
   built the process, the sign-in variables among them. (Both are how Claude
-  Code's documentation describes its settings; SmithAgents does not check
+  Code's documentation describes its settings; Helmsmith does not check
   either.)
 - Daemons on one computer are no wall between their agents (above): an
   agent can reach what another daemon's agents are given.
@@ -4229,7 +4246,7 @@ own sentence; each plugin's secrets, under the plugin's name; the entries
 nothing uses.
 
 - **A row**, a variable's or a plugin's secret's, shows its origin
-  (`Nothing`, `Variable SMITHAGENTS_SECRET_WORK_NPM`,
+  (`Nothing`, `Variable HELMSMITH_SECRET_WORK_NPM`,
   `Command /opt/homebrew/bin/gh (2 arguments)`,
   `Fake Vault: team/jira-token`, with the provider's id when no provider
   of that id is listed, or `GitHub CLI (gh)` for a plugin's own command),
@@ -4388,16 +4405,16 @@ HTTPS through the host.
   in its place. Any other value but the command's own name is a name the
   daemon looks up instead of the command's. Each flag's default is the
   command's own name, which changes nothing. A daemon started with
-  `SMITHAGENTS_NO_PROGRAM_LOOKUP` set to `1` finds `claude`, `agy`, `codex`
+  `HELMSMITH_NO_PROGRAM_LOOKUP` set to `1` finds `claude`, `agy`, `codex`
   and `work` only where a flag gives them, and, given no `--claude-bin` (or
   its default, `claude`), runs no `claude` for an agent's turn or a polish
   pass either; the repository's tests set it. A daemon started with
-  `SMITHAGENTS_NO_MISE_INSTALL` set to `1` never installs mise and never
+  `HELMSMITH_NO_MISE_INSTALL` set to `1` never installs mise and never
   looks `mise` up, so an install that needs mise runs nothing and answers
   `mise_missing` with `mise is not looked up or installed here: this daemon
-  was started with SMITHAGENTS_NO_MISE_INSTALL=1 (the repository sets that
+  was started with HELMSMITH_NO_MISE_INSTALL=1 (the repository sets that
   variable for everything cargo runs). Start it with
-  SMITHAGENTS_NO_MISE_INSTALL=0 to install mise.`; the repository's tests
+  HELMSMITH_NO_MISE_INSTALL=0 to install mise.`; the repository's tests
   set it too.
 - **Version.** With `min_version`, the daemon runs `<command> --version` and
   compares the first version in the first line. Without `min_version` the
@@ -4479,7 +4496,7 @@ HTTPS through the host.
   answers one of three: `mise 2026.11.9 was written to ~/.local/bin but
   does not run on this runtime, so it was removed; nothing was installed`;
   `mise 2026.11.9 was written to ~/.local/bin, but the file there now is
-  not the one SmithAgents placed, so it was left as it is; nothing was
+  not the one Helmsmith placed, so it was left as it is; nothing was
   installed`; or `mise 2026.11.9 was written to ~/.local/bin but does not
   run on this runtime, and it could not be removed; remove
   ~/.local/bin/mise before installing again`. Then, for an `npm:` spec
@@ -4499,9 +4516,9 @@ HTTPS through the host.
   (measured on Alpine 3.24, aarch64, with mise 2026.11.9, without Python
   or a compiler). The order is always mise,
   Node.js, the command; mise and Node.js stay installed if a later step
-  fails. `mise_missing` answers only when no mise is found and SmithAgents
+  fails. `mise_missing` answers only when no mise is found and Helmsmith
   has no mise for this kind of machine, or on a daemon started with
-  `SMITHAGENTS_NO_MISE_INSTALL` set to `1` (see **Lookup**), which neither
+  `HELMSMITH_NO_MISE_INSTALL` set to `1` (see **Lookup**), which neither
   looks mise up nor installs it: the variable can only take installing
   away, never say where mise comes from. One install runs at a time:
   mise's download for at most 10 minutes and the size of its release file,
@@ -4510,7 +4527,7 @@ HTTPS through the host.
   each, a minute for mise's proof), and the daemon does not stop for being
   idle while it runs. The
   pinned mise is raised only by a reviewed change of `MISE_VERSION` and
-  `MISE_RELEASES` (`crates/plugin-host/src/mise.rs`), copied from mise's
+  `MISE_RELEASES` (`crates/providers/context/host/src/mise.rs`), copied from mise's
   release page; nothing is fetched at run time to decide what is trusted.
   Only built-in plugins' commands can be
   installed. While a daemon flag gives the command `claude`, `agy` or
@@ -4533,7 +4550,7 @@ HTTPS through the host.
   keeps a daemon from installing mise when an install is asked and no
   mise is found: the `GET` below says beforehand that mise would be
   installed, and nothing but an install asked for through the `POST` ever
-  installs it (`SMITHAGENTS_NO_MISE_INSTALL=1` is for the repository's own
+  installs it (`HELMSMITH_NO_MISE_INSTALL=1` is for the repository's own
   tests: it also stops the daemon from using a mise that is there). A home
   that its group can write is accepted when the daemon's user owns it, and
   a `~/.local` or `~/.local/bin` that its group can write when the
@@ -4546,8 +4563,8 @@ HTTPS through the host.
   configuration of the daemon's user, replacing one named there before.
 - **Environment.** Declared commands and `secrets.toml` commands run with
   stdin closed and stderr discarded, in a process group of their own that is
-  killed on timeout or when the output is too long, and with every
-  `SMITHAGENTS_*` variable removed from their environment (plugin secrets
+  killed on timeout or when the output is too long, and with every one of
+  the daemon's own variables removed from their environment (plugin secrets
   among them). A command still running when the daemon stops, or when the
   call that ran it is dropped, has its whole group killed too.
 - **Installed plugins.** `[[commands]]` and `from_command` are honoured for
@@ -4842,7 +4859,8 @@ never through a shell:
 - Its working folder is `/`, never a project folder (a mise shim picks its
   version from the folder it runs in, and a listing needs none).
 - Its standard input is closed, it runs in a process group of its own, and
-  it has no `SMITHAGENTS_*` variable and `MISE_NOT_FOUND_AUTO_INSTALL=false`.
+  it has none of the daemon's own variables and
+  `MISE_NOT_FOUND_AUTO_INSTALL=false`.
 - **Secrets.** A secret reaches the command only as a variable the manifest
   names in the command's `env` (see [a command's secrets](#secrets)), never
   in an argument and never in `{settings}`. A secret that does not resolve
@@ -4945,9 +4963,9 @@ its Install fails with mise's own sentence. It lists nothing until then.
 To start a test daemon that never finds a real `work`, give it every stand-in
 flag, `--work-bin <path>` among them: the flag names the file the command
 `work` is, as `--claude-bin` does for `claude`, and with
-`SMITHAGENTS_NO_PROGRAM_LOOKUP=1` the daemon looks `work` up nowhere else. A
+`HELMSMITH_NO_PROGRAM_LOOKUP=1` the daemon looks `work` up nowhere else. A
 stand-in is a script that prints a page for `plugin sync effort` and
-`plugin sync lease` (`crates/server/tests/common/work_standin.rs` is one);
+`plugin sync lease` (`crates/daemons/runtime/tests/common/work_standin.rs` is one);
 with no such file the plugin reads `needs_setup` and the daemon runs nothing.
 
 ## Agent providers
@@ -5172,9 +5190,9 @@ answering and other plugins are unaffected.
   `codex`. They are listed before every plugin directory and start enabled.
 - Built-in: `<directory of the daemon executable>/plugins/<id>/`: `github`
   and `workbrokr` today. Built-in plugins start enabled.
-- Installed: `<home>/plugins/<id>/` (home defaults to `~/.smithagents`; for
+- Installed: `<home>/plugins/<id>/` (home defaults to `~/.helmsmith/runtime`, or `~/.smithagents` until the data folder is moved; for
   the runtime on this computer of a Workspace other than the built-in one,
-  it is that Workspace's folder, `~/.smithagents/app-workspaces/<id>/`).
+  it is that Workspace's folder, `~/.helmsmith/runtime/app-workspaces/<id>/`).
   Installed plugins start disabled and are `wasm` only.
 
 **Discovery's trust rules** (Unix). The anchor is the directory that holds the
@@ -5394,9 +5412,9 @@ resource is syncing now), `plugin_not_ready` (409, a sync of an enabled
 plugin that cannot run now: settings missing or invalid, `failed`,
 `load_failed`, or commands that need approval; the message says why),
 `install_in_progress` (409), `mise_missing` (409, no mise was found and
-SmithAgents has no mise for this kind of machine, the message naming the
+Helmsmith has no mise for this kind of machine, the message naming the
 kind of machine and mise's install page; or the daemon was started with
-`SMITHAGENTS_NO_MISE_INSTALL=1`, which neither looks mise up nor installs
+`HELMSMITH_NO_MISE_INSTALL=1`, which neither looks mise up nor installs
 it, the message that switch's sentence under **Lookup** in
 [commands](#commands)), `mise_install_failed` (502, mise could not be
 downloaded, did not match its SHA-256, could not be written to
@@ -5471,14 +5489,14 @@ passes work on:
   whatever the text says. The pass loads no settings file of yours or of
   the repository: a sign-in that depends on an `apiKeyHelper` or an `env`
   block of your settings file does not reach a polish pass, and a `model`
-  set there does not apply to it (`SMITHAGENTS_POLISH_MODEL` sets the
+  set there does not apply to it (`HELMSMITH_POLISH_MODEL` sets the
   polish model). With Claude Code this needs version 2.1.259 or later; with
   an older one the pass fails and says so (`polish pass 1 could not run:
-  Claude Code is older than this version of SmithAgents needs (2.1.259 or
+  Claude Code is older than this version of Helmsmith needs (2.1.259 or
   later) and must be updated`). A version that refuses an option the pass
   needs and is not older than that, or whose version cannot be read, is
   told so, the option named (`polish pass 1 could not run: this version
-  of Claude Code lacks an option SmithAgents needs (--restricted)`).
+  of Claude Code lacks an option Helmsmith needs (--restricted)`).
 - What real runs of Claude Code 2.1.332 showed under that command line: a
   read outside the working folder is refused at once (a file outside it, a
   search of a folder outside it, and a plain file of the program's own
@@ -5883,7 +5901,7 @@ Details that matter when something looks off:
   `<owner>/<name>: repository moved`
   ([GitHub's actions](#githubs-actions)).
 - **Sign-in.** Run `gh auth login`, once. With no `secrets.toml` entry and no
-  `SMITHAGENTS_SECRET_GITHUB__TOKEN`, the daemon runs `gh auth token` for the
+  `HELMSMITH_SECRET_GITHUB__TOKEN`, the daemon runs `gh auth token` for the
   token. `gh` is used for sign-in only; the plugin makes no call through it. If
   `gh` is not installed the plugin shows `needs_setup` with the install hints,
   and `POST /v1/plugins/github/commands/gh/install` installs it with mise on
@@ -6257,7 +6275,7 @@ Limits: see [limits](#limits).
 crates and writes `<out>/<id>/plugin.toml` beside the entry file, the layout
 the daemon discovers. Without `--out` the directory is
 `target/<debug|release>/plugins`, the one the daemon binary of the same profile
-reads (`target/debug/smithagentsd` reads `target/debug/plugins`). Without
+reads (`target/debug/helmsmithd` reads `target/debug/plugins`). Without
 `--fixtures` only the shipped plugins are packed (today: `github` and
 `workbrokr`); with it, the test fixtures too.
 
@@ -6294,12 +6312,12 @@ Details:
 
 **Writing a native built-in plugin.** A crate of its own, as in
 `plugins/github-dylib`: `crate-type = ["cdylib"]`, a library name that differs
-from the logic crate's, dependencies on `smithagents-plugin-protocol` (feature
+from the logic crate's, dependencies on `helmsmith-plugin-protocol` (feature
 `dylib`) and on `stabby` itself (the export attribute looks `stabby` up by
 name in the crate's dependencies), and one line:
 
 ```rust
-smithagents_plugin_protocol::export_dylib_plugin!(my_plugin::MyPlugin);
+helmsmith_plugin_protocol::export_dylib_plugin!(my_plugin::MyPlugin);
 ```
 
 Keep the logic in a separate crate with no platform-specific code, so the same
@@ -6310,13 +6328,13 @@ plugin, add it to the list in `tools/plugins/src/lib.rs`.
 ## Checking with curl
 
 The daemon writes `<home>/run/daemon.json` with its `port` and `token`. With a
-home of `~/.smithagents` (for the runtime on this computer of a Workspace
+home of `~/.helmsmith/runtime` (or `~/.smithagents` until the data folder is moved; for the runtime on this computer of a Workspace
 other than the built-in one, use that Workspace's folder,
-`~/.smithagents/app-workspaces/<id>`, instead):
+`~/.helmsmith/runtime/app-workspaces/<id>`, instead):
 
 ```sh
-port=$(jq -r .port ~/.smithagents/run/daemon.json)
-token=$(jq -r .token ~/.smithagents/run/daemon.json)
+port=$(jq -r .port ~/.helmsmith/runtime/run/daemon.json)
+token=$(jq -r .token ~/.helmsmith/runtime/run/daemon.json)
 
 curl -s -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/plugins" | jq .
 curl -s -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/plugins/github" | jq .state

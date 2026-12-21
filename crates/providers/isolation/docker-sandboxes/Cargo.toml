@@ -1,0 +1,30 @@
+[package]
+name = "helmsmith-isolation-docker-sandboxes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Docker Sandboxes' adapter: one sandbox per agent, its calls to `sbx`, its
+# state on disk and what it brings back. This crate depends on the protocol,
+# the contracts and the kernel only, never on a feature or another provider.
+[dependencies]
+helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The scripted machine probe for the environment's tests.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+uuid.workspace = true

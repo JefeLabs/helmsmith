@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use reqwest::multipart::{Form, Part};
-use smithagents_core::feedback::{
+use helmsmith_protocol::feedback::{
     FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets, SubmissionId,
 };
+use reqwest::multipart::{Form, Part};
 
 use super::Client;
 use crate::error::{from_reqwest, ClientError};

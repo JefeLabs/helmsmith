@@ -1,7 +1,7 @@
 //! Agent program endpoints.
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::program::ProgramsStatus;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::program::ProgramsStatus;
 
 use super::Client;
 use crate::error::ClientError;

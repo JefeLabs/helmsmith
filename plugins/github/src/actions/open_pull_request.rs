@@ -21,12 +21,12 @@
 //! branches, number and link, and (by the writes' mapping in the parent
 //! module) GitHub's own refusal.
 
-use serde_json::{Map, Value};
-use smithagents_plugin_sdk::text;
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_sdk::text;
+use helmsmith_plugin_sdk::{
     ActionOutcome, ActionPlan, ActionRequest, HostApi, HttpMethod, HttpRequest, HttpResponse,
     PluginError,
 };
+use serde_json::{Map, Value};
 
 use super::{
     accepted, github_link, link, message_and_errors, no_input, number, quoted, refused,

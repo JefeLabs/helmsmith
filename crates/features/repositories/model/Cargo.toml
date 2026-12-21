@@ -1,0 +1,19 @@
+[package]
+name = "helmsmith-repositories-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+helmsmith-client.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-plugins-model.workspace = true
+helmsmith-protocol.workspace = true
+# A pull request's form values.
+serde_json.workspace = true
+# Whether Deliver's compare page is one a person may open.
+url.workspace = true

@@ -7,8 +7,8 @@
 use std::future::Future;
 use std::time::Duration;
 
-use smithagents_client::{Client, ClientError};
-use smithagents_core::daemon::DaemonInfo;
+use helmsmith_client::{Client, ClientError};
+use helmsmith_protocol::daemon::DaemonInfo;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;

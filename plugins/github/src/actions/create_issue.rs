@@ -6,10 +6,10 @@
 //! details, quoted, since a long description can push them out of what the
 //! owner sees before approving.
 
-use serde_json::{Map, Value};
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_sdk::{
     ActionOutcome, ActionPlan, ActionRequest, HttpMethod, HttpResponse, PluginError,
 };
+use serde_json::{Map, Value};
 
 use super::{
     accepted, link, message_and_errors, no_input, number, quoted, refused, repository_of,

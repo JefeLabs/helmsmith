@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use serde_json::{json, Value};
-use smithagents_plugin_github::GitHub;
-use smithagents_plugin_sdk::{
+use helmsmith_plugin_github::GitHub;
+use helmsmith_plugin_sdk::{
     Auth, HostApi, HttpError, HttpMethod, HttpRequest, HttpResponse, LogLevel, Plugin, PluginError,
     SyncPage, SyncRequest,
 };
+use serde_json::{json, Value};
 
 pub const API: &str = "https://api.github.com";
 
@@ -134,7 +134,7 @@ pub fn assert_standard(req: &HttpRequest) {
     };
     assert_eq!(header("Accept"), Some("application/vnd.github+json"));
     assert_eq!(header("X-GitHub-Api-Version"), Some("2022-11-28"));
-    assert_eq!(header("User-Agent"), Some("smithagents"));
+    assert_eq!(header("User-Agent"), Some("helmsmith"));
     assert!(header("Authorization").is_none());
     assert!(header("Cookie").is_none());
 }
@@ -162,7 +162,7 @@ pub fn header<'a>(req: &'a HttpRequest, name: &str) -> Option<&'a str> {
 pub fn assert_write(req: &HttpRequest) {
     assert_eq!(header(req, "Accept"), Some("application/vnd.github+json"));
     assert_eq!(header(req, "X-GitHub-Api-Version"), Some("2022-11-28"));
-    assert_eq!(header(req, "User-Agent"), Some("smithagents"));
+    assert_eq!(header(req, "User-Agent"), Some("helmsmith"));
     assert_eq!(header(req, "Content-Type"), Some("application/json"));
     assert_eq!(req.headers.len(), 4, "{:?}", req.headers);
     assert_eq!(

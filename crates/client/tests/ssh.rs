@@ -15,9 +15,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use smithagents_client::remote::{
-    parse_address, quote, write_tar, Bundle, Destination, InvalidRemote, RemoteConfig, RemoteError,
-    RemoteHome, Route, Script, ShellWord, Ssh,
+use helmsmith_runtime_ssh::{
+    parse_address, quote, write_tar, Bundle, Destination, InvalidRemote, ReadBundle, RemoteConfig,
+    RemoteError, RemoteHome, Route, Script, ShellWord, Ssh, SshFailure,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -316,7 +316,7 @@ async fn a_script_runs_on_the_fake_remote_with_its_arguments_as_given() {
 
     // The one call made: the options, the destination, and the script and
     // its argument each in single quotes, after `sh -c` and `$0`.
-    let command = "sh -c 'printf \"%s|%s\" \"$HOME\" \"$1\"' smithagents 'a b $(touch pwned)'";
+    let command = "sh -c 'printf \"%s|%s\" \"$HOME\" \"$1\"' helmsmith 'a b $(touch pwned)'";
     let expected: Vec<String> = s
         .ssh
         .args(command)
@@ -764,7 +764,7 @@ async fn standard_input_reaches_the_remote_command_as_it_is_written() {
     expected.extend([
         "--".to_owned(),
         "dev@build.example".to_owned(),
-        "sh -c 'cat > got' smithagents".to_owned(),
+        "sh -c 'cat > got' helmsmith".to_owned(),
     ]);
     assert_eq!(s.fake.calls(), [expected]);
     // A plain run is not compressed.
@@ -907,7 +907,7 @@ async fn an_input_that_fails_fails_the_call_whatever_the_remote_answers() {
     // there, after the daemon's 300 KiB were sent.
     let folder = s.scratch.path().join("bundle");
     std::fs::create_dir_all(folder.join("plugins")).unwrap();
-    std::fs::write(folder.join("smithagentsd"), vec![b'x'; 300 * 1024]).unwrap();
+    std::fs::write(folder.join("helmsmithd"), vec![b'x'; 300 * 1024]).unwrap();
     std::fs::write(folder.join("plugins").join("big.bin"), [0u8; 1024]).unwrap();
     let bundle = Bundle::read(&folder).unwrap();
     std::fs::write(folder.join("plugins").join("big.bin"), [0u8; 2048]).unwrap();

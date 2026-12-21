@@ -1,13 +1,13 @@
 //! Plugin, tool, catalog, resource, and icon endpoints.
 
 use futures::StreamExt;
-use serde::Deserialize;
-use smithagents_core::icon::MAX_ICON_BYTES;
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{
+use helmsmith_protocol::icon::MAX_ICON_BYTES;
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{
     Catalog, InstallAnswer, InstallPlan, ItemsPage, PluginItemsParams, PluginStatus, RecordLinks,
     ToolInfo, ValuesPage,
 };
+use serde::Deserialize;
 
 use super::{at_most, Client};
 use crate::error::{from_reqwest, ClientError};
@@ -262,7 +262,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use smithagents_core::daemon::DaemonInfo;
+    use helmsmith_protocol::daemon::DaemonInfo;
 
     use super::*;
 

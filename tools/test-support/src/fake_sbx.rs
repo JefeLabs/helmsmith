@@ -1,7 +1,7 @@
 //! The stand-in Docker Sandboxes: a copy of the tree's `fake-sbx` and its
 //! control folder.
 
-use crate::{chmod, warm, workspace_root};
+use crate::{chmod, repo_root, warm};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// How long [`FakeSbx::pid_of`] waits for a process id to be written.
 const PID_WAIT: Duration = Duration::from_secs(60);
 
-/// A copy of `crates/server/tests/bin/fake-sbx` at `<root>/bin/sbx`, warmed,
+/// A copy of `crates/daemons/runtime/tests/bin/fake-sbx` at `<root>/bin/sbx`, warmed,
 /// with its control folder `<root>/sbx`. Nothing installed on the machine is
 /// found or run through it.
 ///
@@ -75,7 +75,7 @@ impl FakeSbx {
     /// The tree's script.
     #[must_use]
     pub fn source() -> PathBuf {
-        workspace_root().join("crates/server/tests/bin/fake-sbx")
+        repo_root().join("crates/daemons/runtime/tests/bin/fake-sbx")
     }
 
     /// Copies the script to `<root>/bin/sbx` and warms it. `root` must be
@@ -751,7 +751,7 @@ mod tests {
                 "-w",
                 folder.as_str(),
                 "-e",
-                "ANTHROPIC_API_KEY=sk-ant-api03-smithagents-stand-in",
+                "ANTHROPIC_API_KEY=sk-ant-api03-helmsmith-stand-in",
                 "-e",
                 "FAKE_CLAUDE_ARGS_FILE",
                 "-e",

@@ -5,9 +5,9 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use smithagents_client::{Client, ClientError};
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_core::icon::MAX_ICON_BYTES;
+use helmsmith_client::{Client, ClientError};
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_protocol::icon::MAX_ICON_BYTES;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

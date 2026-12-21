@@ -1,0 +1,4781 @@
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+use async_trait::async_trait;
+use futures::stream::{self, BoxStream, StreamExt};
+use helmsmith_plugin_host::Secret;
+use helmsmith_protocol::agent::{AddSourceControl, AgentCopy, AgentProgram, AgentState, Role};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::intent::IntentState;
+use helmsmith_protocol::limits::{PlanStatus, PlanWindow, RateLimitReading, TurnUsage};
+use helmsmith_protocol::palette::palette;
+use tempfile::TempDir;
+use tokio::sync::broadcast;
+
+use super::fixtures::{self, *};
+use super::*;
+use crate::rows::agents::{
+    refuse_new_agents, set_setting_forgetting_sessions, write_agent_unreadable, AgentRows,
+};
+use crate::rows::messages::MessageRows;
+use crate::rows::working_copies::WorkingCopyRows;
+use helmsmith_agent_claude::claude::ClaudeCodeHarness;
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_contracts::agent::{
+    HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest, STDERR_TAIL,
+};
+use helmsmith_kernel::events::DeltaItem;
+use helmsmith_kernel::paths::UnitKey;
+use helmsmith_kernel::test_log::Log;
+use helmsmith_limits_service::rows::limits::{LimitRows, RunKind, RunUsageRow};
+use helmsmith_limits_service::WallClock;
+use helmsmith_repositories_service::rows::repos::{write_repo_unreadable, RepoRows};
+use helmsmith_secrets_service::AgentEnvSource;
+
+mod parts;
+
+/// The world over `harness`, its agents going quiet after `quiet_after`,
+/// its coordinator reading the agents only: no test here stores an intent.
+async fn fixture_with(harness: FakeHarness, quiet_after: Duration) -> Fx {
+    fixtures::fixture_with(harness, quiet_after, agents_only_users).await
+}
+
+async fn fixture(turns: Vec<Vec<HarnessEvent>>) -> Fx {
+    fixture_with(FakeHarness::scripted(turns), NEVER_QUIET).await
+}
+
+/// The built-in plugins started on `fx`'s store, with a stand-in `claude`
+/// that says its version and nothing else, so Claude Code's status is
+/// usable. The folder that holds the stand-in comes back with the manager:
+/// keep it for as long as the manager looks for programs.
+async fn programs_with_claude_stand_in(
+    fx: &Fx,
+) -> (helmsmith_plugins_service::PluginManager, TempDir) {
+    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+    use helmsmith_plugins_service::{embedded_plugins, ManagerConfig, PluginManager};
+    let bin = TempDir::new().unwrap_or_else(|e| panic!("a folder for the stand-in: {e}"));
+    helmsmith_test_support::shell_script(
+        &bin.path().join("claude"),
+        "if [ \"$1\" = \"--version\" ]; then echo '2.1.332 (Claude Code)'; fi",
+    );
+    let manager = PluginManager::start(
+        fx.store.clone(),
+        fx.bus.clone(),
+        Arc::new(StaticSecrets(Default::default())),
+        embedded_plugins(),
+        ManagerConfig {
+            commands: CommandFinder::new(vec![bin.path().into()]),
+            ..ManagerConfig::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("the plugins did not start: {e}"));
+    (manager, bin)
+}
+
+#[tokio::test]
+async fn a_held_repository_lock_holds_only_that_repository_s_creation() {
+    let fx = fixture(vec![]).await;
+    let other_dir = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&other_dir).unwrap();
+    git(&other_dir, &["init", "-b", "main"]);
+    git(&other_dir, &["commit", "--allow-empty", "-m", "init"]);
+    let other = fx
+        .svc
+        .add_repo(&other_dir, AddSourceControl::Git)
+        .await
+        .unwrap();
+    let held = fx.repo_coord.git_locks().lock(&fx.repo.path).await;
+    // An agent of one worktree, cut from a base its caller named: a chat
+    // agent's set would copy the locked repository too.
+    let one_worktree = CreateAgentOptions {
+        base: Some("main".into()),
+        ..Default::default()
+    };
+    let made = tokio::time::timeout(
+        Duration::from_secs(30),
+        fx.svc.create_agent_with(other.id, one_worktree),
+    )
+    .await;
+    assert!(made
+        .expect("another repository's creation waited for this one's lock")
+        .is_ok());
+    let svc = fx.svc.clone();
+    let id = fx.repo.id;
+    let mut waiting = tokio::spawn(async move { svc.create_agent(id).await });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut waiting)
+            .await
+            .is_err(),
+        "a creation in the locked repository went on"
+    );
+    drop(held);
+    let agent = tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(agent.worktree_path.is_dir());
+}
+
+#[tokio::test]
+async fn a_set_waits_for_each_repository_s_lock_holding_no_other() {
+    let fx = fixture(vec![]).await;
+    let other_dir = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&other_dir).unwrap();
+    git(&other_dir, &["init", "-b", "main"]);
+    git(&other_dir, &["commit", "--allow-empty", "-m", "init"]);
+    let other = fx
+        .svc
+        .add_repo(&other_dir, AddSourceControl::Git)
+        .await
+        .unwrap();
+    let locks = fx.repo_coord.git_locks();
+    let held = locks.lock(&fx.repo.path).await;
+
+    // A chat agent of `other`, whose set holds a copy of the locked one.
+    let svc = fx.svc.clone();
+    let id = other.id;
+    let mut waiting = tokio::spawn(async move { svc.create_agent(id).await });
+    // Its own copy comes first, then it waits for the locked repository's lock.
+    let worktrees = fx.paths.worktrees_dir();
+    let own_copy_made = || {
+        std::fs::read_dir(&worktrees).is_ok_and(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .any(|entry| entry.path().join("worktree/other-repo/.git").exists())
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !own_copy_made() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the set's first copy was not made");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut waiting)
+            .await
+            .is_err(),
+        "a set with a copy of the locked repository went on"
+    );
+    // While it waits, it holds no other repository's lock.
+    let other_free = tokio::time::timeout(Duration::from_secs(5), locks.lock(&other.path)).await;
+    assert!(
+        other_free.is_ok(),
+        "the waiting set holds its first repository's lock"
+    );
+    drop(other_free);
+
+    drop(held);
+    let agent = tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(agent.has_set);
+    let names: Vec<&str> = agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.as_str())
+        .collect();
+    assert_eq!(names, ["other-repo", "my-repo"]);
+}
+
+#[tokio::test]
+async fn a_set_s_branch_is_deleted_only_while_it_points_where_it_was_made() {
+    let fx = fixture(vec![]).await;
+    let repo = fx.repo_dir.as_path();
+    git(repo, &["commit", "--allow-empty", "-m", "two"]);
+    let made_at = git(repo, &["rev-parse", "main"]);
+    let before = git(repo, &["rev-parse", "main~1"]);
+    for name in ["agent/still", "agent/on", "agent/back"] {
+        git(repo, &["branch", name, &made_at]);
+    }
+    // One moved on, with a commit of its own; one moved back, to a commit
+    // that is on `main` too.
+    let own = git(
+        repo,
+        &["commit-tree", "main^{tree}", "-p", &made_at, "-m", "own"],
+    );
+    git(repo, &["update-ref", "refs/heads/agent/on", &own]);
+    git(repo, &["update-ref", "refs/heads/agent/back", &before]);
+
+    for name in ["agent/still", "agent/on", "agent/back", "agent/gone"] {
+        super::sets::delete_branch_still_at(repo, name, &made_at, AgentId::new()).await;
+    }
+
+    assert_eq!(branches(&fx), ["agent/back", "agent/on", "main"]);
+}
+
+/// No store is touched while the clock is paused: the drain reads a stream
+/// that never says anything, so only its own deadline moves the clock.
+#[tokio::test(start_paused = true)]
+async fn the_drain_after_a_result_ends_at_the_grace_it_is_given() {
+    let id = AgentId::new();
+    let mut recorder = TurnRecorder {
+        monitor: None,
+        program: AgentProgram::ClaudeCode,
+        agent_id: id,
+        intent_id: None,
+        usage_reported: false,
+    };
+    let mut watch = helmsmith_limits_service::program_hold::RunWatch::default();
+    let never: BoxStream<'static, HarnessEvent> = stream::pending().boxed();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let started = tokio::time::Instant::now();
+    let failure = super::turn::wait_for_exit(
+        id,
+        never,
+        &mut recorder,
+        &mut watch,
+        &cancel,
+        Duration::from_millis(300),
+    )
+    .await;
+    assert_eq!(failure, None);
+    assert_eq!(started.elapsed(), Duration::from_millis(300));
+    assert!(!watch.has_run_out(), "a drain given up on ran out");
+}
+
+#[cfg(feature = "test-util")]
+#[tokio::test]
+async fn the_grace_of_the_drain_is_five_seconds_until_a_test_shortens_it() {
+    let fx = fixture(vec![]).await;
+    assert_eq!(EXIT_GRACE, Duration::from_secs(5));
+    assert_eq!(fx.svc.inner.exit_grace(), EXIT_GRACE);
+    fx.svc.with_exit_grace(Duration::from_millis(300));
+    assert_eq!(fx.svc.inner.exit_grace(), Duration::from_millis(300));
+}
+
+fn failed(message: &str) -> HarnessEvent {
+    HarnessEvent::Failed {
+        message: message.into(),
+    }
+}
+
+/// One readable line per event, so whole sequences can be compared.
+fn describe(kind: &EventKind) -> String {
+    match kind {
+        EventKind::AgentCreated(a) => format!("created {}", a.name),
+        EventKind::AgentUpdated(a) => format!("state {:?}", a.state),
+        EventKind::AgentClosed { .. } => "closed".into(),
+        EventKind::MessageAppended(m) => format!("{:?}: {}", m.role, m.text),
+        EventKind::TurnDelta { text, .. } => format!("delta {text}"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn describe_all(kinds: &[EventKind]) -> Vec<String> {
+    kinds.iter().map(describe).collect()
+}
+
+/// Receives events until every agent of `ids` has reached `Done` or
+/// `Dead`, in whatever order.
+async fn until_turns_end(rx: &mut broadcast::Receiver<Event>, ids: &[AgentId]) {
+    let mut running: HashSet<AgentId> = ids.iter().copied().collect();
+    recv_until(rx, |k| {
+        if let EventKind::AgentUpdated(a) = k {
+            if matches!(a.state, AgentState::Done | AgentState::Dead) {
+                running.remove(&a.id);
+            }
+        }
+        running.is_empty()
+    })
+    .await;
+}
+
+fn is_state(kind: &EventKind, state: AgentState) -> bool {
+    matches!(kind, EventKind::AgentUpdated(a) if a.state == state)
+}
+
+#[tokio::test]
+async fn create_agent_assigns_planet_names_in_order() {
+    let fx = fixture(vec![]).await;
+    let mut names = Vec::new();
+    for _ in 0..3 {
+        names.push(fx.svc.create_agent(fx.repo.id).await.unwrap().name);
+    }
+    assert_eq!(names, ["Mercury", "Venus", "Earth"]);
+}
+
+#[tokio::test]
+async fn create_agent_assigns_distinct_palette_colors() {
+    let fx = fixture(vec![]).await;
+    let mut colors = Vec::new();
+    for _ in 0..3 {
+        colors.push(fx.svc.create_agent(fx.repo.id).await.unwrap().color);
+    }
+    assert_eq!(colors, palette()[0..3]);
+}
+
+#[tokio::test]
+async fn closing_agent_frees_name_and_color() {
+    let fx = fixture(vec![]).await;
+    let mercury = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    fx.svc.close_agent(mercury.id).await.unwrap();
+    assert_eq!(
+        rx.recv().await.unwrap().kind,
+        EventKind::AgentClosed {
+            agent_id: mercury.id
+        }
+    );
+    assert!(fx.agent(mercury.id).await.closed_at.is_some());
+    // The worktree is kept.
+    assert!(mercury.worktree_path.is_dir());
+
+    let next = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    assert_eq!(next.name, "Mercury");
+    assert_eq!(next.color, palette()[0]);
+    assert_ne!(next.id, mercury.id);
+    assert_ne!(next.branch, mercury.branch);
+}
+
+#[tokio::test]
+async fn create_agent_makes_worktree_on_agent_branch() {
+    let fx = fixture(vec![]).await;
+    let mut rx = fx.live();
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+
+    let branch = agent.branch.as_deref().unwrap();
+    let suffix = branch.strip_prefix("agent/mercury-").unwrap();
+    assert_eq!(suffix, &agent.id.0.simple().to_string()[..8]);
+    assert!(agent.worktree_path.is_dir());
+    assert_eq!(
+        agent.worktree_path,
+        fx.paths
+            .unit_worktree_dir(&UnitKey::Session(agent.work_session_id.unwrap()))
+    );
+    assert_eq!(
+        git(
+            &agent.primary_copy_folder(),
+            &["rev-parse", "--abbrev-ref", "HEAD"]
+        ),
+        branch
+    );
+    // The user's checkout is untouched.
+    assert_eq!(
+        git(&fx.repo_dir, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+    assert_eq!(agent.state, AgentState::Idle);
+    assert_eq!(agent.harness_session_id, None);
+    assert_eq!(fx.agent(agent.id).await, agent);
+    assert_eq!(
+        rx.recv().await.unwrap().kind,
+        EventKind::AgentCreated(agent)
+    );
+}
+
+#[tokio::test]
+async fn create_agent_with_saves_branch_intent_and_append() {
+    let fx = fixture(vec![]).await;
+    let intent_id = IntentId::new();
+    let agent = fx
+        .svc
+        .create_agent_with(
+            fx.repo.id,
+            CreateAgentOptions {
+                branch: Some(git::branch_name_for_intent("fix-it")),
+                intent_id: Some(intent_id),
+                system_prompt_append: Some("do the thing".into()),
+                base: None,
+                program: AgentProgram::ClaudeCode,
+                isolation: Isolation::Worktree,
+                env: None,
+                sandbox: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(agent.branch.as_deref(), Some("intent/fix-it"));
+    assert_eq!(agent.intent_id, Some(intent_id));
+    assert_eq!(fx.agent(agent.id).await, agent);
+    assert_eq!(
+        git(&agent.worktree_path, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "intent/fix-it"
+    );
+    assert_eq!(
+        fx.store
+            .agent_system_prompt_append(agent.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("do the thing")
+    );
+}
+
+#[tokio::test]
+async fn every_turn_passes_the_saved_system_prompt_append() {
+    let fx = fixture(vec![
+        vec![started("s1"), completed("s1", Some("one"))],
+        vec![completed("s1", Some("two"))],
+    ])
+    .await;
+    let agent = fx
+        .svc
+        .create_agent_with(
+            fx.repo.id,
+            CreateAgentOptions {
+                system_prompt_append: Some("rules".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "a".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    fx.svc.send_message(agent.id, "b".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let reqs = fx.harness.requests();
+    assert_eq!(reqs.len(), 2);
+    // A chat agent's saved append is its set's; the caller's own is not kept.
+    let saved = fx.store.agent_system_prompt_append(agent.id).await.unwrap();
+    let text = saved.as_deref().unwrap_or_default();
+    assert!(!text.is_empty());
+    assert!(!text.contains("rules"), "{text}");
+    assert_eq!(reqs[0].system_prompt_append, saved);
+    assert_eq!(reqs[1].system_prompt_append, saved);
+    assert_eq!(reqs[1].resume_session_id.as_deref(), Some("s1"));
+}
+
+#[tokio::test]
+async fn a_turn_s_request_carries_its_agent_s_program() {
+    let fx = fixture(vec![
+        vec![completed("s1", Some("one"))],
+        vec![completed("s2", Some("two"))],
+    ])
+    .await;
+    let claude = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let codex = fx
+        .svc
+        .create_agent_with(
+            fx.repo.id,
+            CreateAgentOptions {
+                program: AgentProgram::Codex,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut rx = fx.live();
+    fx.svc.send_message(claude.id, "a".into()).await.unwrap();
+    until_turn_ends(&mut rx, claude.id).await;
+    fx.svc.send_message(codex.id, "b".into()).await.unwrap();
+    until_turn_ends(&mut rx, codex.id).await;
+    let reqs = fx.harness.requests();
+    assert_eq!(reqs[0].program, AgentProgram::ClaudeCode);
+    assert_eq!(reqs[1].program, AgentProgram::Codex);
+    assert_eq!(reqs[0].effort, None);
+}
+
+fn claude_defaults(
+    model: &str,
+    effort: helmsmith_protocol::agent::Effort,
+) -> helmsmith_protocol::intent::AgentDefaults {
+    use helmsmith_protocol::intent::{AgentDefaults, ProgramDefaults, ProgramSettings};
+    AgentDefaults {
+        programs: ProgramSettings {
+            claude_code: ProgramDefaults {
+                model: Some(model.into()),
+                effort: Some(effort),
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_turn_takes_its_program_s_model_and_effort_as_they_are_at_its_start() {
+    use helmsmith_protocol::agent::Effort;
+    let fx = fixture(vec![
+        vec![completed("s1", Some("one"))],
+        vec![completed("s2", Some("two"))],
+    ])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    fx.store
+        .set_setting(
+            helmsmith_kernel::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("opus", Effort::High),
+        )
+        .await
+        .unwrap();
+    fx.svc.send_message(agent.id, "one".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    fx.store
+        .set_setting(
+            helmsmith_kernel::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("sonnet", Effort::Low),
+        )
+        .await
+        .unwrap();
+    fx.svc.send_message(agent.id, "two".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let seen: Vec<_> = fx
+        .harness
+        .requests()
+        .iter()
+        .map(|r| (r.model.clone(), r.effort))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some("opus".into()), Some(Effort::High)),
+            (Some("sonnet".into()), Some(Effort::Low))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn() {
+    use helmsmith_protocol::agent::Effort;
+    let fx = fixture(vec![vec![completed("s1", Some("one"))]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    fx.store
+        .set_setting(
+            helmsmith_kernel::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("--dangerous flag", Effort::Low),
+        )
+        .await
+        .unwrap();
+    let (log, _capturing) = Log::capture();
+    fx.svc.send_message(agent.id, "one".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let reqs = fx.harness.requests();
+    assert_eq!(reqs[0].model, None);
+    assert_eq!(reqs[0].effort, Some(Effort::Low));
+    // The log says it by kind alone: the capture is proved by finding the
+    // line before anything is said of its content.
+    assert_eq!(
+        log.lines("a model that is not a model name was left out of a turn's request")
+            .len(),
+        1
+    );
+    assert!(log.lines("dangerous").is_empty());
+}
+
+#[tokio::test]
+async fn a_stored_model_that_is_not_a_model_name_warns_once_until_it_changes() {
+    use helmsmith_protocol::agent::Effort;
+    let fx = fixture(vec![
+        vec![completed("s1", Some("one"))],
+        vec![completed("s1", Some("two"))],
+        vec![completed("s1", Some("three"))],
+    ])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let (log, _capturing) = Log::capture();
+    let warned = |log: &Log| {
+        log.lines("a model that is not a model name was left out of a turn's request")
+            .iter()
+            .filter(|line| line.contains("WARN"))
+            .count()
+    };
+    for (stored, text, warns) in [
+        ("--first flag", "one", 1),
+        ("--first flag", "two", 1),
+        ("--second flag", "three", 2),
+    ] {
+        fx.store
+            .set_setting(
+                helmsmith_kernel::store::AGENT_DEFAULTS_KEY,
+                &claude_defaults(stored, Effort::Low),
+            )
+            .await
+            .unwrap();
+        run_one_turn(&fx, &fx.svc, agent.id).await;
+        assert_eq!(warned(&log), warns, "after the turn {text}");
+    }
+    assert!(log.lines("flag").is_empty(), "the value was logged");
+}
+
+#[tokio::test]
+async fn an_own_model_that_is_not_a_model_name_gives_the_runtime_s() {
+    use helmsmith_protocol::agent::Effort;
+    let fx = fixture(vec![vec![completed("s1", Some("one"))]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    fx.store
+        .set_setting(
+            helmsmith_kernel::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("opus", Effort::High),
+        )
+        .await
+        .unwrap();
+    // Only a hand-edited row holds such a model: a PATCH refuses it.
+    let own = crate::rows::agents::AgentTurnSettings {
+        model: Some("--zebra stripes".into()),
+        effort: None,
+    };
+    fx.store
+        .set_agent_turn_settings(agent.id, &own)
+        .await
+        .unwrap();
+    let (log, _capturing) = Log::capture();
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "one".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let reqs = fx.harness.requests();
+    assert_eq!(
+        (reqs[0].model.as_deref(), reqs[0].effort),
+        (Some("opus"), Some(Effort::High)),
+        "the runtime's model, as for no own model"
+    );
+    assert_eq!(
+        log.lines("a model that is not a model name was left out of a turn's request")
+            .len(),
+        1
+    );
+    assert!(log.lines("zebra").is_empty(), "the value was logged");
+}
+
+/// `update_agent`'s refusal as its status and code.
+fn refusal_of(result: Result<Agent, ServiceError>) -> (u16, &'static str) {
+    let Err(refused) = result else {
+        panic!("the patch was taken");
+    };
+    let (status, code) = refused.status_and_code();
+    (status.as_u16(), code)
+}
+
+#[tokio::test]
+async fn a_patch_keeps_what_it_leaves_out_and_null_returns_to_the_runtime_s() {
+    use helmsmith_protocol::agent::{AgentPatch, Effort};
+    let fx = fixture(vec![
+        vec![completed("s1", Some("one"))],
+        vec![completed("s1", Some("two"))],
+    ])
+    .await;
+    fx.store
+        .set_setting(
+            helmsmith_kernel::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("opus", Effort::High),
+        )
+        .await
+        .unwrap();
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+
+    let sonnet = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                model: Some(Some("sonnet".into())),
+                ..AgentPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (sonnet.model.as_deref(), sonnet.effort),
+        (Some("sonnet"), None)
+    );
+    assert_eq!(fx.agent(agent.id).await, sonnet, "the answer is as stored");
+    // Subscribed after each patch: a patch says the agent's state as it is,
+    // `done` after a turn, which is not the next turn's end.
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "one".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+
+    let low = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                effort: Some(Some(Effort::Low)),
+                ..AgentPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (low.model.as_deref(), low.effort),
+        (Some("sonnet"), Some(Effort::Low)),
+        "the model left out is kept"
+    );
+
+    let runtime_s = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                model: Some(None),
+                ..AgentPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (runtime_s.model, runtime_s.effort),
+        (None, Some(Effort::Low))
+    );
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "two".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+
+    let before = fx.agent(agent.id).await;
+    let same = fx
+        .svc
+        .update_agent(agent.id, AgentPatch::default())
+        .await
+        .unwrap();
+    assert_eq!(same, before, "an empty patch changes nothing");
+    assert_eq!(fx.agent(agent.id).await, before);
+
+    let seen: Vec<_> = fx
+        .harness
+        .requests()
+        .iter()
+        .map(|r| (r.model.clone(), r.effort))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some("sonnet".into()), Some(Effort::High)),
+            (Some("opus".into()), Some(Effort::Low))
+        ],
+        "each turn takes the agent's own over the runtime's"
+    );
+}
+
+#[tokio::test]
+async fn a_patch_is_said_with_agent_updated() {
+    use helmsmith_protocol::agent::{AgentPatch, Effort};
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    let patched = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                model: Some(Some("haiku".into())),
+                effort: Some(Some(Effort::Max)),
+            },
+        )
+        .await
+        .unwrap();
+    let mut updated = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let EventKind::AgentUpdated(agent) = event.kind {
+            updated.push(agent);
+        }
+    }
+    assert_eq!(updated, [patched]);
+    assert_eq!(
+        (updated[0].model.as_deref(), updated[0].effort),
+        (Some("haiku"), Some(Effort::Max))
+    );
+}
+
+#[tokio::test]
+async fn a_bad_model_or_a_closed_agent_is_refused_and_nothing_changes() {
+    use helmsmith_protocol::agent::{AgentPatch, Effort, INVALID_MODEL};
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let set = AgentPatch {
+        model: Some(Some("sonnet".into())),
+        effort: Some(Some(Effort::High)),
+    };
+    fx.svc.update_agent(agent.id, set).await.unwrap();
+    let stored = fx.agent(agent.id).await;
+
+    let bad = AgentPatch {
+        model: Some(Some("-x".into())),
+        effort: Some(Some(Effort::Low)),
+    };
+    let refused = fx.svc.update_agent(agent.id, bad).await;
+    if let Err(e) = &refused {
+        assert_eq!(e.to_string(), INVALID_MODEL);
+    }
+    assert_eq!(refusal_of(refused), (400, "invalid_model"));
+    assert_eq!(fx.agent(agent.id).await, stored, "nothing changed");
+
+    fx.svc.close_agent(agent.id).await.unwrap();
+    let closed = fx.agent(agent.id).await;
+    let clear = AgentPatch {
+        model: Some(None),
+        effort: Some(None),
+    };
+    assert_eq!(
+        refusal_of(fx.svc.update_agent(agent.id, clear.clone()).await),
+        (409, "agent_closed")
+    );
+    assert_eq!(fx.agent(agent.id).await, closed, "nothing changed");
+    assert_eq!(
+        refusal_of(fx.svc.update_agent(AgentId::new(), clear).await),
+        (404, "agent_not_found")
+    );
+}
+
+#[tokio::test]
+async fn existing_branch_is_branch_exists_and_leaves_nothing_behind() {
+    let fx = fixture(vec![]).await;
+    git(&fx.repo_dir, &["branch", "intent/taken"]);
+    let err = fx
+        .svc
+        .create_agent_with(
+            fx.repo.id,
+            CreateAgentOptions {
+                branch: Some("intent/taken".into()),
+                intent_id: Some(IntentId::new()),
+                system_prompt_append: Some("x".into()),
+                base: None,
+                program: AgentProgram::ClaudeCode,
+                isolation: Isolation::Worktree,
+                env: None,
+                sandbox: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::Git(GitError::BranchExists(b)) if b == "intent/taken"));
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+    assert!(!fx
+        .paths
+        .repo_worktrees_dir(&fx.repo)
+        .join("intent-taken")
+        .exists());
+}
+
+#[tokio::test]
+async fn a_plain_folder_is_added_as_it_is() {
+    let fx = fixture(vec![]).await;
+    // `notes/` is not a repository.
+    let notes_dir = fx.tmp.path().join("notes");
+    std::fs::create_dir(&notes_dir).unwrap();
+    let notes = fx
+        .svc
+        .add_repo(&notes_dir, AddSourceControl::None)
+        .await
+        .unwrap();
+    assert_eq!(notes.source_control, None);
+    assert_eq!(notes.path, std::fs::canonicalize(&notes_dir).unwrap());
+    assert_eq!(fx.store.get_repo(notes.id).await.unwrap(), Some(notes));
+
+    // A folder inside a git repository that is not one of the
+    // daemon's keeps its own path: no root is looked for above it.
+    let other = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-b", "main"]);
+    let docs = other.join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    let inside = fx
+        .svc
+        .add_repo(&docs, AddSourceControl::None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (inside.path, inside.source_control),
+        (std::fs::canonicalize(&docs).unwrap(), None)
+    );
+
+    let gone = fx
+        .svc
+        .add_repo(&fx.tmp.path().join("nowhere"), AddSourceControl::None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(gone, ServiceError::Git(GitError::PathNotFound(_))),
+        "{gone:?}"
+    );
+    let file = fx.tmp.path().join("a-file");
+    std::fs::write(&file, "not a folder").unwrap();
+    let err = fx
+        .svc
+        .add_repo(&file, AddSourceControl::None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Git(GitError::PathNotFound(_))),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_git_repository_needs_an_empty_folder() {
+    let fx = fixture(vec![]).await;
+    let full = fx.tmp.path().join("full");
+    std::fs::create_dir(&full).unwrap();
+    std::fs::write(full.join("notes.txt"), "keep me").unwrap();
+    let err = fx
+        .svc
+        .add_repo(&full, AddSourceControl::NewGit)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Git(GitError::FolderNotEmpty(_))),
+        "{err:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(full.join("notes.txt")).unwrap(),
+        "keep me"
+    );
+    assert!(!full.join(".git").exists());
+
+    // The same folder reached through `..` after a folder that does not
+    // exist: nothing is made, not even the missing folder.
+    let missing = fx.tmp.path().join("missing");
+    let err = fx
+        .svc
+        .add_repo(&missing.join("..").join("full"), AddSourceControl::NewGit)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Git(GitError::FolderNotEmpty(_))),
+        "{err:?}"
+    );
+    assert!(!full.join(".git").exists());
+    assert!(!missing.exists());
+    assert_eq!(fx.store.list_repos().await.unwrap(), vec![fx.repo.clone()]);
+}
+
+#[tokio::test]
+async fn a_plain_folder_may_not_overlap_another_repository() {
+    let fx = fixture(vec![]).await;
+    // x/ is a plain repository; every folder below exists.
+    let x = fx.tmp.path().join("x");
+    std::fs::create_dir_all(x.join("sub")).unwrap();
+    fx.svc.add_repo(&x, AddSourceControl::None).await.unwrap();
+    std::fs::create_dir_all(fx.paths.home.join("worktrees")).unwrap();
+    std::fs::create_dir_all(fx.repo_dir.join("docs")).unwrap();
+    let with_slash = PathBuf::from(format!("{}/", x.display()));
+
+    let missing = fx.tmp.path().join("missing");
+    #[allow(unused_mut)]
+    let mut refused = vec![
+        x.join("sub"),
+        x.parent().unwrap().to_owned(),
+        x.join("sub").join(".."),
+        missing.join("..").join("x"),
+        with_slash,
+        fx.paths.home.clone(),
+        fx.paths.home.join("worktrees"),
+        fx.repo_dir.join("docs"),
+    ];
+    #[cfg(unix)]
+    {
+        let link_to_x = fx.tmp.path().join("link-to-x");
+        std::os::unix::fs::symlink(&x, &link_to_x).unwrap();
+        refused.push(link_to_x);
+    }
+    for path in refused {
+        let err = fx
+            .svc
+            .add_repo(&path, AddSourceControl::None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ServiceError::RepoOverlaps | ServiceError::Store(StoreError::DuplicateRepoPath)
+            ),
+            "{path:?}: {err:?}"
+        );
+    }
+    // Where the disk ignores letter case, the upper-cased path of x/
+    // names the same folder, and that spelling is refused too.
+    let upper = fx.tmp.path().join("X");
+    if upper.is_dir() {
+        let err = fx
+            .svc
+            .add_repo(&upper, AddSourceControl::None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ServiceError::RepoOverlaps | ServiceError::Store(StoreError::DuplicateRepoPath)
+            ),
+            "{err:?}"
+        );
+    }
+
+    // A git repository may not lie inside the plain folder either, and a
+    // new one there is refused before anything is made.
+    let inner = x.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-b", "main"]);
+    git(&inner, &["commit", "--allow-empty", "-m", "init"]);
+    let err = fx
+        .svc
+        .add_repo(&inner, AddSourceControl::Git)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::RepoOverlaps), "{err:?}");
+    let fresh = x.join("fresh");
+    let err = fx
+        .svc
+        .add_repo(&fresh, AddSourceControl::NewGit)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::RepoOverlaps), "{err:?}");
+    assert!(!fresh.exists());
+    // Nor through `..` after a folder that does not exist: git never
+    // runs in the plain folder.
+    let err = fx
+        .svc
+        .add_repo(&missing.join("..").join("x"), AddSourceControl::NewGit)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ServiceError::RepoOverlaps | ServiceError::Store(StoreError::DuplicateRepoPath)
+        ),
+        "{err:?}"
+    );
+    assert!(!x.join(".git").exists());
+    assert!(!missing.exists());
+
+    // A git repository inside another git repository is still added, as
+    // before; neither may then become a plain folder.
+    let nested = fx.repo_dir.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    git(&nested, &["init", "-b", "main"]);
+    git(&nested, &["commit", "--allow-empty", "-m", "init"]);
+    let nested = fx
+        .svc
+        .add_repo(&nested, AddSourceControl::Git)
+        .await
+        .unwrap();
+    assert_eq!(nested.default_branch(), Some("main"));
+    for id in [nested.id, fx.repo.id] {
+        let err = fx.svc.set_source_control(id, false).await.unwrap_err();
+        assert!(matches!(err, ServiceError::RepoOverlaps), "{err:?}");
+        let kept = fx.store.get_repo(id).await.unwrap().unwrap();
+        assert_eq!(kept.default_branch(), Some("main"));
+    }
+}
+
+#[tokio::test]
+async fn source_control_is_switched_only_with_no_open_agent() {
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    assert!(matches!(
+        fx.svc.set_source_control(fx.repo.id, false).await,
+        Err(ServiceError::RepoInUse)
+    ));
+    fx.svc.close_agent(agent.id).await.unwrap();
+    let off = fx.svc.set_source_control(fx.repo.id, false).await.unwrap();
+    assert_eq!(off.source_control, None);
+    assert_eq!(fx.store.get_repo(fx.repo.id).await.unwrap(), Some(off));
+
+    // An open agent holds the plain repository too.
+    let in_place = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    assert!(in_place.works_in_place());
+    assert!(matches!(
+        fx.svc.set_source_control(fx.repo.id, true).await,
+        Err(ServiceError::RepoInUse)
+    ));
+    fx.svc.close_agent(in_place.id).await.unwrap();
+    let on = fx.svc.set_source_control(fx.repo.id, true).await.unwrap();
+    assert_eq!(on.default_branch(), Some("main"));
+    assert_eq!(fx.store.get_repo(fx.repo.id).await.unwrap(), Some(on));
+
+    // The closed agent's worktree folder and branch are still there.
+    assert!(agent.worktree_path.is_dir());
+    assert!(branches(&fx).contains(agent.branch.as_ref().unwrap()));
+
+    let err = fx
+        .svc
+        .set_source_control(RepoId::new(), true)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::RepoNotFound), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_folder_inside_a_git_repository_cannot_be_turned_into_one() {
+    let fx = fixture(vec![]).await;
+    // docs/ inside the fixture's repository, added as plain, is refused
+    // by the overlap rule; so: a plain repository at other-repo/docs,
+    // other-repo not added.
+    let other = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-b", "main"]);
+    git(&other, &["commit", "--allow-empty", "-m", "init"]);
+    let docs = other.join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    let plain = fx
+        .svc
+        .add_repo(&docs, AddSourceControl::None)
+        .await
+        .unwrap();
+    let err = fx.svc.set_source_control(plain.id, true).await.unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Git(GitError::NotRepoRoot)),
+        "{err:?}"
+    );
+    assert_eq!(fx.store.get_repo(plain.id).await.unwrap(), Some(plain));
+
+    // A folder in no git repository at all is not one either.
+    let loose = fx.tmp.path().join("loose");
+    std::fs::create_dir(&loose).unwrap();
+    let loose = fx
+        .svc
+        .add_repo(&loose, AddSourceControl::None)
+        .await
+        .unwrap();
+    let err = fx.svc.set_source_control(loose.id, true).await.unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Git(GitError::NotAGitRepo)),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn the_refusals_of_adding_and_switching_have_codes_of_their_own() {
+    use StatusCode as S;
+    let code = |e: ServiceError| e.status_and_code();
+    let git = |e: GitError| ServiceError::Git(e).status_and_code();
+    assert_eq!(code(ServiceError::RepoInUse), (S::CONFLICT, "repo_in_use"));
+    assert_eq!(
+        code(ServiceError::RepoOverlaps),
+        (S::CONFLICT, "repo_overlaps")
+    );
+    assert_eq!(
+        code(ServiceError::FeedbackIntentsOpen),
+        (S::CONFLICT, "repo_has_feedback_intents")
+    );
+    assert_eq!(
+        git(GitError::NotInstalled),
+        (S::BAD_REQUEST, "git_not_installed")
+    );
+    assert_eq!(
+        git(GitError::IdentityMissing),
+        (S::BAD_REQUEST, "git_identity_missing")
+    );
+    assert_eq!(
+        git(GitError::FolderNotEmpty("/src/full".into())),
+        (S::CONFLICT, "folder_not_empty")
+    );
+    assert_eq!(
+        git(GitError::NotRepoRoot),
+        (S::BAD_REQUEST, "not_repo_root")
+    );
+}
+
+/// The local branches of the fixture's repository, sorted.
+fn branches(fx: &Fx) -> Vec<String> {
+    git(
+        &fx.repo_dir,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )
+    .lines()
+    .map(str::to_owned)
+    .collect()
+}
+
+/// What `create` made while every read-back failed: answered and published
+/// as what a read of its saved rows gives once reads work again (nothing is
+/// taken back), and the failure logged once, by its class alone.
+async fn made_while_read_backs_fail(
+    fx: &Fx,
+    create: impl std::future::Future<Output = Result<Agent, ServiceError>>,
+) -> Agent {
+    let (log, _capturing) = Log::capture();
+    let mut rx = fx.live();
+    fx.store.fail_read_backs(true);
+    let made = create.await;
+    fx.store.fail_read_backs(false);
+
+    let agent = made.unwrap_or_else(|e| panic!("the agent was not made: {e}"));
+    let created = loop {
+        if let Event {
+            kind: EventKind::AgentCreated(made),
+            ..
+        } = rx
+            .recv()
+            .await
+            .unwrap_or_else(|e| panic!("no agent_created: {e}"))
+        {
+            break made;
+        }
+    };
+    assert_eq!(created, agent);
+    let read = fx
+        .store
+        .get_agent(agent.id)
+        .await
+        .unwrap_or_else(|e| panic!("the agent was not read: {e:?}"));
+    assert_eq!(read.as_ref(), Some(&agent));
+    let lines = log.lines("could not be read back");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("unreadable"), "{lines:?}");
+    assert!(log.lines("my-repo").is_empty());
+    assert!(log.lines("agent/").is_empty());
+    agent
+}
+
+#[tokio::test]
+async fn a_chat_agent_whose_read_back_fails_is_answered_and_announced_as_saved() {
+    let fx = fixture(vec![]).await;
+
+    let agent = made_while_read_backs_fail(&fx, fx.svc.create_agent(fx.repo.id)).await;
+
+    assert!(agent.has_set);
+    assert_eq!(
+        agent.working_copies,
+        [AgentCopy {
+            repo_id: fx.repo.id,
+            name: "my-repo".into(),
+            branch: agent.branch.clone(),
+            base: Some("main".into()),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_of_one_worktree_whose_read_back_fails_is_answered_and_announced_as_saved() {
+    let fx = fixture(vec![]).await;
+    let one_worktree = CreateAgentOptions {
+        base: Some("main".into()),
+        ..Default::default()
+    };
+
+    let agent =
+        made_while_read_backs_fail(&fx, fx.svc.create_agent_with(fx.repo.id, one_worktree)).await;
+
+    assert!(!agent.has_set);
+    assert_eq!(
+        agent.working_copies,
+        [AgentCopy {
+            repo_id: fx.repo.id,
+            name: "my-repo".into(),
+            branch: agent.branch.clone(),
+            base: Some("main".into()),
+        }]
+    );
+}
+
+/// The plan of a set of `fx`'s one repository, as a new copy named
+/// `my-repo` in `unit`.
+fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
+    use super::sets::{CopyPlace, Cut, Planned, SetPlan};
+    SetPlan {
+        unit: Some(unit),
+        branch: None,
+        members: vec![Planned {
+            repo: fx.repo.clone(),
+            name: "my-repo".into(),
+            base: "main".into(),
+            start: "main".into(),
+            checkout: git::Checkout::Configured,
+            place: CopyPlace::New(Cut::FromStart),
+            git_error_passes: false,
+            ord: 0,
+        }],
+        outside: Vec::new(),
+        meta: None,
+        left_out_meta: None,
+        left_out: 0,
+        unshared: Vec::new(),
+        branch_from_sandbox: false,
+    }
+}
+
+#[tokio::test]
+async fn a_copy_s_place_deleted_from_disk_but_still_registered_is_used() {
+    let fx = fixture(vec![]).await;
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
+    let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let at = |dir: &Path| dir.to_string_lossy().into_owned();
+    git(
+        &fx.repo_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "left-behind",
+            "--",
+            &at(&place),
+        ],
+    );
+    // Deleted from disk, not by git: git still has it registered.
+    std::fs::remove_dir_all(&place).unwrap();
+    // Another worktree whose folder is gone keeps its registration: nothing is pruned.
+    let elsewhere = fx.tmp.path().join("elsewhere");
+    git(
+        &fx.repo_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "elsewhere",
+            "--",
+            &at(&elsewhere),
+        ],
+    );
+    std::fs::remove_dir_all(&elsewhere).unwrap();
+
+    let agent = fx
+        .svc
+        .make_set_agent(one_copy_plan(&fx, unit), CreateAgentOptions::default())
+        .await
+        .unwrap();
+
+    let branch = agent.branch.clone().unwrap();
+    assert_eq!(agent.primary_copy_folder(), place);
+    assert_eq!(git(&place, &["rev-parse", "--abbrev-ref", "HEAD"]), branch);
+    let listed = git(&fx.repo_dir, &["worktree", "list", "--porcelain"]);
+    assert_eq!(listed.matches("worktree ").count(), 3, "{listed}");
+    let mut expected = vec![
+        branch,
+        "elsewhere".into(),
+        "left-behind".into(),
+        "main".into(),
+    ];
+    expected.sort();
+    assert_eq!(branches(&fx), expected);
+}
+
+#[tokio::test]
+async fn a_stale_registration_that_cannot_be_removed_is_logged_by_its_code() {
+    let fx = fixture(vec![]).await;
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
+    let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let at = place.to_string_lossy().into_owned();
+    git(
+        &fx.repo_dir,
+        &["worktree", "add", "-q", "-b", "left-behind", "--", &at],
+    );
+    std::fs::remove_dir_all(&place).unwrap();
+    // git may not delete the registration: `.git/worktrees` may not be written.
+    let registry = fx.repo_dir.join(".git/worktrees");
+    let mode = |mode| std::fs::set_permissions(&registry, std::fs::Permissions::from_mode(mode));
+    mode(0o555).unwrap();
+    let (log, _capturing) = Log::capture();
+
+    let made = fx
+        .svc
+        .make_set_agent(one_copy_plan(&fx, unit), CreateAgentOptions::default())
+        .await;
+    mode(0o755).unwrap();
+
+    assert!(made.is_err());
+    let lines = log.lines("stale registration");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("could not be removed: git failed: "),
+        "{lines:?}"
+    );
+    assert!(log.lines(&fx.tmp.path().to_string_lossy()).is_empty());
+    assert!(log.lines("left-behind").is_empty());
+}
+
+#[tokio::test]
+async fn a_repository_whose_worktrees_cannot_be_listed_says_so_and_not_that_a_registration_stays() {
+    let fx = fixture(vec![]).await;
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
+    // The repository's `.git` now names a git folder that is not there: git cannot list its
+    // worktrees before the copy is made.
+    std::fs::rename(fx.repo_dir.join(".git"), fx.tmp.path().join("moved.git")).unwrap();
+    let nowhere = fx.tmp.path().join("nowhere");
+    std::fs::write(
+        fx.repo_dir.join(".git"),
+        format!("gitdir: {}\n", nowhere.display()),
+    )
+    .unwrap();
+    let (log, _capturing) = Log::capture();
+
+    let made = fx
+        .svc
+        .make_set_agent(one_copy_plan(&fx, unit), CreateAgentOptions::default())
+        .await;
+
+    assert!(made.is_err());
+    let lines = log.lines("could not be listed");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("git failed: "), "{lines:?}");
+    assert!(log.lines("stale registration").is_empty());
+    assert!(log.lines(&fx.tmp.path().to_string_lossy()).is_empty());
+}
+
+#[tokio::test]
+async fn a_set_cut_by_the_daemon_s_stop_takes_back_what_it_made() {
+    let fx = fixture(vec![]).await;
+    let other_dir = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&other_dir).unwrap();
+    git(&other_dir, &["init", "-b", "main"]);
+    git(&other_dir, &["commit", "--allow-empty", "-m", "init"]);
+    let other = fx
+        .svc
+        .add_repo(&other_dir, AddSourceControl::Git)
+        .await
+        .unwrap();
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
+    let first = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    let mut plan = one_copy_plan(&fx, unit);
+    let second = super::sets::Planned {
+        repo: other.clone(),
+        name: "other-repo".into(),
+        ord: 1,
+        ..one_copy_plan(&fx, unit).members.remove(0)
+    };
+    plan.members.push(second);
+    // The second copy's repository is held, as another making would hold it.
+    let held = fx.repo_coord.git_lock_of(&other).await;
+    let making = tokio::spawn({
+        let svc = fx.svc.clone();
+        async move {
+            svc.make_set_agent(plan, CreateAgentOptions::default())
+                .await
+        }
+    });
+    for _ in 0..400 {
+        if first.join(".git").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(first.join(".git").exists(), "the first copy was never made");
+
+    fx.tasks.cancel();
+    let made = tokio::time::timeout(Duration::from_secs(10), making).await;
+    drop(held);
+
+    let made = made
+        .unwrap_or_else(|_| panic!("the making never answered"))
+        .unwrap();
+    let Err(ServiceError::Set(refusal)) = made else {
+        panic!("the making was not refused: {made:?}")
+    };
+    assert_eq!(refusal.code.code(), "working_copies_unavailable");
+    assert_eq!(refusal.sentence, "The daemon is stopping.");
+    assert!(!first.exists(), "the first copy is taken back");
+    assert!(!fx.paths.unit_dir(&unit).exists());
+    assert_eq!(branches(&fx), ["main"]);
+    assert_eq!(
+        git(&other_dir, &["branch", "--format=%(refname:short)"]),
+        "main"
+    );
+    for dir in [&fx.repo_dir, &other_dir] {
+        let worktrees = git(dir, &["worktree", "list", "--porcelain"]);
+        assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    }
+}
+
+/// `one_copy_plan` with `repo`'s copy, `other-repo`, after the first.
+fn two_copy_plan(fx: &Fx, unit: UnitKey, repo: &Repo) -> super::sets::SetPlan {
+    let mut plan = one_copy_plan(fx, unit);
+    let second = super::sets::Planned {
+        repo: repo.clone(),
+        name: "other-repo".into(),
+        ord: 1,
+        ..one_copy_plan(fx, unit).members.remove(0)
+    };
+    plan.members.push(second);
+    plan
+}
+
+#[tokio::test]
+async fn a_set_member_whose_row_cannot_be_read_is_refused_without_the_row_s_text() {
+    let fx = fixture(vec![]).await;
+    let other = other_repo(&fx).await;
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
+    let plan = two_copy_plan(&fx, unit, &other);
+    // Read when the set was planned; then written as a later build could.
+    write_repo_unreadable(&fx.store, other.id).await;
+    let (log, _capturing) = Log::capture();
+
+    let made = fx
+        .svc
+        .make_set_agent(plan, CreateAgentOptions::default())
+        .await;
+
+    let e = made.expect_err("a set whose repository cannot be read is refused");
+    assert_eq!(
+        e.status_and_code(),
+        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "store_error")
+    );
+    assert_eq!(
+        e.to_string(),
+        "store: corrupt stored value: a repository of this set cannot be read"
+    );
+    let lines = log.lines(&other.id.to_string());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("unreadable"), "{lines:?}");
+    assert!(log.lines("unknown variant").is_empty());
+    assert!(!fx.paths.unit_dir(&unit).exists(), "nothing is made");
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_set_agent_whose_read_back_fails_is_answered_with_the_copies_it_kept() {
+    // The unit's first agent made both copies; a second keeps my-repo's as it is and leaves
+    // other-repo's outside its set. Answered while read-backs fail, it holds every live copy
+    // of the unit in their order, as a read does.
+    let fx = fixture(vec![]).await;
+    let other = other_repo(&fx).await;
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
+    fx.svc
+        .make_set_agent(
+            two_copy_plan(&fx, unit, &other),
+            CreateAgentOptions::default(),
+        )
+        .await
+        .unwrap();
+    let rows = fx.store.live_copies(unit).await.unwrap();
+    let row_of = |repo: RepoId| {
+        rows.iter()
+            .find(|row| row.repo_id == repo)
+            .cloned()
+            .unwrap()
+    };
+    let mut plan = one_copy_plan(&fx, unit);
+    plan.branch = Some(row_of(fx.repo.id).branch);
+    plan.members[0].place = super::sets::CopyPlace::Reuse(row_of(fx.repo.id));
+    plan.outside = vec![row_of(other.id)];
+
+    let agent = made_while_read_backs_fail(
+        &fx,
+        fx.svc.make_set_agent(plan, CreateAgentOptions::default()),
+    )
+    .await;
+
+    let names: Vec<&str> = agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.as_str())
+        .collect();
+    assert_eq!(names, ["my-repo", "other-repo"]);
+}
+
+/// A Docker Sandboxes start of an intent of `fx`'s repository that names no other one,
+/// planned while the store cannot answer whether META joins: it is one repository's (no
+/// plan), and `log` holds one line with `code`, by the intent's id, and nothing of `unread`
+/// (the store's own text) or of the canary.
+async fn meta_unread_leaves_one_repository(fx: &Fx, log: &Log, code: &str, unread: &str) {
+    let intent = intent_in(fx.repo.id, "fix-login", IntentState::Complete, false);
+
+    let plan = fx
+        .svc
+        .plan_sandbox_intent_set(&intent, &fx.repo, None)
+        .await
+        .unwrap_or_else(|e| panic!("the start was refused: {e}"));
+
+    assert!(plan.is_none(), "{code}: the start was planned as a set");
+    let lines = log.lines(code);
+    assert_eq!(lines.len(), 1, "{code}: {lines:?}");
+    assert!(lines[0].contains(&intent.id.to_string()), "{lines:?}");
+    assert!(!unread.is_empty());
+    assert!(
+        log.lines(unread).is_empty(),
+        "{code}: the store's text was logged"
+    );
+    assert!(log.lines("SECRET-CANARY").is_empty(), "{code}");
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_start_whose_meta_choice_cannot_be_read_logs_a_code() {
+    let (log, _capturing) = Log::capture();
+    let fx = fixture(vec![]).await;
+    fx.store
+        .set_setting(
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
+            &serde_json::json!({ "meta_repo_id": "SECRET-CANARY" }),
+        )
+        .await
+        .unwrap();
+    let unread = fx
+        .store
+        .get_setting::<helmsmith_protocol::feedback::FeedbackSettings>(
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the choice was read"))
+        .to_string();
+
+    meta_unread_leaves_one_repository(&fx, &log, "meta_unreadable", &unread).await;
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_start_whose_meta_cannot_be_checked_logs_a_code() {
+    // META is another repository whose folder is there; whether an open sandboxed folder
+    // agent holds it cannot be checked, since the open agents cannot be read.
+    let (log, _capturing) = Log::capture();
+    let fx = fixture(vec![]).await;
+    let meta = other_repo(&fx).await;
+    fx.store
+        .set_setting(
+            helmsmith_protocol::feedback::FEEDBACK_KEY,
+            &helmsmith_protocol::feedback::FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    let open = agent_with_no_set(&fx.repo, fx.tmp.path().join("open"));
+    fx.store
+        .insert_agent_with_copies(&open, None, &[], &[])
+        .await
+        .unwrap();
+    write_agent_unreadable(&fx.store, open.id).await;
+    let unread = fx
+        .store
+        .list_agents(false)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the agents were read"))
+        .to_string();
+
+    meta_unread_leaves_one_repository(&fx, &log, "meta_unchecked", &unread).await;
+}
+
+#[tokio::test]
+async fn a_copy_cut_from_a_tag_is_taken_back_with_the_branch_it_made() {
+    // The commit the copy's new branch was made at is read from that branch once the add is
+    // done: the start, a tag here, names no local branch.
+    let fx = fixture(vec![]).await;
+    git(&fx.repo_dir, &["tag", "v1"]);
+    let unit = UnitKey::Session(helmsmith_protocol::ids::WorkSessionId::new());
+    let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    let mut plan = one_copy_plan(&fx, unit);
+    for member in &mut plan.members {
+        member.start = "v1".into();
+    }
+    refuse_new_agents(&fx.store, true).await;
+
+    let made = fx
+        .svc
+        .make_set_agent(plan, CreateAgentOptions::default())
+        .await;
+    refuse_new_agents(&fx.store, false).await;
+
+    assert!(matches!(made, Err(ServiceError::Store(_))), "{made:?}");
+    assert_eq!(branches(&fx), ["main"], "the copy's branch is deleted");
+    assert!(!place.exists());
+    let worktrees = git(&fx.repo_dir, &["worktree", "list", "--porcelain"]);
+    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_be_saved_leaves_no_worktree_and_no_branch() {
+    let fx = fixture(vec![]).await;
+    let opts = || CreateAgentOptions {
+        branch: Some("intent/unsaved".into()),
+        intent_id: Some(IntentId::new()),
+        system_prompt_append: Some("x".into()),
+        base: None,
+        program: AgentProgram::ClaudeCode,
+        isolation: Isolation::Worktree,
+        env: None,
+        sandbox: None,
+    };
+    refuse_new_agents(&fx.store, true).await;
+
+    // A branch that was asked for, and one the daemon names itself.
+    let err = fx
+        .svc
+        .create_agent_with(fx.repo.id, opts())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::Store(_)), "{err:?}");
+    let err = fx.svc.create_agent(fx.repo.id).await.unwrap_err();
+    assert!(matches!(err, ServiceError::Store(_)), "{err:?}");
+
+    assert_eq!(
+        branches(&fx),
+        ["main"],
+        "only the user's own branch is left"
+    );
+    let worktrees = git(&fx.repo_dir, &["worktree", "list", "--porcelain"]);
+    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    let folder = fx.paths.repo_worktrees_dir(&fx.repo);
+    assert!(!folder.join("intent-unsaved").exists());
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    // Nor the chat agent's session folder.
+    let sessions: Vec<_> = std::fs::read_dir(fx.paths.worktrees_dir())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("session-"))
+        .collect();
+    assert!(sessions.is_empty(), "{sessions:?}");
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+
+    // So the same branch is free for the next try.
+    refuse_new_agents(&fx.store, false).await;
+    let agent = fx.svc.create_agent_with(fx.repo.id, opts()).await.unwrap();
+    assert_eq!(agent.branch.as_deref(), Some("intent/unsaved"));
+    assert_eq!(branches(&fx), ["intent/unsaved", "main"]);
+}
+
+#[tokio::test]
+async fn an_unsaved_agents_branch_is_kept_once_it_holds_work() {
+    // Only a branch with nothing of its own is deleted: one that moved
+    // on has commits nothing else may hold.
+    let fx = fixture(vec![]).await;
+    git(&fx.repo_dir, &["branch", "moved-on"]);
+    git(&fx.repo_dir, &["checkout", "-q", "moved-on"]);
+    git(&fx.repo_dir, &["commit", "--allow-empty", "-m", "work"]);
+    git(&fx.repo_dir, &["checkout", "-q", "main"]);
+
+    let made_from = |branch: &'static str, base: &'static str| {
+        let repo = fx.repo_dir.clone();
+        async move {
+            git::delete_branch_made_from(&repo, branch, base)
+                .await
+                .unwrap()
+        }
+    };
+
+    assert!(!made_from("moved-on", "main").await, "it has a commit");
+    assert!(!made_from("moved-on", "no-such-base").await, "no base");
+    assert!(!made_from("no-such-branch", "main").await, "no branch");
+    assert_eq!(branches(&fx), ["main", "moved-on"]);
+
+    git(&fx.repo_dir, &["branch", "untouched"]);
+    assert!(made_from("untouched", "refs/heads/main").await);
+    assert_eq!(branches(&fx), ["main", "moved-on"]);
+
+    // The base gaining a commit since does not make the branch's own:
+    // everything on it is still on the base.
+    git(&fx.repo_dir, &["branch", "left-behind"]);
+    git(&fx.repo_dir, &["commit", "--allow-empty", "-m", "later"]);
+    assert!(made_from("left-behind", "main").await);
+    assert_eq!(branches(&fx), ["main", "moved-on"]);
+}
+
+#[test]
+fn a_taken_worktree_folder_is_a_conflict_like_a_taken_branch() {
+    let taken = |e: GitError| ServiceError::Git(e).status_and_code();
+    assert_eq!(
+        taken(GitError::WorktreeExists("/home/worktrees/app/a-b".into())),
+        (StatusCode::CONFLICT, "worktree_exists")
+    );
+    assert_eq!(
+        taken(GitError::BranchExists("a/b".into())),
+        (StatusCode::CONFLICT, "branch_exists")
+    );
+}
+
+#[tokio::test]
+async fn two_repositories_with_the_same_folder_name_keep_their_worktrees_apart() {
+    let fx = fixture(vec![]).await;
+    // A second repository whose folder is also called `my-repo`.
+    let other_dir = fx.tmp.path().join("elsewhere").join("my-repo");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    git(&other_dir, &["init", "-b", "main"]);
+    git(&other_dir, &["commit", "--allow-empty", "-m", "init"]);
+    let other = fx
+        .svc
+        .add_repo(&other_dir, AddSourceControl::Git)
+        .await
+        .unwrap();
+    let on = |branch: &str| CreateAgentOptions {
+        branch: Some(branch.into()),
+        ..CreateAgentOptions::default()
+    };
+
+    let first = fx
+        .svc
+        .create_agent_with(fx.repo.id, on("intent/same"))
+        .await
+        .unwrap();
+    let second = fx
+        .svc
+        .create_agent_with(other.id, on("intent/same"))
+        .await
+        .unwrap();
+
+    assert_eq!(first.branch.as_deref(), Some("intent/same"));
+    assert_eq!(second.branch.as_deref(), Some("intent/same"));
+    assert_ne!(first.worktree_path, second.worktree_path);
+    for (agent, repo_dir) in [(&first, &fx.repo_dir), (&second, &other_dir)] {
+        assert_eq!(
+            git(&agent.worktree_path, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "intent/same"
+        );
+        // The worktree belongs to its own repository.
+        let listed = git(repo_dir, &["worktree", "list", "--porcelain"]);
+        assert_eq!(listed.matches("worktree ").count(), 2, "{listed}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_can_start_from_another_branch() {
+    let fx = fixture(vec![]).await;
+    let main_tip = git(&fx.repo_dir, &["rev-parse", "main"]);
+    git(&fx.repo_dir, &["switch", "-c", "feedback/x"]);
+    let folder = fx.repo_dir.join("docs/issues/x");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("issue.md"), "# Fix the zoom\n").unwrap();
+    git(&fx.repo_dir, &["add", "--", "docs/issues/x/issue.md"]);
+    git(
+        &fx.repo_dir,
+        &["commit", "-m", "docs(issues): Fix the zoom"],
+    );
+    git(&fx.repo_dir, &["switch", "main"]);
+    // A tag of the same name on `main`: the base is read as a local branch.
+    git(&fx.repo_dir, &["tag", "feedback/x", "main"]);
+
+    let agent = fx
+        .svc
+        .create_agent_with(
+            fx.repo.id,
+            CreateAgentOptions {
+                base: Some("feedback/x".into()),
+                branch: Some("intent/y".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(agent.branch.as_deref(), Some("intent/y"));
+    assert!(agent.worktree_path.join("docs/issues/x/issue.md").is_file());
+    // Succeeds only when the base is an ancestor of the agent's branch.
+    git(
+        &fx.repo_dir,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            "refs/heads/feedback/x",
+            "intent/y",
+        ],
+    );
+    assert_eq!(
+        git(&fx.repo_dir, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+
+    // Without a base the agent starts from the default branch.
+    let plain = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    assert!(!plain.worktree_path.join("docs/issues/x").exists());
+    assert_eq!(
+        git(
+            &fx.repo_dir,
+            &["rev-parse", plain.branch.as_deref().unwrap()]
+        ),
+        main_tip
+    );
+}
+
+#[tokio::test]
+async fn send_message_persists_and_streams_reply() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text("Hello"),
+        text(", world"),
+        completed("s1", Some("Hello, world")),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    let mut drx = fx.deltas(agent.id);
+
+    let user = fx.svc.send_message(agent.id, "hi".into()).await.unwrap();
+    assert_eq!(
+        (user.role, user.text.as_str(), user.seq),
+        (Role::User, "hi", 1)
+    );
+    assert_eq!(user.agent_id, agent.id);
+
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        describe_all(&events),
+        [
+            "User: hi",
+            "state Working",
+            "Assistant: Hello, world",
+            "state Done",
+        ]
+    );
+    let mut deltas = Vec::new();
+    while let Ok(d) = drx.try_recv() {
+        assert_eq!(d.message_id, user.id);
+        if let DeltaItem::Text { text, .. } = d.item {
+            deltas.push(text);
+        }
+    }
+    assert_eq!(deltas, ["Hello", ", world"]);
+    assert!(matches!(&events[0], EventKind::MessageAppended(m) if *m == user));
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "hi".to_string()),
+            (Role::Assistant, "Hello, world".to_string())
+        ]
+    );
+    let stored = fx.agent(agent.id).await;
+    assert_eq!(stored.state, AgentState::Done);
+    assert_eq!(stored.harness_session_id.as_deref(), Some("s1"));
+    let reqs = fx.harness.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].prompt, "hi");
+    // Its program starts in its own repository's copy.
+    assert_eq!(reqs[0].cwd, agent.primary_copy_folder());
+    assert_eq!(reqs[0].resume_session_id, None);
+    assert_eq!(fx.svc.running_agent_count(), 0);
+}
+
+#[tokio::test]
+async fn second_send_while_running_is_turn_in_progress() {
+    let harness = FakeHarness::scripted(vec![vec![
+        started("s1"),
+        text("slow"),
+        completed("s1", None),
+    ]])
+    .with_delay(Duration::from_millis(100));
+    let fx = fixture_with(harness, NEVER_QUIET).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    assert!(!fx.svc.turn_in_flight(agent.id));
+    fx.svc.send_message(agent.id, "first".into()).await.unwrap();
+    assert_eq!(fx.svc.running_agent_count(), 1);
+    // In flight from the moment the message is accepted.
+    assert!(fx.svc.turn_in_flight(agent.id));
+    let err = fx
+        .svc
+        .send_message(agent.id, "second".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::TurnInProgress), "{err:?}");
+
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(fx.harness.requests().len(), 1);
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "first".to_string()),
+            (Role::Assistant, "slow".to_string())
+        ]
+    );
+    assert_eq!(fx.svc.running_agent_count(), 0);
+    assert!(!fx.svc.turn_in_flight(agent.id));
+}
+
+// Decision 182 (e): a message to an agent held for a change of its
+// program's sign-in folder, or for its delivery, is refused as for a turn
+// in flight (409 `turn_in_progress`; a delivery with its own sentence), keeps
+// nothing and runs nothing; the next message once the slot is free runs.
+#[tokio::test]
+async fn a_message_during_a_sign_in_change_or_a_delivery_is_refused_turn_in_progress() {
+    let fx = fixture(vec![a_turn()]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    for (slot, refused) in [
+        (Slot::SignInChange, ServiceError::TurnInProgress),
+        (Slot::Delivering, ServiceError::DeliveryInProgress),
+        (Slot::Cleaning, ServiceError::SandboxCleaning),
+    ] {
+        let held = fx.svc.reserve(agent.id, slot).unwrap();
+        let err = fx
+            .svc
+            .send_message(agent.id, "hi".into())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), refused.to_string(), "{slot:?}");
+        assert_eq!(
+            err.status_and_code(),
+            (StatusCode::CONFLICT, "turn_in_progress"),
+            "{slot:?}"
+        );
+        assert!(fx.messages(agent.id).await.is_empty(), "{slot:?}");
+        assert!(!fx.svc.turn_in_flight(agent.id), "{slot:?}: no turn counts");
+        drop(held);
+    }
+    assert!(fx.harness.requests().is_empty());
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "hi".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(fx.harness.requests().len(), 1);
+}
+
+// A clearing up of a sandbox after a turn takes the agent when it is free, and
+// waits for a turn, another clearing up, a sign-in change, a delivery or a
+// close.
+#[tokio::test]
+async fn a_clearing_up_takes_a_free_agent_and_waits_for_a_held_one() {
+    use super::sandboxes::CleaningSlot;
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    for slot in [
+        Slot::Turn,
+        Slot::Closing,
+        Slot::Cleaning,
+        Slot::SignInChange,
+        Slot::Delivering,
+    ] {
+        let held = fx.svc.reserve(agent.id, slot).unwrap();
+        let answer = match fx.svc.slot_for_cleaning(agent.id) {
+            CleaningSlot::Taken(_) => "taken",
+            CleaningSlot::Held => "wait more",
+        };
+        assert_eq!(answer, "wait more", "{slot:?}");
+        drop(held);
+    }
+    let taken = fx.svc.slot_for_cleaning(agent.id);
+    assert!(matches!(taken, CleaningSlot::Taken(_)));
+    // While it is taken, the agent is held for nothing else.
+    assert!(matches!(
+        fx.svc.reserve(agent.id, Slot::Turn),
+        Err(ServiceError::SandboxCleaning)
+    ));
+    assert!(!fx.svc.turn_in_flight(agent.id), "no turn counts");
+    assert_eq!(fx.svc.running_agent_count(), 0);
+    drop(taken);
+    assert!(fx.svc.reserve(agent.id, Slot::Turn).is_ok());
+}
+
+#[tokio::test]
+async fn session_id_is_saved_and_reused_on_next_turn() {
+    let fx = fixture(vec![
+        vec![started("s1"), text("one"), completed("s1", Some("one"))],
+        // No deltas: the reply falls back to the result text.
+        vec![completed("s1", Some("two"))],
+    ])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "a".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        fx.agent(agent.id).await.harness_session_id.as_deref(),
+        Some("s1")
+    );
+    fx.svc.send_message(agent.id, "b".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+
+    let reqs = fx.harness.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].resume_session_id, None);
+    assert_eq!(reqs[1].resume_session_id.as_deref(), Some("s1"));
+    assert_eq!(
+        fx.messages(agent.id).await.last().unwrap(),
+        &(Role::Assistant, "two".to_string())
+    );
+}
+
+#[tokio::test]
+async fn harness_failure_marks_agent_dead_and_keeps_session_id() {
+    let fx = fixture(vec![vec![started("s1"), text("partial"), failed("boom")]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    let mut drx = fx.deltas(agent.id);
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        describe_all(&events),
+        [
+            "User: go",
+            "state Working",
+            "Assistant: partial",
+            "Assistant: Agent process failed: boom",
+            "state Dead",
+        ]
+    );
+    assert_eq!(texts(&mut drx), ["partial"]);
+    let stored = fx.agent(agent.id).await;
+    assert_eq!(stored.state, AgentState::Dead);
+    assert_eq!(stored.harness_session_id.as_deref(), Some("s1"));
+    assert_eq!(fx.messages(agent.id).await.len(), 3);
+    assert_eq!(fx.svc.running_agent_count(), 0);
+}
+
+#[tokio::test]
+async fn stream_end_without_completion_marks_agent_dead() {
+    let fx = fixture(vec![vec![started("s1"), text("half")]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let stored = fx.agent(agent.id).await;
+    assert_eq!(stored.state, AgentState::Dead);
+    assert_eq!(stored.harness_session_id.as_deref(), Some("s1"));
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "go".to_string()),
+            (Role::Assistant, "half".to_string()),
+            (
+                Role::Assistant,
+                "Agent process failed: stream ended before the turn completed".to_string()
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn error_result_marks_agent_dead() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        HarnessEvent::TurnCompleted {
+            session_id: "s1".into(),
+            is_error: true,
+            result_text: Some("Credit balance is too low".into()),
+        },
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let stored = fx.agent(agent.id).await;
+    assert_eq!(stored.state, AgentState::Dead);
+    assert_eq!(stored.harness_session_id.as_deref(), Some("s1"));
+    assert_eq!(
+        fx.messages(agent.id).await.last().unwrap(),
+        &(
+            Role::Assistant,
+            "Agent process failed: Credit balance is too low".to_string()
+        )
+    );
+}
+
+#[tokio::test]
+async fn failure_after_completed_reply_marks_agent_dead() {
+    // What the Claude harness emits when the CLI prints a result, then exits non-zero.
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text("hi"),
+        completed("s1", Some("hi")),
+        failed("claude exited with exit status: 3"),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        describe_all(&events),
+        [
+            "User: go",
+            "state Working",
+            "Assistant: hi",
+            "Assistant: Agent process failed: claude exited with exit status: 3",
+            "state Dead",
+        ]
+    );
+    assert_eq!(
+        fx.agent(agent.id).await.harness_session_id.as_deref(),
+        Some("s1")
+    );
+}
+
+#[tokio::test]
+async fn dead_agent_can_be_messaged_again_and_resumes() {
+    let fx = fixture(vec![
+        vec![started("s1"), failed("crashed")],
+        vec![started("s1"), text("back"), completed("s1", Some("back"))],
+    ])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "one".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Dead);
+
+    fx.svc.send_message(agent.id, "two".into()).await.unwrap();
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        describe_all(&events),
+        [
+            "User: two",
+            "state Working",
+            "Assistant: back",
+            "state Done"
+        ]
+    );
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Done);
+    assert_eq!(
+        fx.harness.requests()[1].resume_session_id.as_deref(),
+        Some("s1")
+    );
+}
+
+#[tokio::test]
+async fn silent_turn_becomes_quiet_then_working_on_next_event() {
+    // Every event arrives 400ms after the previous one; quiet after 50ms.
+    let harness = FakeHarness::scripted(vec![vec![text("hello"), completed("s1", None)]])
+        .with_delay(Duration::from_millis(400));
+    let fx = fixture_with(harness, Duration::from_millis(50)).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "hi".into()).await.unwrap();
+    let mut events = recv_until(&mut rx, |k| is_state(k, AgentState::Quiet)).await;
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Quiet);
+    assert_eq!(fx.svc.running_agent_count(), 1);
+
+    events.extend(until_turn_ends(&mut rx, agent.id).await);
+    assert_eq!(
+        describe_all(&events),
+        [
+            "User: hi",
+            "state Working",
+            "state Quiet",
+            "state Working",
+            "state Quiet",
+            "state Working",
+            "Assistant: hello",
+            "state Done",
+        ]
+    );
+    assert_eq!(fx.svc.running_agent_count(), 0);
+}
+
+#[tokio::test]
+async fn closed_agent_rejects_messages() {
+    let fx = fixture(vec![vec![completed("s1", Some("never"))]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    fx.svc.close_agent(agent.id).await.unwrap();
+
+    let err = fx
+        .svc
+        .send_message(agent.id, "hello?".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::AgentClosed), "{err:?}");
+    let err = fx.svc.close_agent(agent.id).await.unwrap_err();
+    assert!(matches!(err, ServiceError::AgentClosed), "{err:?}");
+    assert!(fx.messages(agent.id).await.is_empty());
+    assert!(fx.harness.requests().is_empty());
+    assert_eq!(fx.svc.running_agent_count(), 0);
+}
+
+#[tokio::test]
+async fn close_while_turn_running_is_turn_in_progress() {
+    let harness = FakeHarness::scripted(vec![vec![started("s1"), completed("s1", Some("ok"))]])
+        .with_delay(Duration::from_millis(100));
+    let fx = fixture_with(harness, NEVER_QUIET).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    let err = fx.svc.close_agent(agent.id).await.unwrap_err();
+    assert!(matches!(err, ServiceError::TurnInProgress), "{err:?}");
+    assert!(fx.agent(agent.id).await.closed_at.is_none());
+
+    until_turn_ends(&mut rx, agent.id).await;
+    fx.svc.close_agent(agent.id).await.unwrap();
+    assert!(fx.agent(agent.id).await.closed_at.is_some());
+}
+
+#[tokio::test]
+async fn concurrent_creates_get_distinct_names_and_colors() {
+    let fx = fixture(vec![]).await;
+    let (a, b, c) = tokio::join!(
+        fx.svc.create_agent(fx.repo.id),
+        fx.svc.create_agent(fx.repo.id),
+        fx.svc.create_agent(fx.repo.id),
+    );
+    let agents = [a.unwrap(), b.unwrap(), c.unwrap()];
+    let mut names: Vec<_> = agents.iter().map(|a| a.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Earth", "Mercury", "Venus"]);
+    for (i, x) in agents.iter().enumerate() {
+        for y in &agents[i + 1..] {
+            assert_ne!(x.color, y.color);
+        }
+    }
+}
+
+#[tokio::test]
+async fn tool_use_appends_tool_message() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        HarnessEvent::ToolUse {
+            name: "Bash".into(),
+            summary: "ls -la".into(),
+        },
+        text("listed"),
+        completed("s1", Some("listed")),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "ls".into()).await.unwrap();
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    assert!(describe_all(&events).contains(&"Tool: Bash: ls -la".to_string()));
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "ls".to_string()),
+            (Role::Tool, "Bash: ls -la".to_string()),
+            (Role::Assistant, "listed".to_string()),
+        ]
+    );
+}
+
+fn block() -> HarnessEvent {
+    HarnessEvent::TextBlockStarted
+}
+
+fn tool(name: &str, summary: &str) -> HarnessEvent {
+    HarnessEvent::ToolUse {
+        name: name.into(),
+        summary: summary.into(),
+    }
+}
+
+#[tokio::test]
+async fn text_around_a_tool_call_is_saved_in_order() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        block(),
+        text("I'll check."),
+        tool("Bash", "ls"),
+        block(),
+        text("Done."),
+        completed("s1", Some("Done.")),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        describe_all(&events),
+        [
+            "User: go",
+            "state Working",
+            "Assistant: I'll check.",
+            "Tool: Bash: ls",
+            "Assistant: Done.",
+            "state Done",
+        ]
+    );
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "go".to_string()),
+            (Role::Assistant, "I'll check.".to_string()),
+            (Role::Tool, "Bash: ls".to_string()),
+            (Role::Assistant, "Done.".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn separate_text_blocks_are_saved_as_paragraphs() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        block(),
+        text("One"),
+        text(" more."),
+        block(),
+        text("Two."),
+        completed("s1", Some("Two.")),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    let mut drx = fx.deltas(agent.id);
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    // Live deltas are passed on as the text was kept: a new block's with
+    // the blank line before it.
+    assert_eq!(
+        describe_all(&events),
+        [
+            "User: go",
+            "state Working",
+            "Assistant: One more.\n\nTwo.",
+            "state Done",
+        ]
+    );
+    assert_eq!(texts(&mut drx), ["One", " more.", "\n\nTwo."]);
+}
+
+#[tokio::test]
+async fn a_reply_s_next_text_block_streams_with_its_blank_line() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text("One."),
+        block(),
+        text("Two."),
+        completed("s1", Some("Two.")),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    let mut drx = fx.deltas(agent.id);
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let streamed = texts(&mut drx).concat();
+    let stored = fx.messages(agent.id).await;
+    assert_eq!(stored[1], (Role::Assistant, "One.\n\nTwo.".to_string()));
+    assert_eq!(
+        streamed, stored[1].1,
+        "the streamed reply differs from the stored one"
+    );
+}
+
+#[tokio::test]
+async fn result_text_is_not_saved_again_after_streamed_text() {
+    // The result repeats the last text; it was already saved before the tool.
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text("Checking."),
+        tool("Read", "a.txt"),
+        completed("s1", Some("Checking.")),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "go".to_string()),
+            (Role::Assistant, "Checking.".to_string()),
+            (Role::Tool, "Read: a.txt".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn turn_without_any_text_saves_no_assistant_message() {
+    let fx = fixture(vec![vec![started("s1"), block(), completed("s1", None)]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        describe_all(&events),
+        ["User: go", "state Working", "state Done"]
+    );
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [(Role::User, "go".to_string())]
+    );
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Done);
+}
+
+#[tokio::test]
+async fn failure_after_a_tool_keeps_text_in_order() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text("I'll check."),
+        tool("Bash", "ls"),
+        text("half"),
+        failed("boom"),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "go".to_string()),
+            (Role::Assistant, "I'll check.".to_string()),
+            (Role::Tool, "Bash: ls".to_string()),
+            (Role::Assistant, "half".to_string()),
+            (Role::Assistant, "Agent process failed: boom".to_string()),
+        ]
+    );
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Dead);
+}
+
+/// A harness whose stream panics, standing in for a bug in turn handling.
+struct PanickingHarness;
+
+#[async_trait]
+impl Harness for PanickingHarness {
+    async fn run_turn(
+        &self,
+        _req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        Ok(stream::once(async { panic!("harness stream exploded") }).boxed())
+    }
+
+    async fn run_structured(
+        &self,
+        _req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        Err(HarnessError::Failed("not used".into()))
+    }
+}
+
+#[tokio::test]
+async fn panicking_turn_marks_agent_dead_and_frees_the_agent() {
+    let fx = fixture(vec![]).await;
+    let svc = fx.svc_with(Arc::new(PanickingHarness), None, None, None);
+    let agent = svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Dead);
+    let (role, last) = fx.messages(agent.id).await.pop().unwrap();
+    assert_eq!(role, Role::Assistant);
+    assert!(
+        last.starts_with("Agent process failed:") && last.contains("harness stream exploded"),
+        "{last}"
+    );
+    assert_eq!(svc.running_agent_count(), 0);
+    // The agent is not stuck: it accepts the next message.
+    svc.send_message(agent.id, "again".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+}
+
+struct DynamicPanickingHarness {
+    secret: String,
+}
+
+#[async_trait]
+impl Harness for DynamicPanickingHarness {
+    async fn run_turn(
+        &self,
+        _req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        let secret = self.secret.clone();
+        Ok(stream::once(async move { panic!("leaked outside turn masker: {secret}") }).boxed())
+    }
+
+    async fn run_structured(
+        &self,
+        _req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        Err(HarnessError::Failed("not used".into()))
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn dynamic_string_panic_payload_is_withheld_from_message_and_log() {
+    let fx = fixture(vec![]).await;
+    let non_turn_secret = "non-turn-5ecret-tok_9876543210";
+    let svc = fx.svc_with(
+        Arc::new(DynamicPanickingHarness {
+            secret: non_turn_secret.to_owned(),
+        }),
+        None,
+        None,
+        None,
+    );
+    let agent = svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    let (log, _capturing) = Log::capture();
+
+    svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Dead);
+    assert_eq!(svc.running_agent_count(), 0);
+    let (role, last) = fx.messages(agent.id).await.pop().unwrap();
+    assert_eq!(role, Role::Assistant);
+    let withheld = format!(
+        "turn aborted: panic: {}",
+        helmsmith_kernel::lifecycle::PANIC_MESSAGE_WITHHELD
+    );
+    assert!(
+        last.contains(&withheld) && !last.contains(non_turn_secret),
+        "expected withheld panic message without secret, got: {last}"
+    );
+    let aborted_logs = log.lines("turn aborted");
+    assert!(
+        aborted_logs.iter().any(|line| line.contains(&withheld)),
+        "expected withheld panic in log, got: {aborted_logs:?}"
+    );
+    for line in log.lines("") {
+        assert!(
+            !line.contains(non_turn_secret),
+            "panic leaked secret into log: {line}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unknown_ids_are_not_found() {
+    let fx = fixture(vec![]).await;
+    let err = fx.svc.create_agent(RepoId::new()).await.unwrap_err();
+    assert!(matches!(err, ServiceError::RepoNotFound), "{err:?}");
+    let err = fx
+        .svc
+        .send_message(AgentId::new(), "x".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::AgentNotFound), "{err:?}");
+    let err = fx.svc.close_agent(AgentId::new()).await.unwrap_err();
+    assert!(matches!(err, ServiceError::AgentNotFound), "{err:?}");
+    assert_eq!(fx.svc.running_agent_count(), 0);
+    assert!(fx.harness.requests().is_empty());
+}
+
+#[tokio::test]
+async fn add_repo_validates_and_records_root() {
+    let fx = fixture(vec![]).await;
+    assert_eq!(fx.repo.default_branch(), Some("main"));
+    assert_eq!(
+        std::fs::canonicalize(&fx.repo.path).unwrap(),
+        std::fs::canonicalize(&fx.repo_dir).unwrap()
+    );
+    assert_eq!(fx.store.list_repos().await.unwrap(), vec![fx.repo.clone()]);
+
+    let sub = fx.repo_dir.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let err = fx
+        .svc
+        .add_repo(&sub, AddSourceControl::Git)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Store(StoreError::DuplicateRepoPath)),
+        "{err:?}"
+    );
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let err = fx
+        .svc
+        .add_repo(&plain, AddSourceControl::Git)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Git(GitError::NotAGitRepo)),
+        "{err:?}"
+    );
+}
+
+/// A plain repository at `<tmp>/<name>`, a folder added with no source
+/// control.
+async fn add_plain(fx: &Fx, name: &str) -> Repo {
+    let dir = fx.tmp.path().join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    fx.svc.add_repo(&dir, AddSourceControl::None).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_on_a_plain_repository_works_in_the_folder_itself() {
+    let fx = fixture(vec![a_turn()]).await;
+    // The folder is a git repository of its own, added as a plain
+    // folder: no worktree and no branch may be made in it.
+    let dir = fx.tmp.path().join("notes");
+    std::fs::create_dir(&dir).unwrap();
+    git(&dir, &["init", "-b", "main"]);
+    git(&dir, &["commit", "--allow-empty", "-m", "init"]);
+    let plain = fx.svc.add_repo(&dir, AddSourceControl::None).await.unwrap();
+    let untouched = |dir: &Path| {
+        let heads = git(
+            dir,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        );
+        assert_eq!(heads, "main");
+        let listed = git(dir, &["worktree", "list", "--porcelain"]);
+        assert_eq!(listed.matches("worktree ").count(), 1, "{listed}");
+    };
+    let mut rx = fx.live();
+
+    let agent = fx.svc.create_agent(plain.id).await.unwrap();
+    assert_eq!(agent.worktree_path, plain.path);
+    assert_eq!(agent.branch, None);
+    assert!(agent.works_in_place());
+    assert_eq!(agent.state, AgentState::Idle);
+    assert_eq!(fx.agent(agent.id).await, agent);
+    assert_eq!(
+        rx.recv().await.unwrap().kind,
+        EventKind::AgentCreated(agent.clone())
+    );
+    assert!(!fx.paths.repo_worktrees_dir(&plain).exists());
+    untouched(&dir);
+
+    // One turn: the harness runs in the folder itself.
+    fx.svc.send_message(agent.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Done);
+    let reqs = fx.harness.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].cwd, plain.path);
+
+    // Options that name a branch or a base need source control.
+    for opts in [
+        CreateAgentOptions {
+            branch: Some("intent/x".into()),
+            ..Default::default()
+        },
+        CreateAgentOptions {
+            base: Some("main".into()),
+            ..Default::default()
+        },
+    ] {
+        let err = fx.svc.create_agent_with(plain.id, opts).await.unwrap_err();
+        assert!(matches!(err, ServiceError::NeedsSourceControl), "{err:?}");
+    }
+    // An agent that cannot be saved takes nothing away: the folder is
+    // the user's own.
+    refuse_new_agents(&fx.store, true).await;
+    let err = fx.svc.create_agent(plain.id).await.unwrap_err();
+    assert!(matches!(err, ServiceError::Store(_)), "{err:?}");
+    refuse_new_agents(&fx.store, false).await;
+    assert!(dir.join(".git").is_dir());
+    assert_eq!(
+        fx.store.list_agents(true).await.unwrap(),
+        vec![fx.agent(agent.id).await]
+    );
+    assert!(!fx.paths.repo_worktrees_dir(&plain).exists());
+    untouched(&dir);
+
+    // A folder that is gone has no directory to work in.
+    let gone = add_plain(&fx, "gone").await;
+    std::fs::remove_dir(&gone.path).unwrap();
+    let err = fx.svc.create_agent(gone.id).await.unwrap_err();
+    assert!(
+        matches!(&err, ServiceError::Git(GitError::PathNotFound(p)) if *p == gone.path),
+        "{err:?}"
+    );
+    assert_eq!(fx.store.list_agents(true).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn one_agent_works_in_a_plain_folder_at_a_time() {
+    let harness = FakeHarness::scripted(vec![a_turn(), a_turn(), a_turn()])
+        .with_delay(Duration::from_millis(500));
+    let fx = fixture_with(harness, NEVER_QUIET).await;
+    let plain = add_plain(&fx, "notes").await;
+    let a = fx.svc.create_agent(plain.id).await.unwrap();
+    let b = fx.svc.create_agent(plain.id).await.unwrap();
+    let c = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    assert!(!fx.svc.folder_busy(plain.id));
+    fx.svc.send_message(a.id, "go".into()).await.unwrap();
+    assert!(fx.svc.folder_busy(plain.id));
+    // The agent's own turn is answered first.
+    let err = fx.svc.send_message(a.id, "again".into()).await.unwrap_err();
+    assert!(matches!(err, ServiceError::TurnInProgress), "{err:?}");
+
+    let err = fx.svc.send_message(b.id, "go".into()).await.unwrap_err();
+    assert!(matches!(err, ServiceError::FolderBusy), "{err:?}");
+    assert_eq!(err.status_and_code(), (StatusCode::CONFLICT, "folder_busy"));
+    assert_eq!(err.to_string(), "Another agent is working in this folder.");
+    assert!(
+        fx.messages(b.id).await.is_empty(),
+        "the refused message is not kept"
+    );
+    assert!(!fx.svc.turn_in_flight(b.id));
+    assert_eq!(fx.agent(b.id).await.state, AgentState::Idle);
+
+    // Another repository is free.
+    fx.svc.send_message(c.id, "go".into()).await.unwrap();
+    assert!(!fx.svc.folder_busy(fx.repo.id));
+    assert_eq!(fx.svc.running_agent_count(), 2);
+    // A turn always ends before its folder is free.
+    let err = fx.svc.close_agent(a.id).await.unwrap_err();
+    assert!(matches!(err, ServiceError::TurnInProgress), "{err:?}");
+    assert!(fx.svc.folder_busy(plain.id));
+
+    until_turns_end(&mut rx, &[a.id, c.id]).await;
+    assert!(!fx.svc.folder_busy(plain.id));
+    fx.svc.send_message(b.id, "go".into()).await.unwrap();
+    assert!(fx.svc.folder_busy(plain.id));
+    until_turn_ends(&mut rx, b.id).await;
+    assert!(!fx.svc.folder_busy(plain.id));
+    assert_eq!(fx.harness.requests().len(), 3);
+    for id in [a.id, b.id, c.id] {
+        assert_eq!(fx.agent(id).await.state, AgentState::Done);
+    }
+    assert_eq!(
+        fx.messages(b.id).await,
+        [
+            (Role::User, "go".to_string()),
+            (Role::Assistant, "ok".to_string())
+        ]
+    );
+}
+
+/// A harness that cannot start a turn at all.
+struct UnstartableHarness;
+
+#[async_trait]
+impl Harness for UnstartableHarness {
+    async fn run_turn(
+        &self,
+        _req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        Err(HarnessError::Failed("could not start".into()))
+    }
+
+    async fn run_structured(
+        &self,
+        _req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        Err(HarnessError::Failed("not used".into()))
+    }
+}
+
+#[tokio::test]
+async fn a_reservation_dropped_with_its_folder_frees_both() {
+    let fx = fixture(vec![a_turn()]).await;
+    let plain = add_plain(&fx, "notes").await;
+    let a = fx.svc.create_agent(plain.id).await.unwrap();
+    let b = fx.svc.create_agent(plain.id).await.unwrap();
+    // A turn's claim given up before the turn runs (an early return, or
+    // a caller that stops waiting) is released by its `Drop`.
+    let mut r = fx.svc.reserve(a.id, Slot::Turn).unwrap();
+    r.claim_folder(plain.id).unwrap();
+    assert!(fx.svc.folder_busy(plain.id) && fx.svc.turn_in_flight(a.id));
+    drop(r);
+    assert!(!fx.svc.folder_busy(plain.id), "the folder is free");
+    assert!(!fx.svc.turn_in_flight(a.id), "and so is the agent");
+    // Another agent of the folder can send at once.
+    let mut rx = fx.live();
+    fx.svc.send_message(b.id, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, b.id).await;
+    assert!(!fx.svc.folder_busy(plain.id));
+    assert_eq!(fx.agent(b.id).await.state, AgentState::Done);
+}
+
+#[tokio::test]
+async fn a_turn_that_fails_frees_its_folder() {
+    let fx = fixture(vec![vec![failed("boom")], a_turn()]).await;
+    let plain = add_plain(&fx, "notes").await;
+    let a = fx.svc.create_agent(plain.id).await.unwrap().id;
+    let b = fx.svc.create_agent(plain.id).await.unwrap().id;
+    // A turn that reports a failure, one whose harness cannot start, and
+    // one that panics.
+    let failing: [Arc<dyn Harness>; 3] = [
+        Arc::new(fx.harness.clone()),
+        Arc::new(UnstartableHarness),
+        Arc::new(PanickingHarness),
+    ];
+    for harness in failing {
+        let svc = fx.svc_with(harness, None, None, None);
+        let mut rx = fx.live();
+        svc.send_message(a, "go".into()).await.unwrap();
+        assert!(svc.folder_busy(plain.id));
+        until_turn_ends(&mut rx, a).await;
+        assert_eq!(fx.agent(a).await.state, AgentState::Dead);
+        assert!(!svc.folder_busy(plain.id));
+        svc.send_message(b, "go".into()).await.unwrap();
+        until_turn_ends(&mut rx, b).await;
+        assert!(!svc.folder_busy(plain.id));
+    }
+}
+
+#[tokio::test]
+async fn two_agents_on_a_git_repository_still_work_at_once() {
+    let harness =
+        FakeHarness::scripted(vec![a_turn(), a_turn()]).with_delay(Duration::from_millis(200));
+    let fx = fixture_with(harness, NEVER_QUIET).await;
+    let a = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let b = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+
+    fx.svc.send_message(a.id, "go".into()).await.unwrap();
+    fx.svc.send_message(b.id, "go".into()).await.unwrap();
+    assert!(fx.svc.turn_in_flight(a.id) && fx.svc.turn_in_flight(b.id));
+    assert_eq!(fx.svc.running_agent_count(), 2);
+    assert!(!fx.svc.folder_busy(fx.repo.id));
+    until_turns_end(&mut rx, &[a.id, b.id]).await;
+    for id in [a.id, b.id] {
+        assert_eq!(fx.agent(id).await.state, AgentState::Done);
+    }
+    assert!(!fx.svc.folder_busy(fx.repo.id));
+}
+
+// ------------------------------------------------------------ recording
+
+fn usage(input_tokens: u64) -> TurnUsage {
+    TurnUsage {
+        input_tokens,
+        output_tokens: 13,
+        cache_creation_tokens: 22_678,
+        cache_read_tokens: 12_067,
+        cost_usd: Some(0.0920527),
+    }
+}
+
+fn turn_row(fx: &Fx, agent: &Agent, usage: TurnUsage) -> RunUsageRow {
+    RunUsageRow {
+        program: agent.program,
+        kind: RunKind::Turn,
+        agent_id: Some(agent.id),
+        intent_id: agent.intent_id,
+        ended_at: fx.clock.now(),
+        usage,
+    }
+}
+
+/// A `rejected` reading of the five-hour window.
+fn refused() -> RateLimitReading {
+    RateLimitReading {
+        status: PlanStatus::Rejected,
+        window: "five_hour".into(),
+        resets_at: Some(t("2026-11-28T17:40:00Z")),
+        utilization: Some(1.0),
+    }
+}
+
+/// `reading` as the store keeps it when the monitor's clock saw it.
+fn window(fx: &Fx, reading: RateLimitReading) -> PlanWindow {
+    PlanWindow {
+        program: AgentProgram::ClaudeCode,
+        window: reading.window,
+        status: reading.status,
+        utilization: reading.utilization,
+        resets_at: reading.resets_at,
+        seen_at: fx.clock.now(),
+    }
+}
+
+/// Sends a message to `agent` through `svc`, waits for the end of its
+/// turn and returns the state the agent ended in.
+async fn run_one_turn(fx: &Fx, svc: &AgentService, agent: AgentId) -> AgentState {
+    let mut rx = fx.live();
+    svc.send_message(agent, "go".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent).await;
+    fx.agent(agent).await.state
+}
+
+#[tokio::test]
+async fn a_turn_records_its_usage_and_the_plans_reading() {
+    let usage = usage(2);
+    let reading = RateLimitReading {
+        status: PlanStatus::AllowedWarning,
+        window: "five_hour".into(),
+        resets_at: Some(t("2026-11-28T17:40:00Z")),
+        utilization: Some(0.82),
+    };
+    let fx = fixture(vec![vec![
+        started("s1"),
+        HarnessEvent::RateLimit(reading),
+        text("Hi"),
+        HarnessEvent::Usage(usage),
+        completed("s1", Some("Hi")),
+    ]])
+    .await;
+    // A chat agent: started for no intent.
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+
+    assert_eq!(run_one_turn(&fx, &fx.svc, agent.id).await, AgentState::Done);
+    assert_eq!(
+        fx.store.run_usage_rows().await.unwrap(),
+        [RunUsageRow {
+            program: AgentProgram::ClaudeCode,
+            kind: RunKind::Turn,
+            agent_id: Some(agent.id),
+            intent_id: None,
+            ended_at: fx.clock.now(),
+            usage,
+        }]
+    );
+    assert_eq!(
+        fx.store.plan_windows().await.unwrap(),
+        [PlanWindow {
+            program: AgentProgram::ClaudeCode,
+            window: "five_hour".into(),
+            status: PlanStatus::AllowedWarning,
+            utilization: Some(0.82),
+            resets_at: Some(t("2026-11-28T17:40:00Z")),
+            seen_at: fx.clock.now(),
+        }]
+    );
+    assert_eq!(
+        fx.messages(agent.id).await.last().unwrap(),
+        &(Role::Assistant, "Hi".to_string())
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_in_an_error_records_its_usage_too() {
+    // The reading that follows the error result is recorded as well.
+    let fx = fixture(vec![vec![
+        started("s1"),
+        HarnessEvent::Usage(usage(3)),
+        HarnessEvent::TurnCompleted {
+            session_id: "s1".into(),
+            is_error: true,
+            result_text: Some("The plan's limit is reached.".into()),
+        },
+        HarnessEvent::RateLimit(refused()),
+    ]])
+    .await;
+    // An intent's agent: its row names the intent.
+    let intent_id = IntentId::new();
+    let agent = fx
+        .svc
+        .create_agent_with(
+            fx.repo.id,
+            CreateAgentOptions {
+                intent_id: Some(intent_id),
+                ..CreateAgentOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(run_one_turn(&fx, &fx.svc, agent.id).await, AgentState::Dead);
+    let rows = fx.store.run_usage_rows().await.unwrap();
+    assert_eq!(rows, [turn_row(&fx, &agent, usage(3))]);
+    assert_eq!(rows[0].intent_id, Some(intent_id));
+    assert_eq!(
+        fx.store.plan_windows().await.unwrap(),
+        [window(&fx, refused())]
+    );
+}
+
+#[tokio::test]
+async fn a_result_without_a_session_id_still_records_its_usage_once() {
+    // What the harness yields for a `result` line with no session id: its
+    // usage, and no `TurnCompleted`; the stream then ends.
+    let fx = fixture(vec![vec![started("s1"), HarnessEvent::Usage(usage(5))]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+
+    assert_eq!(run_one_turn(&fx, &fx.svc, agent.id).await, AgentState::Dead);
+    assert_eq!(
+        fx.messages(agent.id).await.last().unwrap(),
+        &(Role::Assistant, format!("{FAILURE_PREFIX}{STREAM_ENDED}"))
+    );
+    assert_eq!(
+        fx.store.run_usage_rows().await.unwrap(),
+        [turn_row(&fx, &agent, usage(5))]
+    );
+}
+
+#[tokio::test]
+async fn a_report_after_the_result_is_recorded_and_usage_once_per_run() {
+    let fx = fixture(vec![
+        // The usage comes only after the result.
+        vec![
+            started("s1"),
+            completed("s1", Some("one")),
+            HarnessEvent::Usage(usage(1)),
+        ],
+        // A second usage report of one run is not recorded.
+        vec![
+            started("s1"),
+            HarnessEvent::Usage(usage(2)),
+            completed("s1", Some("two")),
+            HarnessEvent::Usage(usage(3)),
+            HarnessEvent::RateLimit(refused()),
+        ],
+    ])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+
+    for _ in 0..2 {
+        assert_eq!(run_one_turn(&fx, &fx.svc, agent.id).await, AgentState::Done);
+    }
+    assert_eq!(
+        fx.store.run_usage_rows().await.unwrap(),
+        [
+            turn_row(&fx, &agent, usage(1)),
+            turn_row(&fx, &agent, usage(2))
+        ]
+    );
+    assert_eq!(
+        fx.store.plan_windows().await.unwrap(),
+        [window(&fx, refused())]
+    );
+}
+
+/// A turn the CLI ends with its `result` line, then a rate-limit line,
+/// written by hand.
+fn rate_limit_after_result() -> String {
+    helmsmith_test_support::repo_root()
+        .join("crates/daemons/runtime/tests/fixtures/claude_stream_rate_limit_after_result.jsonl")
+        .display()
+        .to_string()
+}
+
+/// The claude harness over `tests/bin/fake-claude`, printing `fixture`.
+fn fake_claude(dir: &Path, fixture: &str) -> ClaudeCodeHarness {
+    let fake = helmsmith_test_support::fake_claude().display().to_string();
+    let wrapper = dir.join("claude");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\nexport FAKE_CLAUDE_FIXTURE='{fixture}'\nexec '{fake}' \"$@\"\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ClaudeCodeHarness::new(wrapper)
+}
+
+#[tokio::test]
+async fn a_rate_limit_line_after_the_result_line_is_recorded() {
+    let fx = fixture(vec![]).await;
+    let svc = fx.svc_with(
+        Arc::new(fake_claude(fx.tmp.path(), &rate_limit_after_result())),
+        fx.svc.limits(),
+        None,
+        None,
+    );
+    let agent = svc.create_agent(fx.repo.id).await.unwrap();
+
+    svc.send_message(agent.id, "go".into()).await.unwrap();
+    // The turn starts a process: the bound only guards against a hang,
+    // however slow a loaded machine is to start one.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while svc.turn_in_flight(agent.id) {
+        assert!(tokio::time::Instant::now() < deadline, "the turn hangs");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Done);
+    assert_eq!(
+        fx.messages(agent.id).await.last().unwrap(),
+        &(Role::Assistant, "Done for now.".to_string())
+    );
+    assert_eq!(
+        fx.store.run_usage_rows().await.unwrap(),
+        [turn_row(
+            &fx,
+            &agent,
+            TurnUsage {
+                input_tokens: 4,
+                output_tokens: 9,
+                cache_creation_tokens: 120,
+                cache_read_tokens: 11_800,
+                cost_usd: Some(0.0031),
+            }
+        )]
+    );
+    assert_eq!(
+        fx.store.plan_windows().await.unwrap(),
+        [window(
+            &fx,
+            RateLimitReading {
+                status: PlanStatus::AllowedWarning,
+                window: "seven_day".into(),
+                resets_at: Some(t("2026-11-28T17:40:00Z")),
+                utilization: Some(0.91),
+            }
+        )]
+    );
+}
+
+#[tokio::test]
+async fn without_a_monitor_a_turn_records_nothing() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        HarnessEvent::RateLimit(refused()),
+        HarnessEvent::Usage(usage(2)),
+        completed("s1", Some("Hi")),
+    ]])
+    .await;
+    let svc = fx.svc_with(Arc::new(fx.harness.clone()), None, None, None);
+    assert!(svc.limits().is_none());
+    let agent = svc.create_agent(fx.repo.id).await.unwrap();
+
+    assert_eq!(run_one_turn(&fx, &svc, agent.id).await, AgentState::Done);
+    let rows = fx.store.run_usage_rows().await.unwrap();
+    assert!(rows.is_empty(), "{rows:?}");
+    let plan = fx.store.plan_windows().await.unwrap();
+    assert!(plan.is_empty(), "{plan:?}");
+}
+
+#[tokio::test]
+async fn a_start_from_a_commit_needs_source_control() {
+    let fx = fixture(vec![]).await;
+    // A repository that lost its source control after its branch was
+    // read: no agent may work in the folder in its place.
+    let dir = fx.tmp.path().join("notes");
+    std::fs::create_dir(&dir).unwrap();
+    git(&dir, &["init", "-b", "main"]);
+    git(&dir, &["commit", "--allow-empty", "-m", "init"]);
+    let commit = git(&dir, &["rev-parse", "HEAD"]);
+    let plain = fx.svc.add_repo(&dir, AddSourceControl::None).await.unwrap();
+    let err = fx
+        .svc
+        .create_agent_at(
+            plain.id,
+            CreateAgentOptions::default(),
+            Some(FromCommit {
+                id: commit,
+                checkout: git::Checkout::Untrusted,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::NeedsSourceControl), "{err:?}");
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+    assert!(!fx.paths.repo_worktrees_dir(&plain).exists());
+}
+
+// ------------------------------------------------- the agent's environment
+
+/// A made-up value, and the variable that holds it.
+const VALUE: &str = "ghx-12345-5ecret";
+/// What a source says while GH_TOKEN does not resolve.
+const UNRESOLVED: &str = "the agent's environment could not be put together: GH_TOKEN (Fake \
+                              Vault is not signed in). See Settings, Secrets.";
+/// What the log gives for a message refused for its environment.
+const CLASS: &str = "the agent's environment could not be put together";
+
+/// A source of agent environments whose answer a test switches; it
+/// counts how often it is asked. It answers no variables until switched.
+#[derive(Clone)]
+struct SwitchedEnv {
+    answer: Arc<Mutex<Result<AgentEnv, String>>>,
+    asked: Arc<AtomicUsize>,
+}
+
+impl SwitchedEnv {
+    fn new() -> SwitchedEnv {
+        SwitchedEnv {
+            answer: Arc::new(Mutex::new(Ok(AgentEnv::default()))),
+            asked: Arc::default(),
+        }
+    }
+
+    fn fail(&self, sentence: &str) {
+        *self.answer.lock().unwrap() = Err(sentence.into());
+    }
+
+    fn give(&self, vars: &[(&str, &str)]) {
+        *self.answer.lock().unwrap() = Ok(env_of(vars));
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(AtomicOrdering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl AgentEnvSource for SwitchedEnv {
+    async fn container_git(
+        &self,
+    ) -> Result<Option<helmsmith_secrets_service::GitCredential>, String> {
+        Ok(None)
+    }
+
+    async fn container_git_host(&self) -> Option<String> {
+        None
+    }
+
+    async fn agent_env(&self) -> Result<AgentEnv, String> {
+        self.asked.fetch_add(1, AtomicOrdering::SeqCst);
+        self.answer.lock().unwrap().clone()
+    }
+}
+
+fn env_of(vars: &[(&str, &str)]) -> AgentEnv {
+    AgentEnv::new(
+        vars.iter()
+            .map(|(name, value)| ((*name).to_owned(), Secret::new(*value)))
+            .collect(),
+    )
+}
+
+/// The names of a request's environment, and the value of each.
+fn given(env: &AgentEnv) -> Vec<(String, String)> {
+    env.names()
+        .map(|name| {
+            let value = env.get(name).map(Secret::expose).unwrap_or_default();
+            (name.to_owned(), value.to_owned())
+        })
+        .collect()
+}
+
+fn given_one(name: &str, value: &str) -> Vec<(String, String)> {
+    vec![(name.to_owned(), value.to_owned())]
+}
+
+/// The lines of `log` at `WARN` that give `CLASS` for agent `id`.
+fn refusals_warned(log: &Log, id: AgentId) -> usize {
+    log.lines(CLASS)
+        .iter()
+        .filter(|line| line.contains("WARN") && line.contains(&id.to_string()))
+        .count()
+}
+
+#[tokio::test]
+async fn a_message_is_refused_and_not_kept_while_a_variable_does_not_resolve() {
+    let fx = fixture(vec![a_turn()]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    source.fail(UNRESOLVED);
+    let mut rx = fx.live();
+
+    let err = svc.send_message(agent.id, "hi".into()).await.unwrap_err();
+    assert!(
+        matches!(&err, ServiceError::AgentEnvUnresolved(s)
+                if s.contains("GH_TOKEN (Fake Vault is not signed in)")),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        UNRESOLVED,
+        "the source's sentence, unchanged"
+    );
+    assert_eq!(
+        err.status_and_code(),
+        (StatusCode::CONFLICT, "agent_env_unresolved")
+    );
+    assert!(
+        fx.messages(agent.id).await.is_empty(),
+        "the refused message is not kept"
+    );
+    assert!(fx.harness.requests().is_empty());
+    assert!(!svc.turn_in_flight(agent.id));
+    assert_eq!(fx.agent(agent.id).await.state, AgentState::Idle);
+    assert!(
+        matches!(rx.try_recv(), Err(broadcast::error::TryRecvError::Empty)),
+        "nothing is published"
+    );
+
+    source.give(&[("GH_TOKEN", VALUE)]);
+    svc.send_message(agent.id, "hi".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let reqs = fx.harness.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(given(&reqs[0].env), given_one("GH_TOKEN", VALUE));
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            (Role::User, "hi".to_string()),
+            (Role::Assistant, "ok".to_string())
+        ]
+    );
+    assert_eq!(source.asked(), 2);
+}
+
+/// A source that refuses unless the caller skips `CODEX_API_KEY`, as a
+/// secrets file whose command for it fails does.
+#[derive(Clone, Default)]
+struct CodexKeyFails {
+    asked: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl AgentEnvSource for CodexKeyFails {
+    async fn container_git(
+        &self,
+    ) -> Result<Option<helmsmith_secrets_service::GitCredential>, String> {
+        Ok(None)
+    }
+
+    async fn container_git_host(&self) -> Option<String> {
+        None
+    }
+
+    async fn agent_env(&self) -> Result<AgentEnv, String> {
+        self.asked.fetch_add(1, AtomicOrdering::SeqCst);
+        Err("CODEX_API_KEY (its command failed)".into())
+    }
+
+    async fn agent_env_except(
+        &self,
+        skip: &(dyn for<'a> Fn(&'a str) -> bool + Send + Sync),
+    ) -> Result<AgentEnv, String> {
+        self.asked.fetch_add(1, AtomicOrdering::SeqCst);
+        if skip("CODEX_API_KEY") {
+            Ok(AgentEnv::default())
+        } else {
+            Err("CODEX_API_KEY (its command failed)".into())
+        }
+    }
+}
+
+#[tokio::test]
+async fn another_program_s_unresolved_variable_does_not_refuse_this_agent() {
+    let fx = fixture(vec![a_turn()]).await;
+    let (manager, _bin) = programs_with_claude_stand_in(&fx).await;
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        Some(ProgramService::new(manager)),
+        Some(Arc::new(CodexKeyFails::default())),
+    );
+    let agent = svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    svc.send_message(agent.id, "hi".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    assert!(fx.harness.requests()[0].env.is_empty());
+}
+
+#[tokio::test]
+async fn the_environment_is_asked_for_again_at_each_message() {
+    let fx = fixture(vec![a_turn(), a_turn(), a_turn()]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    // Without a source, a turn is given no variables.
+    assert_eq!(run_one_turn(&fx, &fx.svc, agent.id).await, AgentState::Done);
+    assert!(fx.harness.requests()[0].env.is_empty());
+
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    source.give(&[("GH_TOKEN", VALUE)]);
+    assert_eq!(run_one_turn(&fx, &svc, agent.id).await, AgentState::Done);
+    // Nothing of the last turn's environment is kept for the next.
+    source.give(&[("NPM_TOKEN", "npm-5ecret-other")]);
+    assert_eq!(run_one_turn(&fx, &svc, agent.id).await, AgentState::Done);
+
+    let reqs = fx.harness.requests();
+    assert_eq!(given(&reqs[1].env), given_one("GH_TOKEN", VALUE));
+    assert_eq!(
+        given(&reqs[2].env),
+        given_one("NPM_TOKEN", "npm-5ecret-other")
+    );
+    assert_eq!(source.asked(), 2);
+}
+
+#[tokio::test]
+async fn the_turn_and_the_folder_are_claimed_before_the_environment_is_asked_for() {
+    let harness =
+        FakeHarness::scripted(vec![a_turn(), a_turn()]).with_delay(Duration::from_millis(200));
+    let fx = fixture_with(harness, NEVER_QUIET).await;
+    let plain = add_plain(&fx, "notes").await;
+    let a = fx.svc.create_agent(plain.id).await.unwrap();
+    let b = fx.svc.create_agent(plain.id).await.unwrap();
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    let mut rx = fx.live();
+
+    svc.send_message(a.id, "go".into()).await.unwrap();
+    assert_eq!(source.asked(), 1);
+    // A message refused for its turn or its folder never asks.
+    let err = svc.send_message(a.id, "again".into()).await.unwrap_err();
+    assert!(matches!(err, ServiceError::TurnInProgress), "{err:?}");
+    let err = svc.send_message(b.id, "go".into()).await.unwrap_err();
+    assert!(matches!(err, ServiceError::FolderBusy), "{err:?}");
+    assert_eq!(source.asked(), 1);
+    until_turn_ends(&mut rx, a.id).await;
+
+    // A message refused for its environment frees the agent and the
+    // folder it claimed.
+    source.fail(UNRESOLVED);
+    let err = svc.send_message(b.id, "go".into()).await.unwrap_err();
+    assert!(
+        matches!(err, ServiceError::AgentEnvUnresolved(_)),
+        "{err:?}"
+    );
+    assert_eq!(source.asked(), 2);
+    assert!(!fx.svc.turn_in_flight(b.id));
+    assert!(!fx.svc.folder_busy(plain.id));
+    assert!(fx.messages(b.id).await.is_empty());
+
+    source.give(&[]);
+    fx.svc.send_message(a.id, "next".into()).await.unwrap();
+    until_turn_ends(&mut rx, a.id).await;
+    assert_eq!(fx.harness.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn send_message_with_gives_the_turn_the_environment_it_is_handed() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text("the brief's ghx-12345-5ecret"),
+        completed("s1", None),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    // The source is not asked: the environment was resolved already.
+    source.fail(UNRESOLVED);
+    let mut rx = fx.live();
+
+    let message = svc
+        .send_message_with(agent.id, "brief".into(), env_of(&[("GH_TOKEN", VALUE)]))
+        .await
+        .unwrap();
+    assert_eq!((message.role, message.text.as_str()), (Role::User, "brief"));
+    until_turn_ends(&mut rx, agent.id).await;
+    assert_eq!(source.asked(), 0);
+    assert_eq!(
+        given(&fx.harness.requests()[0].env),
+        given_one("GH_TOKEN", VALUE)
+    );
+    // Its turn is masked with what it was handed.
+    assert_eq!(
+        fx.messages(agent.id).await.last().unwrap(),
+        &(Role::Assistant, "the brief's [GH_TOKEN]".to_string())
+    );
+}
+
+// Review Focus 2.
+#[tokio::test]
+async fn what_a_turn_prints_is_masked_before_it_is_kept_or_published() {
+    let fx = fixture(vec![
+        vec![
+            started("s1"),
+            text("token ghx-123"),
+            text("45-5ecret"),
+            tool("Bash", "echo ghx-12345-5ecret"),
+            completed("s1", Some("ghx-12345-5ecret")),
+        ],
+        vec![started("s1"), failed("stderr ghx-12345-5ecret")],
+        // Nothing streamed: the result is the reply.
+        vec![
+            started("s1"),
+            completed("s1", Some("only ghx-12345-5ecret")),
+        ],
+        // A failure after the turn's end, read by the drain.
+        vec![
+            started("s1"),
+            text("done"),
+            completed("s1", Some("done")),
+            failed(&format!(
+                "claude exited with exit status: 1{STDERR_TAIL}ghx-12345-5ecret"
+            )),
+        ],
+        vec![
+            started("s1"),
+            text("half ghx-12345-5ecret"),
+            HarnessEvent::TurnCompleted {
+                session_id: "s1".into(),
+                is_error: true,
+                result_text: Some("refused ghx-12345-5ecret".into()),
+            },
+        ],
+    ])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    source.give(&[("GH_TOKEN", VALUE)]);
+    let mut rx = fx.live();
+    let mut drx = fx.deltas(agent.id);
+
+    let mut events = Vec::new();
+    for prompt in ["one", "two", "three", "four", "five"] {
+        svc.send_message(agent.id, prompt.into()).await.unwrap();
+        events.extend(until_turn_ends(&mut rx, agent.id).await);
+    }
+    for event in &events {
+        if matches!(event, EventKind::MessageAppended(_)) {
+            assert!(!describe(event).contains("5ecret"), "{event:?}");
+        }
+    }
+    let mut deltas = Vec::new();
+    while let Ok(d) = drx.try_recv() {
+        assert!(!format!("{:?}", d.item).contains("5ecret"), "{d:?}");
+        if let DeltaItem::Text { text, .. } = d.item {
+            deltas.push(text);
+        }
+    }
+    assert_eq!(deltas, ["token ", "[GH_TOKEN]", "done", "half [GH_TOKEN]"]);
+    let failure = |text: &str| (Role::Assistant, format!("{FAILURE_PREFIX}{text}"));
+    let said = |role: Role, text: &str| (role, text.to_string());
+    assert_eq!(
+        fx.messages(agent.id).await,
+        [
+            said(Role::User, "one"),
+            said(Role::Assistant, "token [GH_TOKEN]"),
+            said(Role::Tool, "Bash: echo [GH_TOKEN]"),
+            said(Role::User, "two"),
+            failure("stderr [GH_TOKEN]"),
+            said(Role::User, "three"),
+            said(Role::Assistant, "only [GH_TOKEN]"),
+            said(Role::User, "four"),
+            said(Role::Assistant, "done"),
+            failure(&format!(
+                "claude exited with exit status: 1{STDERR_TAIL}[GH_TOKEN]"
+            )),
+            said(Role::User, "five"),
+            said(Role::Assistant, "half [GH_TOKEN]"),
+            failure("refused [GH_TOKEN]"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_failure_is_masked_on_its_own_and_not_with_the_text_before_it() {
+    // The agent wrote the harness's stderr words; the harness's own
+    // failure then has a tail cut through the value. Masked together,
+    // the agent's words would be taken for the tail's start, and the
+    // value's end at the real cut would show.
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text(&format!("see{STDERR_TAIL}")),
+        failed(&format!(
+            "claude exited with exit status: 1{STDERR_TAIL}…5ecret tail"
+        )),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    source.give(&[("GH_TOKEN", VALUE)]);
+
+    assert_eq!(run_one_turn(&fx, &svc, agent.id).await, AgentState::Dead);
+    assert_eq!(
+        fx.messages(agent.id).await[1..],
+        [
+            (Role::Assistant, format!("see{STDERR_TAIL}")),
+            (
+                Role::Assistant,
+                format!(
+                    "{FAILURE_PREFIX}claude exited with exit status: 1{STDERR_TAIL}…[GH_TOKEN] \
+                         tail"
+                )
+            ),
+        ]
+    );
+}
+
+/// A harness whose turn cannot start, with an error that says `0`.
+struct FailsToStart(&'static str);
+
+#[async_trait]
+impl Harness for FailsToStart {
+    async fn run_turn(
+        &self,
+        _req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        Err(HarnessError::Failed(self.0.into()))
+    }
+
+    async fn run_structured(
+        &self,
+        _req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        Err(HarnessError::Failed("not used".into()))
+    }
+}
+
+/// A harness whose stream panics with a formatted `String` holding `0`.
+struct PanicsWith(&'static str);
+
+#[async_trait]
+impl Harness for PanicsWith {
+    async fn run_turn(
+        &self,
+        _req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        let said = self.0;
+        Ok(stream::once(async move { panic!("{said}") }).boxed())
+    }
+
+    async fn run_structured(
+        &self,
+        _req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        Err(HarnessError::Failed("not used".into()))
+    }
+}
+
+/// A harness whose stream panics with a `'static` string literal payload.
+struct PanicsWithLiteral;
+
+#[async_trait]
+impl Harness for PanicsWithLiteral {
+    async fn run_turn(
+        &self,
+        _req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        Ok(stream::once(async { panic!("static panic ghx-12345-5ecret") }).boxed())
+    }
+
+    async fn run_structured(
+        &self,
+        _req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        Err(HarnessError::Failed("not used".into()))
+    }
+}
+
+// Every line of a turn is logged on this test's thread: a
+// current-thread runtime runs the turn's task there.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failure_outside_the_stream_is_masked_before_it_is_kept_or_logged() {
+    let fx = fixture(vec![]).await;
+    let source = SwitchedEnv::new();
+    source.give(&[("GH_TOKEN", VALUE)]);
+    let (log, _capturing) = Log::capture();
+    let withheld = format!(
+        "turn aborted: panic: {}",
+        helmsmith_kernel::lifecycle::PANIC_MESSAGE_WITHHELD
+    );
+    let harnesses: [(Arc<dyn Harness>, &str); 3] = [
+        (
+            Arc::new(FailsToStart("could not start ghx-12345-5ecret")),
+            "harness run failed: could not start [GH_TOKEN]",
+        ),
+        (
+            Arc::new(PanicsWith("exploded ghx-12345-5ecret")),
+            withheld.as_str(),
+        ),
+        (
+            Arc::new(PanicsWithLiteral),
+            "turn aborted: panic: static panic [GH_TOKEN]",
+        ),
+    ];
+    for (harness, kept) in harnesses {
+        let svc = fx.svc_with(harness, None, None, Some(Arc::new(source.clone())));
+        let agent = svc.create_agent(fx.repo.id).await.unwrap();
+        assert_eq!(run_one_turn(&fx, &svc, agent.id).await, AgentState::Dead);
+        assert_eq!(
+            fx.messages(agent.id).await.last().unwrap(),
+            &(Role::Assistant, format!("{FAILURE_PREFIX}{kept}"))
+        );
+    }
+    // Formatted String panics are withheld in the log; static literals are
+    // preserved and masked as defense in depth, naming no variable.
+    assert_eq!(log.lines(&withheld).len(), 1);
+    assert_eq!(
+        log.lines("turn aborted: panic: static panic [secret]")
+            .len(),
+        1
+    );
+    let logged = log.lines("");
+    assert!(!logged.is_empty());
+    for line in logged {
+        assert!(
+            !line.contains("5ecret") && !line.contains("GH_TOKEN"),
+            "{line}"
+        );
+    }
+}
+
+// Every line is logged on this test's thread (a current-thread
+// runtime); `helmsmith_kernel::test_log` captures `info` and above, so the `debug`
+// line of a repeated refusal is not seen here: `tests/api.rs` counts
+// both levels.
+#[tokio::test(flavor = "current_thread")]
+async fn the_program_s_refusal_and_the_environment_s_each_warn_on_their_own() {
+    let fx = fixture(vec![a_turn()]).await;
+    let (manager, _bin) = programs_with_claude_stand_in(&fx).await;
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        Some(ProgramService::new(manager.clone())),
+        Some(Arc::new(source.clone())),
+    );
+    source.fail(UNRESOLVED);
+    let agent = svc.create_agent(fx.repo.id).await.unwrap();
+    let (log, _capturing) = Log::capture();
+
+    // The program's refusal warns first ...
+    manager.set_enabled("claude-code", false).await.unwrap();
+    let err = svc.send_message(agent.id, "hi".into()).await.unwrap_err();
+    assert!(
+        matches!(err, ServiceError::ProgramUnavailable(_)),
+        "{err:?}"
+    );
+    // ... and does not hide the environment's first warning after it.
+    manager.set_enabled("claude-code", true).await.unwrap();
+    let err = svc.send_message(agent.id, "hi".into()).await.unwrap_err();
+    assert!(
+        matches!(err, ServiceError::AgentEnvUnresolved(_)),
+        "{err:?}"
+    );
+    let id = agent.id.to_string();
+    let warned = |class: &str| {
+        log.lines(class)
+            .iter()
+            .filter(|line| line.contains("WARN") && line.contains(&id))
+            .count()
+    };
+    assert_eq!(warned(PROGRAM_UNAVAILABLE_CLASS), 1);
+    assert_eq!(warned(CLASS), 1);
+}
+
+// The same capture: `warn` lines only are seen. One agent id for every call,
+// so only the program can tell the first refusal of Codex from the second of
+// Claude Code.
+#[tokio::test(flavor = "current_thread")]
+async fn each_programs_held_refusal_warns_on_its_own() {
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let (log, _capturing) = Log::capture();
+    let refused = |program| {
+        ServiceError::ProgramHeld(helmsmith_limits_service::program_hold::hold_sentence(
+            program,
+            helmsmith_protocol::program::HoldReason::Failing,
+            false,
+        ))
+    };
+    for program in [
+        AgentProgram::ClaudeCode,
+        AgentProgram::Codex,
+        AgentProgram::ClaudeCode,
+    ] {
+        fx.svc
+            .log_held_refusal(agent.id, program, &refused(program));
+    }
+    let id = agent.id.to_string();
+    let lines = log.lines(PROGRAM_HELD_CLASS);
+    let warned = lines
+        .iter()
+        .filter(|line| line.contains("WARN") && line.contains(&id))
+        .count();
+    assert_eq!(warned, 2, "{lines:?}");
+    // By class: no line holds a hold's sentence.
+    for program in [AgentProgram::ClaudeCode, AgentProgram::Codex] {
+        let sentence = refused(program).to_string();
+        for line in log.lines("") {
+            assert!(!line.contains(&sentence), "{line}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_refusal_is_logged_by_its_class_at_warn_once_until_the_environment_resolves() {
+    let fx = fixture(vec![a_turn()]).await;
+    let a = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let b = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    // A token pasted as a variable's name: the sentence names it, the
+    // log never does.
+    let pasted = "ghp_fake5ecret0000000000000000000000000000";
+    source.fail(&format!(
+        "the agent's environment could not be put together: {pasted} (the variable \
+             {pasted}_POINTED is not set). See Settings, Secrets."
+    ));
+    let (log, _capturing) = Log::capture();
+
+    // One flag for the service, not one for each agent.
+    for id in [a.id, a.id, b.id] {
+        let err = svc.send_message(id, "hi".into()).await.unwrap_err();
+        assert!(err.to_string().contains(pasted), "{err}");
+        assert_eq!(err.logged(), CLASS);
+    }
+    assert_eq!(
+        (refusals_warned(&log, a.id), refusals_warned(&log, b.id)),
+        (1, 0)
+    );
+
+    // An environment resolves: the next refusal is a warning again.
+    source.give(&[]);
+    assert_eq!(run_one_turn(&fx, &svc, a.id).await, AgentState::Done);
+    source.fail(&format!(
+        "the agent's environment could not be put together: {pasted} (the variable \
+             {pasted}_POINTED is not set). See Settings, Secrets."
+    ));
+    svc.send_message(b.id, "hi".into()).await.unwrap_err();
+    assert_eq!(refusals_warned(&log, b.id), 1);
+
+    for line in log.lines("") {
+        for held in ["ghp", "5ecret", "POINTED", "See Settings"] {
+            assert!(!line.contains(held), "{held:?} is in the log: {line}");
+        }
+    }
+}
+
+// A branch or a folder of an intent's agent is named after text a model
+// wrote, and git's own words quote it: the log gives a git error by its
+// code. What a person reads is the error's message, as before.
+#[test]
+fn a_git_error_is_logged_by_its_code() {
+    let named = "intent/a1-model-named-slug";
+    let errors = [
+        (GitError::BranchExists(named.into()), "branch_exists"),
+        (
+            GitError::WorktreeExists(PathBuf::from(format!("/path/to/{named}"))),
+            "worktree_exists",
+        ),
+        (
+            GitError::Command {
+                stderr: format!("fatal: a branch named '{named}' already exists"),
+            },
+            "git_error",
+        ),
+        (GitError::NotInstalled, "git_not_installed"),
+        (GitError::BranchMissing, "git_error"),
+    ];
+    for (error, code) in errors {
+        let e = ServiceError::Git(error);
+        assert_eq!(e.logged(), format!("git failed: {code}"));
+        assert_eq!(e.status_and_code().1, code);
+    }
+    // A branch that is not a local one is git's failure, not a branch in the way.
+    assert_eq!(
+        ServiceError::Git(GitError::BranchMissing).status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
+    let e = ServiceError::Git(GitError::BranchExists(named.into()));
+    assert!(e.to_string().contains(named), "the message is as before");
+    // Another error is logged as its message.
+    assert_eq!(
+        ServiceError::TurnInProgress.logged(),
+        "a turn is already in progress for this agent"
+    );
+}
+
+// A mode's refusal is logged by its code, whoever logs it: its sentence is
+// the person's.
+#[test]
+fn a_mode_s_refusal_is_logged_by_its_code() {
+    for (refused, code) in [
+        (ServiceError::ModeUnsupported, "mode_unsupported"),
+        (ServiceError::ModeUnavailable, "mode_unavailable"),
+    ] {
+        assert_eq!(refused.logged(), format!("refused: {code}"));
+        assert_eq!(refused.status_and_code().1, code);
+        assert!(
+            !refused.logged().contains(&refused.to_string()),
+            "{code} is logged with its sentence"
+        );
+    }
+}
+
+// So is an agent's own model's or thinking level's.
+#[test]
+fn a_model_s_or_a_thinking_level_s_refusal_is_logged_by_its_code() {
+    for (refused, code) in [
+        (ServiceError::InvalidModel, "invalid_model"),
+        (ServiceError::EffortUnsupported, "effort_unsupported"),
+    ] {
+        assert_eq!(refused.logged(), format!("refused: {code}"));
+        assert_eq!(refused.status_and_code(), (StatusCode::BAD_REQUEST, code));
+    }
+}
+
+// And a set's, answered with its code's status: its sentence names a
+// repository's folder, a branch or a place.
+#[test]
+fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
+    use crate::working_copies::{
+        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKind, Unusable,
+    };
+    let unit = UnitKey::Intent(IntentId::new());
+    for (refusal, status, code) in [
+        (
+            stopping(super::containers::DAEMON_STOPPING),
+            StatusCode::CONFLICT,
+            "working_copies_unavailable",
+        ),
+        (
+            unusable(UnitKind::Intent, Some("shop-api"), Unusable::FolderGone),
+            StatusCode::CONFLICT,
+            "repository_unusable",
+        ),
+        (
+            in_the_way("shop-api", &unit, "shop-api"),
+            StatusCode::CONFLICT,
+            "worktree_exists",
+        ),
+        (
+            branch_taken("shop-api", "intent/fix-login"),
+            StatusCode::CONFLICT,
+            "branch_exists",
+        ),
+        (
+            copy_failed("shop-api"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "git_error",
+        ),
+    ] {
+        let sentence = refusal.sentence.clone();
+        let refused = ServiceError::Set(refusal);
+        assert_eq!(refused.status_and_code(), (status, code));
+        assert_eq!(refused.logged(), format!("refused: {code}"));
+        assert_eq!(refused.to_string(), sentence);
+        assert!(
+            !refused.logged().contains("shop-api"),
+            "{code} is logged with its sentence"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_agent_is_made_with_the_program_asked() {
+    let fx = fixture(vec![]).await;
+    let (manager, _bin) = programs_with_claude_stand_in(&fx).await;
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        Some(ProgramService::new(manager)),
+        None,
+    );
+    for base in [None, Some("main")] {
+        let agent = svc
+            .create_agent_with_program(fx.repo.id, base, Some(AgentProgram::ClaudeCode), None)
+            .await
+            .unwrap();
+        assert_eq!(agent.program, AgentProgram::ClaudeCode);
+        assert_eq!(fx.agent(agent.id).await.program, AgentProgram::ClaudeCode);
+    }
+    // A program other than the default is kept too: with no program
+    // status connected nothing is refused, so a Codex agent is made and
+    // its stored row names Codex.
+    let bare = fixture(vec![]).await;
+    for base in [None, Some("main")] {
+        let agent = bare
+            .svc
+            .create_agent_with_program(bare.repo.id, base, Some(AgentProgram::Codex), None)
+            .await
+            .unwrap();
+        assert_eq!(agent.program, AgentProgram::Codex);
+        assert_eq!(bare.agent(agent.id).await.program, AgentProgram::Codex);
+    }
+    // A program this build cannot run is refused before anything is made.
+    let before = fx.store.list_agents(true).await.unwrap().len();
+    let err = svc
+        .create_agent_with_program(fx.repo.id, None, Some(AgentProgram::Codex), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::ProgramUnavailable(_)),
+        "{err:?}"
+    );
+    assert_eq!(fx.store.list_agents(true).await.unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn agent_service_shutdown_cancels_and_drains_active_turn() {
+    let harness = FakeHarness::scripted(vec![vec![HarnessEvent::TurnCompleted {
+        session_id: "s1".into(),
+        is_error: false,
+        result_text: None,
+    }]])
+    .with_delay(Duration::from_secs(30));
+    let fx = fixture(vec![]).await;
+    let svc = fx.svc_with(Arc::new(harness), fx.svc.limits(), None, None);
+    let agent = svc.create_agent(fx.repo.id).await.unwrap();
+    let rx = fx.deltas.subscribe(agent.id);
+
+    svc.send_message(agent.id, "long turn".into())
+        .await
+        .unwrap();
+    assert_eq!(fx.tasks.active_count(), 1);
+
+    assert!(svc.shutdown(Duration::from_secs(5)).await);
+    assert_eq!(fx.tasks.active_count(), 0);
+    drop(rx);
+    fx.deltas.prune(agent.id);
+    assert_eq!(fx.deltas.channel_count(), 0);
+}
+
+/// The quiet window: a program's open agents reserved and its start gate
+/// closed while a change of its sign-in folder is saved.
+mod quiet_window {
+    use super::*;
+    use crate::fixtures::quiet_window::*;
+
+    async fn agent_of(fx: &Fx, program: AgentProgram) -> AgentId {
+        let opts = CreateAgentOptions {
+            program,
+            ..CreateAgentOptions::default()
+        };
+        match fx.svc.create_agent_with(fx.repo.id, opts).await {
+            Ok(agent) => agent.id,
+            Err(e) => panic!("an agent of {program:?} could not be made: {e}"),
+        }
+    }
+
+    async fn session_of(fx: &Fx, id: AgentId) -> Option<String> {
+        fx.agent(id).await.harness_session_id
+    }
+
+    #[tokio::test]
+    async fn quiet_program_reserves_only_open_host_agents_of_that_program() {
+        let fx = fixture(vec![a_turn(), a_turn()]).await;
+        let a1 = agent_of(&fx, CLAUDE).await;
+        let a2 = agent_of(&fx, CLAUDE).await;
+        let codex = agent_of(&fx, AgentProgram::Codex).await;
+        let closed = agent_of(&fx, CLAUDE).await;
+        fx.svc.close_agent(closed).await.unwrap();
+
+        let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
+        for id in [a1, a2] {
+            let sent = fx.svc.send_message(id, "hi".into()).await.unwrap_err();
+            assert!(matches!(sent, ServiceError::TurnInProgress), "{sent:?}");
+            assert!(fx.messages(id).await.is_empty(), "nothing is kept");
+            let close = fx.svc.close_agent(id).await.unwrap_err();
+            assert!(matches!(close, ServiceError::TurnInProgress), "{close:?}");
+        }
+        {
+            let reserved = fx.svc.inner.reserved();
+            assert!(!reserved.agents.contains_key(&codex), "another program");
+            assert!(!reserved.agents.contains_key(&closed), "a closed agent");
+            assert_eq!(reserved.agents.len(), 2);
+        }
+        // Another program's agent is messaged as always.
+        let mut rx = fx.live();
+        fx.svc.send_message(codex, "go".into()).await.unwrap();
+        until_turn_ends(&mut rx, codex).await;
+
+        drop(quiet);
+        fx.svc.send_message(a1, "go".into()).await.unwrap();
+        until_turn_ends(&mut rx, a1).await;
+        until_released(&fx.svc, a1).await;
+        fx.svc.close_agent(a2).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn quiet_program_refuses_without_taking_any_when_one_is_busy() {
+        let fx = fixture(vec![]).await;
+        let busy = agent_of(&fx, CLAUDE).await;
+        let idle = agent_of(&fx, CLAUDE).await;
+        let turn = fx.svc.reserve(busy, Slot::Turn).unwrap();
+
+        let refused = fx.svc.quiet_program(CLAUDE).await.err();
+        assert!(
+            matches!(refused, Some(ServiceError::TurnInProgress)),
+            "{refused:?}"
+        );
+        assert_eq!(fx.svc.inner.reserved().agents.len(), 1, "none taken");
+        assert!(
+            fx.svc.reserve(idle, Slot::Turn).is_ok(),
+            "the idle one is free"
+        );
+        // The gate was not left closed by the refusal.
+        tokio::time::timeout(SHORT, fx.svc.start_gate(CLAUDE))
+            .await
+            .expect("the gate is open");
+
+        drop(turn);
+        fx.svc.quiet_program(CLAUDE).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn quiet_program_refuses_while_a_start_gate_is_held() {
+        let fx = fixture(vec![]).await;
+        let id = agent_of(&fx, CLAUDE).await;
+        let gate = fx.svc.start_gate(CLAUDE).await;
+        let refused = fx.svc.quiet_program(CLAUDE).await.err();
+        assert!(
+            matches!(refused, Some(ServiceError::TurnInProgress)),
+            "{refused:?}"
+        );
+        assert!(fx.svc.inner.reserved().agents.is_empty(), "none taken");
+        // Another program's window is not this one's.
+        fx.svc.quiet_program(AgentProgram::Codex).await.unwrap();
+
+        drop(gate);
+        fx.svc.quiet_program(CLAUDE).await.unwrap();
+        assert!(!fx.svc.turn_in_flight(id));
+    }
+
+    #[tokio::test]
+    async fn a_start_waits_at_a_closed_gate_and_proceeds_after() {
+        let fx = fixture(vec![]).await;
+        let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
+        assert!(
+            tokio::time::timeout(SHORT, fx.svc.start_gate(CLAUDE))
+                .await
+                .is_err(),
+            "a start of the program waits"
+        );
+        tokio::time::timeout(SHORT, fx.svc.start_gate(AgentProgram::Agy))
+            .await
+            .expect("another program's start does not");
+
+        let svc = fx.svc.clone();
+        let waiting = tokio::spawn(async move { svc.start_gate(CLAUDE).await });
+        tokio::time::sleep(SHORT).await;
+        assert!(!waiting.is_finished());
+        drop(quiet);
+        let gate = tokio::time::timeout(TURN_TIMEOUT, waiting)
+            .await
+            .expect("the start proceeds after the window")
+            .unwrap();
+        drop(gate);
+    }
+
+    #[tokio::test]
+    async fn a_turn_asked_in_the_window_is_refused_and_reaches_neither_the_environment_nor_note_turn(
+    ) {
+        let fx = fixture(vec![a_turn()]).await;
+        let source = CountingSource::default();
+        let svc = fx.svc_with(
+            Arc::new(fx.harness.clone()),
+            fx.svc.limits(),
+            None,
+            Some(Arc::new(source.clone())),
+        );
+        let agent = svc.create_agent(fx.repo.id).await.unwrap();
+        let quiet = svc.quiet_program(CLAUDE).await.unwrap();
+
+        let err = svc.send_message(agent.id, "hi".into()).await.unwrap_err();
+        assert!(matches!(err, ServiceError::TurnInProgress), "{err:?}");
+        assert_eq!(
+            err.status_and_code(),
+            (StatusCode::CONFLICT, "turn_in_progress")
+        );
+        assert_eq!(source.counts(), (0, 0), "nothing was read, nothing told");
+        assert!(fx.messages(agent.id).await.is_empty());
+        assert!(fx.harness.requests().is_empty());
+
+        drop(quiet);
+        let mut rx = fx.live();
+        svc.send_message(agent.id, "hi".into()).await.unwrap();
+        until_turn_ends(&mut rx, agent.id).await;
+        until_released(&svc, agent.id).await;
+        assert_eq!(source.counts(), (1, 1), "after the window it does both");
+    }
+
+    #[tokio::test]
+    async fn the_window_never_counts_as_a_running_turn() {
+        let fx = fixture(vec![]).await;
+        let a = agent_of(&fx, CLAUDE).await;
+        let plain = add_plain(&fx, "notes").await;
+        let in_place = fx.svc.create_agent(plain.id).await.unwrap().id;
+        let _quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
+        // The count the limits, the daemon's idle check and the status bar
+        // read, and the one a turn's route reads.
+        assert_eq!(fx.svc.running_agent_count(), 0);
+        assert!(!fx.svc.turn_in_flight(a));
+        assert!(!fx.svc.turn_in_flight(in_place));
+        assert!(!fx.svc.folder_busy(plain.id), "no folder is claimed");
+    }
+
+    #[tokio::test]
+    async fn forgetting_the_sessions_clears_open_agents_of_the_program_only_and_frees_the_window() {
+        let fx = fixture(vec![a_turn()]).await;
+        let a1 = agent_of(&fx, CLAUDE).await;
+        let a2 = agent_of(&fx, CLAUDE).await;
+        let codex = agent_of(&fx, AgentProgram::Codex).await;
+        let closed = agent_of(&fx, CLAUDE).await;
+        for id in [a1, a2, codex, closed] {
+            fx.store.set_harness_session(id, "s1").await.unwrap();
+        }
+        fx.svc.close_agent(closed).await.unwrap();
+        fx.store
+            .append_message(a1, Role::User, "kept")
+            .await
+            .unwrap();
+
+        // The window's agents are what the store forgets, through the call
+        // the route's save makes (a setting and the sessions in one
+        // transaction); the window is then given back by its drop.
+        let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
+        assert_eq!(quiet.agents().len(), 2, "the open agents of the program");
+        set_setting_forgetting_sessions(&fx.store, "a_setting", &1, quiet.agents())
+            .await
+            .unwrap();
+        drop(quiet);
+
+        assert_eq!(session_of(&fx, a1).await, None);
+        assert_eq!(session_of(&fx, a2).await, None);
+        assert_eq!(session_of(&fx, codex).await.as_deref(), Some("s1"));
+        assert_eq!(session_of(&fx, closed).await.as_deref(), Some("s1"));
+        assert!(
+            fx.svc.inner.reserved().agents.is_empty(),
+            "every slot freed"
+        );
+        tokio::time::timeout(SHORT, fx.svc.start_gate(CLAUDE))
+            .await
+            .expect("the gate is open");
+        assert_eq!(
+            fx.messages(a1).await,
+            [(Role::User, "kept".to_string())],
+            "no message is touched"
+        );
+    }
+
+    /// An open container agent of `program`, its row written as the making
+    /// leaves it (no engine is needed: nothing runs it here), with a
+    /// session.
+    async fn container_agent_of(fx: &Fx, program: AgentProgram) -> AgentId {
+        let host = fx.agent(agent_of(fx, program).await).await;
+        let agent = Agent {
+            id: AgentId::new(),
+            name: format!("{}-in-a-container", host.name),
+            isolation: Isolation::Container,
+            branch: Some("intent/in-a-container".into()),
+            harness_session_id: Some("in-its-volume".into()),
+            ..host.clone()
+        };
+        match fx.store.insert_agent(&agent).await {
+            Ok(()) => {}
+            Err(e) => panic!("the container agent could not be stored: {e}"),
+        }
+        match fx.svc.close_agent(host.id).await {
+            Ok(_) => {}
+            Err(e) => panic!("the host agent could not be closed: {e}"),
+        }
+        agent.id
+    }
+
+    // Decision 182 (c): a container agent's session lives in its home
+    // volume, which a change of this machine's sign-in folder never touches,
+    // so the window neither reserves it nor forgets its session.
+    #[tokio::test]
+    async fn the_window_reserves_and_forgets_host_agents_only_and_a_container_agent_keeps_its_session(
+    ) {
+        let fx = fixture(vec![]).await;
+        let host = agent_of(&fx, CLAUDE).await;
+        fx.store.set_harness_session(host, "s1").await.unwrap();
+        let container = container_agent_of(&fx, CLAUDE).await;
+
+        let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
+        assert_eq!(quiet.agents(), [host], "the host agent alone");
+        assert_eq!(
+            fx.svc.inner.reserved().agents.get(&container),
+            None,
+            "the container agent is not reserved"
+        );
+        set_setting_forgetting_sessions(&fx.store, "a_setting", &1, quiet.agents())
+            .await
+            .unwrap();
+        drop(quiet);
+
+        assert_eq!(session_of(&fx, host).await, None);
+        assert_eq!(
+            session_of(&fx, container).await.as_deref(),
+            Some("in-its-volume")
+        );
+        // The store forgets no container agent's session even when given
+        // its id.
+        set_setting_forgetting_sessions(&fx.store, "a_setting", &2, &[container])
+            .await
+            .unwrap();
+        assert_eq!(
+            session_of(&fx, container).await.as_deref(),
+            Some("in-its-volume")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_window_is_released_by_a_drop_a_panic_and_a_dropped_future() {
+        let fx = fixture(vec![]).await;
+        let a = agent_of(&fx, CLAUDE).await;
+        let free = |svc: &AgentService| {
+            let slots = svc.inner.reserved().agents.is_empty();
+            slots && !svc.turn_in_flight(a)
+        };
+
+        // An early return (an error) drops it.
+        let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
+        assert!(!free(&fx.svc));
+        drop(quiet);
+        assert!(free(&fx.svc));
+        tokio::time::timeout(SHORT, fx.svc.start_gate(CLAUDE))
+            .await
+            .expect("the gate is open");
+
+        // A panic while it is held.
+        let quiet = fx.svc.quiet_program(CLAUDE).await.unwrap();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _held = quiet;
+            panic!("a panic while the window is held");
+        }));
+        assert!(panicked.is_err());
+        assert!(free(&fx.svc));
+        tokio::time::timeout(SHORT, fx.svc.start_gate(CLAUDE))
+            .await
+            .expect("the gate is open after a panic");
+
+        // A future dropped in the middle of it (the caller stopped waiting).
+        let svc = fx.svc.clone();
+        let dropped = tokio::time::timeout(SHORT, async move {
+            let _held = svc.quiet_program(CLAUDE).await.unwrap();
+            std::future::pending::<()>().await;
+        })
+        .await;
+        assert!(dropped.is_err(), "the future was still waiting");
+        assert!(free(&fx.svc));
+        fx.svc.quiet_program(CLAUDE).await.unwrap();
+    }
+}
+
+mod turn_modes {
+    use helmsmith_protocol::agent::{
+        TurnMode, KEY_SOURCE_NOTICE, MODE_UNAVAILABLE, SETTINGS_KEY_NOTICE,
+    };
+    use helmsmith_protocol::parts::PartKind;
+    use helmsmith_protocol::sandbox::AgentSandbox;
+
+    use super::*;
+    use crate::fixtures::turn_modes::*;
+    use helmsmith_contracts::agent::{KeySource, Refusal, SignInReading};
+
+    /// A turn whose init line said where its key came from.
+    fn signed(source: KeySource, words: &str) -> Vec<HarnessEvent> {
+        let mut turn = vec![HarnessEvent::SignIn(SignInReading::KeySource(source))];
+        turn.extend(reply(words));
+        turn
+    }
+
+    async fn say(fx: &Fx, id: AgentId, words: &str, mode: TurnMode) {
+        say_through(&fx.svc, fx, id, words, mode).await;
+    }
+
+    /// As `say`, through `svc`, a service over `fx`'s store and bus.
+    async fn say_through(svc: &AgentService, fx: &Fx, id: AgentId, words: &str, mode: TurnMode) {
+        let mut rx = fx.live();
+        svc.send_message_as(id, words.into(), mode)
+            .await
+            .unwrap_or_else(|e| panic!("the message was refused: {e}"));
+        until_turn_ends(&mut rx, id).await;
+    }
+
+    #[tokio::test]
+    async fn a_turn_carries_its_mode_to_the_program() {
+        let fx = fixture(vec![reply("planned"), reply("done")]).await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+        let mut rx = fx.live();
+
+        let sent = fx
+            .svc
+            .send_message_as(agent.id, "hi".into(), TurnMode::Plan)
+            .await
+            .unwrap();
+        assert_eq!(sent.mode, Some(TurnMode::Plan));
+        let seen = until_turn_ends(&mut rx, agent.id).await;
+        let appended = seen.iter().find_map(|kind| match kind {
+            EventKind::MessageAppended(m) if m.id == sent.id => Some(m.mode),
+            _ => None,
+        });
+        assert_eq!(appended, Some(Some(TurnMode::Plan)), "the event's message");
+        assert_eq!(fx.harness.requests()[0].mode, TurnMode::Plan);
+
+        let sent = fx.svc.send_message(agent.id, "hi".into()).await.unwrap();
+        assert_eq!(sent.mode, Some(TurnMode::Agent));
+        until_turn_ends(&mut rx, agent.id).await;
+        assert_eq!(fx.harness.requests()[1].mode, TurnMode::Agent);
+        assert_eq!(
+            stored_modes(&fx, agent.id).await,
+            [
+                (Role::User, Some(TurnMode::Plan)),
+                (Role::Assistant, None),
+                (Role::User, Some(TurnMode::Agent)),
+                (Role::Assistant, None),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn ask_and_plan_are_refused_for_a_strands_box_agent() {
+        let fx = fixture(vec![reply("never")]).await;
+        let host = fx.svc.create_agent(fx.repo.id).await.unwrap();
+        let boxed = Agent {
+            id: AgentId::new(),
+            name: format!("{}-in-a-box", host.name),
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::StrandsBox,
+                policy: None,
+            }),
+            ..host
+        };
+        fx.store.insert_agent(&boxed).await.unwrap();
+
+        let refused = fx
+            .svc
+            .send_message_as(boxed.id, "hi".into(), TurnMode::Plan)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(refused, ServiceError::ModeUnavailable),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.status_and_code(),
+            (StatusCode::CONFLICT, "mode_unavailable")
+        );
+        assert_eq!(refused.to_string(), MODE_UNAVAILABLE);
+        assert!(fx.harness.requests().is_empty(), "no turn ran");
+        assert!(fx.messages(boxed.id).await.is_empty(), "nothing was kept");
+        // The reservation was let go: the next message is not refused as a
+        // turn in progress.
+        let again = fx
+            .svc
+            .send_message_as(boxed.id, "hi".into(), TurnMode::Ask)
+            .await
+            .unwrap_err();
+        assert!(matches!(again, ServiceError::ModeUnavailable), "{again:?}");
+        assert!(!fx.svc.turn_in_flight(boxed.id));
+    }
+
+    #[tokio::test]
+    async fn an_ask_turn_under_another_key_source_says_so() {
+        let fx = fixture(vec![
+            signed(KeySource::ApiKeyHelper, "one"),
+            signed(KeySource::None, "two"),
+            signed(KeySource::ApiKeyHelper, "three"),
+            signed(KeySource::None, "four"),
+            signed(KeySource::None, "five"),
+            signed(KeySource::AnthropicApiKey, "six"),
+            vec![
+                HarnessEvent::SignIn(SignInReading::KeySource(KeySource::None)),
+                text("seven"),
+                failed("boom"),
+            ],
+            signed(KeySource::ApiKeyHelper, "eight"),
+        ])
+        .await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
+        let other = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
+        let notice = (Role::Tool, KEY_SOURCE_NOTICE.to_string());
+        let said = |messages: &[(Role, String)]| messages.iter().filter(|m| **m == notice).count();
+
+        say(&fx, agent, "one", TurnMode::Agent).await;
+        say(&fx, agent, "two", TurnMode::Ask).await;
+        let messages = fx.messages(agent).await;
+        assert_eq!(
+            messages[messages.len() - 2..],
+            [(Role::Assistant, "two".to_string()), notice.clone()],
+            "the notice comes after the Ask turn's reply"
+        );
+        say(&fx, agent, "three", TurnMode::Ask).await;
+        assert_eq!(
+            said(&fx.messages(agent).await),
+            1,
+            "the Agent turn's source"
+        );
+        say(&fx, agent, "four", TurnMode::Ask).await;
+        assert_eq!(
+            said(&fx.messages(agent).await),
+            1,
+            "the same pair, said once"
+        );
+        say(&fx, other, "five", TurnMode::Plan).await;
+        assert_eq!(
+            said(&fx.messages(other).await),
+            0,
+            "no Agent turn of its own before it"
+        );
+        say(&fx, agent, "six", TurnMode::Agent).await;
+        assert_eq!(
+            said(&fx.messages(agent).await),
+            1,
+            "an Agent turn says nothing"
+        );
+        say(&fx, agent, "seven", TurnMode::Plan).await;
+        let messages = fx.messages(agent).await;
+        assert_eq!(
+            messages[messages.len() - 2..],
+            [
+                (Role::Assistant, format!("{FAILURE_PREFIX}boom")),
+                notice.clone()
+            ],
+            "a failed turn says it too, after its failure"
+        );
+        say(&fx, agent, "eight", TurnMode::Ask).await;
+        let messages = fx.messages(agent).await;
+        assert_eq!(
+            messages.last(),
+            Some(&notice),
+            "the Agent turn's new source is the kept one"
+        );
+        assert_eq!(said(&messages), 3);
+
+        assert!(fx.svc.inner.key_sources().is_kept(agent));
+        fx.svc.close_agent(agent).await.unwrap();
+        assert!(
+            !fx.svc.inner.key_sources().is_kept(agent),
+            "a closed agent's source is forgotten"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_turn_given_another_sign_in_says_nothing() {
+        let fx = fixture(vec![
+            signed(KeySource::ApiKeyHelper, "one"),
+            signed(KeySource::None, "two"),
+            signed(KeySource::ApiKeyHelper, "three"),
+            signed(KeySource::None, "four"),
+        ])
+        .await;
+        let (manager, _bin) = super::programs_with_claude_stand_in(&fx).await;
+        let source = SwitchedEnv::new();
+        let svc = fx.svc_with(
+            Arc::new(fx.harness.clone()),
+            fx.svc.limits(),
+            Some(ProgramService::new(manager)),
+            Some(Arc::new(source.clone())),
+        );
+        let agent = svc.create_agent(fx.repo.id).await.unwrap().id;
+        let notice = (Role::Tool, KEY_SOURCE_NOTICE.to_string());
+        let said = |messages: &[(Role, String)]| messages.iter().filter(|m| **m == notice).count();
+
+        // An Agent turn given one of Claude Code's sign-in variables (an
+        // invented value), then an Ask turn not given it, under another
+        // source: the sign-in changed, so the kept source is cleared.
+        source.give(&[("CLAUDE_CODE_OAUTH_TOKEN", "sa-oauth-0000")]);
+        say_through(&svc, &fx, agent, "one", TurnMode::Agent).await;
+        source.give(&[]);
+        say_through(&svc, &fx, agent, "two", TurnMode::Ask).await;
+        assert_eq!(
+            said(&fx.messages(agent).await),
+            0,
+            "the sign-in's change cleared the kept source"
+        );
+        // The control: under one sign-in, the same two sources say it.
+        say_through(&svc, &fx, agent, "three", TurnMode::Agent).await;
+        say_through(&svc, &fx, agent, "four", TurnMode::Ask).await;
+        assert_eq!(said(&fx.messages(agent).await), 1, "the same sign-in");
+        let envs: Vec<Vec<(String, String)>> = fx
+            .harness
+            .requests()
+            .iter()
+            .map(|request| given(&request.env))
+            .collect();
+        assert_eq!(
+            envs,
+            [
+                given_one("CLAUDE_CODE_OAUTH_TOKEN", "sa-oauth-0000"),
+                vec![],
+                vec![],
+                vec![]
+            ],
+            "the first turn alone was given the variable"
+        );
+    }
+
+    /// Every row of `id`'s chat that says `sentence`: its role, its kind and
+    /// its part.
+    async fn rows_saying(
+        fx: &Fx,
+        id: AgentId,
+        sentence: &str,
+    ) -> Vec<(Role, Option<PartKind>, Option<serde_json::Value>)> {
+        fx.store
+            .list_messages(id, 0, 1000)
+            .await
+            .unwrap_or_else(|e| panic!("no messages: {e}"))
+            .into_iter()
+            .filter(|m| m.text == sentence)
+            .map(|m| (m.role, m.kind, m.part))
+            .collect()
+    }
+
+    /// The one row a line of the daemon's about the turn's sign-in is kept
+    /// as: a `notice` part of `sentence`, a warning, from the sign-in.
+    fn sign_in_notice(sentence: &str) -> (Role, Option<PartKind>, Option<serde_json::Value>) {
+        let part = serde_json::json!({
+            "title": sentence,
+            "severity": "warning",
+            "_meta": {"source": "sign_in", "more": false},
+        });
+        (Role::Tool, Some(PartKind::Notice), Some(part))
+    }
+
+    #[tokio::test]
+    async fn the_key_source_notice_is_a_notice_part() {
+        let fx = fixture(vec![
+            signed(KeySource::ApiKeyHelper, "one"),
+            signed(KeySource::None, "two"),
+        ])
+        .await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
+        say(&fx, agent, "one", TurnMode::Agent).await;
+        say(&fx, agent, "two", TurnMode::Ask).await;
+        assert_eq!(
+            rows_saying(&fx, agent, KEY_SOURCE_NOTICE).await,
+            [sign_in_notice(KEY_SOURCE_NOTICE)],
+            "one notice row, and no assistant message of it"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_settings_key_notice_is_a_notice_part() {
+        let fx = fixture(vec![vec![
+            HarnessEvent::Refusal(Refusal::NotSignedIn),
+            failed("Not logged in · Please run /login"),
+        ]])
+        .await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
+        say(&fx, agent, "look", TurnMode::Ask).await;
+        assert_eq!(
+            rows_saying(&fx, agent, SETTINGS_KEY_NOTICE).await,
+            [sign_in_notice(SETTINGS_KEY_NOTICE)],
+            "one notice row, and no assistant message of it"
+        );
+    }
+}
+
+/// The start errors the sets compare against, word for word.
+mod start_errors {
+    use super::super::sets::{named_repo_of_start, repeats_set_refusal};
+    use super::*;
+    use crate::working_copies::{stopping, unusable, UnitKind, Unusable};
+
+    /// The start errors a set's refusal repeats, word for word: a set's refusal
+    /// is its sentence alone, and one of a stopping daemon follows `could not
+    /// start the agent: `.
+    #[test]
+    fn a_set_refusal_repeats_the_start_error_it_records_word_for_word() {
+        let gone = unusable(UnitKind::Intent, Some("shop-api"), Unusable::FolderGone);
+        let stops = stopping("The daemon is stopping.");
+        let mut intent = helmsmith_kernel::store::fixtures::intent(RepoId::new(), "one");
+        intent.last_start_error =
+            Some("shop-api cannot be used for this intent: its folder is gone.".into());
+        assert!(repeats_set_refusal(&intent, &gone));
+        assert!(!repeats_set_refusal(&intent, &stops));
+        intent.last_start_error = Some("could not start the agent: The daemon is stopping.".into());
+        assert!(repeats_set_refusal(&intent, &stops));
+        assert!(!repeats_set_refusal(&intent, &gone));
+        intent.last_start_error = None;
+        assert!(!repeats_set_refusal(&intent, &gone));
+    }
+
+    /// A repository an intent names whose row cannot be read, at a start: the
+    /// fixed sentence, warned of the first time and logged at debug (below the
+    /// captured level) once the intent has recorded that start error, word for
+    /// word.
+    #[tokio::test]
+    async fn an_unreadable_named_repository_is_warned_of_until_the_intent_records_it() {
+        use helmsmith_repositories_service::rows::repos::{write_repo_unreadable, RepoRows};
+
+        let store = Store::open_in_memory().await.unwrap();
+        let repo = helmsmith_kernel::store::fixtures::repo("/path/to/shop-api");
+        store.insert_repo(&repo).await.unwrap();
+        write_repo_unreadable(&store, repo.id).await;
+        let mut intent = helmsmith_kernel::store::fixtures::intent(repo.id, "one");
+        let line = "a repository an intent names cannot be read";
+        for (recorded, warned) in [
+            (None, true),
+            (Some("could not start the agent: something else"), true),
+            (
+                Some("could not start the agent: corrupt stored value: a repository this intent names cannot be read"),
+                false,
+            ),
+        ] {
+            intent.last_start_error = recorded.map(str::to_owned);
+            let (log, capturing) = helmsmith_kernel::test_log::Log::capture();
+            let read = named_repo_of_start(&store, repo.id, &intent).await;
+            drop(capturing);
+            match read {
+                Err(StoreError::Corrupt(sentence)) => {
+                    assert_eq!(sentence, "a repository this intent names cannot be read");
+                }
+                other => panic!("not refused as unreadable: {other:?}"),
+            }
+            let lines = log.lines(line);
+            assert_eq!(
+                lines.iter().filter(|l| l.contains("WARN")).count(),
+                usize::from(warned),
+                "{recorded:?}: {lines:?}"
+            );
+        }
+    }
+}

@@ -1,5 +1,5 @@
-//! The intent and settings API through the real `smithagentsd`, with
-//! `crates/server/tests/bin/fake-claude` standing in for `claude`.
+//! The intent and settings API through the real `helmsmithd`, with
+//! `crates/daemons/runtime/tests/bin/fake-claude` standing in for `claude`.
 //!
 //! Pass 1 and pass 2 of the polish return different structured results from
 //! the same daemon process: the `structured` file of fake-claude's control
@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
-use serde_json::json;
-use smithagents_client::{Client, ClientError, EventStreamError, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, AgentProgram, AgentState, Role};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::intent::{
+use helmsmith_client::{Client, ClientError, EventStreamError, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, AgentProgram, AgentState, Role};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::intent::{
     Answer, AnswerInput, CreateIntentRequest, Intent, IntentFilter, IntentKind, IntentState, Patch,
     Phase, RecordIntentRequest, SeedInput,
 };
-use smithagents_core::plugin::RecordRef;
+use helmsmith_protocol::plugin::RecordRef;
+use serde_json::json;
 
 use common::{
     claude_fixture, daemon_bin, ensure_ready, fake_claude, init_repo, pid_alive, TestHome,
@@ -141,7 +141,7 @@ async fn full_loop_through_the_client() {
     let mut events = client.events(None).await.unwrap();
 
     // The meta repository setting.
-    let chosen = smithagents_core::feedback::FeedbackSettings {
+    let chosen = helmsmith_protocol::feedback::FeedbackSettings {
         meta_repo_id: Some(repo.id),
     };
     assert_eq!(client.set_feedback_settings(&chosen).await.unwrap(), chosen);
@@ -336,7 +336,7 @@ async fn polish_model_env_reaches_the_cli() {
     let args_dir = tempfile::tempdir().unwrap();
     let args_path = args_dir.path().join("args");
     let fx = start_with(&[
-        ("SMITHAGENTS_POLISH_MODEL", "haiku"),
+        ("HELMSMITH_POLISH_MODEL", "haiku"),
         ("FAKE_CLAUDE_ARGS_FILE", args_path.to_str().unwrap()),
     ])
     .await;
@@ -425,7 +425,7 @@ async fn an_ordinary_intents_polish_runs_inside_its_repository_through_the_stand
 /// Crashes the daemon (SIGKILL, so nothing shuts down cleanly).
 fn kill_daemon(home: &Path) {
     use rustix::process::{kill_process, Pid, Signal};
-    let info = smithagents_core::daemon::read_lockfile(home)
+    let info = helmsmith_protocol::daemon::read_lockfile(home)
         .unwrap()
         .expect("a lockfile");
     kill_process(Pid::from_raw(info.pid as i32).unwrap(), Signal::KILL).unwrap();
@@ -559,7 +559,7 @@ async fn chat_seed_carries_every_message() {
 async fn agent_defaults_round_trip() {
     let fx = start().await;
     let first = fx.client.agent_defaults().await.unwrap();
-    let set = smithagents_core::intent::AgentDefaults {
+    let set = helmsmith_protocol::intent::AgentDefaults {
         queue_limit: Some(first.queue_limit.map_or(3, |n| n + 1)),
         ..Default::default()
     };
@@ -670,7 +670,7 @@ async fn missing_intent_is_a_typed_error() {
     let fx = start().await;
     let err = fx
         .client
-        .get_intent(smithagents_core::ids::IntentId::new())
+        .get_intent(helmsmith_protocol::ids::IntentId::new())
         .await
         .unwrap_err();
     assert_eq!(api_code(err).0, 404);

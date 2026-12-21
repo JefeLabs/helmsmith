@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use themegen::lint::lint_repo;
@@ -6,9 +6,24 @@ use themegen::{check, generate, GenError};
 
 const USAGE: &str = "usage: themegen <generate|check|lint> [--root <dir>]";
 
+/// The repository's folder: the nearest folder above `start` that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && std::fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+}
+
 fn parse_root(args: &[String]) -> Result<PathBuf, String> {
     match args {
-        [] => Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")),
+        [] => repo_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .ok_or_else(|| format!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME"))),
         [flag, dir] if flag == "--root" => Ok(PathBuf::from(dir)),
         _ => Err(USAGE.to_string()),
     }

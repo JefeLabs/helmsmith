@@ -1,0 +1,56 @@
+[package]
+name = "helmsmith-plugins-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The manager's and discovery's test hooks, for other crates' tests.
+test-util = []
+
+# The plugins feature of the daemon: finding plugins on disk, the manager
+# that runs them, their stored items and action runs, a record's links, and
+# their routes. It depends on the protocol, the plugin contract, the
+# contracts, the kernel and the plugin host only, never on another feature.
+[dependencies]
+helmsmith-contracts.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-plugin-protocol.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+rustix = { workspace = true, features = ["process", "fs"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The crate's own test hooks, so its tests that use them run too.
+helmsmith-plugins-service = { workspace = true, features = ["test-util"] }
+# The GitHub and workbrokr plugins, for the action plans' and the command
+# plugins' tests.
+helmsmith-plugin-github.workspace = true
+helmsmith-plugin-workbrokr.workspace = true
+# The store's warned keys, for the action runs' tests.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# The manifests' test hooks.
+helmsmith-plugin-protocol = { workspace = true, features = ["test-util"] }
+# The packed fixture plugins, for discovery's tests.
+helmsmith-plugins-tool.workspace = true
+# Writes the tests' stand-in programs.
+helmsmith-test-support.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true

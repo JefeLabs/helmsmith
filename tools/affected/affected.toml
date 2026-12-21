@@ -1,0 +1,180 @@
+# The affected check's config for this repository. Each list sits in the
+# same three blocks as the root `Cargo.toml`'s `members`, one entry per line,
+# each block sorted.
+#
+# `extra-edges`: dependencies Cargo cannot see, as `[used, user]`: a change
+# that selects `used` also selects `user`, whose tests run `used`'s binary.
+# Every crate nothing depends on is the used side of at least one edge (its
+# own tests say so); a crate whose own tests are all that use it names
+# itself. An edge sits in its used crate's block.
+#
+# `[readers]`: files a crate's tests or build script read from outside its
+# own folder and its dependencies' folders. A changed file a pattern matches
+# also selects the crates listed. In a pattern, `*` stands for any part of
+# one name and `**` for any number of folders. An entry sits in the block of
+# the file it names.
+#
+# `[ignore]`: files outside every crate that no check reads. Any other file
+# outside every crate, and read by no reader, asks for the full check: the
+# tool cannot tell what reads it.
+#
+# `always`: tests every check runs, whatever changed: the protocol's check
+# and the tests that read the whole repository. `filters` keeps a target to
+# the tests it names (given to the test binary as filters).
+#
+# `solo`: test executables that run alone, after every other one has
+# ended, whatever `--jobs` says; each is a package's `--test` target. An
+# entry that names no test executable the build made fails the run.
+
+extra-edges = [
+    # shared
+    ["affected", "affected"],
+    ["contractgen", "contractgen"],
+    ["fake-ssh", "helmsmith-client"],
+    ["helmsmith-plugin-fixture-wasm", "helmsmith-plugin-host"],
+    ["helmsmith-plugin-fixture-wasm", "helmsmith-plugins-tool"],
+    ["helmsmith-plugin-fixture-wasm", "helmsmith-runtime"],
+    ["helmsmith-plugin-fixture-wasm-fs", "helmsmith-plugin-host"],
+    ["helmsmith-plugin-fixture-wasm-fs", "helmsmith-plugins-tool"],
+    ["helmsmith-plugin-fixture-wasm-fs", "helmsmith-runtime"],
+    ["helmsmith-plugin-github-wasm", "helmsmith-plugin-host"],
+    ["helmsmith-plugin-github-wasm", "helmsmith-plugins-tool"],
+    ["helmsmith-plugin-github-wasm", "helmsmith-runtime"],
+    # The pack tool reads its folder.
+    ["helmsmith-plugin-workbrokr", "helmsmith-plugins-tool"],
+    ["themegen", "themegen"],
+
+    # daemon track
+    # The tests that start the built daemon (`daemon_bin()`).
+    ["helmsmith-runtime", "helmsmith-desktop-app"],
+    ["helmsmith-runtime", "helmsmith-client"],
+
+    # desktop track
+    ["helmsmith-desktop-app", "helmsmith-desktop-app"],
+]
+
+[readers]
+# shared
+# contractgen's tests read every path package's manifest and sources for
+# routes, wherever the package sits.
+"crates/**/*.rs" = ["contractgen"]
+"crates/**/Cargo.toml" = ["contractgen"]
+"design/generated/**" = ["themegen"]
+"design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
+"docs/*.md" = ["helmsmith-desktop-app"]
+"docs/plugins.md" = ["helmsmith-plugin-protocol", "helmsmith-plugins-model"]
+"plugins/**/*.rs" = ["contractgen"]
+"plugins/**/*.svg" = ["helmsmith-plugin-host"]
+"plugins/**/Cargo.toml" = ["contractgen"]
+"plugins/*/plugin.toml" = ["helmsmith-plugins-tool"]
+"tools/**/*.rs" = ["contractgen"]
+"tools/**/Cargo.toml" = ["contractgen"]
+"web/src/generated/wire.ts" = ["contractgen"]
+
+# daemon track
+"crates/daemons/runtime/src/api/**" = ["contractgen"]
+"crates/daemons/runtime/tests/bin/**" = ["helmsmith-agents-service", "helmsmith-client", "helmsmith-desktop-app", "helmsmith-sign-ins-service", "helmsmith-test-support"]
+"crates/daemons/runtime/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude", "helmsmith-agents-service", "helmsmith-client", "helmsmith-limits-service", "helmsmith-protocol", "helmsmith-test-support"]
+"crates/features/agents/service/src/routes/**" = ["contractgen"]
+"crates/features/feedback/service/src/routes/**" = ["contractgen"]
+"crates/features/intents/service/src/routes/**" = ["contractgen"]
+"crates/features/isolation/service/src/routes/**" = ["contractgen"]
+"crates/features/monitors/service/src/routes/**" = ["contractgen"]
+"crates/features/operations/service/src/routes/**" = ["contractgen"]
+"crates/features/plugins/service/src/embedded/*.toml" = ["helmsmith-desktop-app", "helmsmith-plugin-protocol", "helmsmith-runtime"]
+"crates/features/plugins/service/src/routes/**" = ["contractgen"]
+"crates/features/repositories/service/src/routes/**" = ["contractgen"]
+"crates/providers/context/host/src/commands.rs" = ["helmsmith-runtime-ssh"]
+
+# desktop track
+"crates/client/src/api/**" = ["contractgen"]
+
+[ignore]
+paths = [
+    "**/*.md",
+    ".changeset/**",
+    ".github/**",
+    ".superpowers/**",
+    "apps/**",
+    "biome.json",
+    "package.json",
+    "platform/**",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig*.json",
+    "web/**",
+]
+
+# shared
+# Only the check's own tests that read the repository: a read from outside
+# a crate, added anywhere, must meet the guard at the step that adds it.
+[[always]]
+package = "affected"
+test = "set"
+filters = [
+    "each_always_filter_names_a_test_in_its_file",
+    "each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads",
+    "every_read_from_outside_a_crate_selects_the_crate_that_reads_it",
+]
+
+# The home's names guard reads every crate's sources.
+[[always]]
+package = "helmsmith-kernel"
+test = "home_entries"
+
+[[always]]
+package = "helmsmith-protocol"
+test = "wire_schema"
+
+[[always]]
+package = "helmsmith-test-support"
+test = "no_climbs"
+
+# Only the colour scan: it walks the whole repository, ignored files too.
+[[always]]
+package = "themegen"
+test = "repo"
+filters = ["repo_has_no_literal_colors"]
+
+# daemon track
+# Only the test that reads every crate's sources: the rest of the file
+# starts daemons.
+[[always]]
+package = "helmsmith-runtime"
+test = "daemon_process"
+filters = ["every_cleared_environment_keeps_the_four_switches"]
+
+[[always]]
+package = "helmsmith-runtime"
+test = "vocabulary"
+
+# The old-name guard reads all product code, the web pages and the guides.
+[[always]]
+package = "helmsmith-runtime"
+test = "no_old_name"
+
+# desktop track
+# Only the test that reads every crate's sources.
+[[always]]
+package = "helmsmith-desktop"
+test = "notifier"
+filters = ["no_notifier_is_the_default_and_the_platform_one_is_built_in_one_place"]
+
+[[always]]
+package = "helmsmith-desktop-app"
+test = "vocabulary"
+
+# Only the client layer's check, which reads every package's dependencies
+# from cargo, so a model's manifest is checked even before the app depends
+# on it.
+[[always]]
+package = "helmsmith-desktop-app"
+test = "smoke"
+filters = ["the_client_layer_reaches_no_desktop_only_crate"]
+
+# desktop track
+# The copied-daemon timeout test fails when other test executables run
+# beside it, never alone.
+[[solo]]
+package = "helmsmith-runtime-ssh"
+test = "remote_scripts"

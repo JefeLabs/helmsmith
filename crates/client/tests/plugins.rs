@@ -1,4 +1,4 @@
-//! Plugins through the client, against the real `smithagentsd`: a packed
+//! Plugins through the client, against the real `helmsmithd`: a packed
 //! WebAssembly fixture installed in the home's `plugins/` directory is listed,
 //! enabled, synced and read back, with what it declares: a tool, icon files
 //! and a typed field.
@@ -9,13 +9,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-use smithagents_client::{ClientError, PluginItemsParams, SpawnOptions};
-use smithagents_core::daemon::read_lockfile;
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::plugin::{
+use helmsmith_client::{ClientError, PluginItemsParams, SpawnOptions};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::plugin::{
     IconRef, PluginState, ValuesPage, AGENT_COMMAND_LOOKED_UP, MISE_INSTALL_STARTED,
 };
+use serde_json::json;
 
 use common::{
     daemon_bin, ensure_ready, fake_claude, install_plugin, TestHome, PLUGIN_SVG, TOOL_SVG,
@@ -39,10 +39,7 @@ async fn a_client_lists_enables_syncs_and_reads_a_wasm_plugin() {
             "--codex-bin".into(),
             home.path().join("no-codex").into(),
         ],
-        env: vec![(
-            "SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".into(),
-            SECRET.into(),
-        )],
+        env: vec![("HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".into(), SECRET.into())],
     };
     let client = ensure_ready(&home, bin, &options).await;
 

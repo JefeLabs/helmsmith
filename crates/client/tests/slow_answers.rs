@@ -7,11 +7,11 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use smithagents_client::Client;
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, CreateAgentRequest, Isolation};
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::palette::AgentColor;
+use helmsmith_client::Client;
+use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, CreateAgentRequest, Isolation};
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::palette::AgentColor;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

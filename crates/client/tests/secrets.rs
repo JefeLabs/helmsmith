@@ -1,4 +1,4 @@
-//! Secrets through the client, against the real `smithagentsd`: the four
+//! Secrets through the client, against the real `helmsmithd`: the four
 //! calls on the installed wasm fixture's `token`, the three on a variable of
 //! the agent's environment, the process-level proof that no secret's value
 //! (nor a variable's name) reaches the daemon's log, an answer or an event,
@@ -29,15 +29,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use reqwest::Method;
-use serde_json::{json, Value};
-use smithagents_client::{Client, ClientError, SpawnOptions};
-use smithagents_core::daemon::{read_lockfile, DaemonToken};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::plugin::{PluginState, PluginStatus};
-use smithagents_core::secrets::{
+use helmsmith_client::{Client, ClientError, SpawnOptions};
+use helmsmith_protocol::daemon::{read_lockfile, DaemonToken};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::plugin::{PluginState, PluginStatus};
+use helmsmith_protocol::secrets::{
     FileState, PointerInput, SecretOrigin, SecretState, SecretStatus, SecretsOverview,
 };
+use reqwest::Method;
+use serde_json::{json, Value};
 
 use common::{
     chmod, daemon_bin, ensure_ready, install_plugin, shell_script, stop_daemon, TestHome,
@@ -50,7 +50,7 @@ const FIXTURE: &str = "fixture-wasm";
 /// file or into a request.
 const FAKE: &str = "5ecret";
 /// The first line of a `secrets.toml` the daemon makes.
-const HEADER: &str = "# Where SmithAgents finds secrets. Pointers only: never put a value here.";
+const HEADER: &str = "# Where Helmsmith finds secrets. Pointers only: never put a value here.";
 /// A token pasted where a variable's name belongs: a name by the rule, and
 /// never a set variable.
 const PASTED_NAME: &str = "ghp_fake5ecret0000000000000000000000000000";
@@ -64,7 +64,7 @@ const PASTED_REFERENCE: &str = "team/ref-5ecret0000000000000000000000000";
 const POINTER_BODY: &str = r#"the body must be {"kind": "env", "name": ...} or {"kind": "provider", "provider": ..., "reference": ...}"#;
 const CHECK_BODY: &str = r#"the body must be {}, {"plugin_id": "<id>"} or {"agent_env": true}"#;
 const BAD_NAME: &str = "A variable's name is a letter or _, then up to 127 letters, digits or _.";
-const RESERVED: &str = "The names SMITHAGENTS_*, LD_*, DYLD_*, PATH and HOME are the daemon's: \
+const RESERVED: &str = "The names SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, PATH and HOME are the daemon's: \
                         an agent's variable cannot have one.";
 const NO_VARIABLE: &str = "no variable of that name";
 const BAD_REFERENCE: &str =
@@ -183,7 +183,7 @@ impl Daemon {
                 scratch.join("data").display().to_string(),
             ),
             (
-                "SMITHAGENTS_SECRET_FIXTURE_WASM__TOKEN".to_string(),
+                "HELMSMITH_SECRET_FIXTURE_WASM__TOKEN".to_string(),
                 String::new(),
             ),
         ];
@@ -827,7 +827,7 @@ async fn no_value_reaches_the_daemon_s_log_an_answer_or_an_event() {
         (
             format!("[agent_env]\nLD_{PASTED_NAME} = {{ env = \"X\" }}\n"),
             format!(
-                "agent_env.LD_{PASTED_NAME}: the name is reserved (SMITHAGENTS_*, LD_*, DYLD_*, \
+                "agent_env.LD_{PASTED_NAME}: the name is reserved (SMITHAGENTS_*, the daemon's HELMSMITH_* names, LD_*, DYLD_*, \
                  PATH and HOME)"
             ),
         ),

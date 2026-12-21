@@ -1,7 +1,7 @@
 //! A daemon's prompt-based operations, their calls, and the caps' defaults.
 
-use smithagents_core::ids::RepoId;
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallTarget, NewPromptOperation, OperationCall, OperationCallRequest,
     OperationCallsQuery, OperationCaps, PromptOperation,
 };

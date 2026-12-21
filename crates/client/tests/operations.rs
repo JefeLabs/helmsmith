@@ -1,5 +1,5 @@
 //! A daemon's prompt-based operations and the caps' defaults through the
-//! client, against the real `smithagentsd` started as the tree's helpers
+//! client, against the real `helmsmithd` started as the tree's helpers
 //! start one: a packed WebAssembly fixture installed under a manifest of this
 //! test's (it declares no operation, and one monitor), and a person's own
 //! operation over its resource `items` made, read, changed, called, set on
@@ -14,9 +14,9 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use smithagents_client::{ClientError, SpawnOptions};
-use smithagents_core::agent::AddSourceControl;
-use smithagents_core::prompt_operation::{
+use helmsmith_client::{ClientError, SpawnOptions};
+use helmsmith_protocol::agent::AddSourceControl;
+use helmsmith_protocol::prompt_operation::{
     CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationAppliesTo,
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
 };

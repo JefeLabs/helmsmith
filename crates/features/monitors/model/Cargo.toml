@@ -1,0 +1,20 @@
+[package]
+name = "helmsmith-monitors-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+helmsmith-desktop-model.workspace = true
+helmsmith-plugins-model.workspace = true
+helmsmith-protocol.workspace = true
+# An alert's age and a mute's end.
+chrono.workspace = true
+# A monitor form's values and the filter it is saved from.
+serde_json.workspace = true
+# Which events reach the monitors model.
+tracing.workspace = true

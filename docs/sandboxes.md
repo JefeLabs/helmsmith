@@ -10,12 +10,12 @@ A sandbox runs Claude Code. An agent of agy takes no sandbox: New agent says `LA
 
 An agent can run in a Docker sandbox on macOS.
 
-SmithAgents asks sbx to remove the key after each turn and sbx then stops using it; sbx's own list keeps the key's name,
-also after the sandbox is removed; SmithAgents cannot clear that entry or tell whether sbx keeps a value under it.
+Helmsmith asks sbx to remove the key after each turn and sbx then stops using it; sbx's own list keeps the key's name,
+also after the sandbox is removed; Helmsmith cannot clear that entry or tell whether sbx keeps a value under it.
 
 ### Setting it up
 
-Docker Sandboxes runs on Apple silicon Macs with macOS 14 or later. It also runs on Ubuntu 24.04 or later with KVM, but SmithAgents does not yet bring a branch back from a sandbox there. SmithAgents does not install it or set it up; in a terminal:
+Docker Sandboxes runs on Apple silicon Macs with macOS 14 or later. It also runs on Ubuntu 24.04 or later with KVM, but Helmsmith does not yet bring a branch back from a sandbox there. Helmsmith does not install it or set it up; in a terminal:
 
 1. Install it: `brew trust docker/tap`, then `brew install docker/tap/sbx`.
 2. Sign in to Docker: `sbx login`.
@@ -32,8 +32,8 @@ Not yet tried: on a machine that is signed out while sbx's own daemon runs, or t
 A worktree agent works in its sandbox's own copy of the repository. Its branch, `agent/<name>-<8 hex>` or the branch chosen for an intent's agent, is made on this computer when the agent is made. After each turn, the sandbox's commits are put on that branch, even after an amend or a rebase. In three cases they are not, and the agent says which. In the first two, the commits wait under `refs/sandboxes/NAME/BRANCH` until the agent is closed. In these refs, and in `sandbox-NAME` and `--sandbox NAME` below, `NAME` is the agent's sandbox's name.
 
 - The branch has moved here or is checked out here: `This computer's BRANCH has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH.`
-- SmithAgents cannot tell where it last left the branch: `SmithAgents cannot tell where it last left this computer's BRANCH, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH.`
-- The commits could not be copied here, with the reason (such as `its repository was busy`) in place of `REASON`: `The sandbox's commits on BRANCH could not be copied to this computer: REASON. SmithAgents tries again after the next turn and when the agent is closed.`
+- Helmsmith cannot tell where it last left the branch: `Helmsmith cannot tell where it last left this computer's BRANCH, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH.`
+- The commits could not be copied here, with the reason (such as `its repository was busy`) in place of `REASON`: `The sandbox's commits on BRANCH could not be copied to this computer: REASON. Helmsmith tries again after the next turn and when the agent is closed.`
 
 Commits already waiting under `refs/sandboxes/NAME/BRANCH` are never lost to a later turn: before the sandbox's commits are copied over them, they are kept under `refs/sandboxes/NAME/kept/N/BRANCH` (`N` a number), and that ref is deleted again once the waiting ref still holds them. So a ref under `kept/` holds commits that waited and were then replaced inside, by an amend or a rebase; it stays until the agent is closed. When they cannot be kept, nothing is copied, and `REASON` reads `the commits already waiting on this computer could not be kept first`.
 
@@ -51,15 +51,15 @@ A worktree agent in Docker Sandboxes gets a copy of every repository of its set,
 
 - Its own repository is the sandbox's own copy, as above.
 - Each other repository is given to sbx read-only, as an extra mount at `/sources/<name>`, and cloned inside at `/home/agent/repos/<name>`, on the unit's branch: the intent's `intent/<slug>`, or the chat agent's `agent/<name>-<8 hex>`. That branch is made in the repository on this computer when the agent is made, from its default branch, or taken as it is when the repository already has it from an earlier start of the intent.
-- Claude Code starts in its own repository's copy and is given each other clone as an extra folder. Its brief names each one at its place inside, and tells it to commit its work on the branch of each repository it changes. The other repositories' Claude Code deny rules are not gathered for it: their settings are inside the sandbox, which SmithAgents does not read.
+- Claude Code starts in its own repository's copy and is given each other clone as an extra folder. Its brief names each one at its place inside, and tells it to commit its work on the branch of each repository it changes. The other repositories' Claude Code deny rules are not gathered for it: their settings are inside the sandbox, which Helmsmith does not read.
 
 **What the sandbox can read.** Each other repository is mounted read-only from its folder on this computer, as sbx mounts the agent's own repository to clone it. So the sandbox can read every file in each repository's folder, its untracked and ignored files and its `.git/config` included, though it can write none of them, nor any git folder of this computer. A repository holding secrets the agent must not read should not be in the set of an agent in Docker Sandboxes: a chat agent's set holds every repository with source control on the runtime.
 
 **After each turn** each other repository's commits come back to its repository on this computer by the same rules as the own repository's, and wait under `refs/sandboxes/NAME/BRANCH` there when they cannot be put on its branch. The agent says which repository, with its copy's name in place of `REPO`:
 
 - `This computer's BRANCH in REPO has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH there.`
-- `SmithAgents cannot tell where it last left this computer's BRANCH in REPO, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH there.`
-- `The sandbox's commits on BRANCH in REPO could not be copied to this computer: REASON. SmithAgents tries again after the next turn and when the agent is closed.` Besides the own repository's reasons, `REASON` may be `the sandbox's commits were too large to bring back` or `the sandbox's commits did not verify`.
+- `Helmsmith cannot tell where it last left this computer's BRANCH in REPO, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH there.`
+- `The sandbox's commits on BRANCH in REPO could not be copied to this computer: REASON. Helmsmith tries again after the next turn and when the agent is closed.` Besides the own repository's reasons, `REASON` may be `the sandbox's commits were too large to bring back` or `the sandbox's commits did not verify`.
 
 One repository's trouble never stops another's: each other repository is still brought back.
 
@@ -77,7 +77,7 @@ Files and Changed files stay unavailable for an agent in Docker Sandboxes: its c
 
 ### The key and the routes
 
-sbx is Docker Sandboxes' program on this computer, which SmithAgents runs for each turn. The key is the agent's Anthropic API key: each turn gives sbx `ANTHROPIC_API_KEY` from Secrets. `Not yet tried with a real key.` What becomes of the key after the turn is said at the head of this section.
+sbx is Docker Sandboxes' program on this computer, which Helmsmith runs for each turn. The key is the agent's Anthropic API key: each turn gives sbx `ANTHROPIC_API_KEY` from Secrets. `Not yet tried with a real key.` What becomes of the key after the turn is said at the head of this section.
 
 An inject route with a `bearer` or `token` header, or a named header, is given to the agent as a placeholder that it passes in that header; the value itself is not given to the agent. These are not given, and Settings' secrets list and the turn's record each say so:
 
@@ -114,7 +114,7 @@ A message or a close can be refused with `This agent's sandbox is being cleared 
 An agent in a sandbox that works in a plain folder can change everything in that folder.
 
 If the folder holds a repository's git folder (the `.git` inside it), or the folder its hooks are kept in, the agent can
-change that repository's hooks and settings. SmithAgents refuses to make such an agent while a repository with source
+change that repository's hooks and settings. Helmsmith refuses to make such an agent while a repository with source
 control uses that folder, and, while such an agent is open, refuses to give a repository source control, to add one of
 its worktrees, or to make a worktree agent in a repository that uses a folder the agent holds.
 
@@ -141,7 +141,7 @@ A sandbox is chosen when the agent is made, and the agent keeps it for its life.
 
 ## Strands Box
 
-Strands Box runs on Apple silicon Macs with macOS 15 or later, and on Linux. SmithAgents does not install it: in a terminal, run `brew install --cask strands-agents/tap/box` (on Linux, see its install page). Then choose Strands Box in **Settings → Agent defaults → Sandbox**, and press **Check** on its line.
+Strands Box runs on Apple silicon Macs with macOS 15 or later, and on Linux. Helmsmith does not install it: in a terminal, run `brew install --cask strands-agents/tap/box` (on Linux, see its install page). Then choose Strands Box in **Settings → Agent defaults → Sandbox**, and press **Check** on its line.
 
 Its block there sets the **Policy** of new agents:
 
@@ -155,23 +155,23 @@ A boxed worktree agent's branch sits in a folder of its own (`agent/<hex8>/<name
 
 `cargo` works in a box made after Rust was installed. Not yet tried: a toolchain installed later is expected to reach only the agents made after it; and after a Claude Code update removes the version an agent was made with, its turns are expected to fail with box's error: make a new agent.
 
-Closing a Strands Box agent removes its profile, and SmithAgents keeps the records: `Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.`
+Closing a Strands Box agent removes its profile, and Helmsmith keeps the records: `Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; Helmsmith keeps the records.`
 
 ### Its box and the other repositories
 
 A worktree agent in Strands Box gets a working copy of every repository of its set on this computer, made as an agent with no sandbox gets them, by the same rules ([working copies of several repositories](isolation.md#working-copies-of-several-repositories)). Its box's project is the folder that holds the copies, one folder per repository, and its program runs there: its brief names each copy at `<name>/` and tells it to commit its work on the branch of each repository it changes. In each repository of its set, the box lets it write three things: the repository's objects, where the commits of every branch are kept (so it can also delete or rewrite them); its own branch's ref and log folders; and its copy's entry in the repository's git folder. It never writes the repository's `config`, `info/` or `hooks/`, and the repository's other branches and its tags stay unwritable.
 
-Such an agent needs git 2.45 or later on this computer: SmithAgents reads each repository's git setup with it before the box is made. With an older git, or one that does not say its version, the agent is not made: `Strands Box could not set up this agent: this computer's git is older than 2.45, or did not say its version.`
+Such an agent needs git 2.45 or later on this computer: Helmsmith reads each repository's git setup with it before the box is made. With an older git, or one that does not say its version, the agent is not made: `Strands Box could not set up this agent: this computer's git is older than 2.45, or did not say its version.`
 
 - Another repository whose git setup a box cannot share (sparse checkout, which turns on `extensions.worktreeConfig`, or branches not kept as files) is left out, and the agent's brief says so: `REPO was left out: its git setup (sparse checkout or reftable refs) cannot be shared into a box.` The agent's own repository refuses the agent instead, with 409 `repository_unusable`: `REPO cannot be worked on by a sandboxed agent: its configuration turns on extensions.worktreeConfig, which would let the agent change the repository's settings.` or `REPO cannot be worked on by a sandboxed agent: its branches are not kept as files, so the agent cannot be limited to its own.`
 - A repository that would be left out this way, but that still has a working copy of its own in the intent's folder from an earlier agent, refuses the start instead, with the agent's own repository's sentences above: that copy is already in the folder the box works in.
-- Each turn, the box is given the copies SmithAgents recorded when it made them, never what a copy's `.git` file says. When those records cannot be read, the turn does not start: `This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.`
+- Each turn, the box is given the copies Helmsmith recorded when it made them, never what a copy's `.git` file says. When those records cannot be read, the turn does not start: `This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.`
 - What the box may write in each repository is set when the agent is made, and a turn does not set it again: a turn only makes the folders it names.
 - Once a Strands Box agent with copies has worked on an intent, a later start of that intent without a sandbox is refused with 409 `repository_unusable`: `A Strands Box agent worked on this intent's copies. Start a Strands Box agent on it, or make a new intent.` So is a Docker Sandboxes start while those copies are on this computer.
 - A later Strands Box start of the intent makes a copy whose folder is gone again on its branch, with none of the repository's hooks and none of the filters of your configuration running on what the agent wrote ([a copy made again on a branch a sandboxed agent worked on](isolation.md#a-copy-made-again-on-a-branch-a-sandboxed-agent-worked-on)).
 - A repository's own Claude Code settings (its `.claude/settings.json`, its `.claude/settings.local.json` and their deny rules) do not reach a Strands Box agent with a set, whose program runs in the folder that holds its copies.
 - Closing it asks: `Its chat tab closes and it leaves the list. Its working copies stay on disk. Its Strands Box profile is removed, so the box can no longer write to them.`
-- Files and Changed files browse its whole set, as they do for an agent with no sandbox. The daemon's git trusts nothing in the copies that the agent could have written: it takes each copy's git folders from SmithAgents' records, reads no attributes (so no filter, diff driver or text conversion runs) and fetches nothing. A copy whose `.git` file no longer names the git folder its record holds, or whose git the daemon cannot read that way, shows `This working copy could not be read.` in Changed files; Files does not open its folder, and shows `Could not read the agent's files. Press ↻ to try again.` in its place, while the other panels keep working.
+- Files and Changed files browse its whole set, as they do for an agent with no sandbox. The daemon's git trusts nothing in the copies that the agent could have written: it takes each copy's git folders from Helmsmith's records, reads no attributes (so no filter, diff driver or text conversion runs) and fetches nothing. A copy whose `.git` file no longer names the git folder its record holds, or whose git the daemon cannot read that way, shows `This working copy could not be read.` in Changed files; Files does not open its folder, and shows `Could not read the agent's files. Press ↻ to try again.` in its place, while the other panels keep working.
 
 Files and Changed files stay unavailable for a Strands Box agent in a folder, for one made on a branch of its own choosing, and for one made before this version.
 

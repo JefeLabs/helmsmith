@@ -10,8 +10,8 @@ import { parseExternalUrl } from "./url";
 
 declare global {
   interface Window {
-    __smithagentsOpenExternal?: (href: string) => void;
-    __smithagentsOnEvent?: (event: unknown) => void;
+    __helmsmithOpenExternal?: (href: string) => void;
+    __helmsmithOnEvent?: (event: unknown) => void;
   }
 }
 
@@ -161,11 +161,11 @@ export function Chat({
         }
       }
     };
-    window.__smithagentsOnEvent = handler;
+    window.__helmsmithOnEvent = handler;
     return () => {
       live = false;
-      if (window.__smithagentsOnEvent === handler) {
-        delete window.__smithagentsOnEvent;
+      if (window.__helmsmithOnEvent === handler) {
+        delete window.__helmsmithOnEvent;
       }
     };
   }, [cfg, setMessages, reconcileHistory]);
@@ -228,7 +228,7 @@ export function Chat({
     const safe = parseExternalUrl(anchor.getAttribute("href"));
     if (!safe) return;
     if (cfg.bridge?.openExternal) cfg.bridge.openExternal(safe);
-    else if (window.__smithagentsOpenExternal) window.__smithagentsOpenExternal(safe);
+    else if (window.__helmsmithOpenExternal) window.__helmsmithOpenExternal(safe);
     else window.open(safe, "_blank", "noopener,noreferrer");
   };
 

@@ -3,7 +3,7 @@ name = "GitHub"
 version = "0.1.0"
 contract = 3
 host = "wasm"
-entry = "smithagents_plugin_github_wasm.wasm"
+entry = "helmsmith_plugin_github_wasm.wasm"
 icon = "github"
 hosts = ["api.github.com"]
 

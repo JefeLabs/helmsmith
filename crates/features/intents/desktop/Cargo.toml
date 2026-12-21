@@ -1,0 +1,40 @@
+[package]
+name = "helmsmith-intents-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The intents feature's desktop part. It names no higher feature: only the
+# shell, the desktop model, its own model and lower features' parts.
+[dependencies]
+gpui-kit.workspace = true
+chrono.workspace = true
+futures.workspace = true
+helmsmith-agents-desktop.workspace = true
+helmsmith-agents-model.workspace = true
+helmsmith-client.workspace = true
+helmsmith-desktop.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-intents-model.workspace = true
+helmsmith-limits-model.workspace = true
+helmsmith-programs-desktop.workspace = true
+helmsmith-programs-model.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-secrets-model.workspace = true
+helmsmith-sign-ins-desktop.workspace = true
+helmsmith-sign-ins-model.workspace = true
+helmsmith-theme.workspace = true
+tracing.workspace = true
+
+[features]
+# The shell link's test support.
+test-support = ["helmsmith-desktop/test-support"]
+
+[dev-dependencies]
+helmsmith-intents-desktop = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+tokio.workspace = true

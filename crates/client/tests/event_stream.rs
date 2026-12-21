@@ -6,11 +6,13 @@ use std::time::Duration;
 
 use chrono::Utc;
 use futures::{SinkExt, StreamExt};
-use smithagents_client::{Client, EventStreamError};
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{IntentId, RepoId};
-use smithagents_core::intent::{Content, Intent, IntentKind, IntentState, Phase, Seed, SeedSource};
+use helmsmith_client::{Client, EventStreamError};
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::intent::{
+    Content, Intent, IntentKind, IntentState, Phase, Seed, SeedSource,
+};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;

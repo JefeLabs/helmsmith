@@ -1,8 +1,8 @@
 //! A repository's git host.
 
-use smithagents_core::action::ActionBatch;
-use smithagents_core::hosts::{OpenPullRequest, PullRequestDraft, RepoHost};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::action::ActionBatch;
+use helmsmith_protocol::hosts::{OpenPullRequest, PullRequestDraft, RepoHost};
+use helmsmith_protocol::ids::AgentId;
 
 use super::Client;
 use crate::error::ClientError;

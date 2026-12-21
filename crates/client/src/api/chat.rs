@@ -7,8 +7,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
-use smithagents_core::agent::{ChatMessage, SendMessageRequest, TurnMode};
-use smithagents_core::ids::AgentId;
+use helmsmith_protocol::agent::{ChatMessage, SendMessageRequest, TurnMode};
+use helmsmith_protocol::ids::AgentId;
 
 use super::{Client, MAX_ANSWER_BYTES};
 use crate::error::{from_reqwest, ClientError};
@@ -362,12 +362,13 @@ mod tests {
     use std::cell::Cell;
 
     use chrono::Utc;
-    use smithagents_core::agent::Role;
-    use smithagents_core::ids::MessageId;
+    use helmsmith_protocol::agent::Role;
+    use helmsmith_protocol::ids::MessageId;
 
     use super::*;
 
-    const GOLDEN: &str = include_str!("../../../server/tests/fixtures/ui_stream_golden.sse");
+    const GOLDEN: &str =
+        include_str!("../../../daemons/runtime/tests/fixtures/ui_stream_golden.sse");
 
     fn the_golden_chunks() -> Vec<Result<ReplyChunk, String>> {
         vec![

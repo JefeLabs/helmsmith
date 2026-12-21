@@ -1,8 +1,8 @@
 //! Intent and agent-defaults endpoints.
 
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::ids::{IntentId, ItemId, QuestionId};
-use smithagents_core::intent::{
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId};
+use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, CreateIntentRequest, EditItemRequest, IdeaActionRequest, Intent,
     IntentFilter, IntentVersion, Patch, RecordIntentRequest, SetIntentProgramRequest,
 };

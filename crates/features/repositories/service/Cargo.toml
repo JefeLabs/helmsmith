@@ -1,0 +1,52 @@
+[package]
+name = "helmsmith-repositories-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The repositories' rows' test hooks, for other crates' tests.
+test-util = []
+
+# The repositories feature of the daemon: a repository's git host and the
+# plugin that serves it, an agent's pull request, a clone, the repository
+# coordinator, the repositories' rows, and their routes. It depends on the
+# protocol, the plugin contract, the contracts, the kernel, the plugin host
+# and the lower features only.
+[dependencies]
+helmsmith-contracts.workspace = true
+helmsmith-isolation-service.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-limits-service.workspace = true
+helmsmith-plugin-host.workspace = true
+helmsmith-plugin-protocol.workspace = true
+helmsmith-plugins-service.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-secrets-service.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The crate's own test hooks, so its tests that use them run too.
+helmsmith-repositories-service = { workspace = true, features = ["test-util"] }
+# The store's fixtures and the test log.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# Writes the tests' stand-in programs.
+helmsmith-test-support.workspace = true
+# The loopback HTTPS host the credential's tests push to.
+rcgen.workspace = true
+rustls.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

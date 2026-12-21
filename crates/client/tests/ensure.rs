@@ -1,4 +1,4 @@
-//! `ensure_daemon` and the typed client against the real `smithagentsd`, plus
+//! `ensure_daemon` and the typed client against the real `helmsmithd`, plus
 //! error and event-stream handling against stub servers.
 
 mod common;
@@ -12,19 +12,19 @@ use std::time::Duration;
 use chrono::Utc;
 use fs2::FileExt;
 use futures::{SinkExt, Stream, StreamExt};
-use hmac::{Hmac, Mac};
-use serde_json::json;
-use sha2::Sha256;
-use smithagents_client::{
+use helmsmith_client::{
     ensure_daemon, ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, Health,
     SpawnOptions,
 };
-use smithagents_core::agent::{AddSourceControl, AgentState, ChatMessage, Role};
-use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo, HostInfo};
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, MessageId};
-use smithagents_core::program::ProgramState;
-use smithagents_core::{PROTOCOL, VERSION};
+use helmsmith_protocol::agent::{AddSourceControl, AgentState, ChatMessage, Role};
+use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo, HostInfo};
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::program::ProgramState;
+use helmsmith_protocol::{PROTOCOL, VERSION};
+use hmac::{Hmac, Mac};
+use serde_json::json;
+use sha2::Sha256;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -149,6 +149,201 @@ async fn ensure_starts_daemon_when_none_running() {
             "daemon log:\n{}",
             home.log()
         );
+    })
+    .await;
+}
+
+/// The program a live process runs, as `ps` names it: its path, or on
+/// Linux the file name.
+fn program_of(pid: u32) -> String {
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("could not run ps: {e}"));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A daemon installed before the rename (`smithagentsd`) still running on
+/// the home is recognised by its program's name and stopped, and the built
+/// `helmsmithd` is started in its place: never two daemons on one home.
+/// The old daemon is the built daemon under the name `smithagentsd`, in a
+/// folder of its own with no `plugins` beside it, started on the scratch
+/// home as the built one is.
+#[tokio::test]
+async fn an_old_daemon_on_the_home_is_recognised_and_stopped() {
+    let home = TestHome::new();
+    bounded(async {
+        let folder = home.scratch().join("old");
+        std::fs::create_dir(&folder).unwrap();
+        let old_bin = folder.join("smithagentsd");
+        // A second name for the built file, which ran already: a fresh copy
+        // would be looked at by macOS at its first run, for seconds.
+        if std::fs::hard_link(daemon_bin(), &old_bin).is_err() {
+            std::fs::copy(daemon_bin(), &old_bin).unwrap();
+            common::chmod(&old_bin, 0o755);
+        }
+        let old = ensure_ready(&home, &old_bin, &SpawnOptions::default())
+            .await
+            .health()
+            .await
+            .unwrap();
+        assert!(
+            program_of(old.pid).ends_with("smithagentsd"),
+            "{}",
+            program_of(old.pid)
+        );
+
+        let new = ready(&home, &SpawnOptions::default())
+            .await
+            .health()
+            .await
+            .unwrap();
+        assert_ne!(new.pid, old.pid, "the old daemon was kept");
+        common::wait_until_ended(old.pid, PATIENCE)
+            .unwrap_or_else(|e| panic!("the old daemon did not end: {e}"));
+        assert!(
+            program_of(new.pid).ends_with("helmsmithd"),
+            "{}",
+            program_of(new.pid)
+        );
+        let info = read_lockfile(home.path()).unwrap().unwrap();
+        assert_eq!(info.pid, new.pid, "one daemon answers on the home");
+        assert!(common::pid_alive(new.pid));
+    })
+    .await;
+}
+
+/// What a move of a home needs: the daemon on the home is stopped (it
+/// proved the home's token), and the call returns once the home's lock is
+/// free. With no daemon on the home, nothing is done.
+#[tokio::test]
+async fn stop_daemon_stops_the_daemon_on_a_home_and_returns_once_its_lock_is_free() {
+    let home = TestHome::new();
+    bounded(async {
+        within(
+            "a stop with no daemon",
+            helmsmith_client::stop_daemon(home.path(), PATIENCE),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("a stop with no daemon failed"));
+        let pid = ready(&home, &SpawnOptions::default())
+            .await
+            .health()
+            .await
+            .unwrap()
+            .pid;
+        within(
+            "a stop",
+            helmsmith_client::stop_daemon(home.path(), PATIENCE),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the stop failed; daemon log:\n{}", home.log()));
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(home.path().join("run").join("daemon.lock"))
+            .unwrap();
+        assert!(lock.try_lock_exclusive().is_ok(), "the home's lock is held");
+        common::wait_until_ended(pid, PATIENCE)
+            .unwrap_or_else(|e| panic!("the daemon did not end: {e}"));
+    })
+    .await;
+}
+
+/// A process that holds the home's lock but does not prove the home's
+/// token is never signalled: the stop says the daemon did not stop.
+#[tokio::test]
+async fn stop_daemon_never_signals_a_process_that_does_not_prove_the_token() {
+    let home = TestHome::new();
+    bounded(async {
+        let mut bystander = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let run = home.path().join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let lock = std::fs::File::create(run.join("daemon.lock")).unwrap();
+        lock.lock_exclusive().unwrap();
+        write_lockfile(
+            &home,
+            &DaemonInfo {
+                pid: bystander.id(),
+                port: closed_port(),
+                token: "unproved".into(),
+                version: VERSION.into(),
+                tls: None,
+            },
+        );
+        let stopped = within(
+            "a stop",
+            helmsmith_client::stop_daemon(home.path(), Duration::from_secs(2)),
+        )
+        .await;
+        assert!(
+            matches!(stopped, Err(EnsureError::DaemonDidNotStop)),
+            "the stop did not say the daemon did not stop"
+        );
+        // A signalled child stays a zombie, alive to `kill(pid, 0)`, until
+        // it is waited for: ask whether it ended.
+        assert!(
+            matches!(bystander.try_wait(), Ok(None)),
+            "a process that proved nothing was signalled"
+        );
+        let _ = bystander.kill();
+        let _ = bystander.wait();
+    })
+    .await;
+}
+
+/// A run file naming a process that is not a daemon program is never acted
+/// on, even when what answers on its port proves the home's token for
+/// that process id: the stop refuses, and that process is not signalled.
+#[tokio::test]
+async fn stop_daemon_never_signals_a_process_that_is_not_a_daemon_program() {
+    let home = TestHome::new();
+    bounded(async {
+        let mut bystander = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let (port, _heads, lock_guard) = locked_impostor(
+            &home,
+            json!({"version": VERSION, "pid": bystander.id(), "running_agents": 0,
+                "ws_clients": 0}),
+            bystander.id(),
+            "token",
+        )
+        .await;
+        write_lockfile(
+            &home,
+            &DaemonInfo {
+                pid: bystander.id(),
+                port,
+                token: "token".into(),
+                version: VERSION.into(),
+                tls: None,
+            },
+        );
+        let stopped = within(
+            "a stop",
+            helmsmith_client::stop_daemon(home.path(), Duration::from_secs(2)),
+        )
+        .await;
+        assert!(
+            matches!(stopped, Err(EnsureError::DaemonDidNotStop)),
+            "the stop did not refuse a process that is not a daemon program"
+        );
+        // A child that was signalled stays a zombie, alive to `kill(pid, 0)`,
+        // until it is waited for: ask whether it ended.
+        assert!(
+            matches!(bystander.try_wait(), Ok(None)),
+            "a process that is not a daemon program was signalled"
+        );
+        drop(lock_guard);
+        let _ = bystander.kill();
+        let _ = bystander.wait();
     })
     .await;
 }
@@ -313,7 +508,7 @@ fn script_starts_line(file: &std::path::Path) -> String {
 #[tokio::test]
 async fn ensure_deletes_only_a_stale_lockfile() {
     // `ensure` never unlinks `daemon.json` directly: instance ownership is
-    // determined by `<home>/run/daemon.lock` (owned by `smithagentsd`). A
+    // determined by `<home>/run/daemon.lock` (owned by `helmsmithd`). A
     // stale `daemon.json` without an active lock is ignored and not probed.
     let home = TestHome::new();
     bounded(async {
@@ -630,7 +825,7 @@ async fn ensure_gives_up_at_its_deadline_when_every_start_loses() {
         assert_eq!(
             err.to_string(),
             format!(
-                "smithagentsd did not become ready in time; see {}",
+                "helmsmithd did not become ready in time; see {}",
                 log.display()
             )
         );
@@ -904,7 +1099,7 @@ async fn a_daemon_of_the_same_version_speaking_another_protocol_is_a_mismatch() 
             assert_eq!(
                 err.to_string(),
                 format!(
-                    "smithagentsd {VERSION} is running with protocol {running}, \
+                    "helmsmithd {VERSION} is running with protocol {running}, \
                      but protocol {PROTOCOL} is expected"
                 )
             );
@@ -977,7 +1172,7 @@ async fn a_version_that_is_not_one_is_an_unknown_version() {
         mebibyte.as_str(),
         "0.0.1\u{1b}[31m",
         "0.0.1\u{202E}",
-        "0.0.1\nsmithagentsd 9.9.9 protocol 99",
+        "0.0.1\nhelmsmithd 9.9.9 protocol 99",
     ] {
         let home = TestHome::new();
         bounded(async {
@@ -1698,7 +1893,7 @@ async fn client_with_timeouts_aborts_slow_endpoint_with_timeout_error() {
 
 #[tokio::test]
 async fn client_messages_pagination_fetches_multiple_pages_and_caps_at_max_pages() {
-    use smithagents_client::{MAX_MESSAGE_PAGES, MESSAGE_PAGE};
+    use helmsmith_client::{MAX_MESSAGE_PAGES, MESSAGE_PAGE};
 
     fn make_msg(agent_id: AgentId, seq: u64) -> ChatMessage {
         ChatMessage {
@@ -1785,7 +1980,7 @@ async fn ensure_daemon_rejects_mismatched_schema_hash() {
             &home,
             json!({
                 "version": VERSION,
-                "protocol": smithagents_core::PROTOCOL,
+                "protocol": helmsmith_protocol::PROTOCOL,
                 "schema_hash": "0000000000000000",
                 "pid": std::process::id(),
                 "running_agents": 0,
@@ -1816,7 +2011,7 @@ async fn ensure_daemon_rejects_mismatched_schema_hash() {
                 &err,
                 EnsureError::VersionMismatch { running, expected }
                     if running.contains("0000000000000000")
-                        && expected.contains(smithagents_core::WIRE_SCHEMA_HASH)
+                        && expected.contains(helmsmith_protocol::WIRE_SCHEMA_HASH)
             ),
             "{err:?}"
         );
@@ -1831,7 +2026,7 @@ async fn client_get_agent_fetches_single_agent() {
         "id": agent_id,
         "name": "Mercury",
         "color": { "l": 0.65, "c": 0.15, "h": 120.0 },
-        "repo_id": smithagents_core::ids::RepoId::new(),
+        "repo_id": helmsmith_protocol::ids::RepoId::new(),
         "worktree_path": "/tmp/repo",
         "branch": null,
         "harness_session_id": null,

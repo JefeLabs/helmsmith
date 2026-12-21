@@ -1,4 +1,4 @@
-//! A temporary SmithAgents home that stops its daemon on drop, the stop
+//! A temporary Helmsmith home that stops its daemon on drop, the stop
 //! itself (which signals only a process that is that home's daemon), and a
 //! daemon started on this computer for a test.
 
@@ -9,10 +9,10 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use smithagents_client::{ensure_daemon_with, EnsureError, SpawnOptions};
-use smithagents_core::daemon::{read_lockfile, DaemonInfo};
-use smithagents_core::plugin::{AGENT_COMMAND_LOOKED_UP, MISE_INSTALL_STARTED};
-use smithagents_core::VERSION;
+use helmsmith_client::{ensure_daemon_with, EnsureError, SpawnOptions};
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo};
+use helmsmith_protocol::plugin::{AGENT_COMMAND_LOOKED_UP, MISE_INSTALL_STARTED};
+use helmsmith_protocol::VERSION;
 
 use crate::{daemon_bin, fake_claude, no_agy_or_codex};
 
@@ -24,7 +24,7 @@ const STOP_PATIENCE: Duration = Duration::from_secs(10);
 /// finished starting. Only an upper bound, for a busy machine.
 pub const READY_PATIENCE: Duration = Duration::from_secs(60);
 
-/// A unique temporary SmithAgents home. Dropping it, however the test ends,
+/// A unique temporary Helmsmith home. Dropping it, however the test ends,
 /// stops the daemon its lockfile names before the directory is deleted, one
 /// that is still starting (it holds the home's instance lock and has not
 /// yet written its lockfile) once it has, and then any other daemon of the
@@ -156,10 +156,11 @@ pub fn stop_a_starting_daemon(home: &Path) {
     }
 }
 
-/// Stops every `smithagentsd` still running for `home` once the daemon its
+/// Stops every daemon still running for `home` once the daemon its
 /// lockfile names, and one still starting, are stopped: each process whose
 /// command line (`ps -A -ww -o pid=,args=`, which reads and signals nothing)
-/// names `smithagentsd` and `--home` with this whole path, asked again
+/// names a daemon program ([`names_a_daemon_program`]) and `--home` with
+/// this whole path, asked again
 /// ([`runs_the_daemon_of`]) right before it is signalled; SIGTERM, then
 /// SIGKILL to one still running after [`STOP_PATIENCE`]. Several starts at
 /// once leave one behind: `ensure_daemon` answers as soon as a daemon is
@@ -194,7 +195,7 @@ fn stop_every_daemon_of(home: &Path) {
             let (_, after) = args.split_once(&named)?;
             let whole = after.is_empty() || after.starts_with(' ');
             let pid: u32 = pid.parse().ok()?;
-            (whole && args.contains("smithagentsd") && pid != own).then_some(pid)
+            (whole && names_a_daemon_program(args) && pid != own).then_some(pid)
         })
         .filter(|&pid| runs_the_daemon_of(pid, home))
         .filter_map(|pid| {
@@ -255,9 +256,17 @@ pub fn stop_daemon(home: &Path) {
     }
 }
 
-/// Whether `pid` is a `smithagentsd` started for `home`: its command line
-/// (`ps -p <pid> -o args=`, which reads and signals nothing) names
-/// `smithagentsd` and holds the home's path, up to its first character that
+/// Whether a command line names a daemon program: one of its words is a
+/// path whose file name is `helmsmithd`, or `smithagentsd` (a daemon
+/// installed before the rename).
+pub fn names_a_daemon_program(args: &str) -> bool {
+    args.split_whitespace()
+        .any(helmsmith_protocol::daemon::is_daemon_program)
+}
+
+/// Whether `pid` is a daemon started for `home`: its command line
+/// (`ps -p <pid> -o args=`, which reads and signals nothing) names a daemon
+/// program ([`names_a_daemon_program`]) and holds the home's path, up to its first character that
 /// is not printable ASCII (`ps` may show those otherwise). The path is a
 /// test's own scratch folder, which no other process names.
 pub fn runs_the_daemon_of(pid: u32, home: &Path) -> bool {
@@ -278,7 +287,7 @@ pub fn runs_the_daemon_of(pid: u32, home: &Path) -> bool {
         return false;
     };
     let args = String::from_utf8_lossy(&out.stdout);
-    out.status.success() && args.contains("smithagentsd") && args.contains(&printable)
+    out.status.success() && names_a_daemon_program(&args) && args.contains(&printable)
 }
 
 /// Whether a process with this pid exists, via `kill(pid, 0)` as the client
@@ -413,13 +422,13 @@ mod tests {
     use std::ffi::OsString;
     use std::path::Path;
 
-    use smithagents_client::SpawnOptions;
+    use helmsmith_client::SpawnOptions;
 
     use super::{drop_shell_keys, local_daemon_options, without_shell_keys};
 
     #[test]
     fn a_tests_own_start_drops_the_shells_keys() {
-        let mut cmd = std::process::Command::new("/made-up/smithagentsd");
+        let mut cmd = std::process::Command::new("/made-up/helmsmithd");
         drop_shell_keys(&mut cmd).env("GOOGLE_API_KEY", "made-up-key");
         let envs: Vec<(String, Option<String>)> = cmd
             .get_envs()

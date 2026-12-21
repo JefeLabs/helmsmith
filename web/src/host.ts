@@ -42,7 +42,7 @@ function consumeInjectedHost(): unknown {
 
 function validate(raw: unknown): HostConfig {
   if (typeof raw !== "object" || raw === null) {
-    throw new HostConfigError("Host configuration is missing. Open this view from the SmithAgents desktop app.");
+    throw new HostConfigError("Host configuration is missing. Open this view from the Helmsmith desktop app.");
   }
   const o = raw as Record<string, unknown>;
   for (const key of ["baseUrl", "token", "agentId"] as const) {

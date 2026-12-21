@@ -1,0 +1,24 @@
+[package]
+name = "helmsmith-repositories-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The repositories feature's desktop part. It names no higher feature: only
+# the shell, the desktop model, its own model and lower features' parts.
+[dependencies]
+gpui-kit.workspace = true
+futures.workspace = true
+helmsmith-client.workspace = true
+helmsmith-desktop.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-plugins-desktop.workspace = true
+helmsmith-plugins-model.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-repositories-model.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn workspace_root() -> Result<PathBuf, String> {
-    if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
-        let candidate = Path::new(&manifest_dir).join("../..");
-        if candidate.join("Cargo.toml").is_file() {
-            return Ok(candidate);
-        }
+    let from_manifest = env::var("CARGO_MANIFEST_DIR")
+        .ok()
+        .and_then(|manifest_dir| contractgen::repo_root(Path::new(&manifest_dir)));
+    if let Some(root) = from_manifest {
+        return Ok(root);
     }
     let cwd = env::current_dir().map_err(|e| format!("cannot read cwd: {e}"))?;
     Ok(cwd)

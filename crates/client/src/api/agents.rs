@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddRepoRequest, AddSourceControl, Agent, AgentPatch, AgentProgram, ChatMessage,
     CloseAgentRequest, CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
     SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
-use smithagents_core::agent_files::{AgentChanges, FolderListing};
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
+use helmsmith_protocol::agent_files::{AgentChanges, FolderListing};
+use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
 use super::chat::{keep_last, MAX_TAIL_PAGES, TAIL_PAGE};
 use super::{Client, MAX_ANSWER_BYTES, MAX_MESSAGE_PAGES, MESSAGE_PAGE};

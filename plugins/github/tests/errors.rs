@@ -1,23 +1,23 @@
 mod common;
 use common::*;
-use smithagents_plugin_protocol::{HttpError, PluginError};
+use helmsmith_plugin_protocol::{HttpError, PluginError};
 
 const REPO: &str = "https://api.github.com/repos/octo-org/widgets";
 
 fn call(
-    host: &dyn smithagents_plugin_protocol::HostApi,
-) -> Result<smithagents_plugin_protocol::SyncPage, PluginError> {
+    host: &dyn helmsmith_plugin_protocol::HostApi,
+) -> Result<helmsmith_plugin_protocol::SyncPage, PluginError> {
     sync(host, "repository", None, settings(&["octo-org/widgets"]))
 }
 
 fn status(
     code: u16,
     headers: &[(&str, &str)],
-) -> Result<smithagents_plugin_protocol::SyncPage, PluginError> {
+) -> Result<helmsmith_plugin_protocol::SyncPage, PluginError> {
     call(&Scripted::new().on(REPO, code, headers, b"{}".to_vec()))
 }
 
-fn wait(r: Result<smithagents_plugin_protocol::SyncPage, PluginError>) -> u32 {
+fn wait(r: Result<helmsmith_plugin_protocol::SyncPage, PluginError>) -> u32 {
     match r.unwrap_err() {
         PluginError::RateLimited {
             retry_after_secs, ..

@@ -1,0 +1,21 @@
+[package]
+name = "helmsmith-center-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+helmsmith-protocol.workspace = true
+raw-window-handle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+helmsmith-theme.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

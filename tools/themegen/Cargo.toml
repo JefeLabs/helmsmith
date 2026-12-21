@@ -16,7 +16,7 @@ name = "themegen"
 path = "src/main.rs"
 
 [dependencies]
-smithagents-theme = { path = "../../crates/theme" }
+helmsmith-theme.workspace = true
 regex.workspace = true
 ignore.workspace = true
 serde.workspace = true

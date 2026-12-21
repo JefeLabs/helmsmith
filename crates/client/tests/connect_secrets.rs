@@ -21,12 +21,12 @@ mod common;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use smithagents_client::remote::{
+use helmsmith_protocol::daemon::{
+    lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, TlsEndpoint,
+};
+use helmsmith_runtime_ssh::{
     Connector, DaemonFound, ForwardReason, HttpsListen, PathInUse, Remote, RemoteConfig,
     RemoteError, SshRemote,
-};
-use smithagents_core::daemon::{
-    lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, TlsEndpoint,
 };
 
 use common::{

@@ -1,82 +1,107 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
-use serde_json::Value;
-use sha2::{Digest as _, Sha256};
-use smithagents_core::action::{
+use helmsmith_protocol::action::{
     ActionBatch, ActionRun, ApproveBatch, ApproveRun, RunFilter, StartRunsRequest,
 };
-use smithagents_core::agent::{
+use helmsmith_protocol::agent::{
     AddRepoRequest, Agent, AgentCopy, AgentPatch, AgentProgram, AgentState, ChatMessage,
     CloseAgentRequest, CreateAgentRequest, DeliverAnswer, Delivery, Effort, Isolation,
     ListAgentsQuery, ListMessagesQuery, Repo, RepoMatch, RepoMatchQuery, Role, SendMessageRequest,
     SetSourceControlRequest, TurnMode,
 };
-use smithagents_core::agent_files::{
+use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
     FolderListing,
 };
-use smithagents_core::daemon::{
+use helmsmith_protocol::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
 };
-use smithagents_core::event::{Event, EventKind};
-use smithagents_core::feedback::{
+use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::feedback::{
     FeedbackAttachment, FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets,
 };
-use smithagents_core::hosts::{
+use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
-use smithagents_core::intent::{
+use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, WorkSessionId};
+use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
     IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
     ListIntentsQuery, OperationCallOrigin, Patch, RecordIntentRequest, ReviewAction,
     SetIntentProgramRequest,
 };
-use smithagents_core::limits::{Limits, LimitsStatus};
-use smithagents_core::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
-use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::palette::AgentColor;
-use smithagents_core::parts::PartKind;
-use smithagents_core::plugin::{
+use helmsmith_protocol::limits::{Limits, LimitsStatus};
+use helmsmith_protocol::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
+use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
+use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::parts::PartKind;
+use helmsmith_protocol::plugin::{
     Catalog, InstallAnswer, InstallPlan, ItemsPage, ItemsQuery, PluginStatus, RecordLinks,
     RecordLinksQuery, ResourceItem, ToolInfo, ValuesPage, ValuesQuery,
 };
-use smithagents_core::program::{
+use helmsmith_protocol::program::{
     ContainerEngineStatus, EngineState, ImageState, ImageStatus, ProgramStatus, ProgramsStatus,
 };
-use smithagents_core::prompt_operation::{
+use helmsmith_protocol::prompt_operation::{
     CallPreview, CallStarter, CallState, CallTarget, CapSetting, MonitorFollowUp,
     NewPromptOperation, OnAlert, OperationAppliesTo, OperationCall, OperationCallRequest,
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
     PromptOperation, PromptOperationOrigin,
 };
-use smithagents_core::sandbox::{
+use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
     SandboxChoice, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxSettings, SandboxState,
     SandboxStatus, SecretRoute, Unplaced, UnplacedRoute,
 };
-use smithagents_core::secrets::{
+use helmsmith_protocol::secrets::{
     AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
 };
-use smithagents_core::sign_ins::{
+use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
+use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-const WIRE_SCHEMA_REL: &str = "crates/core/wire-schema.json";
-const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
-const WIRE_GOLDEN_REL: &str = "crates/server/tests/fixtures/wire_golden.json";
-const API_MOD_REL: &str = "crates/server/src/api/mod.rs";
+mod routes;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-struct RouteSpec {
-    path: String,
-    method: String,
+const WIRE_SCHEMA_REL: &str = "crates/protocol/wire-schema.json";
+const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
+const WIRE_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/wire_golden.json";
+/// The route places: every route of the daemon's API is declared in a `.rs`
+/// file directly in one of these folders, or in one of these files (a
+/// feature's `routes.rs`). Each must exist.
+const ROUTE_PLACES: [&str; 11] = [
+    "crates/daemons/runtime/src/api",
+    "crates/features/agents/service/src/routes",
+    "crates/features/feedback/service/src/routes",
+    "crates/features/intents/service/src/routes",
+    "crates/features/isolation/service/src/routes",
+    "crates/features/monitors/service/src/routes",
+    "crates/features/operations/service/src/routes",
+    "crates/features/plugins/service/src/routes",
+    "crates/features/repositories/service/src/routes",
+    "crates/features/secrets/service/src/routes.rs",
+    "crates/features/sign-ins/service/src/routes.rs",
+];
+
+/// The repository's folder: the nearest folder above `start` that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+#[must_use]
+pub fn repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
 }
 
 #[derive(Debug, Clone)]
@@ -141,90 +166,6 @@ fn schema_entry<T: schemars::JsonSchema>() -> Result<Value, String> {
     serde_json::to_value(schema)
         .map(canonicalize)
         .map_err(|e| format!("failed to serialize schema: {e}"))
-}
-
-/// Whether `text` calls `name`: `name(` that is not the end of a longer
-/// name (`budget(` and `target(` call no `get`).
-fn calls(text: &str, name: &str) -> bool {
-    let call = format!("{name}(");
-    text.match_indices(&call).any(|(at, _)| {
-        !matches!(
-            text[..at].chars().next_back(),
-            Some(c) if c.is_alphanumeric() || c == '_'
-        )
-    })
-}
-
-fn extract_routes(api_mod_source: &str) -> Result<Vec<RouteSpec>, String> {
-    let bytes = api_mod_source.as_bytes();
-    let mut routes = Vec::new();
-    let mut pos = 0usize;
-
-    while let Some(rel) = api_mod_source[pos..].find(".route(") {
-        let call_start = pos + rel + ".route(".len();
-        let mut depth = 1usize;
-        let mut i = call_start;
-        let mut in_str = false;
-        let mut escaped = false;
-
-        while i < bytes.len() && depth > 0 {
-            let b = bytes[i];
-            if in_str {
-                if escaped {
-                    escaped = false;
-                } else if b == b'\\' {
-                    escaped = true;
-                } else if b == b'"' {
-                    in_str = false;
-                }
-            } else {
-                match b {
-                    b'"' => in_str = true,
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-            }
-            i += 1;
-        }
-        if depth != 0 {
-            return Err("unterminated .route(...) call in api/mod.rs".to_owned());
-        }
-
-        let call_body = &api_mod_source[call_start..i - 1];
-        let first_quote = call_body
-            .find('"')
-            .ok_or_else(|| format!("missing path literal in .route({call_body})"))?;
-        let after_first = &call_body[first_quote + 1..];
-        let end_quote = after_first
-            .find('"')
-            .ok_or_else(|| format!("unterminated path literal in .route({call_body})"))?;
-        let path = after_first[..end_quote].to_owned();
-        let rest = &after_first[end_quote + 1..];
-
-        for (name, method) in [
-            ("get", "GET"),
-            ("post", "POST"),
-            ("patch", "PATCH"),
-            ("put", "PUT"),
-            ("delete", "DELETE"),
-        ] {
-            if calls(rest, name) {
-                routes.push(RouteSpec {
-                    path: path.clone(),
-                    method: method.to_owned(),
-                });
-            }
-        }
-        pos = i;
-    }
-
-    if routes.is_empty() {
-        return Err("no routes parsed from crates/server/src/api/mod.rs".to_owned());
-    }
-    routes.sort();
-    routes.dedup();
-    Ok(routes)
 }
 
 /// Builds the array of `(name, schema)` pairs from the type names, so each
@@ -400,15 +341,164 @@ fn collect_schemas() -> Result<BTreeMap<String, Value>, String> {
     Ok(schemas)
 }
 
+/// The `.route(` calls outside the route folders with two arguments that
+/// are another type's method, by exact file and enclosing item. Any other
+/// is refused as a route, and an entry whose item holds no such call is
+/// refused too, so a moved or renamed call is seen.
+const ALLOWED_ROUTE_CALLS: [(&str, &str); 1] = [
+    // `services.feature_routes.route(action, cx)`: the app's own feature
+    // routing, no daemon route.
+    (
+        "crates/clients/desktop/shell/src/shell_state/domains.rs",
+        "impl ShellDispatcher::fn dispatch_all",
+    ),
+];
+
+/// Every `.rs` file of every path package `cargo metadata` lists for the
+/// workspace at `root` (its members and their path dependencies), each
+/// with its path from `root` and its text; a crate's integration tests
+/// (the `tests` folder beside its `Cargo.toml`), build output and hidden
+/// folders left out. A route declared in any of them outside the route
+/// folders is refused.
+fn searched_files(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = std::process::Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--offline",
+            "--manifest-path",
+        ])
+        .arg(root.join("Cargo.toml"))
+        .output()
+        .map_err(|e| format!("failed to run cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let metadata = String::from_utf8(output.stdout)
+        .map_err(|e| format!("cargo metadata printed no text: {e}"))?;
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to read {}: {e}", root.display()))?;
+    let packages = path_packages(&metadata, &root)?;
+    route_dirs_in_packages(&packages, &ROUTE_PLACES)?;
+    let mut files = BTreeMap::new();
+    for package in &packages {
+        collect_rust_files(&root, package, &mut files)?;
+    }
+    Ok(files.into_iter().collect())
+}
+
+/// The folder of each path package (one with no `source`) in `cargo
+/// metadata`'s output `metadata`, from `root`. A path package outside
+/// `root`, or output this cannot read, is an error.
+fn path_packages(metadata: &str, root: &Path) -> Result<Vec<PathBuf>, String> {
+    let metadata: Value = serde_json::from_str(metadata)
+        .map_err(|e| format!("cannot read cargo metadata's output: {e}"))?;
+    let packages = metadata["packages"]
+        .as_array()
+        .ok_or("cargo metadata listed no packages")?;
+    let mut folders = BTreeSet::new();
+    for package in packages {
+        if !package["source"].is_null() {
+            continue;
+        }
+        let manifest = package["manifest_path"]
+            .as_str()
+            .ok_or_else(|| format!("cargo metadata gave a path package no manifest: {package}"))?;
+        let folder = Path::new(manifest)
+            .parent()
+            .ok_or_else(|| format!("{manifest} has no folder"))?;
+        // Cargo may name a folder through a link the root's path resolves
+        // (`/var` for `/private/var`).
+        let canonical = folder.canonicalize().ok();
+        let from_root = folder
+            .strip_prefix(root)
+            .or_else(|e| {
+                canonical
+                    .as_deref()
+                    .map_or(Err(e), |folder| folder.strip_prefix(root))
+            })
+            .map_err(|_| {
+                format!(
+                    "the path package {} is outside the repository, where it is not searched",
+                    folder.display()
+                )
+            })?;
+        folders.insert(from_root.to_path_buf());
+    }
+    if folders.is_empty() {
+        return Err("cargo metadata listed no path packages".to_owned());
+    }
+    Ok(folders.into_iter().collect())
+}
+
+/// Every route folder lies in a searched package, or nothing would search
+/// it.
+fn route_dirs_in_packages(packages: &[PathBuf], route_dirs: &[&str]) -> Result<(), String> {
+    let outside: Vec<&str> = route_dirs
+        .iter()
+        .copied()
+        .filter(|dir| {
+            !packages
+                .iter()
+                .any(|package| Path::new(dir).starts_with(package))
+        })
+        .collect();
+    if outside.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the route folders {} lie in no package of the Cargo workspace",
+            outside.join(", ")
+        ))
+    }
+}
+
+fn collect_rust_files(
+    root: &Path,
+    dir: &Path,
+    files: &mut BTreeMap<PathBuf, String>,
+) -> Result<(), String> {
+    let full = root.join(dir);
+    let entries =
+        fs::read_dir(&full).map_err(|e| format!("failed to read {}: {e}", full.display()))?;
+    let is_crate = full.join("Cargo.toml").is_file();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("failed to read {}: {e}", full.display()))?;
+        let name = entry.file_name();
+        let path = dir.join(&name);
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            let left_out = name.starts_with('.')
+                || name == "target"
+                || name == "node_modules"
+                || (is_crate && name == "tests");
+            if !left_out {
+                collect_rust_files(root, &path, files)?;
+            }
+        } else if kind.is_file() && name.ends_with(".rs") {
+            let text = fs::read_to_string(root.join(&path))
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            files.insert(path, text);
+        }
+    }
+    Ok(())
+}
+
 fn build_wire_schema(root: &Path) -> Result<String, String> {
-    let api_mod_path = root.join(API_MOD_REL);
-    let api_mod_source = fs::read_to_string(&api_mod_path)
-        .map_err(|e| format!("failed to read {}: {e}", api_mod_path.display()))?;
-    let routes = extract_routes(&api_mod_source)?;
+    let routes = routes::routes_of(&searched_files(root)?, &ROUTE_PLACES, &ALLOWED_ROUTE_CALLS)?;
     let schemas = collect_schemas()?;
 
     let doc = canonicalize(serde_json::json!({
-        "protocol": smithagents_core::PROTOCOL,
+        "protocol": helmsmith_protocol::PROTOCOL,
         "routes": routes,
         "schemas": schemas,
     }));
@@ -466,7 +556,7 @@ fn build_wire_ts(schema_hash: &str) -> String {
         .join(" | ");
 
     WIRE_TS_TEMPLATE
-        .replace("__PROTOCOL__", &smithagents_core::PROTOCOL.to_string())
+        .replace("__PROTOCOL__", &helmsmith_protocol::PROTOCOL.to_string())
         .replace("__SCHEMA_HASH__", schema_hash)
         .replace("__STATES__", &format_ts_union(&state_words))
         .replace("__ROLES__", &format_ts_union(&role_words))
@@ -664,7 +754,7 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
     let other_repo_id = RepoId(Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1112));
     let session_id = WorkSessionId(Uuid::from_u128(0x4444_4444_4444_4444_8444_4444_4444_0001));
     let agent_base = Uuid::from_u128(0x2222_2222_2222_4222_8222_2222_2222_0000).as_u128();
-    let palette = smithagents_core::palette::palette();
+    let palette = helmsmith_protocol::palette::palette();
     let color = *palette
         .first()
         .ok_or_else(|| "embedded palette is empty".to_owned())?;
@@ -805,8 +895,8 @@ fn build_wire_golden(schema_hash: &str) -> Result<String, String> {
     };
 
     let health = Health {
-        version: smithagents_core::VERSION.to_owned(),
-        protocol: smithagents_core::PROTOCOL,
+        version: helmsmith_protocol::VERSION.to_owned(),
+        protocol: helmsmith_protocol::PROTOCOL,
         schema_hash: Some(schema_hash.to_owned()),
         pid: 4242,
         instance_id: "instance-golden".to_owned(),
@@ -917,14 +1007,32 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 2] = ["crates/server/src/api", "crates/client/src/api"];
+    const ROUTE_CODE: [&str; 12] = [
+        "crates/daemons/runtime/src/api",
+        "crates/features/agents/service/src/routes",
+        "crates/features/feedback/service/src/routes",
+        "crates/features/intents/service/src/routes",
+        "crates/features/isolation/service/src/routes",
+        "crates/features/monitors/service/src/routes",
+        "crates/features/operations/service/src/routes",
+        "crates/features/plugins/service/src/routes",
+        "crates/features/repositories/service/src/routes",
+        "crates/features/secrets/service/src/routes.rs",
+        "crates/features/sign-ins/service/src/routes.rs",
+        "crates/client/src/api",
+    ];
 
     fn workspace_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+        repo_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
     }
 
-    /// Every `.rs` file under `dir`, but the handlers' own `tests.rs`.
+    /// Every `.rs` file under `dir`, but the handlers' own `tests.rs`; or
+    /// `dir` itself when it is a file (a route place of one file).
     fn rust_sources(dir: &Path) -> Vec<String> {
+        if dir.is_file() {
+            return vec![fs::read_to_string(dir).unwrap()];
+        }
         let mut sources = Vec::new();
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -939,11 +1047,11 @@ mod tests {
         sources
     }
 
-    /// The public types of `smithagents-core` whose attributes derive
+    /// The public types of `helmsmith-protocol` whose attributes derive
     /// `JsonSchema`.
     fn core_schema_types(root: &Path) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
-        for source in rust_sources(&root.join("crates/core/src")) {
+        for source in rust_sources(&root.join("crates/protocol/src")) {
             let mut attrs = String::new();
             let mut depth = 0i32;
             for line in source.lines().map(str::trim) {
@@ -996,10 +1104,10 @@ mod tests {
         rest.len()
     }
 
-    /// The names every `smithagents_core::` path in `source` brings in: a
+    /// The names every `helmsmith_protocol::` path in `source` brings in: a
     /// path's last segment, or each name of its `{...}` group.
     fn core_names(source: &str) -> BTreeSet<String> {
-        const PREFIX: &str = "smithagents_core::";
+        const PREFIX: &str = "helmsmith_protocol::";
         let mut names = BTreeSet::new();
         for (at, _) in source.match_indices(PREFIX) {
             let rest = &source[at + PREFIX.len()..];
@@ -1099,33 +1207,188 @@ mod tests {
         );
     }
 
-    /// `budget(` and `target(` end in `get(`: a method is a call of its own
-    /// name only, wherever it falls in the route's call.
+    /// Every route of this repository is in a route folder, and the
+    /// daemon's own are read.
     #[test]
-    fn a_route_method_is_read_only_as_a_whole_word() {
-        let source = r#"
-            Router::new()
-                .route("/v1/budget", post(budget(limits)))
-                .route("/v1/target", put(retarget(runs)).delete(drop_target))
-                .route("/v1/runs", post(target(runs)).get(list_runs))
-                .route("/v1/plain", axum::routing::get(read))
-        "#;
-        let routes = extract_routes(source).unwrap();
-        let read: Vec<(&str, &str)> = routes
-            .iter()
-            .map(|r| (r.path.as_str(), r.method.as_str()))
-            .collect();
-        assert_eq!(
-            read,
-            [
-                ("/v1/budget", "POST"),
-                ("/v1/plain", "GET"),
-                ("/v1/runs", "GET"),
-                ("/v1/runs", "POST"),
-                ("/v1/target", "DELETE"),
-                ("/v1/target", "PUT"),
-            ]
+    fn this_repository_s_routes_are_read_from_its_route_folders() {
+        let root = workspace_root();
+        let files = searched_files(&root).unwrap();
+        assert!(
+            files
+                .iter()
+                .any(|(path, _)| path == Path::new("crates/daemons/runtime/src/api/mod.rs")),
+            "the search found the route folder's files"
         );
+        // Their test servers declare routes of their own.
+        let integration_test = |path: &Path| {
+            path.ancestors().any(|dir| {
+                dir.file_name().is_some_and(|name| name == "tests")
+                    && dir
+                        .parent()
+                        .is_some_and(|krate| root.join(krate).join("Cargo.toml").is_file())
+            })
+        };
+        let searched_tests: Vec<&PathBuf> = files
+            .iter()
+            .map(|(path, _)| path)
+            .filter(|path| integration_test(path))
+            .collect();
+        assert!(
+            searched_tests.is_empty(),
+            "a crate's integration tests are not searched: {searched_tests:?}"
+        );
+        let routes = routes::routes_of(&files, &ROUTE_PLACES, &ALLOWED_ROUTE_CALLS).unwrap();
+        assert!(
+            routes
+                .iter()
+                .any(|route| route.path == "/v1/health" && route.method == "GET"),
+            "{routes:?}"
+        );
+    }
+
+    /// The searched folders are every path package `cargo metadata`
+    /// lists (the members and their path dependencies); a registry
+    /// package is not one, and a path package outside the repository is
+    /// refused.
+    #[test]
+    fn the_searched_folders_are_the_path_packages() {
+        let root = Path::new("/repo");
+        let metadata = r#"{"packages": [
+            {"name": "server", "source": null, "manifest_path": "/repo/crates/server/Cargo.toml"},
+            {"name": "serde", "source": "registry+https://example.invalid",
+             "manifest_path": "/registry/serde/Cargo.toml"},
+            {"name": "dep", "source": null, "manifest_path": "/repo/other/dep/Cargo.toml"}
+        ]}"#;
+        assert_eq!(
+            path_packages(metadata, root),
+            Ok(vec![
+                PathBuf::from("crates/server"),
+                PathBuf::from("other/dep")
+            ])
+        );
+        let outside = r#"{"packages": [
+            {"name": "far", "source": null, "manifest_path": "/elsewhere/far/Cargo.toml"}
+        ]}"#;
+        let error = path_packages(outside, root).err().unwrap_or_default();
+        assert!(error.contains("/elsewhere/far"), "{error}");
+        for wrong in [
+            r#"{"packages": []}"#,
+            r#"{"packages": [{"source": null}]}"#,
+            "[]",
+        ] {
+            assert!(path_packages(wrong, root).is_err(), "{wrong}");
+        }
+    }
+
+    /// A route folder must lie in a searched package, or nothing would
+    /// search it.
+    #[test]
+    fn a_route_folder_outside_every_package_is_refused() {
+        let packages = [
+            PathBuf::from("crates/protocol"),
+            PathBuf::from("crates/server"),
+        ];
+        assert_eq!(
+            route_dirs_in_packages(&packages, &["crates/server/src/api"]),
+            Ok(())
+        );
+        let error = route_dirs_in_packages(&packages, &["crates/serverx/src/api"])
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("crates/serverx/src/api"), "{error}");
+    }
+
+    /// A member in a new top-level folder, and a path dependency that is
+    /// no member, are searched, so a route either declares outside the
+    /// route folders is refused; a crate that is neither is not searched.
+    #[test]
+    fn a_new_member_s_route_file_is_found() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "contractgen-new-member-{}-{nanos}",
+            std::process::id()
+        ));
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let package = |name: &str, more: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}")
+        };
+        // Each route place's package but the runtime's, empty: every route
+        // place must lie in a searched package.
+        let features: Vec<&str> = ROUTE_PLACES
+            .iter()
+            .filter_map(|place| place.split_once("/src").map(|(package, _)| package))
+            .filter(|package| *package != "crates/daemons/runtime")
+            .collect();
+        let members: Vec<String> = ["crates/daemons/runtime", "apps/new"]
+            .iter()
+            .chain(&features)
+            .map(|member| format!("\"{member}\""))
+            .collect();
+        write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\nmembers = [{}]\nresolver = \"2\"\n",
+                members.join(", ")
+            ),
+        );
+        for (n, feature) in features.iter().enumerate() {
+            write(
+                &format!("{feature}/Cargo.toml"),
+                &package(&format!("feature{n}"), ""),
+            );
+            write(&format!("{feature}/src/lib.rs"), "");
+        }
+        write(
+            "crates/daemons/runtime/Cargo.toml",
+            &package(
+                "runtime",
+                "\n[dependencies]\ndep = { path = \"../../../other/dep\" }\n",
+            ),
+        );
+        write("crates/daemons/runtime/src/lib.rs", "");
+        write(
+            "crates/daemons/runtime/src/api/one.rs",
+            r#"pub fn one() -> Router { Router::new().route("/v1/one", get(one)) }"#,
+        );
+        write("apps/new/Cargo.toml", &package("new", ""));
+        write(
+            "apps/new/src/lib.rs",
+            r#"pub fn new() -> Router { Router::new().route("/v1/new", get(new)) }"#,
+        );
+        write("other/dep/Cargo.toml", &package("dep", ""));
+        write(
+            "other/dep/src/lib.rs",
+            r#"pub fn dep() -> Router { Router::new().route("/v1/dep", get(dep)) }"#,
+        );
+        write("other/x/Cargo.toml", &package("x", ""));
+        write("other/x/src/lib.rs", "pub fn f( {");
+        let found = searched_files(&root);
+        let removed = fs::remove_dir_all(&root);
+        let files = found.unwrap();
+        removed.unwrap();
+        let paths: Vec<&Path> = files.iter().map(|(path, _)| path.as_path()).collect();
+        for searched in ["apps/new/src/lib.rs", "other/dep/src/lib.rs"] {
+            assert!(paths.contains(&Path::new(searched)), "{paths:?}");
+        }
+        assert!(
+            !paths.iter().any(|path| path.starts_with("other/x")),
+            "{paths:?}"
+        );
+        let error = routes::routes_of(&files, &ROUTE_PLACES, &[])
+            .err()
+            .unwrap_or_default();
+        for refused in [
+            "apps/new/src/lib.rs: fn new: declares",
+            "other/dep/src/lib.rs: fn dep: declares",
+        ] {
+            assert!(error.contains(refused), "{error}");
+        }
     }
 
     #[test]

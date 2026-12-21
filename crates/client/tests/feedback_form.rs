@@ -4,14 +4,14 @@
 
 use std::time::Duration;
 
-use serde_json::{json, Value};
-use smithagents_client::{Client, ClientError, FeedbackFile};
-use smithagents_core::daemon::DaemonInfo;
-use smithagents_core::feedback::{
+use helmsmith_client::{Client, ClientError, FeedbackFile};
+use helmsmith_protocol::daemon::DaemonInfo;
+use helmsmith_protocol::feedback::{
     AttachmentKind, FeedbackAttachment, FeedbackKind, FeedbackOutcome, FeedbackRequest,
     FeedbackTargets, SendAs, SubmissionId,
 };
-use smithagents_core::ids::RepoId;
+use helmsmith_protocol::ids::RepoId;
+use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -225,8 +225,7 @@ async fn a_retry_posts_to_the_submission_and_decodes_its_outcome() {
     let req = request();
     let mut expected = outcome(&req);
     expected.pushed = true;
-    expected.issue_url =
-        Some("https://github.com/smithagents-test-invalid/widgets/issues/7".into());
+    expected.issue_url = Some("https://github.com/helmsmith-test-invalid/widgets/issues/7".into());
     let (port, server) = answer_once(200, serde_json::to_value(&expected).unwrap()).await;
 
     let got = tokio::time::timeout(PATIENCE, client(port).retry_feedback(req.submission_id))
@@ -297,14 +296,14 @@ async fn targets_and_refusals_decode() {
 }
 
 /// An idea intent as the daemon answers one, with a pull request.
-fn idea_intent() -> smithagents_core::intent::Intent {
-    use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
-    use smithagents_core::intent::{
+fn idea_intent() -> helmsmith_protocol::intent::Intent {
+    use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
+    use helmsmith_protocol::intent::{
         Content, Intent, IntentKind, IntentState, Phase, Seed, SeedSource,
     };
     let at = chrono::Utc::now();
     Intent {
-        id: smithagents_core::ids::IntentId::new(),
+        id: helmsmith_protocol::ids::IntentId::new(),
         repo_id: RepoId::new(),
         more_repo_ids: Vec::new(),
         slug: "fix-the-zoom".into(),
@@ -342,9 +341,7 @@ fn idea_intent() -> smithagents_core::intent::Intent {
                     explainer: true,
                     diagrams: false,
                     demo_video: false,
-                    pr_url: Some(
-                        "https://github.com/smithagents-test-invalid/widgets/pull/8".into(),
-                    ),
+                    pr_url: Some("https://github.com/helmsmith-test-invalid/widgets/pull/8".into()),
                     not_done: None,
                     implementation_intent_id: None,
                     pr_commit: Some("89abcdef0123456789abcdef0123456789abcdef".into()),

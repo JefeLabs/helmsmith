@@ -7,12 +7,12 @@
 
 mod common;
 use common::*;
-use serde_json::{json, Value};
-use smithagents_plugin_github::GitHub;
-use smithagents_plugin_protocol::{
+use helmsmith_plugin_github::GitHub;
+use helmsmith_plugin_protocol::{
     ActionOutcome, ActionPlan, ActionRequest, Effect, HttpMethod, HttpResponse, Item, Manifest,
     Plugin, PluginError, Scope,
 };
+use serde_json::{json, Value};
 
 const ISSUE_7: &str = "https://api.github.com/repos/octo-org/widgets/issues/7";
 /// The sentence of a record the plugin cannot address.
@@ -83,7 +83,7 @@ fn the_manifest_declares_the_contract_its_component_needs_and_its_actions() {
     let m = Manifest::parse(include_str!("../plugin.toml")).unwrap();
     // The component is built for the world `plugin-v3` and imports `host-v3`:
     // the label is the SDK's contract, so the next world bump moves it or fails.
-    assert_eq!(m.contract(), smithagents_plugin_sdk::CONTRACT_VERSION);
+    assert_eq!(m.contract(), helmsmith_plugin_sdk::CONTRACT_VERSION);
     assert_eq!(
         m.actions()
             .iter()

@@ -39,11 +39,11 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use smithagents_client::remote::{
-    quote, tar_len, DaemonFound, DaemonLog, Remote, RemoteError, Script, ShellWord, Ssh, SshRemote,
-    Tool, FINDER_FIXED_DIRS, START_SCRIPT,
+use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
+use helmsmith_runtime_ssh::{
+    quote, tar_len, DaemonFound, DaemonLog, Remote, RemoteError, Script, ShellWord, Ssh,
+    SshFailure, SshRemote, Tool, FINDER_FIXED_DIRS, START_SCRIPT,
 };
-use smithagents_core::daemon::{read_lockfile, DaemonInfo, DaemonVersion};
 
 use common::{https_on, pid_alive, shell_script, FakeRemote};
 
@@ -390,7 +390,7 @@ async fn any_other_failure_to_listen_is_did_not_start() {
     let home = fake.daemon_home();
     // What the daemon prints when the address is not this machine's. The
     // port is only a value here: nothing binds it.
-    let line = "smithagentsd: could not listen on 127.0.0.1:7443: \
+    let line = "helmsmithd: could not listen on 127.0.0.1:7443: \
                 Cannot assign requested address (os error 49)";
     fake.install_program(&home, &format!("echo \"{line}\" >&2\nexit 4"));
     let remote = SshRemote::new(fake.config(https_on(7443)));
@@ -520,7 +520,7 @@ async fn the_daemon_gets_the_login_shells_path_and_none_of_its_noise() {
     let shell = shell_script(
         &fake.scratch().join("profile-sh"),
         "echo \"Welcome to the box\"\n\
-         echo \"smithagents_path=/not/this/one\"\n\
+         echo \"helmsmith_path=/not/this/one\"\n\
          echo \"profile noise\" >&2\n\
          if [ \"$1\" = -lc ]; then shift; PATH=/path/to/profile/bin:/usr/bin:/bin; export PATH; \
          exec /bin/sh -c \"$@\"; fi\n\
@@ -607,14 +607,14 @@ async fn a_bundle_is_copied_checked_and_activated() {
     // The copy is unpacked in bin.new, with the modes the stream gives.
     let new = home.join("bin.new");
     assert_eq!(mode(&new), 0o700);
-    assert_eq!(mode(&new.join("smithagentsd")), 0o700);
+    assert_eq!(mode(&new.join("helmsmithd")), 0o700);
     assert_eq!(mode(&new.join("plugins")), 0o700);
     assert_eq!(mode(&new.join("plugins/fixture")), 0o700);
     assert_eq!(mode(&new.join("plugins/fixture/lib.so")), 0o700);
     assert_eq!(mode(&new.join("plugins/fixture/plugin.toml")), 0o600);
     assert_eq!(
-        std::fs::read(new.join("smithagentsd")).unwrap(),
-        std::fs::read(bundle.folder.join("smithagentsd")).unwrap()
+        std::fs::read(new.join("helmsmithd")).unwrap(),
+        std::fs::read(bundle.folder.join("helmsmithd")).unwrap()
     );
     // The home was made for it, the daemon's alone.
     assert_eq!(mode(&home), 0o700);
@@ -635,7 +635,7 @@ async fn a_bundle_is_copied_checked_and_activated() {
     );
 
     let info = activate_patiently(&remote, &fake, &home).await;
-    assert!(home.join("bin").join("smithagentsd").is_file());
+    assert!(home.join("bin").join("helmsmithd").is_file());
     assert!(home.join("bin/plugins/fixture/lib.so").is_file());
     assert!(!new.exists());
     assert!(!home.join("bin.old").exists());
@@ -663,12 +663,12 @@ async fn a_wrong_bundle_is_removed_there_and_the_running_daemon_is_untouched() {
     let home = fake.daemon_home();
     let remote = SshRemote::new(fake.config(None));
     let info = start_patiently(&remote, &fake, &home).await;
-    let program = home.join("bin").join("smithagentsd");
+    let program = home.join("bin").join("helmsmithd");
     let before = std::fs::read(&program).unwrap();
     for (line, got) in [
         (
-            "smithagentsd 0.1.0 protocol 99",
-            Some("smithagentsd 0.1.0 protocol 99"),
+            "helmsmithd 0.1.0 protocol 99",
+            Some("helmsmithd 0.1.0 protocol 99"),
         ),
         // Nothing printed: not a program that machine can run.
         ("", None),
@@ -710,7 +710,7 @@ async fn a_bundle_that_changes_while_it_is_sent_fails_the_copy() {
     let home = fake.daemon_home();
     let remote = SshRemote::new(fake.config(None));
     let info = start_patiently(&remote, &fake, &home).await;
-    let program = home.join("bin").join("smithagentsd");
+    let program = home.join("bin").join("helmsmithd");
     let before = std::fs::read(&program).unwrap();
     let bundle = fake.bundle_with_file(4 * 1024 * 1024);
     // Longer now than when the bundle was read.
@@ -737,7 +737,7 @@ async fn a_bundle_that_changes_while_it_is_sent_fails_the_copy() {
     assert!(pid_alive(info.pid));
     assert_eq!(read_lockfile(&home).unwrap(), Some(info.clone()));
 
-    // The next copy removes what was left (folders that are SmithAgents'
+    // The next copy removes what was left (folders that are Helmsmith's
     // own, as a copy cut short leaves them), and copies.
     let whole = fake.bundle_of_this_daemon();
     for left in ["bin.new/plugins/left", "bin.part/plugins/left"] {
@@ -789,6 +789,288 @@ async fn activate_without_a_copy_stops_nothing() {
     );
     assert!(pid_alive(info.pid));
     assert_eq!(read_lockfile(&home).unwrap(), Some(info));
+}
+
+// ---- A daemon installed before the rename ------------------------------------
+
+/// A runtime whose daemon was installed before the rename (`bin/smithagentsd`)
+/// is checked as a daemon of its version, which the app reads as older
+/// (and offers the upgrade), never as no daemon.
+#[tokio::test]
+async fn an_old_remote_daemon_reads_as_older_not_missing() {
+    let fake = FakeRemote::without_daemon();
+    let home = fake.daemon_home();
+    fake.install_old_program(
+        &home,
+        "if [ \"$1\" = --version ]; then printf '%s\\n' 'smithagentsd 0.0.1 protocol 1'; exit 0; fi\nexit 1",
+    );
+    let remote = SshRemote::new(fake.config(None));
+    let r = remote.check().await.unwrap();
+    assert_eq!(
+        r.daemon,
+        DaemonFound::Found(DaemonVersion {
+            version: "0.0.1".into(),
+            protocol: 1,
+            schema_hash: None,
+        })
+    );
+    assert_eq!(r.running, None);
+}
+
+/// The upgrade of a runtime whose daemon was installed before the rename:
+/// the activation stops the old daemon (`bin/smithagentsd`), puts the copy
+/// in place and starts `bin/helmsmithd`; the old program goes only once the
+/// new daemon answered.
+#[tokio::test]
+async fn activation_stops_the_old_daemon_and_removes_its_program_after_the_new_one_answers() {
+    let fake = FakeRemote::without_daemon();
+    let home = fake.daemon_home();
+    fake.install_old_daemon(&home);
+    let remote = SshRemote::new(fake.config(None));
+    let old = start_patiently(&remote, &fake, &home).await;
+    assert!(pid_alive(old.pid));
+    let bundle = fake.bundle_of_this_daemon();
+    remote
+        .copy(&bundle, &DaemonVersion::this_build(), &|_| {})
+        .await
+        .unwrap();
+    assert!(
+        home.join("bin/smithagentsd").is_file(),
+        "the copy touches no bin"
+    );
+
+    let new = match remote.activate().await {
+        Ok(new) => {
+            // The new daemon answered within the activation, which then
+            // removed what held the old program.
+            assert!(!home.join("bin.old").exists());
+            new
+        }
+        // Still starting when the activation answered: it is found by the
+        // next start, as the link finds it.
+        Err(RemoteError::DidNotStart { exit: None, .. }) => {
+            start_patiently(&remote, &fake, &home).await
+        }
+        Err(e) => panic!(
+            "the activation failed: {e:?}; daemon log:\n{}",
+            fake.log(&home)
+        ),
+    };
+    assert_ne!(new.pid, old.pid);
+    // The old program was still set aside when the new daemon started: it
+    // goes only once the new one answered.
+    assert_eq!(
+        fake.launch_lines(&home),
+        ["launched", "launched beside bin.old"],
+        "the old program was removed before the new daemon answered"
+    );
+    common::wait_until_ended(old.pid, PATIENCE)
+        .unwrap_or_else(|e| panic!("the old daemon did not end: {e}"));
+    assert!(home.join("bin/helmsmithd").is_file());
+    assert!(!home.join("bin/smithagentsd").exists());
+    assert!(!home.join("bin.old").exists(), "the old program was kept");
+    assert!(!home.join("bin.new").exists());
+    assert!(pid_alive(new.pid));
+    assert!(common::runs_the_daemon_of(new.pid, &home));
+    assert_eq!(read_lockfile(&home).unwrap(), Some(new));
+    let r = remote.check().await.unwrap();
+    assert_eq!(r.daemon, DaemonFound::Found(DaemonVersion::this_build()));
+}
+
+/// The new daemon does not answer (its program exits 1): the activation
+/// says so, puts the old program back in `bin` and starts it again, so the
+/// runtime keeps the daemon it had; the copy is back in `bin.new` for the
+/// next try.
+#[tokio::test]
+async fn activation_keeps_the_old_program_when_the_new_one_does_not_answer() {
+    let fake = FakeRemote::without_daemon();
+    let home = fake.daemon_home();
+    fake.install_old_daemon(&home);
+    let remote = SshRemote::new(fake.config(None));
+    let old = start_patiently(&remote, &fake, &home).await;
+    let bundle = fake.bundle_that_does_not_start();
+    remote
+        .copy(&bundle, &DaemonVersion::this_build(), &|_| {})
+        .await
+        .unwrap();
+
+    let err = remote.activate().await.unwrap_err();
+    assert!(
+        matches!(err, RemoteError::DidNotStart { exit: Some(1), .. }),
+        "{err:?}; daemon log:\n{}",
+        fake.log(&home)
+    );
+    common::wait_until_ended(old.pid, PATIENCE)
+        .unwrap_or_else(|e| panic!("the old daemon was not stopped: {e}"));
+    assert!(
+        home.join("bin/smithagentsd").is_file(),
+        "the old program was not kept"
+    );
+    assert!(!home.join("bin/helmsmithd").exists());
+    assert!(!home.join("bin.old").exists());
+    assert!(home.join("bin.new/helmsmithd").is_file());
+    // Running again, from the old program.
+    let again = wait_for_lockfile(&fake, &home).await;
+    assert_ne!(again.pid, old.pid);
+    assert!(pid_alive(again.pid));
+    assert_eq!(fake.launches(&home), 2, "the old program started twice");
+}
+
+/// The old daemon of `fake`'s home, started from `bin/smithagentsd`, then a
+/// copy of `bundle` activated while its new daemon is still starting: the
+/// activation answers that none started in time, and leaves `bin.old`
+/// holding the old program.
+async fn activated_while_starting(
+    fake: &FakeRemote,
+    remote: &SshRemote,
+    bundle: &helmsmith_runtime_ssh::Bundle,
+) -> DaemonInfo {
+    let home = fake.daemon_home();
+    fake.install_old_daemon(&home);
+    let old = start_patiently(remote, fake, &home).await;
+    if let Err(e) = remote
+        .copy(bundle, &DaemonVersion::this_build(), &|_| {})
+        .await
+    {
+        panic!("the copy failed: {e:?}");
+    }
+    let Err(err) = remote.activate().await else {
+        panic!("the activation answered before its new daemon could");
+    };
+    assert!(
+        matches!(err, RemoteError::DidNotStart { exit: None, .. }),
+        "{err:?}; daemon log:\n{}",
+        fake.log(&home)
+    );
+    assert!(home.join("bin.old/smithagentsd").is_file());
+    assert!(home.join("bin/helmsmithd").is_file());
+    old
+}
+
+/// A new daemon slower than the activation's wait that then answers: the
+/// next start finds it and removes the old program it set aside.
+#[tokio::test]
+async fn a_slow_new_daemon_that_answers_has_the_old_program_removed_at_the_next_start() {
+    let fake = FakeRemote::without_daemon();
+    let home = fake.daemon_home();
+    let remote = SshRemote::new(fake.config(None));
+    let go = fake.scratch().join("go");
+    let bundle = fake.bundle_that_waits(&go, true);
+    let old = activated_while_starting(&fake, &remote, &bundle).await;
+    std::fs::write(&go, "").unwrap();
+
+    let new = start_patiently(&remote, &fake, &home).await;
+    assert_ne!(new.pid, old.pid);
+    assert!(common::runs_the_daemon_of(new.pid, &home));
+    assert!(!home.join("bin.old").exists(), "the old program was kept");
+    assert!(home.join("bin/helmsmithd").is_file());
+    assert!(!home.join("bin/smithagentsd").exists());
+    assert_eq!(read_lockfile(&home).unwrap(), Some(new));
+}
+
+/// A new daemon slower than the activation's wait that then exits: the next
+/// start puts the old program back in `bin` and answers with it, and the
+/// copy goes back to `bin.new`.
+#[tokio::test]
+async fn a_slow_new_daemon_that_exits_is_rolled_back_at_the_next_start() {
+    let fake = FakeRemote::without_daemon();
+    let home = fake.daemon_home();
+    let remote = SshRemote::new(fake.config(None));
+    let go = fake.scratch().join("go");
+    let bundle = fake.bundle_that_waits(&go, false);
+    let old = activated_while_starting(&fake, &remote, &bundle).await;
+    std::fs::write(&go, "").unwrap();
+
+    let again = start_patiently(&remote, &fake, &home).await;
+    assert_ne!(again.pid, old.pid);
+    assert!(pid_alive(again.pid));
+    assert!(
+        home.join("bin/smithagentsd").is_file(),
+        "the old program is not back"
+    );
+    assert!(!home.join("bin/helmsmithd").exists());
+    assert!(!home.join("bin.old").exists());
+    assert!(home.join("bin.new/helmsmithd").is_file());
+    assert_eq!(fake.launches(&home), 2, "the old program started twice");
+    assert_eq!(read_lockfile(&home).unwrap(), Some(again));
+}
+
+/// A slow new daemon that then exits, and a second activation before any
+/// start found that out: the program set aside is the last one that
+/// answered, so the activation puts it back before its own swap. When the
+/// second copy does not start either, the runtime is rolled back to the old
+/// daemon, never to the first copy, which never answered.
+#[tokio::test]
+async fn a_second_activation_before_a_start_keeps_the_program_that_answered() {
+    let fake = FakeRemote::without_daemon();
+    let home = fake.daemon_home();
+    let remote = SshRemote::new(fake.config(None));
+    let go = fake.scratch().join("go");
+    let slow = fake.bundle_that_waits(&go, false);
+    let old = activated_while_starting(&fake, &remote, &slow).await;
+    // The first copy's daemon exits once `go` is there; whether it has yet
+    // changes nothing below, since it never answers.
+    std::fs::write(&go, "").unwrap();
+
+    let bundle = fake.bundle_that_does_not_start();
+    if let Err(e) = remote
+        .copy(&bundle, &DaemonVersion::this_build(), &|_| {})
+        .await
+    {
+        panic!("the second copy failed: {e:?}");
+    }
+    let err = remote.activate().await.unwrap_err();
+    assert!(
+        matches!(err, RemoteError::DidNotStart { exit: Some(1), .. }),
+        "{err:?}; daemon log:\n{}",
+        fake.log(&home)
+    );
+    let listed = |name: &str| -> Vec<String> {
+        std::fs::read_dir(home.join(name)).map_or_else(
+            |_| Vec::new(),
+            |entries| {
+                let mut names: Vec<String> = entries
+                    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .collect();
+                names.sort();
+                names
+            },
+        )
+    };
+    assert!(
+        home.join("bin/smithagentsd").is_file(),
+        "the program that answered was not kept: bin={:?} bin.old={:?} bin.new={:?}",
+        listed("bin"),
+        listed("bin.old"),
+        listed("bin.new")
+    );
+    assert!(!home.join("bin/helmsmithd").exists());
+    assert!(!home.join("bin.old").exists());
+    assert!(home.join("bin.new/helmsmithd").is_file());
+    // Running again, from the old program.
+    let again = wait_for_lockfile(&fake, &home).await;
+    assert_ne!(again.pid, old.pid);
+    assert!(pid_alive(again.pid));
+    assert!(common::runs_the_daemon_of(again.pid, &home));
+}
+
+/// With no program set aside, a start changes nothing in the home's folders.
+#[tokio::test]
+async fn without_a_set_aside_program_a_start_changes_no_folder() {
+    let fake = FakeRemote::new();
+    let home = fake.daemon_home();
+    let remote = SshRemote::new(fake.config(None));
+    let before = std::fs::read(home.join("bin/helmsmithd")).unwrap();
+    start_patiently(&remote, &fake, &home).await;
+    // An empty `bin.old` holds no program: it is no set-aside program.
+    std::fs::create_dir(home.join("bin.old")).unwrap();
+    start_patiently(&remote, &fake, &home).await;
+    assert_eq!(std::fs::read(home.join("bin/helmsmithd")).unwrap(), before);
+    assert!(
+        home.join("bin.old").is_dir(),
+        "an empty bin.old was touched"
+    );
+    assert!(!home.join("bin.new").exists());
 }
 
 #[tokio::test]
