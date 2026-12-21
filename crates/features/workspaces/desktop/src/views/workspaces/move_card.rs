@@ -334,6 +334,11 @@ struct Paint {
     danger: Hsla,
 }
 
+// A press asks its action of the window it came in
+// (`Window::dispatch_action`), never of the app: `App::dispatch_action`
+// updates the active window, which a click is already updating, so the
+// action was lost.
+
 /// Show in Finder, on the old folder.
 fn show_button() -> Button {
     Button::new(SHOW_ID)
@@ -357,7 +362,9 @@ impl DataFolderCard {
                         .label(MOVE_SIGN_IN_LABEL)
                         .outline()
                         .small()
-                        .on_click(|_, _, cx| cx.dispatch_action(&ShowSignIns)),
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(ShowSignIns), cx);
+                        }),
                 )
                 .child(show_button()),
         )
@@ -472,7 +479,7 @@ impl DataFolderCard {
                         .label(QUIT_LABEL)
                         .primary()
                         .small()
-                        .on_click(|_, _, cx| cx.dispatch_action(&Quit)),
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Quit), cx)),
                 ),
             ),
             Stage::Moved { moved, failed } => Self::moved_parts(moved, failed.as_ref(), paint, cx),
