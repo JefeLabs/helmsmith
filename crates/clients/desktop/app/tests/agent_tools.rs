@@ -1785,6 +1785,28 @@ fn an_agent_with_a_set_has_a_section_per_copy_in_the_set_s_order(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn an_unreadable_copy_shows_the_daemon_s_note(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    let note = "This repository's git settings include other settings by condition, so \
+                Helmsmith does not read it in an agent's copy.";
+    w.show_changed(
+        cx,
+        &earth,
+        AgentChanges {
+            copies: vec![
+                set_changes("shop-web", CopyState::Read, vec![]),
+                CopyChanges {
+                    note: Some(note.to_owned()),
+                    ..set_changes("shop-api", CopyState::Unreadable, vec![])
+                },
+            ],
+        },
+    );
+    assert_eq!(w.copy_note_of(cx, 1).as_deref(), Some(note));
+    assert_eq!(w.copy_note_of(cx, 0).as_deref(), Some(NO_CHANGES));
+}
+
+#[gpui_kit::test]
 fn an_unreadable_copy_says_so_beside_a_read_one(cx: &mut TestAppContext) {
     let (w, earth) = World::open_with_set(cx);
     w.show_changed(
