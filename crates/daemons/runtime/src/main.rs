@@ -16,7 +16,7 @@ use std::future::{Future, IntoFuture as _};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -28,6 +28,7 @@ use helmsmith_isolation_docker_sandboxes::env::{SbxConfig, SbxEnv};
 use helmsmith_isolation_docker_sandboxes::DockerSandboxes;
 use helmsmith_isolation_strands_box::env::BoxConfig;
 use helmsmith_isolation_strands_box::StrandsBox;
+use helmsmith_kernel::child_env::terminal_process_env;
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
 use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::AgentProgram;
@@ -38,7 +39,7 @@ use helmsmith_runtime::agents::rows::agents::{isolation_agents, sign_in_agents, 
 use helmsmith_runtime::api::{https_router, router, AppState};
 use helmsmith_runtime::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
 use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
-use helmsmith_runtime::events::{DeltaHub, EventBus};
+use helmsmith_runtime::events::{BusError, DeltaHub, EventBus};
 use helmsmith_runtime::feedback::FeedbackService;
 use helmsmith_runtime::flow_programs::ServicePrograms;
 use helmsmith_runtime::flows::runs::{FlowRuns, RunParts};
@@ -79,6 +80,9 @@ use helmsmith_runtime::sign_ins::sources::DaemonSources;
 use helmsmith_runtime::sign_ins::{SignInService, SignInServiceHandle};
 use helmsmith_runtime::store::Store;
 use helmsmith_runtime::tasks::TaskScope;
+use helmsmith_runtime::terminals::{
+    resolve_shell, ShellNotExecutable, StillOpen, TerminalConfig, TerminalLimits, TerminalService,
+};
 use helmsmith_runtime::tls::{
     self, make_server_config, TlsLimits, TlsListener, HANDSHAKE_LIMIT, HEAD_LIMIT, MAX_PER_ADDRESS,
     MAX_TLS_CONNECTIONS,
@@ -90,7 +94,7 @@ mod remote_ops;
 
 const USAGE: &str = "usage: helmsmithd [--home <dir>] [--claude-bin <path>] [--agy-bin <path>] \
                      [--codex-bin <path>] [--work-bin <path>] [--git-bin <path>] [--docker-bin <path>] \
-                     [--box-bin <path>] [--sbx-bin <path>] [--idle-timeout-secs <n>] [--no-idle-exit] [--listen <ip>:<port>] [--version]\n\
+                     [--box-bin <path>] [--sbx-bin <path>] [--terminal-shell <path>] [--idle-timeout-secs <n>] [--no-idle-exit] [--listen <ip>:<port>] [--version]\n\
                      remote subcommands: status, stop, log, tools, start, activate, verify-copy";
 /// The flag that gives Strands Box's file: the program finder's override for
 /// `box` and the sandbox service's flag for Strands Box are the same.
@@ -145,6 +149,9 @@ struct Options {
     /// `--box-bin` is for `box` ([`program_finder`]). Defaults to the
     /// command's own name, which overrides nothing.
     sbx_bin: PathBuf,
+    /// `--terminal-shell`: the program an agent's terminal runs. `None`: the
+    /// person's own shell ([`resolve_shell`]).
+    terminal_shell: Option<PathBuf>,
     idle_timeout: Duration,
     /// False with `--no-idle-exit`: the daemon then never exits for being
     /// idle, only for a signal.
@@ -181,6 +188,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, St
         docker_bin: PathBuf::from("docker"),
         box_bin: PathBuf::from("box"),
         sbx_bin: PathBuf::from("sbx"),
+        terminal_shell: None,
         idle_timeout: DEFAULT_IDLE_TIMEOUT,
         idle_exit: true,
         listen: None,
@@ -201,6 +209,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, St
             "--docker-bin" => opts.docker_bin = flag_value(&mut args, flag)?.into(),
             BOX_BIN_FLAG => opts.box_bin = flag_value(&mut args, flag)?.into(),
             SBX_BIN_FLAG => opts.sbx_bin = flag_value(&mut args, flag)?.into(),
+            "--terminal-shell" => opts.terminal_shell = Some(flag_value(&mut args, flag)?.into()),
             "--idle-timeout-secs" => {
                 let raw = flag_value(&mut args, flag)?;
                 let secs = raw
@@ -306,6 +315,13 @@ fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|info| {
         let _ = write_panic_line(info, &mut io::stderr().lock());
     }));
+    let terminals = match terminal_config(opts.terminal_shell.as_deref()) {
+        Ok(terminals) => terminals,
+        Err(refused) => {
+            eprintln!("helmsmithd: {refused}");
+            return ExitCode::FAILURE;
+        }
+    };
     // Before anything runs git. Nothing does at start: where git is not
     // installed, running it can open the system's dialog offering to
     // install it, and a daemon whose repositories are all plain folders needs none.
@@ -376,7 +392,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = runtime.block_on(run(&paths, opts, https));
+    let result = runtime.block_on(run(&paths, opts, terminals, https));
     // Turns still in flight are dropped here, which kills their processes.
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
@@ -386,6 +402,46 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What every terminal of this daemon is started with: the shell `flag`
+/// gives, else the person's own, and this process's environment without the
+/// daemon's variables, both read once, here.
+fn terminal_config(flag: Option<&Path>) -> Result<TerminalConfig, ShellNotExecutable> {
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let own = env.iter().find(|(name, _)| name == "SHELL");
+    let shell = resolve_shell(flag, own.map(|(_, shell)| shell.as_os_str()))?;
+    Ok(TerminalConfig {
+        shell,
+        env: terminal_process_env(env),
+        limits: TerminalLimits::default(),
+    })
+}
+
+/// The agents' terminals, each ended with its agent. They are no work of
+/// `tasks`, which would keep an idle daemon from its exit: a terminal alone
+/// never does.
+fn start_terminals(
+    config: TerminalConfig,
+    store: &Store,
+    bus: &EventBus,
+    tasks: &TaskScope,
+) -> Result<TerminalService, BusError> {
+    let terminals = TerminalService::new(config);
+    let store = store.clone();
+    let still_open: StillOpen = Arc::new(move |agent| {
+        let store = store.clone();
+        Box::pin(async move {
+            // A store that cannot be read says nothing of the agent, and its
+            // terminals are left as they are.
+            store
+                .get_agent(agent)
+                .await
+                .map_or(true, |agent| agent.is_some_and(|a| a.closed_at.is_none()))
+        })
+    });
+    terminals.follow_closes(bus.subscribe(None)?.live, tasks.child_token(), still_open);
+    Ok(terminals)
 }
 
 /// `HELMSMITH_POLISH_MODEL`, else (when it is unset or empty) its name from
@@ -415,6 +471,7 @@ fn polish_model_from(value: Option<String>) -> Option<String> {
 async fn run(
     paths: &Paths,
     opts: Options,
+    terminals: TerminalConfig,
     https: Option<std::net::TcpListener>,
 ) -> Result<(), Box<dyn Error>> {
     // Registered before the lockfile exists, so a signal cannot leave it behind.
@@ -686,6 +743,7 @@ async fn run(
         &service,
     )
     .await;
+    let terminals = start_terminals(terminals, &store, &bus, &tasks)?;
     let state = AppState {
         service: service.clone(),
         intents,
@@ -701,6 +759,7 @@ async fn run(
         monitors: Some(monitors.clone()),
         flows: Some(flows),
         flow_runs: Some(flow_runs),
+        terminals: Some(terminals.clone()),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),
@@ -769,6 +828,9 @@ async fn run(
     };
     let https = https.map(|(listener, _)| listener);
     let served = serve(listener, https, state, stop).await;
+    // Each shell is ended with what it started. One a request still open
+    // starts after this is killed when the runtime goes away.
+    terminals.shutdown().await;
     // Cancel active turns, polish jobs, and detached service calls, then wait up to SHUTDOWN_GRACE.
     tasks.shutdown(SHUTDOWN_GRACE).await;
     // A turn whose task ended too late to remove its container leaves none.
@@ -1338,6 +1400,7 @@ mod tests {
                 docker_bin: PathBuf::from("docker"),
                 box_bin: PathBuf::from("box"),
                 sbx_bin: PathBuf::from("sbx"),
+                terminal_shell: None,
                 idle_timeout: Duration::from_secs(600),
                 idle_exit: true,
                 listen: None,
@@ -1368,7 +1431,9 @@ mod tests {
                 "--box-bin",
                 "/opt/box/bin/box",
                 "--sbx-bin",
-                "/opt/sbx/bin/sbx"
+                "/opt/sbx/bin/sbx",
+                "--terminal-shell",
+                "/opt/shell/bin/shell"
             ]),
             Ok(Invocation::Run(Options {
                 home: Some(PathBuf::from("/h")),
@@ -1380,6 +1445,7 @@ mod tests {
                 docker_bin: PathBuf::from("/opt/docker/bin/docker"),
                 box_bin: PathBuf::from("/opt/box/bin/box"),
                 sbx_bin: PathBuf::from("/opt/sbx/bin/sbx"),
+                terminal_shell: Some(PathBuf::from("/opt/shell/bin/shell")),
                 idle_timeout: Duration::from_secs(5),
                 idle_exit: true,
                 listen: None,

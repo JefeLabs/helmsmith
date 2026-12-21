@@ -91,6 +91,22 @@
     },
     {
       "method": "GET",
+      "path": "/v1/agents/{id}/terminals"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/{id}/terminals"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/agents/{id}/terminals/{terminal}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/{id}/terminals/{terminal}/stream"
+    },
+    {
+      "method": "GET",
       "path": "/v1/alerts"
     },
     {

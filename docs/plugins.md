@@ -5307,6 +5307,10 @@ HTTPS on that address too: the same routes on both, each with the header
 | `POST /v1/agents/{id}/pull-request` | Asks the host's plugin to plan the pull request as the person left it; see [routes](hosts.md#routes). |
 | `GET /v1/agents/{id}/files?path=<rel>` | One folder of the agent's folder, `path` relative to it (empty or absent: the agent's folder itself): `{"entries": [{"name", "kind", "size"}], "truncated"}` (below). |
 | `GET /v1/agents/{id}/changes` | The files each working copy of the agent changes since its branch left its base: `{"copies": [{"name", "repo_id", "git", "base", "files": [...], "truncated", "state"}]}` (below). |
+| `POST /v1/agents/{id}/terminals` with `{"size": {"cols", "rows"}}` | Starts a [terminal](#an-agents-terminals), a shell in the agent's folder: 201 and the terminal, `{"id", "agent_id", "size", "created_at", "attached"}`. |
+| `GET /v1/agents/{id}/terminals` | The agent's running terminals, oldest first: `{"terminals": [...]}`. |
+| `DELETE /v1/agents/{id}/terminals/{terminal}` | Ends a terminal and what its shell started: 204 once it has ended. |
+| `GET /v1/agents/{id}/terminals/{terminal}/stream` | A terminal's WebSocket ([below](#an-agents-terminals)). |
 | `POST /v1/agents` with `{"repo_id", "base"}` | An idle agent whose copy of this repository is cut from the local branch `base` as it is now (nothing is fetched), with a copy of each other usable repository from its default branch, all on `agent/<name>-<id>` in a set of working copies on the daemon's machine, as **Start an agent from this branch…** under [in the app](#in-the-app) says; 200 and the agent. Its refusals: 400 `invalid_branch`, 404 `repo_not_found`, 409 `needs_source_control`, `branch_not_found`, `branch_not_fetched` (`some of the branch's files are not in the repository (a partial clone), and nothing is downloaded for a start`), `checkout_not_safe` (`the daemon could not make sure that no git hook would run on that branch's files, so nothing was checked out`), and 500 `git_error` with its one fixed sentence, each message the daemon's fixed one, quoting nothing of the branch, and the refusals of a set ([isolation](isolation.md#working-copies-of-several-repositories)). A refused or failed start takes back what it made, in every repository; a `session-<id>/` folder under the daemon's home (an agent in a sandbox: its one folder) and the branch `agent/<name>-<id>` in several repositories can remain only when the daemon is stopped in the middle or git holds a lock, and no agent program has run in them. |
 | `POST /v1/plugins/{id}/actions/{action}/runs` with `{"resource", "targets", "inputs"}` | Starts a run of the [action](#actions) on each record named (one for an action that applies to no record): 200 and the batch, `{"id", "runs"}`, its runs in the order named and without their inputs. A remote run is `proposed` with `awaits_decision`, its plan and its `plan_digest`; a local one is `proposed` with `approved_at` until one of its plugin's four places is free. `resource` may be left out when the action applies to one; `inputs` is `{}` when left out. |
 | `GET /v1/action-runs?state=&plugin=&action=&resource=&target=&batch=&approved=&before=&limit=` | One page of runs, newest proposal first, without their inputs (below). |
@@ -5808,6 +5812,44 @@ null` and no files, and runs no git.
   copy's folder at the top with a repository icon. The [isolation
   guide](isolation.md#working-copies-in-the-app) says what else the app
   shows of working copies.
+
+### An agent's terminals
+
+A terminal is a shell the daemon runs in the agent's folder, on the computer
+the daemon is on. It is the daemon's, not a connection's: a client attaches to
+it, and it lives on when the client goes.
+
+- **The shell** is the daemon's `--terminal-shell`, else the person's own
+  (`SHELL`, then the system's user database), run as a login shell. It gets
+  the daemon's environment without the daemon's own variables (`HELMSMITH_*`
+  and `SMITHAGENTS_*`, plugin secrets among them), and never an agent's.
+- **It ends** when it is deleted, when its agent is closed, when the daemon
+  stops, when its shell ends, or when nothing has been attached to it for 10
+  minutes. Its process group is hung up, asked to stop, and killed after 2
+  seconds. A job the person detached (`nohup`, `disown`) lives on.
+- **Limits:** 4 terminals per agent and 16 per daemon. A terminal that has
+  ended while a detached job still holds it open is counted until that job
+  ends. The newest 256 KiB of its output is kept.
+- **The socket:** output and input are binary frames of at most 64 KiB;
+  everything else is a JSON text frame.
+  - The daemon sends `{"type": "replay", "cut", "bytes"}` first: the next
+    `bytes` bytes are old output, which a client draws without answering the
+    questions a program asked in it; `cut` says that older output is gone.
+    Then `{"type": "input_dropped", "bytes"}` when the shell does not read its
+    input and some was dropped, and `{"type": "ended", "code"}` last, before
+    the close (`code` is `null` when it was closed or killed).
+  - The client sends `{"type": "resize", "cols", "rows"}`.
+  - One socket at a time: another one takes the terminal, and the first is
+    closed with code 4001 (`taken_over`).
+- **Refusals:** 404 `agent_not_found`; 409 `agent_closed`; 409
+  `terminal_unavailable` (`an agent in a container or a sandbox has no
+  terminal`); 409 `terminal_flow_step` (`a flow run's step agent has no
+  terminal`); 409 `terminal_folder_gone` (`the agent's folder is gone`); 409
+  `terminal_limit` (`too many terminals are open`); 404 `terminal_not_found`
+  (`no such terminal`); 400 `invalid_terminal_size` (`a terminal's columns and
+  rows are each between 1 and 1000`); 500 `terminal_not_started` (`the shell
+  could not be started`); and 503 `terminals_unavailable` (`this daemon runs
+  no terminals`).
 
 ## The GitHub plugin
 

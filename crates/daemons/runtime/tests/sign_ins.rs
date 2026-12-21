@@ -992,6 +992,7 @@ impl Fx {
             monitors: None,
             flows: None,
             flow_runs: None,
+            terminals: None,
             tasks,
             token: Arc::from(TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

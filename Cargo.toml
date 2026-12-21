@@ -236,6 +236,7 @@ helmsmith-repositories-service = { path = "crates/features/repositories/service"
 helmsmith-runtime = { path = "crates/daemons/runtime" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
 helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }
+helmsmith-terminals-service = { path = "crates/features/terminals/service" }
 
 # desktop track
 helmsmith-agents-model = { path = "crates/features/agents/model" }

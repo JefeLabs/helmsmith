@@ -37,6 +37,7 @@ helmsmith-protocol.workspace = true
 helmsmith-repositories-service.workspace = true
 helmsmith-secrets-service.workspace = true
 helmsmith-sign-ins-service.workspace = true
+helmsmith-terminals-service.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true

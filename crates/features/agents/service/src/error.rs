@@ -11,6 +11,7 @@ use helmsmith_limits_service::program_hold::hold_sentence;
 use helmsmith_programs_service::NotAdmitted;
 use helmsmith_repositories_service::{CloneRefusal, HostRefusal, RepositoryError};
 use helmsmith_secrets_service::PUSH_CREDENTIAL_COULD_NOT;
+use helmsmith_terminals_service::TerminalError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -138,6 +139,10 @@ pub enum ServiceError {
     /// ([`ServiceError::logged`]), as the request's path is the person's own.
     #[error("{0}")]
     AgentFiles(FilesRefusal),
+    /// A terminal is refused: a fixed sentence, logged by its code only
+    /// ([`ServiceError::logged`]).
+    #[error("{0}")]
+    Terminal(#[from] TerminalRefusal),
     /// A message's mode is not one its agent's program offers (HTTP 400):
     /// nothing is kept. A fixed sentence, logged by its code only
     /// ([`ServiceError::logged`]).
@@ -157,6 +162,44 @@ pub enum ServiceError {
     /// ([`ServiceError::logged`]).
     #[error("{EFFORT_UNSUPPORTED}")]
     EffortUnsupported,
+}
+
+/// Why an agent has no terminal, or not the one asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TerminalRefusal {
+    #[error("an agent in a container or a sandbox has no terminal")]
+    Unavailable,
+    /// The flows engine closes such an agent, and refuses to publish a commit
+    /// made outside its run.
+    #[error("a flow run's step agent has no terminal")]
+    FlowStep,
+    #[error("this daemon runs no terminals")]
+    NoService,
+    #[error("{0}")]
+    Service(#[from] TerminalError),
+}
+
+impl TerminalRefusal {
+    fn status_and_code(self) -> (StatusCode, &'static str) {
+        use StatusCode as S;
+        match self {
+            Self::Unavailable => (S::CONFLICT, "terminal_unavailable"),
+            Self::FlowStep => (S::CONFLICT, "terminal_flow_step"),
+            Self::NoService => (S::SERVICE_UNAVAILABLE, "terminals_unavailable"),
+            Self::Service(e) => {
+                let status = match e {
+                    TerminalError::NotFound => S::NOT_FOUND,
+                    TerminalError::InvalidSize => S::BAD_REQUEST,
+                    TerminalError::AgentLimit
+                    | TerminalError::Limit
+                    | TerminalError::FolderGone
+                    | TerminalError::InputFull => S::CONFLICT,
+                    TerminalError::NotStarted(_) => S::INTERNAL_SERVER_ERROR,
+                };
+                (status, e.code())
+            }
+        }
+    }
 }
 
 /// What the log says of a refusal for a program that is not usable: never
@@ -198,6 +241,7 @@ impl ServiceError {
             Self::Clone(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::Set(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::AgentFiles(r) => Cow::Owned(format!("refused: {}", r.code())),
+            Self::Terminal(r) => Cow::Owned(format!("refused: {}", r.status_and_code().1)),
             Self::ModeUnsupported
             | Self::ModeUnavailable
             | Self::InvalidModel
@@ -264,6 +308,7 @@ impl ServiceError {
                 };
                 (status, r.code())
             }
+            Self::Terminal(r) => r.status_and_code(),
             Self::Git(GitError::NotInstalled) => (S::BAD_REQUEST, "git_not_installed"),
             Self::Git(GitError::IdentityMissing) => (S::BAD_REQUEST, "git_identity_missing"),
             Self::Git(GitError::FolderNotEmpty(_)) => (S::CONFLICT, "folder_not_empty"),
