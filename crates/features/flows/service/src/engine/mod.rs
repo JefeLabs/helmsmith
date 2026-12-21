@@ -191,6 +191,8 @@ pub enum StepAction {
     /// accepted. Answered by `Release`, `Conflict` or the error
     /// `MergeRefused`.
     MergeWork,
+    /// The person's answer to a publish step's public question.
+    Decide(StepDecision),
 }
 
 /// Why a runner does not run a kind of step, in a sentence.
@@ -259,6 +261,9 @@ pub const AGENT_NOT_BUILT: &str = "Agent steps are not run by this Helmsmith yet
 pub const PUBLISH_NOT_BUILT: &str = "Publish steps are not run by this Helmsmith yet.";
 /// What a runner that runs nothing answers a start or an action.
 pub(crate) const RUNS_NOTHING: &str = "This Helmsmith does not run this step yet.";
+/// The sentence of a publish step other than `push-and-open-pr`.
+pub const PUBLISH_ACTION_NOT_BUILT: &str =
+    "Publish steps other than push-and-open-pr are not run by this Helmsmith yet.";
 
 /// The daemon's runner until agents and publish run. `runs` refuses every
 /// kind it is asked about (the engine runs trigger, gate and transform

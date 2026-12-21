@@ -231,6 +231,7 @@ impl StepRunner for FakeRunner {
             StepAction::Done => Some("done"),
             StepAction::Again => Some("again"),
             StepAction::Merge(_) => Some("merge"),
+            StepAction::Decide(_) => Some("decide"),
             StepAction::MergeWork => None,
         };
         if let Some(word) = word {

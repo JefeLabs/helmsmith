@@ -58,6 +58,17 @@ pub(crate) struct Delivery<'a> {
     pub head: &'a str,
     pub into: &'a str,
     pub published_base: &'a str,
+    /// The pull request opened as a draft.
+    pub draft: bool,
+}
+
+/// A pull request to open: from `head` into `base`, with its title and body.
+struct Opened<'a> {
+    base: &'a str,
+    head: &'a str,
+    title: &'a str,
+    body: &'a str,
+    draft: bool,
 }
 
 /// The publication gate both pull requests use: `Ok` when `rev` (a full
@@ -152,7 +163,14 @@ impl Publisher<'_> {
             return Ok(url);
         }
         let (title, body) = text.await?;
-        self.create_draft(tmp, d.into, d.head, &title, &body).await
+        let pr = Opened {
+            base: d.into,
+            head: d.head,
+            title: &title,
+            body: &body,
+            draft: d.draft,
+        };
+        self.create(tmp, &pr).await
     }
 
     /// `Ok` when `base`, with its history, is on `origin`: the push then
@@ -184,25 +202,19 @@ impl Publisher<'_> {
         }
     }
 
-    /// Opens a draft from `head` into `base` with `gh`, its body written to
-    /// a scratch file under `tmp` that is removed afterwards.
-    async fn create_draft(
-        &self,
-        tmp: &Path,
-        base: &str,
-        head: &str,
-        title: &str,
-        body: &str,
-    ) -> Result<String, FlowsError> {
+    /// Opens `pr` with `gh`, its body written to a scratch file under `tmp`
+    /// that is removed afterwards.
+    async fn create(&self, tmp: &Path, pr: &Opened<'_>) -> Result<String, FlowsError> {
         let scratch = IndexDir::make(tmp)?;
         let body_file = scratch.path().join(BODY_FILE);
-        let opened = match tokio::fs::write(&body_file, body).await {
+        let opened = match tokio::fs::write(&body_file, pr.body).await {
             Ok(()) => {
                 let pr = DraftPullRequest {
-                    base,
-                    head,
-                    title,
+                    base: pr.base,
+                    head: pr.head,
+                    title: pr.title,
                     body_file: &body_file,
+                    draft: pr.draft,
                 };
                 create_pull_request(&self.gh, &self.github, &pr)
                     .await

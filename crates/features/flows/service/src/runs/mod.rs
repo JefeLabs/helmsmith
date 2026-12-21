@@ -42,6 +42,7 @@ pub use self::actions::{
 };
 use self::drive::Outbox;
 pub use self::error::{FlowRunError, RUN_UNREADABLE};
+pub(crate) use self::pull_request::CopyDelivery;
 pub use self::pull_request::STILL_GOING;
 pub use self::recover::Recovered;
 pub use self::settings::{AGENTS_AT_ONCE, FLOW_RUN_SETTINGS_KEY};
@@ -276,6 +277,11 @@ pub struct StepExits {
 }
 
 impl StepExits {
+    /// The runs it reports to, while they are there.
+    pub(crate) fn runs(&self) -> Option<FlowRuns> {
+        self.inner.upgrade().map(|inner| FlowRuns { inner })
+    }
+
     /// Applies `event` to the attempt and commits it; then, unless a
     /// delivery of the run is under way (which then delivers them), delivers
     /// the actions it caused before returning, awaiting each runner call

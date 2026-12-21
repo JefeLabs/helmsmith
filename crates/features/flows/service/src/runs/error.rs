@@ -43,6 +43,8 @@ pub enum FlowRunError {
     ActionRefused(String),
     #[error("The guidance is at most 4,000 characters in all.")]
     SteeringTooLong,
+    #[error("This question takes no guidance.")]
+    SteeringNotAsked,
     /// The guidance names a field the approval does not ask for, or leaves
     /// a required one empty: the sentence says which.
     #[error("{0}")]
@@ -102,6 +104,7 @@ impl FlowRunError {
             FlowRunError::ActionRefused(_) => "action_refused",
             FlowRunError::SteeringTooLong => "steering_too_long",
             FlowRunError::InvalidSteering(_) => "invalid_steering",
+            FlowRunError::SteeringNotAsked => "steering_not_asked",
             FlowRunError::RunUnreadable => "run_unreadable",
             FlowRunError::InvalidRepository(_) => "invalid_repository",
             FlowRunError::NothingToDeliver { .. } => "nothing_to_deliver",
@@ -127,6 +130,7 @@ impl FlowRunError {
             | FlowRunError::NothingToDeliver { .. } => StatusCode::CONFLICT,
             FlowRunError::SteeringTooLong
             | FlowRunError::InvalidSteering(_)
+            | FlowRunError::SteeringNotAsked
             | FlowRunError::InvalidRepository(_)
             | FlowRunError::InvalidSettings => StatusCode::BAD_REQUEST,
             FlowRunError::Flows(e) => e.status(),

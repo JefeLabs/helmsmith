@@ -15,6 +15,8 @@ use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId, MessageId};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex as AsyncMutex;
 
+use helmsmith_protocol::flow_run::StepDecision;
+
 use crate::engine::StepEvent;
 
 /// What a run's queue carries.
@@ -48,6 +50,13 @@ pub(crate) enum QueueItem {
     Finish { step: String, attempt: u32 },
     /// The merge owed of an attempt.
     Merge { step: String, attempt: u32 },
+    /// A publish step's attempt delivered, with the person's answer to its
+    /// public question when it was asked.
+    Publish {
+        step: String,
+        attempt: u32,
+        decision: Option<StepDecision>,
+    },
     /// A report made ready by the runner itself.
     Report {
         step: String,

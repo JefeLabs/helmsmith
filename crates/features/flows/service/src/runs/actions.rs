@@ -206,6 +206,9 @@ impl FlowRuns {
             let Some(live) = live_attempt(&run, step).filter(|row| allowed(row)) else {
                 let wrong = match action {
                     StepAction::Merge(_) => NOT_WAITING_ON_A_MERGE,
+                    StepAction::Decide(_) => {
+                        return Err(FlowRunError::NoDecisionPending(step.to_owned()))
+                    }
                     StepAction::Done | StepAction::Again | StepAction::MergeWork => NOT_RUNNING,
                 };
                 return Err(FlowRunError::WrongState(format!("{step} {wrong}")));
@@ -252,17 +255,18 @@ impl FlowRuns {
         self.get(id, false).await
     }
 
-    /// An approval's decision, in order: the guidance's length; the run and
-    /// the step; then the step's live attempt waiting on its approval, whose
-    /// guidance must name only the approval's fields and give each required
-    /// one; then the decision applied. A step waiting on anything else has no
-    /// decision pending.
+    /// A decision, in order: the guidance's length; the run and the step;
+    /// then the step's live attempt: waiting on its approval, the guidance
+    /// must name only the approval's fields and give each required one, then
+    /// the decision is applied; waiting on a publish step's public question,
+    /// it takes no guidance, and the runner is given the answer. A step
+    /// waiting on anything else has no decision pending.
     ///
     /// # Errors
     ///
     /// `SteeringTooLong` over 4,000 characters of guidance in all;
     /// `RunNotFound`; `RunUnreadable`; `StepNotFound`; `InvalidSteering`;
-    /// `NoDecisionPending`; `Store`.
+    /// `SteeringNotAsked`; `NoDecisionPending`; `ActionRefused`; `Store`.
     pub async fn decide(
         &self,
         id: FlowRunId,
@@ -273,28 +277,50 @@ impl FlowRuns {
         if chars > MAX_STEERING_CHARS {
             return Err(FlowRunError::SteeringTooLong);
         }
-        {
+        let public = {
             let lock = self.lock_of(id);
             let _held = lock.lock().await;
             let run = self.load(id).await?;
             let Some(node) = run.node(step).cloned() else {
                 return Err(FlowRunError::StepNotFound(step.to_owned()));
             };
-            let waits = live_attempt(&run, step).is_some_and(crate::engine::held_on_approval);
-            if !waits {
+            let live = live_attempt(&run, step);
+            if live.is_some_and(public_question) {
+                if !request.steering.is_empty() {
+                    return Err(FlowRunError::SteeringNotAsked);
+                }
+                true
+            } else if live.is_some_and(crate::engine::held_on_approval) {
+                check_steering(&node, step, &request)?;
+                let event = Event::Decide {
+                    step: step.to_owned(),
+                    decision: request.decision,
+                    steering: request.steering.clone(),
+                };
+                self.commit(run, event).await?;
+                false
+            } else {
                 return Err(FlowRunError::NoDecisionPending(step.to_owned()));
             }
-            check_steering(&node, step, &request)?;
-            let event = Event::Decide {
-                step: step.to_owned(),
-                decision: request.decision,
-                steering: request.steering,
-            };
-            self.commit(run, event).await?;
+        };
+        if public {
+            // A publish step's public question: answered by the runner,
+            // through the run's outbox.
+            let action = StepAction::Decide(request.decision);
+            return self.act(id, step, action, public_question).await;
         }
         self.deliver(id).await;
         self.get(id, false).await
     }
+}
+
+/// Whether `row` waits on the person's answer to its public question.
+fn public_question(row: &StepRow) -> bool {
+    row.state == StepState::NeedsYou
+        && row
+            .needs_you
+            .as_ref()
+            .is_some_and(|n| n.reason == NeedsYouReason::PublicRepository)
 }
 
 /// The guidance of a decision on `node`'s approval: each field one the

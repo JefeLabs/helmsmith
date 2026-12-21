@@ -56,6 +56,7 @@ impl FlowsService {
             head: &head,
             into: default,
             published_base: &base,
+            draft: true,
         };
         let url = publisher
             .deliver(&self.tmp(), delivery, text_of(&git, id, &tip))

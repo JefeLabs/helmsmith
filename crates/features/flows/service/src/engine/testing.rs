@@ -35,6 +35,11 @@ pub fn publish(id: &str) -> Value {
     json!({"id": id, "kind": "publish", "config": {"action": "push-and-open-pr"}})
 }
 
+/// A step of any kind, with its `config`.
+pub fn step_json(id: &str, kind: &str, config: Value) -> Value {
+    json!({"id": id, "kind": kind, "config": config})
+}
+
 /// A gate of `assertions`: each an expression and its message.
 pub fn gate(id: &str, assertions: &[(Value, &str)]) -> Value {
     let assertions: Vec<Value> = assertions

@@ -205,6 +205,18 @@ impl StepWorld {
         }
     }
 
+    /// [`Self::with_steps`] with feedback over `commands` (the fake `gh`).
+    pub async fn with_steps_and_gh(commands: helmsmith_plugin_host::CommandFinder) -> StepWorld {
+        isolate_git_config();
+        crate::common::sets::daemon_git();
+        let models = Arc::new(ModelsHere::default());
+        StepWorld {
+            start: StartWorld::with_steps_and_gh(models.clone(), commands).await,
+            stub: Arc::new(StubSteps::new()),
+            models,
+        }
+    }
+
     /// The agent of `step`'s live attempt, once its row names it, within 10 s.
     pub async fn agent_of(&self, run: &FlowRun, step: &str) -> AgentId {
         let read = self

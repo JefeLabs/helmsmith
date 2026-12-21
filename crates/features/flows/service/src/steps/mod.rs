@@ -13,6 +13,7 @@
 mod briefs;
 mod merge;
 mod needs_you;
+mod publish;
 mod queue;
 mod texts;
 mod turns;
@@ -44,7 +45,7 @@ use self::queue::{QueueItem, RunQueues};
 use self::texts::{turn_text, with_guidance};
 use crate::engine::{
     AttemptStatus, NotBuilt, Refused, StepAction, StepEvent, StepExit, StepRunner, StepStart,
-    PUBLISH_NOT_BUILT, RUNS_NOTHING,
+    PUBLISH_ACTION_NOT_BUILT, RUNS_NOTHING,
 };
 use crate::rows::runs::FlowRunRows;
 use crate::runs::StepExits;
@@ -192,6 +193,11 @@ impl FlowStepRunner {
             QueueItem::Closed { step, agent } => self.agent_closed(run, &step, agent).await,
             QueueItem::Finish { step, attempt } => self.finish(run, &step, attempt).await,
             QueueItem::Merge { step, attempt } => self.merge_work(run, &step, attempt).await,
+            QueueItem::Publish {
+                step,
+                attempt,
+                decision,
+            } => self.publish_work(run, &step, attempt, decision).await,
             QueueItem::Started {
                 step,
                 intent,
@@ -455,8 +461,9 @@ impl StepRunner for FlowStepRunner {
     fn runs(&self, step: &TaskStep) -> Result<(), NotBuilt> {
         match step.kind() {
             StepKind::Agent => Ok(()),
+            StepKind::Publish if Self::publishes(&step.config) => Ok(()),
             StepKind::Publish => Err(NotBuilt {
-                message: PUBLISH_NOT_BUILT,
+                message: PUBLISH_ACTION_NOT_BUILT,
             }),
             StepKind::Tool
             | StepKind::Script
@@ -472,6 +479,17 @@ impl StepRunner for FlowStepRunner {
     async fn start(&self, start: StepStart) -> Result<(), Refused> {
         match start.step.kind() {
             StepKind::Agent => self.start_agent(start).await,
+            StepKind::Publish if Self::publishes(&start.step.config) => {
+                self.push(
+                    start.run_id,
+                    QueueItem::Publish {
+                        step: start.step.id.clone(),
+                        attempt: start.attempt,
+                        decision: None,
+                    },
+                );
+                Ok(())
+            }
             _ => refused(RUNS_NOTHING),
         }
     }
@@ -481,7 +499,10 @@ impl StepRunner for FlowStepRunner {
     }
 
     async fn status(&self, run: FlowRunId, step: &str, attempt: u32) -> AttemptStatus {
-        self.agent_status(run, step, attempt).await
+        match self.publish_status(run, step, attempt).await {
+            Some(status) => status,
+            None => self.agent_status(run, step, attempt).await,
+        }
     }
 
     async fn act(
@@ -504,6 +525,17 @@ impl StepRunner for FlowStepRunner {
                 Ok(())
             }
             StepAction::Merge(how) => self.person_merges(run, step, attempt, how).await,
+            StepAction::Decide(decision) => {
+                self.push(
+                    run,
+                    QueueItem::Publish {
+                        step: step.to_owned(),
+                        attempt,
+                        decision: Some(decision),
+                    },
+                );
+                Ok(())
+            }
             StepAction::Again => refused(RUNS_NOTHING),
         }
     }
