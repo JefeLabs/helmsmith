@@ -1,0 +1,458 @@
+//! Runs taken up after a restart: a second `FlowRuns` over the same store
+//! stands for the daemon started again, its fake runner told each attempt's
+//! status first.
+
+mod common;
+
+use chrono::TimeDelta;
+use common::*;
+use helmsmith_flow_spec::StepKind;
+use helmsmith_flows_service::engine::{AttemptStatus, StartReason, StepEvent};
+use helmsmith_flows_service::rows::runs::{FlowRunRows, RunWrite};
+use helmsmith_flows_service::runs::{FlowRunError, Recovered};
+use helmsmith_kernel::store::Store;
+use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepState};
+use helmsmith_protocol::ids::FlowRunId;
+use serde_json::{json, Value};
+use sqlx::Row;
+
+fn one_agent() -> Value {
+    flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")])
+}
+
+fn recovered(runs: u32, unreadable: u32, stops_sent: u32) -> Recovered {
+    Recovered {
+        runs,
+        unreadable,
+        stops_sent,
+    }
+}
+
+#[tokio::test]
+async fn a_step_the_runner_never_started_is_started_once() {
+    let w = RunWorld::new().await;
+    let run = w.begin(one_agent()).await;
+    let after = w.restart();
+    after.runner.set_status("a", 1, AttemptStatus::NotStarted);
+    assert_eq!(after.runs.recover().await.must(), recovered(1, 0, 0));
+    let started: Vec<(String, u32, String, StartReason)> = after.runner.started();
+    assert_eq!(
+        started,
+        [(
+            "a".to_owned(),
+            1,
+            "Do the thing.".to_owned(),
+            StartReason::First
+        )]
+    );
+    after.runs.recover().await.must();
+    after.runner.set_status("a", 1, AttemptStatus::Running);
+    assert_eq!(after.runner.started().len(), 1);
+    assert_eq!(after.run(&run).await.executions, 2);
+}
+
+#[tokio::test]
+async fn a_running_step_is_left_to_run_and_its_exit_still_counts() {
+    let w = RunWorld::new().await;
+    let run = w.begin(one_agent()).await;
+    let after = w.restart();
+    assert_eq!(after.runs.recover().await.must(), recovered(1, 0, 0));
+    assert!(after.runner.started().is_empty());
+    assert_eq!(
+        states(&after.run(&run).await)[1],
+        ("a".into(), StepState::Running, 1)
+    );
+    after.exit(&run, "a", 1, ok("made")).await;
+    assert_eq!(after.run(&run).await.state, RunState::Done);
+}
+
+#[tokio::test]
+async fn an_exit_while_the_daemon_was_down_is_applied() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("a"), agent("b")],
+            vec![seq("t", "a"), seq("a", "b")],
+        ))
+        .await;
+    let after = w.restart();
+    after
+        .runner
+        .set_status("a", 1, AttemptStatus::Exited(ok("done")));
+    after.runs.recover().await.must();
+    let started = after.runner.started();
+    assert_eq!(started.len(), 1);
+    assert_eq!(
+        (started[0].0.as_str(), started[0].2.as_str()),
+        ("b", "done")
+    );
+    after.exit(&run, "b", 1, ok("checked")).await;
+    let ended = after.run(&run).await;
+    assert_eq!(ended.state, RunState::Done);
+    assert_eq!(ended.output, Some(json!("checked")));
+}
+
+#[tokio::test]
+async fn a_step_that_needs_you_keeps_its_question() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![
+                trigger("t"),
+                with_policy(agent("a"), json!({"timeout": 60000})),
+            ],
+            vec![seq("t", "a")],
+        ))
+        .await;
+    assert_eq!(w.runs.next_wake(), Some(t("2026-12-29T10:01:00Z")));
+    let after = w.restart();
+    after.runner.set_status(
+        "a",
+        1,
+        AttemptStatus::NeedsYou {
+            reason: NeedsYouReason::Agent,
+            message: "Which colour?".into(),
+        },
+    );
+    after.runs.recover().await.must();
+    let read = after.run(&run).await;
+    assert_eq!(
+        (read.state, states(&read)[1].1),
+        (RunState::NeedsYou, StepState::NeedsYou)
+    );
+    assert_eq!(read.needs_you.len(), 1);
+    assert_eq!(read.needs_you[0].message, "Which colour?");
+    let stored = after.store.stored_run(run.id).await.must().must();
+    let a = stored.steps.iter().find(|r| r.step_id == "a").must();
+    assert_eq!(a.deadline_at, None);
+    assert_eq!(after.runs.next_wake(), None);
+    // Asked again, the same question keeps the run as it is.
+    let version = stored.run.version;
+    after.runs.recover().await.must();
+    assert_eq!(
+        after
+            .store
+            .stored_run(run.id)
+            .await
+            .must()
+            .must()
+            .run
+            .version,
+        version
+    );
+}
+
+#[tokio::test]
+async fn what_the_runner_reported_while_it_was_asked_wins() {
+    let w = RunWorld::new().await;
+    let run = w.begin(one_agent()).await;
+    let after = w.restart();
+    let held = after.runner.hold_statuses();
+    let runs = after.runs.clone();
+    let recovering = tokio::spawn(async move { runs.recover().await });
+    wait_until("status a 1 reached the runner", || {
+        after.runner.calls().contains(&"status a 1".to_owned())
+    })
+    .await;
+    // The runner answers `Running`, but the attempt asked the person
+    // meanwhile: that is what holds.
+    after
+        .runs
+        .exits()
+        .report(
+            run.id,
+            "a",
+            1,
+            StepEvent::NeedsYou {
+                reason: NeedsYouReason::Agent,
+                message: "Which colour?".into(),
+            },
+        )
+        .await
+        .must();
+    drop(held);
+    assert_eq!(recovering.await.must().must(), recovered(1, 0, 0));
+    let read = after.run(&run).await;
+    assert_eq!(states(&read)[1], ("a".into(), StepState::NeedsYou, 1));
+}
+
+#[tokio::test]
+async fn a_stop_the_daemon_never_sent_is_sent_at_recovery() {
+    let w = RunWorld::new().await;
+    let run = w.begin(one_agent()).await;
+    let held = w.runner.hold_stops();
+    let runs = w.runs.clone();
+    let stopping = tokio::spawn(async move { runs.stop(run.id).await });
+    wait_until("stop a 1 reached the runner", || {
+        w.runner.calls().contains(&"stop a 1".to_owned())
+    })
+    .await;
+    let stored = w.store.stored_run(run.id).await.must().must();
+    let a = stored.steps.iter().find(|r| r.step_id == "a").must();
+    assert_eq!((a.state, a.stop_owed), (StepState::Failed, true));
+    // The daemon went down with the stop never returned.
+    stopping.abort();
+    assert!(stopping.await.is_err());
+    drop(held);
+    let after = w.restart();
+    assert_eq!(after.runs.recover().await.must(), recovered(0, 0, 1));
+    assert_eq!(after.runner.stopped(), [("a".to_owned(), 1)]);
+    assert!(after.store.owed_stops().await.must().is_empty());
+    assert_eq!(after.runs.recover().await.must(), recovered(0, 0, 0));
+    assert_eq!(after.runner.stopped().len(), 1);
+}
+
+#[tokio::test]
+async fn a_deadline_that_passed_while_down_fires_at_once() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![
+                trigger("t"),
+                with_policy(agent("a"), json!({"timeout": 60000})),
+                with_policy(
+                    agent("b"),
+                    json!({"retry": {"maxAttempts": 2, "backoff": {"kind": "fixed", "ms": 60000}}}),
+                ),
+                agent("c"),
+            ],
+            vec![
+                seq("t", "a"),
+                seq("t", "b"),
+                error_edge("a", "c", &["Timeout"]),
+            ],
+        ))
+        .await;
+    w.exit(&run, "b", 1, err("Flaky")).await;
+    let after = w.restart();
+    after.clock.advance(TimeDelta::minutes(10));
+    after.runs.recover().await.must();
+    assert_eq!(after.runner.stopped(), [("a".to_owned(), 1)]);
+    let started: Vec<(String, u32)> = after
+        .runner
+        .started()
+        .into_iter()
+        .map(|s| (s.0, s.1))
+        .collect();
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert!(started.contains(&("b".to_owned(), 2)), "{started:?}");
+    assert!(started.contains(&("c".to_owned(), 1)), "{started:?}");
+    let read = after.run(&run).await;
+    assert_eq!(read.steps[1].error_name.as_deref(), Some("Timeout"));
+    assert!(after.store.owed_stops().await.must().is_empty());
+}
+
+#[tokio::test]
+async fn steps_made_ready_before_the_stop_run_after_it() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![
+                trigger("t"),
+                agent("a"),
+                transform("x", path("$.input")),
+                agent("b"),
+            ],
+            vec![seq("t", "a"), seq("a", "x"), seq("a", "b")],
+        ))
+        .await;
+    // As a daemon that stopped between a commit and its actions leaves it:
+    // `x` and `b` made ready with their inputs, and `$.output` moved since.
+    let stored = w.store.stored_run(run.id).await.must().must();
+    let mut state: Value = serde_json::from_str(&stored.state_json).must();
+    state["book"]["ready"] = json!([
+        {"step": "x", "input": "", "reason": "first"},
+        {"step": "b", "input": "from before", "reason": "first"},
+    ]);
+    state["flow"]["output"] = json!("later");
+    let mut row = stored.run.clone();
+    row.version += 1;
+    let state = state.to_string();
+    w.store
+        .save_run(RunWrite {
+            run: &row,
+            steps: &[],
+            state_json: &state,
+        })
+        .await
+        .must();
+    let after = w.restart();
+    after.runs.recover().await.must();
+    let started: Vec<(String, u32, String)> = after
+        .runner
+        .started()
+        .into_iter()
+        .map(|s| (s.0, s.1, s.2))
+        .collect();
+    assert_eq!(started, [("b".to_owned(), 1, "from before".to_owned())]);
+    let read = after.run(&run).await;
+    assert_eq!(states(&read)[2], ("x".into(), StepState::Done, 1));
+    after.runs.recover().await.must();
+    assert_eq!(after.runner.started().len(), 1);
+}
+
+/// Every column of every row of the three tables of run `id`, as text, in
+/// a fixed order.
+async fn rows_of(store: &Store, id: FlowRunId) -> Vec<Vec<String>> {
+    let mut all = Vec::new();
+    for query in [
+        "SELECT * FROM flow_runs WHERE id = ?",
+        "SELECT * FROM flow_steps WHERE run_id = ? ORDER BY step_id, attempt",
+        "SELECT * FROM flow_run_state WHERE run_id = ?",
+    ] {
+        for row in sqlx::query(query)
+            .bind(id.to_string())
+            .fetch_all(store.reader())
+            .await
+            .must()
+        {
+            let mut columns = Vec::new();
+            for i in 0..row.len() {
+                let text = match row.try_get::<Option<String>, _>(i) {
+                    Ok(text) => text,
+                    Err(_) => row
+                        .try_get::<Option<i64>, _>(i)
+                        .ok()
+                        .flatten()
+                        .map(|n| n.to_string()),
+                };
+                columns.push(text.unwrap_or_else(|| "NULL".to_owned()));
+            }
+            all.push(columns);
+        }
+    }
+    all
+}
+
+async fn raw(store: &Store, sql: &'static str, id: FlowRunId) {
+    sqlx::query(sql)
+        .bind(id.to_string())
+        .execute(store.writer())
+        .await
+        .must();
+}
+
+#[tokio::test]
+async fn a_run_this_build_cannot_read_is_left_as_stored() {
+    let w = RunWorld::new().await;
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ids.push(w.begin(one_agent()).await.id);
+    }
+    let unknown_kind = json!({"id": "demo", "nodes": [
+        {"id": "t", "kind": "trigger"}, {"id": "a", "kind": "teleport"}],
+        "edges": [{"from": "t", "to": "a"}]});
+    let huge = flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"timeout": 1e300})),
+        ],
+        vec![seq("t", "a")],
+    );
+    raw(
+        &w.store,
+        "UPDATE flow_run_state SET state_json = json_set(state_json, '$.v', 2) WHERE run_id = ?",
+        ids[0],
+    )
+    .await;
+    sqlx::query("UPDATE flow_runs SET flow_json = ? WHERE id = ?")
+        .bind(unknown_kind.to_string())
+        .bind(ids[1].to_string())
+        .execute(w.store.writer())
+        .await
+        .must();
+    sqlx::query("UPDATE flow_runs SET flow_json = ? WHERE id = ?")
+        .bind(huge.to_string())
+        .bind(ids[2].to_string())
+        .execute(w.store.writer())
+        .await
+        .must();
+    raw(
+        &w.store,
+        "UPDATE flow_runs SET started_at = 'not a time' WHERE id = ?",
+        ids[3],
+    )
+    .await;
+    let mut before = Vec::new();
+    for id in &ids {
+        before.push(rows_of(&w.store, *id).await);
+    }
+    let after = w.restart();
+    after.runner.not_running(StepKind::Agent);
+    let (log, _capturing) = capture_log();
+    assert_eq!(after.runs.recover().await.must(), recovered(0, 5, 0));
+    // Not even asked of its attempts.
+    assert!(
+        after.runner.calls().is_empty(),
+        "{:?}",
+        after.runner.calls()
+    );
+    for (id, rows) in ids.iter().zip(&before) {
+        assert_eq!(&rows_of(&after.store, *id).await, rows);
+        let read = after.runs.get(*id, false).await.must();
+        assert_eq!(
+            read.failure.as_deref(),
+            Some("This Helmsmith cannot read this run (it may be from a newer one).")
+        );
+        assert!(matches!(
+            after.runs.retry(*id, "a").await,
+            Err(FlowRunError::RunUnreadable)
+        ));
+    }
+    let lines = floored(log.lines("a stored flow run cannot be read"));
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    for (id, code) in ids.iter().zip([
+        "state_unreadable",
+        "flow_unreadable",
+        "flow_unreadable",
+        "row_unreadable",
+        "step_unreadable",
+    ]) {
+        let line = lines.iter().find(|l| l.contains(&id.to_string())).must();
+        assert!(line.contains("WARN") && line.contains(code), "{line}");
+        assert!(
+            !line.contains("teleport") && !line.contains("Do the thing"),
+            "{line}"
+        );
+    }
+    // Stop still ends them: the run row's state, end and version alone
+    // change, and the runner is asked to stop each live attempt.
+    for at in [0, 3] {
+        let id = ids[at];
+        let stopped = after.runs.stop(id).await.must();
+        assert_eq!(stopped.state, RunState::Stopped);
+        let now = rows_of(&after.store, id).await;
+        let was = &before[at];
+        assert_eq!(now.len(), was.len());
+        assert_ne!(now[0], was[0]);
+        // `stop_owed` was set, then cleared once the stop was sent.
+        assert_eq!(now[1..], was[1..]);
+    }
+    assert_eq!(
+        after.runner.stopped(),
+        [("a".to_owned(), 1), ("a".to_owned(), 1)]
+    );
+    assert!(after.store.owed_stops().await.must().is_empty());
+}
+
+#[tokio::test]
+async fn ended_runs_are_not_taken_up() {
+    let w = RunWorld::new().await;
+    let run = w.begin(one_agent()).await;
+    w.exit(&run, "a", 1, ok("made")).await;
+    assert_eq!(w.run(&run).await.state, RunState::Done);
+    // Its state would not read: an ended run's is never read.
+    raw(
+        &w.store,
+        "UPDATE flow_run_state SET state_json = json_set(state_json, '$.v', 2) WHERE run_id = ?",
+        run.id,
+    )
+    .await;
+    let before = rows_of(&w.store, run.id).await;
+    let after = w.restart();
+    let (log, _capturing) = capture_log();
+    assert_eq!(after.runs.recover().await.must(), recovered(0, 0, 0));
+    assert!(after.runner.calls().is_empty());
+    assert_eq!(rows_of(&after.store, run.id).await, before);
+    assert!(log.lines("a stored flow run cannot be read").is_empty());
+}

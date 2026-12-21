@@ -25,8 +25,8 @@ use super::run::{Arrival, Book, Run, StoredStateRef, STATE_VERSION};
 use super::size::{json_len, preview, row_texts, stored_size, TOO_LARGE};
 use super::steps::{self, with_state_value};
 use super::{
-    Action, Ctx, EngineError, Event, NewRun, StartReason, StepEvent, StepExit, StepStart,
-    MAX_EXECUTIONS, MAX_STORED_BYTES,
+    Action, AttemptStatus, Ctx, EngineError, Event, NewRun, StartReason, StepEvent, StepExit,
+    StepStart, MAX_EXECUTIONS, MAX_STORED_BYTES,
 };
 use crate::rows::runs::{NeedsYouRow, RunRow, StepRow};
 
@@ -168,6 +168,14 @@ impl<'a> Engine<'a> {
             Event::Again { step } => {
                 let done = self.again(&step);
                 self.settle(done, &step);
+            }
+            Event::Recover(statuses) => {
+                for (step, attempt, status) in statuses {
+                    if self.run.is_live_attempt(&step, attempt) {
+                        let done = self.recover(&step, attempt, status);
+                        self.settle(done, &step);
+                    }
+                }
             }
         }
         self.drain();
@@ -523,6 +531,50 @@ impl<'a> Engine<'a> {
             step: step.to_owned(),
             attempt,
         });
+    }
+
+    /// What the runner said of a live attempt after a restart, applied.
+    fn recover(&mut self, step: &str, attempt: u32, status: AttemptStatus) -> Done {
+        match status {
+            AttemptStatus::NotStarted => self.start_again(step, attempt),
+            // A step that needed the person and runs again is as if resumed.
+            AttemptStatus::Running => self.on_event(step, attempt, StepEvent::Resumed),
+            AttemptStatus::NeedsYou { reason, message } => {
+                let asked = self
+                    .row(step, attempt)
+                    .and_then(|r| r.needs_you.as_ref())
+                    .is_some_and(|n| n.reason == reason && n.message == message);
+                if asked {
+                    return Ok(());
+                }
+                self.on_event(step, attempt, StepEvent::NeedsYou { reason, message })
+            }
+            AttemptStatus::Exited(exit) => self.on_exit(step, attempt, exit),
+        }
+    }
+
+    /// An attempt the runner never started: started again, the same
+    /// attempt with the input its row keeps, its time limit from now.
+    fn start_again(&mut self, step: &str, attempt: u32) -> Done {
+        let node = self.node(step)?;
+        let Some(row) = self.row(step, attempt).cloned() else {
+            return Ok(());
+        };
+        let reason = match self
+            .row(step, attempt.saturating_sub(1))
+            .and_then(|r| r.error_name.clone())
+        {
+            Some(after) if attempt > 1 => StartReason::Retry { after },
+            _ if attempt > 1 => StartReason::Again,
+            _ => StartReason::First,
+        };
+        let arrival = Arrival {
+            step: step.to_owned(),
+            input: row.input_text.unwrap_or_default(),
+            reason,
+            attempt: Some(attempt),
+        };
+        self.start(&node, attempt, arrival)
     }
 
     /// A retry whose wait is over: queued to start.

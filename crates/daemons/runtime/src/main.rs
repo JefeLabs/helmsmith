@@ -600,9 +600,7 @@ async fn run(
     });
     // What a save a previous daemon did not finish left.
     flows.remove_leftovers().await;
-    // The flows' runs: no step runs yet but the engine's own, so the runner
-    // refuses every other kind before a run starts.
-    let flow_runs = FlowRuns::new(RunParts {
+    let flow_runs = flow_runs_of(RunParts {
         store: store.clone(),
         bus: bus.clone(),
         tasks: tasks.clone(),
@@ -610,9 +608,8 @@ async fn run(
         runner: Arc::new(NotBuiltYet),
         flows: Some(flows.clone()),
         intents: Some(intents.clone()),
-    });
-    intents.set_resolve_guard(Some(flow_runs.resolve_guard()));
-    flow_runs.spawn_timer();
+    })
+    .await;
     let state = AppState {
         service: service.clone(),
         intents,
@@ -1162,6 +1159,29 @@ fn shutdown_signal() -> io::Result<impl Future<Output = &'static str> + Send + '
             Err(_) => std::future::pending().await,
         }
     })
+}
+
+/// The flows' runs over `parts`: no step runs yet but the engine's own, so
+/// the runner refuses every other kind before a run starts. They guard an
+/// intent's resolve, are taken up from the store before any route is
+/// served, and then their timer starts.
+async fn flow_runs_of(parts: RunParts) -> FlowRuns {
+    let intents = parts.intents.clone();
+    let flow_runs = FlowRuns::new(parts);
+    if let Some(intents) = intents {
+        intents.set_resolve_guard(Some(flow_runs.resolve_guard()));
+    }
+    match flow_runs.recover().await {
+        Ok(recovered) => tracing::info!(
+            runs = recovered.runs,
+            unreadable = recovered.unreadable,
+            stops_sent = recovered.stops_sent,
+            "recovered flow runs"
+        ),
+        Err(e) => tracing::warn!(code = e.code(), "flow runs could not be taken up"),
+    }
+    flow_runs.spawn_timer();
+    flow_runs
 }
 
 #[cfg(test)]

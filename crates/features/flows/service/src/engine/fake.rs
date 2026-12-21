@@ -31,6 +31,7 @@ pub struct FakeRunner {
     calls: Mutex<Calls>,
     starts: Arc<AsyncMutex<()>>,
     stops: Arc<AsyncMutex<()>>,
+    statuses: Arc<AsyncMutex<()>>,
 }
 
 fn kind_word(kind: StepKind) -> String {
@@ -84,7 +85,7 @@ impl FakeRunner {
     }
 
     /// Every call in the order it reached the runner: `start a 1`,
-    /// `stop a 1`, `act a 1 done`.
+    /// `stop a 1`, `act a 1 done`, `status a 1`.
     pub fn calls(&self) -> Vec<String> {
         self.inner().calls.clone()
     }
@@ -98,6 +99,12 @@ impl FakeRunner {
     /// Holds every `stop` the same way.
     pub fn hold_stops(&self) -> OwnedMutexGuard<()> {
         held(&self.stops)
+    }
+
+    /// Holds every `status` the same way; it answers what it was told when
+    /// it was asked.
+    pub fn hold_statuses(&self) -> OwnedMutexGuard<()> {
+        held(&self.statuses)
     }
 }
 
@@ -136,7 +143,14 @@ impl StepRunner for FakeRunner {
             Some(message) => Err(Refused {
                 message: message.clone(),
             }),
-            None => Ok(()),
+            None => {
+                // Started, it runs: `status` says so from now on.
+                calls.statuses.insert(
+                    (start.step.id.clone(), start.attempt),
+                    AttemptStatus::Running,
+                );
+                Ok(())
+            }
         }
     }
 
@@ -147,11 +161,17 @@ impl StepRunner for FakeRunner {
     }
 
     async fn status(&self, _run: FlowRunId, step: &str, attempt: u32) -> AttemptStatus {
-        self.inner()
-            .statuses
-            .get(&(step.to_owned(), attempt))
-            .cloned()
-            .unwrap_or(AttemptStatus::Running)
+        let status = {
+            let mut calls = self.inner();
+            calls.calls.push(format!("status {step} {attempt}"));
+            calls
+                .statuses
+                .get(&(step.to_owned(), attempt))
+                .cloned()
+                .unwrap_or(AttemptStatus::Running)
+        };
+        let _held = self.statuses.lock().await;
+        status
     }
 
     async fn act(

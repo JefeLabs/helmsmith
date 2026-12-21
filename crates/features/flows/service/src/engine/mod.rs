@@ -312,6 +312,12 @@ pub enum Event {
     /// "Run step again": the step's live attempt ended (its stop owed) and
     /// its next one started.
     Again { step: String },
+    /// The daemon started again: what the runner said of each live attempt
+    /// (step, attempt, status). An attempt it never started starts again
+    /// with the input it was given; one that runs or needs the person is
+    /// kept, its state set to match; one that exited has its exit applied.
+    /// Then what the run had made ready runs.
+    Recover(Vec<(String, u32, AttemptStatus)>),
 }
 
 /// What the runner must do, in order.
