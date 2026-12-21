@@ -78,6 +78,29 @@ pub enum IntentError {
     /// is the hold's sentence. Nothing is made.
     #[error("{0}")]
     ProgramHeld(String),
+    /// A flow's start, on an intent whose accepted dependencies are not all
+    /// resolved (HTTP 409).
+    #[error(
+        "This intent depends on intents that are not resolved yet. Start its flow once they are."
+    )]
+    DependenciesUnresolved,
+    /// A flow's start, on an intent one of whose repositories, named, has
+    /// no source control (HTTP 409).
+    #[error("A flow runs on repositories with source control. {0} has none.")]
+    FlowNeedsSourceControl(String),
+    /// A flow's start, while the runtime's agents run in a sandbox, named
+    /// (HTTP 409): a flow's steps run as worktree agents, without one.
+    #[error("Flow steps run as worktree agents for now, without a sandbox. This runtime's agents run in {0}. Change the default, or send this intent without a flow.")]
+    FlowIsolation(&'static str),
+    /// A resolve of an intent whose flow run is live (HTTP 409): the
+    /// sentence the run's guard gives.
+    #[error("{0}")]
+    FlowRunning(String),
+    /// A person's change of an intent a flow made (HTTP 409): its flow is
+    /// changed instead. `flow` is the id of the flow of its run, `None` when
+    /// that run's row could not be read.
+    #[error("{}", made_by_flow(.flow.as_deref()))]
+    MadeByFlow { flow: Option<String> },
     #[error(transparent)]
     Service(ServiceError),
     #[error(transparent)]
@@ -85,6 +108,15 @@ pub enum IntentError {
     /// A detached intent operation panicked or was cancelled.
     #[error("internal error")]
     Panicked,
+}
+
+/// [`IntentError::MadeByFlow`]'s sentence: with the flow's id when it is
+/// known.
+fn made_by_flow(flow: Option<&str>) -> String {
+    match flow {
+        Some(id) => format!("Made by the flow {id}. Change the flow, not this intent."),
+        None => "This intent was made by a flow. Change the flow, not this intent.".to_owned(),
+    }
 }
 
 impl From<ServiceError> for IntentError {
@@ -122,6 +154,11 @@ impl IntentError {
             IntentError::NeedsSourceControl => "needs_source_control",
             IntentError::ProgramUnavailable(_) => "program_unavailable",
             IntentError::ProgramHeld(_) => "program_held",
+            IntentError::DependenciesUnresolved => "dependencies_unresolved",
+            IntentError::FlowNeedsSourceControl(_) => "needs_source_control",
+            IntentError::FlowIsolation(_) => "flow_isolation",
+            IntentError::FlowRunning(_) => "flow_running",
+            IntentError::MadeByFlow { .. } => "made_by_flow",
             IntentError::Service(_) => "service_error",
             IntentError::Store(_) => "store_error",
             IntentError::Panicked => "internal",
@@ -162,7 +199,13 @@ impl IntentError {
             | IntentError::FixedDependency
             | IntentError::BaseBranchFailed
             | IntentError::NeedsSourceControl
+            | IntentError::DependenciesUnresolved
+            | IntentError::FlowIsolation(_)
+            | IntentError::FlowRunning(_)
+            | IntentError::MadeByFlow { .. }
             | IntentError::Store(_) => Cow::Owned(self.to_string()),
+            // Its sentence names a repository's folder: the code only.
+            IntentError::FlowNeedsSourceControl(_) => Cow::Borrowed(self.code()),
         }
     }
 
@@ -185,7 +228,12 @@ impl IntentError {
             | IntentError::BaseBranchFailed
             | IntentError::NeedsSourceControl
             | IntentError::ProgramUnavailable(_)
-            | IntentError::ProgramHeld(_) => S::CONFLICT,
+            | IntentError::ProgramHeld(_)
+            | IntentError::DependenciesUnresolved
+            | IntentError::FlowNeedsSourceControl(_)
+            | IntentError::FlowIsolation(_)
+            | IntentError::FlowRunning(_)
+            | IntentError::MadeByFlow { .. } => S::CONFLICT,
             IntentError::Invalid(_)
             | IntentError::InvalidModel
             | IntentError::InvalidIsolation

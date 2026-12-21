@@ -82,6 +82,11 @@ pub enum GitError {
     /// ([`Checkout::Untrusted`]).
     #[error("git could run a hook on the files of the checkout")]
     NotSafe,
+    /// A guarded read of a copy refused it because a configuration of its
+    /// repository holds an `includeIf`, which can set any setting by a
+    /// condition that may change while git runs ([`ContentGit`]).
+    #[error("the repository's git settings include other settings by condition")]
+    ConditionalSettings,
 }
 
 /// `exit status <n>`, or `no exit status` for a process killed by a signal.
@@ -132,6 +137,7 @@ mod commit;
 mod credential;
 mod exec;
 mod inspect;
+mod merge;
 mod repo;
 mod sandbox;
 mod worktree;
@@ -151,6 +157,8 @@ pub use credential::*;
 pub use exec::*;
 #[allow(unused_imports)]
 pub use inspect::*;
+#[allow(unused_imports)]
+pub use merge::*;
 #[allow(unused_imports)]
 pub use repo::*;
 #[allow(unused_imports)]

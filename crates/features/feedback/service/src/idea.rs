@@ -525,6 +525,7 @@ impl FeedbackService {
             head,
             title,
             body_file: &body_file,
+            draft: true,
         };
         let outcome = create_pull_request(gh, github, &pr).await;
         scratch.remove().await;

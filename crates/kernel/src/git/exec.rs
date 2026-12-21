@@ -723,6 +723,16 @@ pub(super) async fn isolated_ok_with(
 #[derive(Debug, Clone, Default)]
 pub struct HooksOff(Vec<String>);
 
+/// Why [`HooksOff::read_strictly_why`] refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HooksNotOff {
+    /// git could not read the configuration's hook names.
+    Unreadable,
+    /// A hook is configured under a name git cannot be told to switch off
+    /// (a space, a quote).
+    NameNotSwitchable,
+}
+
 impl HooksOff {
     /// The names `repo_root`'s configuration defines, read with an
     /// isolated `git config`. A name an argument cannot hold
@@ -759,6 +769,26 @@ impl HooksOff {
         HooksOff::strict(isolated_command(dir, &read)).await
     }
 
+    /// [`HooksOff::read_strictly`], saying why it refuses, for a caller whose
+    /// sentence differs: a hook's name is the person's to change, a
+    /// configuration git cannot read is not.
+    ///
+    /// # Errors
+    ///
+    /// `Unreadable` when the read fails; `NameNotSwitchable` when a name is
+    /// not one an argument can hold ([`is_hook_name`]).
+    pub async fn read_strictly_why(dir: &Path) -> Result<HooksOff, HooksNotOff> {
+        let mut read = HOOK_KEYS.to_vec();
+        read.push(HOOK_KEYS_PATTERN);
+        let names = hook_names(isolated_command(dir, &read))
+            .await
+            .map_err(|_| HooksNotOff::Unreadable)?;
+        if !names.iter().all(|name| is_hook_name(name)) {
+            return Err(HooksNotOff::NameNotSwitchable);
+        }
+        Ok(HooksOff(switched_off(&names)))
+    }
+
     /// The names the configuration around a folder that is in no repository defines (the
     /// system's and the user's), read as [`HooksOff::read_strictly`] reads them in `dir`
     /// with `GIT_CEILING_DIRECTORIES` set to `ceiling`, so no repository around `dir` is
@@ -776,12 +806,8 @@ impl HooksOff {
     }
 
     /// The names `cmd`, a hook-key read, lists, every one an argument can hold.
-    async fn strict(cmd: Command) -> Result<HooksOff, GitError> {
-        let names = hook_names(cmd).await.map_err(|_| GitError::NotSafe)?;
-        if !names.iter().all(|name| is_hook_name(name)) {
-            return Err(GitError::NotSafe);
-        }
-        Ok(HooksOff(switched_off(&names)))
+    pub(super) async fn strict(cmd: Command) -> Result<HooksOff, GitError> {
+        Ok(HooksOff(hooks_switched_off(cmd).await?))
     }
 }
 

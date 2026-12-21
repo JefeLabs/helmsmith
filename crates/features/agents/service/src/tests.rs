@@ -33,6 +33,7 @@ use helmsmith_limits_service::WallClock;
 use helmsmith_repositories_service::rows::repos::{write_repo_unreadable, RepoRows};
 use helmsmith_secrets_service::AgentEnvSource;
 
+mod flow_turns;
 mod parts;
 
 /// The world over `harness`, its agents going quiet after `quiet_after`,
@@ -203,7 +204,13 @@ async fn a_set_s_branch_is_deleted_only_while_it_points_where_it_was_made() {
     git(repo, &["update-ref", "refs/heads/agent/back", &before]);
 
     for name in ["agent/still", "agent/on", "agent/back", "agent/gone"] {
-        super::sets::delete_branch_still_at(repo, name, &made_at, AgentId::new()).await;
+        super::sets::delete_branch_still_at(
+            repo,
+            name,
+            &made_at,
+            &super::sets::Maker::Agent(AgentId::new()),
+        )
+        .await;
     }
 
     assert_eq!(branches(&fx), ["agent/back", "agent/on", "main"]);

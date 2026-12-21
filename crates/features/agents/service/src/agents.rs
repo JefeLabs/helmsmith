@@ -577,6 +577,7 @@ impl AgentService {
         self.inner
             .bus
             .publish(EventKind::AgentClosed { agent_id: id });
+        self.tell_closed(id).await;
         if in_container {
             self.remove_container_work(&agent, engine_file.as_deref())
                 .await;

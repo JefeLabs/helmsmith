@@ -1,0 +1,2 @@
+STAND-IN: written by hand until the recording replaces it.
+Blue it is. I added done.txt holding the word done and committed it on my branch.

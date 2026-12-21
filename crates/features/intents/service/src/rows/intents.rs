@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::Agent;
-use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
 use helmsmith_protocol::plugin::RecordRef;
 use sqlx::sqlite::SqliteRow;
@@ -61,6 +61,16 @@ fn intent_from_row(r: &SqliteRow, warned: &WarnedOnce) -> Result<Intent, StoreEr
             .as_deref()
             .map(enum_from_str)
             .transpose()?,
+        flow_run_id: r
+            .try_get::<Option<String>, _>("flow_run_id")?
+            .as_deref()
+            .map(parse_id)
+            .transpose()?,
+        parent_intent_id: r
+            .try_get::<Option<String>, _>("parent_intent_id")?
+            .as_deref()
+            .map(parse_id)
+            .transpose()?,
     })
 }
 
@@ -68,6 +78,12 @@ fn intent_from_row(r: &SqliteRow, warned: &WarnedOnce) -> Result<Intent, StoreEr
 /// repositories the intent works in beside its own, in their order.
 fn more_repo_ids_json(intent: &Intent) -> Result<String, StoreError> {
     serde_json::to_string(&intent.more_repo_ids).map_err(corrupt)
+}
+
+/// `intents.flow_step_id`: the step of the flow run that made the intent, from
+/// its origin; `NULL` for any other.
+fn flow_step_column(intent: &Intent) -> Option<&str> {
+    intent.flow_step_origin().map(|step| step.node_id.as_str())
 }
 
 /// `intents.program`: the program's wire word, `NULL` for the default program.
@@ -176,7 +192,8 @@ async fn update_intent(conn: &mut SqliteConnection, intent: &Intent) -> Result<(
          seed_json = ?, content_json = ?, agent_id = ?, created_at = ?, updated_at = ?, \
          queued_at = ?, sent_at = ?, resolved_at = ?, last_start_error = ?, \
          base_branch = ?, origin_json = COALESCE(?, origin_json), program = ?, \
-         more_repo_ids_json = ? WHERE id = ?",
+         more_repo_ids_json = ?, flow_run_id = ?, parent_intent_id = ?, \
+         flow_step_id = COALESCE(?, flow_step_id) WHERE id = ?",
     )
     .bind(intent.repo_id.to_string())
     .bind(&intent.slug)
@@ -195,6 +212,9 @@ async fn update_intent(conn: &mut SqliteConnection, intent: &Intent) -> Result<(
     .bind(origin_json(intent)?)
     .bind(program_column(intent)?)
     .bind(more_repo_ids_json(intent)?)
+    .bind(intent.flow_run_id.map(|id| id.to_string()))
+    .bind(intent.parent_intent_id.map(|id| id.to_string()))
+    .bind(flow_step_column(intent))
     .bind(intent.id.to_string())
     .execute(conn)
     .await
@@ -343,6 +363,42 @@ pub trait IntentRows {
         ids: &[IntentId],
         limit: u32,
     ) -> Result<Vec<IntentId>, StoreError>;
+
+    /// The intents whose parent is `parent` (a flow run's step intents), oldest
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn step_intents_of(&self, parent: IntentId) -> Result<Vec<Intent>, StoreError>;
+
+    /// The id of the flow the run `run` runs (`flow_runs.flow_id`), read
+    /// alone; `None` when there is no such run.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure, a value that does not
+    /// read as text included.
+    async fn flow_of_run(&self, run: FlowRunId) -> Result<Option<String>, StoreError>;
+}
+
+/// The intent's row and its next version written in the caller's
+/// transaction, as `save_intent_with_version` writes them (Send writes a
+/// `Send` version; so does a flow run's start).
+///
+/// # Errors
+///
+/// As `save_intent_with_version`: [`StoreError::Conflict`] for a slug taken
+/// in the repository, [`StoreError::Sqlx`] or [`StoreError::Corrupt`].
+pub async fn save_intent_with_version_in(
+    conn: &mut SqliteConnection,
+    intent: &Intent,
+    version: &IntentVersion,
+) -> Result<u32, StoreError> {
+    update_intent(conn, intent).await?;
+    let next = next_version(conn, version.intent_id).await?;
+    insert_version(conn, version, next).await?;
+    u32::try_from(next).map_err(corrupt)
 }
 
 #[async_trait]
@@ -357,8 +413,8 @@ impl IntentRows for Store {
             "INSERT INTO intents (id, repo_id, slug, state, phase_json, seed_json, \
              content_json, agent_id, created_at, updated_at, queued_at, sent_at, \
              resolved_at, last_start_error, base_branch, origin_json, program, \
-             more_repo_ids_json) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             more_repo_ids_json, flow_run_id, parent_intent_id, flow_step_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(intent.id.to_string())
         .bind(intent.repo_id.to_string())
@@ -378,6 +434,9 @@ impl IntentRows for Store {
         .bind(origin_json(intent)?)
         .bind(program_column(intent)?)
         .bind(more_repo_ids_json(intent)?)
+        .bind(intent.flow_run_id.map(|id| id.to_string()))
+        .bind(intent.parent_intent_id.map(|id| id.to_string()))
+        .bind(flow_step_column(intent))
         .execute(&mut *tx)
         .await
         .map_err(map_intent_conflict)?;
@@ -553,11 +612,9 @@ impl IntentRows for Store {
         v: &IntentVersion,
     ) -> Result<u32, StoreError> {
         let mut tx = self.begin_write().await?;
-        update_intent(&mut tx, intent).await?;
-        let next = next_version(&mut tx, v.intent_id).await?;
-        insert_version(&mut tx, v, next).await?;
+        let next = save_intent_with_version_in(&mut tx, intent, v).await?;
         tx.commit().await?;
-        u32::try_from(next).map_err(corrupt)
+        Ok(next)
     }
 
     async fn list_versions(&self, id: IntentId) -> Result<Vec<IntentVersion>, StoreError> {
@@ -691,6 +748,28 @@ impl IntentRows for Store {
         query.push_bind(i64::from(limit));
         let found: Vec<String> = query.build_query_scalar().fetch_all(self.reader()).await?;
         Ok(found.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
+    async fn step_intents_of(&self, parent: IntentId) -> Result<Vec<Intent>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT * FROM intents INDEXED BY intents_parent \
+             WHERE parent_intent_id = ? ORDER BY created_at, id",
+        )
+        .bind(parent.to_string())
+        .fetch_all(self.reader())
+        .await?;
+        rows.iter()
+            .map(|r| intent_from_row(r, self.unreadable_origins()))
+            .collect()
+    }
+
+    async fn flow_of_run(&self, run: FlowRunId) -> Result<Option<String>, StoreError> {
+        Ok(
+            sqlx::query_scalar::<_, String>("SELECT flow_id FROM flow_runs WHERE id = ?")
+                .bind(run.to_string())
+                .fetch_optional(self.reader())
+                .await?,
+        )
     }
 }
 

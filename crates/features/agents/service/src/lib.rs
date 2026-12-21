@@ -153,6 +153,12 @@ pub(crate) struct Inner {
     /// By agent, the key source its last Agent turn read, for the
     /// key-source notice ([`key_source`]). Never held across an `.await`.
     pub(crate) key_sources: Mutex<KeySources>,
+    /// The watch every turn and close is told to.
+    pub(crate) turn_watch: std::sync::Mutex<Option<Arc<dyn turn_watch::TurnWatch>>>,
+    /// The stop of each running turn, by agent.
+    pub(crate) turn_stops: std::sync::Mutex<HashMap<AgentId, turn_watch::TurnStop>>,
+    /// How many step merges found their repository's git lock held.
+    pub(crate) git_lock_waits: std::sync::atomic::AtomicUsize,
 }
 
 /// The start gates, one for each program, made once with the service: no
@@ -256,13 +262,15 @@ impl QuietProgram {
 pub(crate) enum TurnEnd {
     Done,
     Dead,
+    /// Stopped through [`AgentService::stop_turn`]: the agent is `Done`.
+    Stopped,
 }
 
 impl TurnEnd {
     /// The agent's state after a turn that ended so.
     pub(crate) fn state(&self) -> AgentState {
         match self {
-            TurnEnd::Done => AgentState::Done,
+            TurnEnd::Done | TurnEnd::Stopped => AgentState::Done,
             TurnEnd::Dead => AgentState::Dead,
         }
     }
@@ -420,6 +428,9 @@ impl AgentService {
                     u64::try_from(EXIT_GRACE.as_millis()).unwrap_or(u64::MAX),
                 ),
                 key_sources: Mutex::default(),
+                turn_watch: std::sync::Mutex::default(),
+                turn_stops: std::sync::Mutex::default(),
+                git_lock_waits: std::sync::atomic::AtomicUsize::new(0),
             }),
         }
     }
@@ -536,12 +547,14 @@ impl AgentService {
 pub mod agent_files;
 mod agents;
 mod box_sets;
+mod closing;
 mod containers;
 pub mod copy_settings;
 mod error;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fixtures;
 mod key_source;
+mod merges;
 pub mod parts;
 mod repos;
 mod reservation;
@@ -552,6 +565,7 @@ mod sets;
 mod sign_in_sessions;
 mod turn;
 mod turn_parts;
+pub mod turn_watch;
 pub mod ui_stream;
 pub mod working_copies;
 
@@ -586,6 +600,8 @@ pub use helmsmith_isolation_service::sandbox::{SandboxCode, SandboxRefusal};
 use repos::discard_unsaved;
 // The tests' world (`fixtures::ServiceForTests`) hands a reservation out;
 // nothing else outside this crate sees one.
+pub use closing::CloseAnswer;
+pub use merges::MergeAnswer;
 #[cfg(not(any(test, feature = "test-util")))]
 pub(crate) use reservation::{Reservation, Slot};
 #[cfg(any(test, feature = "test-util"))]
@@ -596,7 +612,9 @@ pub use set_brief::{
     SANDBOX_SET_COMMIT,
 };
 pub use set_brief::{meta_sentence, sandbox_others, unshared_sentences};
-pub use sets::SetPlan;
 pub use sets::{could_not_start, named_repo_of_start, read_named_repo, set_start_error};
+pub use sets::{kept_sentence, CopyRemoval, SetPlan, NOT_CHECKED, NOT_CLEAN};
 pub use sign_in_sessions::AgentServiceSessions;
+pub use turn::Sent;
 use turn_parts::TurnParts;
+pub use turn_watch::{TurnOver, TurnWatch, STOPPED_BY_THE_FLOW};

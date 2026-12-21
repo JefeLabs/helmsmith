@@ -516,6 +516,8 @@ pub async fn intent_on(
         base_branch: base_branch.map(Into::into),
         origin,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     };
     let version = IntentVersion {
         intent_id: intent.id,
@@ -663,6 +665,8 @@ pub fn api(store: &Store, bus: &EventBus, manager: &PluginManager) -> Api {
             programs: None,
             sign_ins: None,
             monitors: None,
+            flows: None,
+            flow_runs: None,
             tasks,
             token: Arc::from(DAEMON_TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

@@ -158,6 +158,7 @@ fn two_answers(names: &[String; 4]) -> [AgentChanges; 2] {
         files,
         truncated: false,
         state,
+        note: None,
     };
     let cut = |name: &str| CopyChanges {
         truncated: true,

@@ -1,3 +1,4 @@
+use super::flow_step::StepBrief;
 use super::intent_polish::folder_names;
 use super::*;
 use crate::rows::intents::IntentRows;
@@ -7,6 +8,7 @@ use helmsmith_agents_service::working_copies::{gets_set, unit_branch};
 use helmsmith_agents_service::{
     could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate,
 };
+use helmsmith_protocol::agent::AgentPatch;
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::{ReadableRepos, RepoRows};
 
@@ -23,17 +25,34 @@ impl IntentService {
     /// `Complete`, with no start error.
     pub async fn send(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
-        self.detached(async move { svc.send_now(id).await }).await
+        self.detached(async move {
+            svc.refuse_step_intent_id(id).await?;
+            svc.send_now(id).await
+        })
+        .await
     }
 
     /// Body of [`Self::send`], run detached from the caller.
     pub(super) async fn send_now(&self, id: IntentId) -> Result<Intent, IntentError> {
         let starts = self.lock_starts().await;
         let reservation = self.reserve(id).await;
-        let mut intent = self.get(id).await?;
+        let intent = self.get(id).await?;
         if intent.state != IntentState::Complete {
             return Err(wrong_state_or_phase(&intent, "complete"));
         }
+        self.send_reserved(intent, starts, reservation).await
+    }
+
+    /// Send's decision and start for a `Complete` intent whose start lock and
+    /// reservation the caller took ([`Self::send_now`], and a flow step's
+    /// `send_step`).
+    pub(super) async fn send_reserved(
+        &self,
+        mut intent: Intent,
+        starts: AsyncMutexGuard<'_, ()>,
+        reservation: Reservation,
+    ) -> Result<Intent, IntentError> {
+        let id = intent.id;
         let store = &self.inner.store;
         let now = Utc::now();
         // Decide as the scheduler would, with this intent queued last.
@@ -224,7 +243,10 @@ impl IntentService {
         let svc = self.clone();
         self.inner
             .tasks
-            .run_detached(async move { svc.try_start(id).await })
+            .run_detached(async move {
+                svc.refuse_step_intent_id(id).await?;
+                svc.try_start(id).await
+            })
             .await
             .map_err(|e| match e {
                 DetachedError::Service(failure) => failure.error,
@@ -268,7 +290,20 @@ impl IntentService {
     /// stopped between creating it and saving `Sent`, or by a failed start
     /// whose agent could not be closed) blocks the start until it is closed,
     /// so an intent never has two agents. Closing it wakes the scheduler.
-    pub(super) async fn start_reserved(&self, mut intent: Intent) -> Result<Intent, StartFailure> {
+    pub(super) async fn start_reserved(&self, intent: Intent) -> Result<Intent, StartFailure> {
+        if intent.flow_step_origin().is_some() {
+            return self.start_step(intent).await;
+        }
+        self.start_agent(intent, None).await
+    }
+
+    /// The start of [`Self::start_reserved`], with a flow step's brief
+    /// (`step`) for a step intent's.
+    pub(super) async fn start_agent(
+        &self,
+        mut intent: Intent,
+        step: Option<&StepBrief>,
+    ) -> Result<Intent, StartFailure> {
         #[cfg(feature = "test-util")]
         self.run_start_hook(intent.id);
         let open = self.inner.store.list_agents(false).await?;
@@ -288,7 +323,7 @@ impl IntentService {
         // The gate lives to the end of this function: after the intent's
         // save and any `discard_agent`, never only to the first message (a
         // container start's was given back before its clone).
-        let (agent_id, _gate) = match self.launch_agent(&intent).await {
+        let (agent_id, _gate) = match self.launch_agent(&intent, step).await {
             Ok(started) => started,
             Err(
                 waits @ (IntentError::Service(ServiceError::FolderBusy)
@@ -323,6 +358,19 @@ impl IntentService {
         if let Some(limits) = self.inner.agents.limits() {
             limits.note_start().await;
         }
+        #[cfg(feature = "test-util")]
+        self.run_after_agent_hook(intent.id).await;
+        self.save_sent(&intent, agent_id).await
+    }
+
+    /// `intent` saved `Sent` with `agent_id` (from `Complete`, with its Send
+    /// version) and published. A failed save closes the agent and records
+    /// the failure as the intent's start error.
+    pub(super) async fn save_sent(
+        &self,
+        intent: &Intent,
+        agent_id: AgentId,
+    ) -> Result<Intent, StartFailure> {
         let mut sent = intent.clone();
         sent.state = IntentState::Sent;
         sent.agent_id = Some(agent_id);
@@ -342,8 +390,9 @@ impl IntentService {
         if let Err(e) = saved {
             tracing::error!(intent_id = %intent.id, agent_id = %agent_id, "started an agent but could not save its intent: {e}");
             self.discard_agent(agent_id).await;
+            let mut failed = intent.clone();
             self.record_start_error(
-                &mut intent,
+                &mut failed,
                 format!("could not save the intent after starting its agent: {e}"),
             )
             .await;
@@ -391,6 +440,7 @@ impl IntentService {
     pub(super) async fn launch_agent(
         &self,
         intent: &Intent,
+        step: Option<&StepBrief>,
     ) -> Result<(AgentId, Option<StartGate>), IntentError> {
         let repo = named_repo_of_start(&self.inner.store, intent.repo_id, intent)
             .await?
@@ -409,6 +459,11 @@ impl IntentService {
         let defaults = self.inner.store.agent_defaults().await?;
         let program = intent.program.unwrap_or(defaults.program);
         let (isolation, sandbox) = start_isolation(intent, in_place, &defaults.isolation);
+        // A flow's steps run as worktree agents, never in a sandbox: a default
+        // set after the run started refuses the step, before anything is made.
+        if let (Some(_), Some(kind)) = (step, sandbox) {
+            return Err(IntentError::FlowIsolation(kind.label()));
+        }
         let gate = self.inner.agents.start_gate(program).await;
         let host_program = isolation != Isolation::Container
             && !sandbox.is_some_and(SandboxKind::runs_its_own_program);
@@ -447,7 +502,7 @@ impl IntentService {
         };
         let set = gets_set(!in_place, isolation, sandbox);
         let (brief, plan) = self
-            .plan_and_compose(intent, &repo, base.as_deref(), place, set)
+            .plan_and_compose(intent, &repo, base.as_deref(), place, set, step)
             .await?;
         // Asked again: a hold made while the environment resolved stops the
         // start here, before anything is made.
@@ -462,19 +517,18 @@ impl IntentService {
             env: &env,
             plan,
         };
-        let agents = &self.inner.agents;
         let agent = self.create_intent_agent(intent, made).await?;
         // A probe's claim is bound to the agent it made, so another run's end
         // that counts nothing never frees it.
         if let Some(claim) = claim.as_mut() {
             claim.bind(agent.id);
         }
-        if let Err(e) = agents
-            .send_message_with(agent.id, brief.first_message, env)
+        if let Err(e) = self
+            .send_first(agent.id, brief.first_message, env, step)
             .await
         {
             self.discard_agent(agent.id).await;
-            return Err(e.into());
+            return Err(e);
         }
         // The first message is accepted: the claim stays until the agent's
         // run ends. Any earlier return drops it.
@@ -497,6 +551,7 @@ impl IntentService {
         base: Option<&str>,
         place: Place,
         set: bool,
+        step: Option<&StepBrief>,
     ) -> Result<(brief::Brief, Option<SetPlan>), IntentError> {
         let deps = self.dep_summaries(intent).await?;
         if !set {
@@ -534,6 +589,9 @@ impl IntentService {
             .map_err(|e| start_failed(intent, base.is_some(), e))?;
         let branch = plan.branch.clone().unwrap_or_default();
         let set = plan.brief(&branch);
+        if let Some(step) = step {
+            return Ok((brief::step_brief(&set, step), Some(plan)));
+        }
         let place = if boxed {
             Place::BoxSet(set)
         } else {
@@ -621,6 +679,35 @@ impl IntentService {
             },
         };
         created.map_err(|e| start_failed(intent, base.is_some(), e))
+    }
+
+    /// The first message of an intent's agent, given the environment its
+    /// start resolved. A flow step's (`step`) takes the brief's model and
+    /// effort first, and is sent once under the brief's id: sent already
+    /// counts as sent.
+    async fn send_first(
+        &self,
+        agent: AgentId,
+        text: String,
+        env: AgentEnv,
+        step: Option<&StepBrief>,
+    ) -> Result<(), IntentError> {
+        let agents = &self.inner.agents;
+        let Some(step) = step else {
+            agents.send_message_with(agent, text, env).await?;
+            return Ok(());
+        };
+        if step.model.is_some() || step.effort.is_some() {
+            let patch = AgentPatch {
+                model: step.model.clone().map(Some),
+                effort: step.effort.map(Some),
+            };
+            agents.update_agent(agent, patch).await?;
+        }
+        agents
+            .send_message_once(agent, text, step.message_id, Some(env))
+            .await?;
+        Ok(())
     }
 
     /// What starting an intent of `program` asks of the program: the first
@@ -1118,6 +1205,8 @@ fn env_refusal(e: ServiceError) -> IntentError {
 pub(super) fn agent_start_error(e: &IntentError) -> String {
     match e {
         IntentError::Service(ServiceError::Set(refusal)) => set_start_error(refusal),
+        // A flow step refused for a sandbox: the run's own sentence.
+        IntentError::FlowIsolation(_) => e.to_string(),
         _ => could_not_start(e),
     }
 }
@@ -1260,6 +1349,8 @@ mod tests {
             base_branch: None,
             origin: None,
             program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
         }
     }
 

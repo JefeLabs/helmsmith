@@ -1,5 +1,5 @@
 {
-  "protocol": 24,
+  "protocol": 26,
   "routes": [
     {
       "method": "POST",
@@ -127,6 +127,78 @@
     },
     {
       "method": "GET",
+      "path": "/v1/flow-runs"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/flow-runs/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flow-runs/{id}/pull-request"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flow-runs/{id}/retry"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flow-runs/{id}/steps/{step}/again"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flow-runs/{id}/steps/{step}/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flow-runs/{id}/steps/{step}/done"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flow-runs/{id}/steps/{step}/merge"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flow-runs/{id}/stop"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/flows"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/flows/fetch"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/flows/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/flows/{id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/flows/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/flows/{id}/pull-request"
+    },
+    {
+      "method": "GET",
       "path": "/v1/health"
     },
     {
@@ -152,6 +224,10 @@
     {
       "method": "PATCH",
       "path": "/v1/intents/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/intents/{id}/flow-run"
     },
     {
       "method": "POST",
@@ -424,6 +500,14 @@
     {
       "method": "PUT",
       "path": "/v1/settings/feedback"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/settings/flow-runs"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/settings/flow-runs"
     },
     {
       "method": "GET",
@@ -1877,6 +1961,13 @@
             },
             "name": {
               "type": "string"
+            },
+            "note": {
+              "description": "Why the copy was not read, in a sentence, when it is one the person can act on.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "repo_id": {
               "$ref": "#/$defs/RepoId"
@@ -5049,6 +5140,13 @@
         "name": {
           "type": "string"
         },
+        "note": {
+          "description": "Why the copy was not read, in a sentence, when it is one the person can act on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "repo_id": {
           "$ref": "#/$defs/RepoId"
         },
@@ -5374,6 +5472,21 @@
         "version"
       ],
       "title": "DaemonInfo",
+      "type": "object"
+    },
+    "DeleteFlowRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`DELETE /v1/flows/{id}`: the revision it was read at, or `null` for a\nfile the list names in `unreadable`, which has none.",
+      "properties": {
+        "base_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "DeleteFlowRequest",
       "type": "object"
     },
     "DeliverAnswer": {
@@ -6513,6 +6626,38 @@
           ],
           "type": "object"
         },
+        "ApprovalWaiting": {
+          "description": "An approval a step waits on: since when, until when, whose it is and the\nfields the person may fill.",
+          "properties": {
+            "deadline": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "role": {
+              "type": "string"
+            },
+            "since": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "since",
+            "deadline",
+            "role",
+            "fields"
+          ],
+          "type": "object"
+        },
         "BoxPolicy": {
           "description": "How far a Strands Box agent may reach beyond its folder.",
           "oneOf": [
@@ -7284,6 +7429,48 @@
                 "data"
               ],
               "type": "object"
+            },
+            {
+              "description": "A flow was saved or deleted, or a read found META's branches or the\nruntime's flow files changed. It carries nothing; a client reads\n`GET /v1/flows`.",
+              "properties": {
+                "data": {
+                  "type": "object"
+                },
+                "type": {
+                  "const": "flows_changed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A flow run changed: started, an attempt's step moved, or it ended.\nIt carries the run without its steps' full outputs.",
+              "properties": {
+                "data": {
+                  "properties": {
+                    "run": {
+                      "$ref": "#/$defs/FlowRun"
+                    }
+                  },
+                  "required": [
+                    "run"
+                  ],
+                  "type": "object"
+                },
+                "type": {
+                  "const": "flow_run_updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -7371,6 +7558,231 @@
             "filterable",
             "values",
             "parent"
+          ],
+          "type": "object"
+        },
+        "FlowRun": {
+          "description": "`GET /v1/flow-runs/{id}`: a run. `nodes` is every step's full output,\nsent only when asked for (`?nodes=1`).",
+          "properties": {
+            "branch": {
+              "description": "The run's branch, in every repository of its intent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "copies": {
+              "items": {
+                "$ref": "#/$defs/RunCopy"
+              },
+              "type": "array"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "executions": {
+              "description": "The step executions the run has made, of its 200.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failure": {
+              "description": "Why the run failed, in a sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_id": {
+              "type": "string"
+            },
+            "goal_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/FlowRunId"
+            },
+            "intent_id": {
+              "$ref": "#/$defs/IntentId"
+            },
+            "needs_you": {
+              "items": {
+                "$ref": "#/$defs/NeedsYouItem"
+              },
+              "type": "array"
+            },
+            "nodes": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "output": {
+              "description": "The flow's output, once the run is done."
+            },
+            "revision": {
+              "type": "string"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState2"
+            },
+            "steps": {
+              "items": {
+                "$ref": "#/$defs/FlowRunStep"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "intent_id",
+            "flow_id",
+            "revision",
+            "state",
+            "started_at",
+            "ended_at",
+            "steps",
+            "needs_you",
+            "executions",
+            "copies"
+          ],
+          "type": "object"
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowRunStep": {
+          "description": "One step of a run's flow, as its last attempt left it (`attempt` 0 before\nits first), with every attempt.",
+          "properties": {
+            "agent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "approval": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalWaiting"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "attempts": {
+              "items": {
+                "$ref": "#/$defs/StepAttempt"
+              },
+              "type": "array"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "description": "flow-spec's kind of the step (`agent`, `gate`, …).",
+              "type": "string"
+            },
+            "note": {
+              "description": "Why the step waits, or how its last attempt ended, in a sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "output_preview": {
+              "description": "The first 2,000 characters of the step's last output.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "state",
+            "attempt",
+            "started_at",
+            "ended_at",
+            "attempts"
+          ],
+          "type": "object"
+        },
+        "FlowStepOrigin": {
+          "description": "The step of a flow run that made an intent: the run, and the step's id in\nits flow.",
+          "properties": {
+            "node_id": {
+              "type": "string"
+            },
+            "run_id": {
+              "$ref": "#/$defs/FlowRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "node_id"
           ],
           "type": "object"
         },
@@ -7734,6 +8146,17 @@
               "format": "date-time",
               "type": "string"
             },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The run this intent was sent with; none for an intent sent to one agent."
+            },
             "id": {
               "$ref": "#/$defs/IntentId"
             },
@@ -7762,6 +8185,17 @@
                 }
               ],
               "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
+            },
+            "parent_intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The intent whose run made this one (a step intent's); none for any other."
             },
             "phase": {
               "$ref": "#/$defs/Phase"
@@ -7848,7 +8282,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -7886,6 +8320,19 @@
               },
               "required": [
                 "operation"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A step of a flow run.",
+              "properties": {
+                "flow_step": {
+                  "$ref": "#/$defs/FlowStepOrigin"
+                }
+              },
+              "required": [
+                "flow_step"
               ],
               "type": "object"
             }
@@ -8347,6 +8794,36 @@
               "type": "object"
             }
           ]
+        },
+        "NeedsYouItem": {
+          "description": "One thing of a run that waits on the person.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/NeedsYouReason"
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        },
+        "NeedsYouReason": {
+          "description": "Why a step waits on the person.",
+          "enum": [
+            "approval",
+            "merge_conflict",
+            "public_repository",
+            "agent"
+          ],
+          "type": "string"
         },
         "OperationCall": {
           "description": "One call of an operation, as `GET /v1/operation-calls` lists it.",
@@ -9185,6 +9662,36 @@
           ],
           "type": "string"
         },
+        "RunCopy": {
+          "description": "One integration copy of a run: its folder's name, its branch and the\nbranch its changes are counted against, and whether it was removed, or\nkept with a sentence, when the intent was resolved.",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "kept": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "removed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "branch",
+            "base",
+            "removed"
+          ],
+          "type": "object"
+        },
         "RunOutcome": {
           "description": "How a run that ended `done` went.",
           "properties": {
@@ -9311,6 +9818,17 @@
               "type": "string"
             }
           ]
+        },
+        "RunState2": {
+          "description": "Where a run is.",
+          "enum": [
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
         },
         "RunStep": {
           "description": "A step of a run's history and when it was taken.",
@@ -9479,6 +9997,46 @@
           ],
           "type": "object"
         },
+        "StepAttempt": {
+          "description": "One attempt of a step: its state, its times and the name of the error it\nended with.",
+          "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "attempt",
+            "state",
+            "started_at",
+            "ended_at"
+          ],
+          "type": "object"
+        },
         "StepKind": {
           "description": "One step of a run's history.",
           "enum": [
@@ -9490,6 +10048,18 @@
             "failed",
             "conflict",
             "cancelled"
+          ],
+          "type": "string"
+        },
+        "StepState": {
+          "description": "Where a step, or one attempt of it, is. `not_reached` is a step no edge\nchose before the run ended.",
+          "enum": [
+            "waiting",
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "not_reached"
           ],
           "type": "string"
         },
@@ -10287,6 +10857,38 @@
           ],
           "type": "object"
         },
+        "ApprovalWaiting": {
+          "description": "An approval a step waits on: since when, until when, whose it is and the\nfields the person may fill.",
+          "properties": {
+            "deadline": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "role": {
+              "type": "string"
+            },
+            "since": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "since",
+            "deadline",
+            "role",
+            "fields"
+          ],
+          "type": "object"
+        },
         "BoxPolicy": {
           "description": "How far a Strands Box agent may reach beyond its folder.",
           "oneOf": [
@@ -10762,6 +11364,231 @@
           ],
           "type": "object"
         },
+        "FlowRun": {
+          "description": "`GET /v1/flow-runs/{id}`: a run. `nodes` is every step's full output,\nsent only when asked for (`?nodes=1`).",
+          "properties": {
+            "branch": {
+              "description": "The run's branch, in every repository of its intent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "copies": {
+              "items": {
+                "$ref": "#/$defs/RunCopy"
+              },
+              "type": "array"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "executions": {
+              "description": "The step executions the run has made, of its 200.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failure": {
+              "description": "Why the run failed, in a sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_id": {
+              "type": "string"
+            },
+            "goal_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/FlowRunId"
+            },
+            "intent_id": {
+              "$ref": "#/$defs/IntentId"
+            },
+            "needs_you": {
+              "items": {
+                "$ref": "#/$defs/NeedsYouItem"
+              },
+              "type": "array"
+            },
+            "nodes": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "output": {
+              "description": "The flow's output, once the run is done."
+            },
+            "revision": {
+              "type": "string"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState2"
+            },
+            "steps": {
+              "items": {
+                "$ref": "#/$defs/FlowRunStep"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "intent_id",
+            "flow_id",
+            "revision",
+            "state",
+            "started_at",
+            "ended_at",
+            "steps",
+            "needs_you",
+            "executions",
+            "copies"
+          ],
+          "type": "object"
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowRunStep": {
+          "description": "One step of a run's flow, as its last attempt left it (`attempt` 0 before\nits first), with every attempt.",
+          "properties": {
+            "agent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "approval": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalWaiting"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "attempts": {
+              "items": {
+                "$ref": "#/$defs/StepAttempt"
+              },
+              "type": "array"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "description": "flow-spec's kind of the step (`agent`, `gate`, …).",
+              "type": "string"
+            },
+            "note": {
+              "description": "Why the step waits, or how its last attempt ended, in a sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "output_preview": {
+              "description": "The first 2,000 characters of the step's last output.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "state",
+            "attempt",
+            "started_at",
+            "ended_at",
+            "attempts"
+          ],
+          "type": "object"
+        },
+        "FlowStepOrigin": {
+          "description": "The step of a flow run that made an intent: the run, and the step's id in\nits flow.",
+          "properties": {
+            "node_id": {
+              "type": "string"
+            },
+            "run_id": {
+              "$ref": "#/$defs/FlowRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
         "Hold": {
           "description": "A limit crossed now. On the wire: `{\"kind\": \"<snake_case hold>\", ...}`.",
           "oneOf": [
@@ -11122,6 +11949,17 @@
               "format": "date-time",
               "type": "string"
             },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The run this intent was sent with; none for an intent sent to one agent."
+            },
             "id": {
               "$ref": "#/$defs/IntentId"
             },
@@ -11150,6 +11988,17 @@
                 }
               ],
               "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
+            },
+            "parent_intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The intent whose run made this one (a step intent's); none for any other."
             },
             "phase": {
               "$ref": "#/$defs/Phase"
@@ -11236,7 +12085,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -11274,6 +12123,19 @@
               },
               "required": [
                 "operation"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A step of a flow run.",
+              "properties": {
+                "flow_step": {
+                  "$ref": "#/$defs/FlowStepOrigin"
+                }
+              },
+              "required": [
+                "flow_step"
               ],
               "type": "object"
             }
@@ -11735,6 +12597,36 @@
               "type": "object"
             }
           ]
+        },
+        "NeedsYouItem": {
+          "description": "One thing of a run that waits on the person.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/NeedsYouReason"
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        },
+        "NeedsYouReason": {
+          "description": "Why a step waits on the person.",
+          "enum": [
+            "approval",
+            "merge_conflict",
+            "public_repository",
+            "agent"
+          ],
+          "type": "string"
         },
         "OperationCall": {
           "description": "One call of an operation, as `GET /v1/operation-calls` lists it.",
@@ -12573,6 +13465,36 @@
           ],
           "type": "string"
         },
+        "RunCopy": {
+          "description": "One integration copy of a run: its folder's name, its branch and the\nbranch its changes are counted against, and whether it was removed, or\nkept with a sentence, when the intent was resolved.",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "kept": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "removed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "branch",
+            "base",
+            "removed"
+          ],
+          "type": "object"
+        },
         "RunOutcome": {
           "description": "How a run that ended `done` went.",
           "properties": {
@@ -12699,6 +13621,17 @@
               "type": "string"
             }
           ]
+        },
+        "RunState2": {
+          "description": "Where a run is.",
+          "enum": [
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
         },
         "RunStep": {
           "description": "A step of a run's history and when it was taken.",
@@ -12867,6 +13800,46 @@
           ],
           "type": "object"
         },
+        "StepAttempt": {
+          "description": "One attempt of a step: its state, its times and the name of the error it\nended with.",
+          "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "attempt",
+            "state",
+            "started_at",
+            "ended_at"
+          ],
+          "type": "object"
+        },
         "StepKind": {
           "description": "One step of a run's history.",
           "enum": [
@@ -12878,6 +13851,18 @@
             "failed",
             "conflict",
             "cancelled"
+          ],
+          "type": "string"
+        },
+        "StepState": {
+          "description": "Where a step, or one attempt of it, is. `not_reached` is a step no edge\nchose before the run ended.",
+          "enum": [
+            "waiting",
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "not_reached"
           ],
           "type": "string"
         },
@@ -13406,6 +14391,48 @@
             "data"
           ],
           "type": "object"
+        },
+        {
+          "description": "A flow was saved or deleted, or a read found META's branches or the\nruntime's flow files changed. It carries nothing; a client reads\n`GET /v1/flows`.",
+          "properties": {
+            "data": {
+              "type": "object"
+            },
+            "type": {
+              "const": "flows_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A flow run changed: started, an attempt's step moved, or it ended.\nIt carries the run without its steps' full outputs.",
+          "properties": {
+            "data": {
+              "properties": {
+                "run": {
+                  "$ref": "#/$defs/FlowRun"
+                }
+              },
+              "required": [
+                "run"
+              ],
+              "type": "object"
+            },
+            "type": {
+              "const": "flow_run_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
         }
       ],
       "title": "EventKind"
@@ -13658,6 +14685,26 @@
             }
           ]
         },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowStepOrigin": {
+          "description": "The step of a flow run that made an intent: the run, and the step's id in\nits flow.",
+          "properties": {
+            "node_id": {
+              "type": "string"
+            },
+            "run_id": {
+              "$ref": "#/$defs/FlowRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
         "IdeaPackage": {
           "description": "What an idea intent's agent was asked to prepare, and what became of it.",
           "properties": {
@@ -13737,6 +14784,17 @@
               "format": "date-time",
               "type": "string"
             },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The run this intent was sent with; none for an intent sent to one agent."
+            },
             "id": {
               "$ref": "#/$defs/IntentId"
             },
@@ -13765,6 +14823,17 @@
                 }
               ],
               "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
+            },
+            "parent_intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The intent whose run made this one (a step intent's); none for any other."
             },
             "phase": {
               "$ref": "#/$defs/Phase"
@@ -13851,7 +14920,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -13889,6 +14958,19 @@
               },
               "required": [
                 "operation"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A step of a flow run.",
+              "properties": {
+                "flow_step": {
+                  "$ref": "#/$defs/FlowStepOrigin"
+                }
+              },
+              "required": [
+                "flow_step"
               ],
               "type": "object"
             }
@@ -14542,6 +15624,1161 @@
         "agent_browser"
       ],
       "title": "FeedbackTargets",
+      "type": "object"
+    },
+    "FlowErrorBody": {
+      "$defs": {
+        "FlowNotRun": {
+          "description": "One reason a flow will not run on this runtime: its id\n(`agent-program-missing`, …), the step it belongs to (none for the flow\nitself) and its sentence.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "message"
+          ],
+          "type": "object"
+        },
+        "FlowProblem": {
+          "description": "The first problem found in a flow: its place (`flows[0].nodes[1]`) and\nits sentence.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A flows route's refusal: the daemon's `{ \"error\", \"message\" }`, for\n`invalid_flow` the problem itself, and for `flow_not_runnable` its lines.\nAn older client reads it as the daemon's other error bodies.",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "not_run": {
+          "description": "For `flow_not_runnable`, every reason the flow cannot run here.",
+          "items": {
+            "$ref": "#/$defs/FlowNotRun"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "error",
+        "message"
+      ],
+      "title": "FlowErrorBody",
+      "type": "object"
+    },
+    "FlowList": {
+      "$defs": {
+        "FlowPlace": {
+          "description": "Where a flow's shown version was read from.",
+          "oneOf": [
+            {
+              "const": "main",
+              "description": "META's default branch, as this computer has it.",
+              "type": "string"
+            },
+            {
+              "const": "main_fetched",
+              "description": "`origin`'s default branch, fetched, a fast-forward of the local one.",
+              "type": "string"
+            },
+            {
+              "const": "branch",
+              "description": "The flow's own branch `flows/<id>`, not merged yet.",
+              "type": "string"
+            },
+            {
+              "const": "runtime",
+              "description": "The runtime's own folder, outside any repository.",
+              "type": "string"
+            }
+          ]
+        },
+        "FlowSummary": {
+          "description": "One flow in the list.",
+          "properties": {
+            "branch": {
+              "description": "`flows/<id>` while the flow is shown from its own branch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deleted": {
+              "description": "Its branch removes it, and that is not merged yet.",
+              "type": "boolean"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "not_run": {
+              "description": "How many reasons it has not to run on this runtime.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "problem": {
+              "description": "The first problem's sentence, when it is not valid.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "read_only": {
+              "description": "This build does not understand part of it, so it is shown and never\nchanged.",
+              "type": "boolean"
+            },
+            "revision": {
+              "description": "The commit the flow was read from, or `runtime:` and a digest of a\nfile in the runtime's folder.",
+              "type": "string"
+            },
+            "valid": {
+              "type": "boolean"
+            },
+            "where": {
+              "$ref": "#/$defs/FlowPlace"
+            }
+          },
+          "required": [
+            "id",
+            "where",
+            "revision",
+            "valid",
+            "not_run",
+            "deleted",
+            "read_only"
+          ],
+          "type": "object"
+        },
+        "FlowsKept": {
+          "description": "Where new flows are kept on this runtime.",
+          "oneOf": [
+            {
+              "const": "meta",
+              "description": "In META's `flows/` folder.",
+              "type": "string"
+            },
+            {
+              "const": "runtime",
+              "description": "In the runtime's own folder: there is no META.",
+              "type": "string"
+            }
+          ]
+        },
+        "UnreadableFlow": {
+          "description": "A file or branch that could not be read as a flow, and why.",
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/flows`: the flows, by id, at most 200 of them.",
+      "properties": {
+        "flows": {
+          "items": {
+            "$ref": "#/$defs/FlowSummary"
+          },
+          "type": "array"
+        },
+        "kept": {
+          "$ref": "#/$defs/FlowsKept"
+        },
+        "left_out": {
+          "description": "How many more flows there are than were read.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unreadable": {
+          "items": {
+            "$ref": "#/$defs/UnreadableFlow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "flows",
+        "left_out",
+        "unreadable",
+        "kept"
+      ],
+      "title": "FlowList",
+      "type": "object"
+    },
+    "FlowPullRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /v1/flows/{id}/pull-request`: whether the person confirmed that the\nflow may be visible to anyone. No body, or `{}`, is not confirmed.",
+      "properties": {
+        "public_acknowledged": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "title": "FlowPullRequest",
+      "type": "object"
+    },
+    "FlowPullRequestAnswer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The flow's pull request: its address.",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "FlowPullRequestAnswer",
+      "type": "object"
+    },
+    "FlowRecord": {
+      "$defs": {
+        "FlowNotRun": {
+          "description": "One reason a flow will not run on this runtime: its id\n(`agent-program-missing`, …), the step it belongs to (none for the flow\nitself) and its sentence.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "message"
+          ],
+          "type": "object"
+        },
+        "FlowPlace": {
+          "description": "Where a flow's shown version was read from.",
+          "oneOf": [
+            {
+              "const": "main",
+              "description": "META's default branch, as this computer has it.",
+              "type": "string"
+            },
+            {
+              "const": "main_fetched",
+              "description": "`origin`'s default branch, fetched, a fast-forward of the local one.",
+              "type": "string"
+            },
+            {
+              "const": "branch",
+              "description": "The flow's own branch `flows/<id>`, not merged yet.",
+              "type": "string"
+            },
+            {
+              "const": "runtime",
+              "description": "The runtime's own folder, outside any repository.",
+              "type": "string"
+            }
+          ]
+        },
+        "FlowProblem": {
+          "description": "The first problem found in a flow: its place (`flows[0].nodes[1]`) and\nits sentence.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/flows/{id}`: one flow, as its file holds it.",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flow": true,
+        "not_run": {
+          "items": {
+            "$ref": "#/$defs/FlowNotRun"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "where": {
+          "$ref": "#/$defs/FlowPlace"
+        }
+      },
+      "required": [
+        "flow",
+        "where",
+        "revision",
+        "not_run",
+        "read_only"
+      ],
+      "title": "FlowRecord",
+      "type": "object"
+    },
+    "FlowRun": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "ApprovalWaiting": {
+          "description": "An approval a step waits on: since when, until when, whose it is and the\nfields the person may fill.",
+          "properties": {
+            "deadline": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "role": {
+              "type": "string"
+            },
+            "since": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "since",
+            "deadline",
+            "role",
+            "fields"
+          ],
+          "type": "object"
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowRunStep": {
+          "description": "One step of a run's flow, as its last attempt left it (`attempt` 0 before\nits first), with every attempt.",
+          "properties": {
+            "agent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "approval": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalWaiting"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "attempts": {
+              "items": {
+                "$ref": "#/$defs/StepAttempt"
+              },
+              "type": "array"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "description": "flow-spec's kind of the step (`agent`, `gate`, …).",
+              "type": "string"
+            },
+            "note": {
+              "description": "Why the step waits, or how its last attempt ended, in a sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "output_preview": {
+              "description": "The first 2,000 characters of the step's last output.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "state",
+            "attempt",
+            "started_at",
+            "ended_at",
+            "attempts"
+          ],
+          "type": "object"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "NeedsYouItem": {
+          "description": "One thing of a run that waits on the person.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/NeedsYouReason"
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        },
+        "NeedsYouReason": {
+          "description": "Why a step waits on the person.",
+          "enum": [
+            "approval",
+            "merge_conflict",
+            "public_repository",
+            "agent"
+          ],
+          "type": "string"
+        },
+        "RunCopy": {
+          "description": "One integration copy of a run: its folder's name, its branch and the\nbranch its changes are counted against, and whether it was removed, or\nkept with a sentence, when the intent was resolved.",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "kept": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "removed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "branch",
+            "base",
+            "removed"
+          ],
+          "type": "object"
+        },
+        "RunState": {
+          "description": "Where a run is.",
+          "enum": [
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "StepAttempt": {
+          "description": "One attempt of a step: its state, its times and the name of the error it\nended with.",
+          "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "attempt",
+            "state",
+            "started_at",
+            "ended_at"
+          ],
+          "type": "object"
+        },
+        "StepState": {
+          "description": "Where a step, or one attempt of it, is. `not_reached` is a step no edge\nchose before the run ended.",
+          "enum": [
+            "waiting",
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "not_reached"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/flow-runs/{id}`: a run. `nodes` is every step's full output,\nsent only when asked for (`?nodes=1`).",
+      "properties": {
+        "branch": {
+          "description": "The run's branch, in every repository of its intent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "copies": {
+          "items": {
+            "$ref": "#/$defs/RunCopy"
+          },
+          "type": "array"
+        },
+        "ended_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "executions": {
+          "description": "The step executions the run has made, of its 200.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failure": {
+          "description": "Why the run failed, in a sentence.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flow_id": {
+          "type": "string"
+        },
+        "goal_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/FlowRunId"
+        },
+        "intent_id": {
+          "$ref": "#/$defs/IntentId"
+        },
+        "needs_you": {
+          "items": {
+            "$ref": "#/$defs/NeedsYouItem"
+          },
+          "type": "array"
+        },
+        "nodes": {
+          "additionalProperties": true,
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "output": {
+          "description": "The flow's output, once the run is done."
+        },
+        "revision": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/RunState"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/FlowRunStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "intent_id",
+        "flow_id",
+        "revision",
+        "state",
+        "started_at",
+        "ended_at",
+        "steps",
+        "needs_you",
+        "executions",
+        "copies"
+      ],
+      "title": "FlowRun",
+      "type": "object"
+    },
+    "FlowRunList": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "ApprovalWaiting": {
+          "description": "An approval a step waits on: since when, until when, whose it is and the\nfields the person may fill.",
+          "properties": {
+            "deadline": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "role": {
+              "type": "string"
+            },
+            "since": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "since",
+            "deadline",
+            "role",
+            "fields"
+          ],
+          "type": "object"
+        },
+        "FlowRun": {
+          "description": "`GET /v1/flow-runs/{id}`: a run. `nodes` is every step's full output,\nsent only when asked for (`?nodes=1`).",
+          "properties": {
+            "branch": {
+              "description": "The run's branch, in every repository of its intent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "copies": {
+              "items": {
+                "$ref": "#/$defs/RunCopy"
+              },
+              "type": "array"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "executions": {
+              "description": "The step executions the run has made, of its 200.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failure": {
+              "description": "Why the run failed, in a sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_id": {
+              "type": "string"
+            },
+            "goal_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/FlowRunId"
+            },
+            "intent_id": {
+              "$ref": "#/$defs/IntentId"
+            },
+            "needs_you": {
+              "items": {
+                "$ref": "#/$defs/NeedsYouItem"
+              },
+              "type": "array"
+            },
+            "nodes": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "output": {
+              "description": "The flow's output, once the run is done."
+            },
+            "revision": {
+              "type": "string"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState"
+            },
+            "steps": {
+              "items": {
+                "$ref": "#/$defs/FlowRunStep"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "intent_id",
+            "flow_id",
+            "revision",
+            "state",
+            "started_at",
+            "ended_at",
+            "steps",
+            "needs_you",
+            "executions",
+            "copies"
+          ],
+          "type": "object"
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowRunStep": {
+          "description": "One step of a run's flow, as its last attempt left it (`attempt` 0 before\nits first), with every attempt.",
+          "properties": {
+            "agent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "approval": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalWaiting"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "attempts": {
+              "items": {
+                "$ref": "#/$defs/StepAttempt"
+              },
+              "type": "array"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "description": "flow-spec's kind of the step (`agent`, `gate`, …).",
+              "type": "string"
+            },
+            "note": {
+              "description": "Why the step waits, or how its last attempt ended, in a sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "output_preview": {
+              "description": "The first 2,000 characters of the step's last output.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "state",
+            "attempt",
+            "started_at",
+            "ended_at",
+            "attempts"
+          ],
+          "type": "object"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "NeedsYouItem": {
+          "description": "One thing of a run that waits on the person.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/NeedsYouReason"
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        },
+        "NeedsYouReason": {
+          "description": "Why a step waits on the person.",
+          "enum": [
+            "approval",
+            "merge_conflict",
+            "public_repository",
+            "agent"
+          ],
+          "type": "string"
+        },
+        "RunCopy": {
+          "description": "One integration copy of a run: its folder's name, its branch and the\nbranch its changes are counted against, and whether it was removed, or\nkept with a sentence, when the intent was resolved.",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "kept": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "removed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "branch",
+            "base",
+            "removed"
+          ],
+          "type": "object"
+        },
+        "RunState": {
+          "description": "Where a run is.",
+          "enum": [
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "StepAttempt": {
+          "description": "One attempt of a step: its state, its times and the name of the error it\nended with.",
+          "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ended_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/StepState"
+            }
+          },
+          "required": [
+            "attempt",
+            "state",
+            "started_at",
+            "ended_at"
+          ],
+          "type": "object"
+        },
+        "StepState": {
+          "description": "Where a step, or one attempt of it, is. `not_reached` is a step no edge\nchose before the run ended.",
+          "enum": [
+            "waiting",
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "not_reached"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/flow-runs?intent={id}`: an intent's runs, newest first.",
+      "properties": {
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/FlowRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "title": "FlowRunList",
+      "type": "object"
+    },
+    "FlowRunSettings": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`GET` and `PUT /v1/settings/flow-runs`: how many agent steps of one run\nwork at once (1 to 16; 4 when not set). A ready agent step past it\nwaits.",
+      "properties": {
+        "agents_at_once": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agents_at_once"
+      ],
+      "title": "FlowRunSettings",
       "type": "object"
     },
     "FolderEntry": {
@@ -15854,6 +18091,26 @@
           ],
           "type": "object"
         },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowStepOrigin": {
+          "description": "The step of a flow run that made an intent: the run, and the step's id in\nits flow.",
+          "properties": {
+            "node_id": {
+              "type": "string"
+            },
+            "run_id": {
+              "$ref": "#/$defs/FlowRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
         "IdeaPackage": {
           "description": "What an idea intent's agent was asked to prepare, and what became of it.",
           "properties": {
@@ -15923,7 +18180,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -15961,6 +18218,19 @@
               },
               "required": [
                 "operation"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A step of a flow run.",
+              "properties": {
+                "flow_step": {
+                  "$ref": "#/$defs/FlowStepOrigin"
+                }
+              },
+              "required": [
+                "flow_step"
               ],
               "type": "object"
             }
@@ -16311,6 +18581,17 @@
           "format": "date-time",
           "type": "string"
         },
+        "flow_run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowRunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run this intent was sent with; none for an intent sent to one agent."
+        },
         "id": {
           "$ref": "#/$defs/IntentId"
         },
@@ -16339,6 +18620,17 @@
             }
           ],
           "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
+        },
+        "parent_intent_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The intent whose run made this one (a step intent's); none for any other."
         },
         "phase": {
           "$ref": "#/$defs/Phase"
@@ -21989,6 +24281,21 @@
       "title": "ResourceItem",
       "type": "object"
     },
+    "RetryFlowRunRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/flow-runs/{id}/retry`: the failed step to try again from.",
+      "properties": {
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "title": "RetryFlowRunRequest",
+      "type": "object"
+    },
     "ReviewAction": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "oneOf": [
@@ -22195,6 +24502,39 @@
         }
       },
       "title": "RunFilter",
+      "type": "object"
+    },
+    "RunPullRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/flow-runs/{id}/pull-request`: the run's branch in one of its\nrepositories, by the copy's name, delivered as a draft pull request. A\nrepository that is (or may be) public needs `public_acknowledged`.",
+      "properties": {
+        "public_acknowledged": {
+          "default": false,
+          "type": "boolean"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository"
+      ],
+      "title": "RunPullRequest",
+      "type": "object"
+    },
+    "RunPullRequestAnswer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The answer to [`RunPullRequest`]: the pull request's address.",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "RunPullRequestAnswer",
       "type": "object"
     },
     "SandboxChoice": {
@@ -22955,6 +25295,29 @@
         "provider"
       ],
       "title": "SandboxStatus",
+      "type": "object"
+    },
+    "SaveFlowRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`PUT /v1/flows/{id}`: the flow, the revision it was read at (`null` for a\nnew flow), and whether a saved version that is not a valid flow may be\nreplaced, as a person confirmed. With `replace`, the base may be `null`\nover such a version too: the confirmation is the act.",
+      "properties": {
+        "base_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flow": true,
+        "replace": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "flow"
+      ],
+      "title": "SaveFlowRequest",
       "type": "object"
     },
     "SecretRoute": {
@@ -24615,6 +26978,33 @@
       "title": "SignInsOverview",
       "type": "object"
     },
+    "StartFlowRunRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/intents/{id}/flow-run`: the flow to run, the revision it was\nread at (`null` for the current one), and the goal it runs under (none\nyet).",
+      "properties": {
+        "flow_id": {
+          "type": "string"
+        },
+        "goal_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "flow_id"
+      ],
+      "title": "StartFlowRunRequest",
+      "type": "object"
+    },
     "StartRunsRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -24642,6 +27032,63 @@
         }
       },
       "title": "StartRunsRequest",
+      "type": "object"
+    },
+    "StepDecisionRequest": {
+      "$defs": {
+        "StepDecision": {
+          "description": "A person's answer to an approval.",
+          "enum": [
+            "approve",
+            "reject"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/flow-runs/{id}/steps/{step}/decision`: the person's answer to\nan approval, and their guidance by field, at most 4,000 characters in\nall.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/StepDecision"
+        },
+        "steering": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "title": "StepDecisionRequest",
+      "type": "object"
+    },
+    "StepMergeRequest": {
+      "$defs": {
+        "MergeHow": {
+          "description": "How a merge conflict on a step goes on: the step's agent is asked to\nmerge, or the person merged it by hand.",
+          "enum": [
+            "ask_agent",
+            "merged_by_me"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/flow-runs/{id}/steps/{step}/merge`: how a merge conflict goes\non.",
+      "properties": {
+        "how": {
+          "$ref": "#/$defs/MergeHow"
+        }
+      },
+      "required": [
+        "how"
+      ],
+      "title": "StepMergeRequest",
       "type": "object"
     },
     "ToolInfo": {

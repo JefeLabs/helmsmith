@@ -4,6 +4,7 @@
 # changes on the two sides merge without a conflict. Each block stays sorted.
 members = [
     # shared
+    "crates/contracts/flow-spec",
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
     "crates/contracts/providers",
@@ -26,6 +27,7 @@ members = [
     "crates/daemons/runtime",
     "crates/features/agents/service",
     "crates/features/feedback/service",
+    "crates/features/flows/service",
     "crates/features/intents/service",
     "crates/features/isolation/service",
     "crates/features/limits/service",
@@ -156,6 +158,10 @@ regex = "1.13.2"
 roxmltree = "0.21"
 same-file = "1.0.6"
 schemars = "1.2.3"
+# flow-spec's schema artifact, read as draft-07. Without default features: no HTTP or file resolving.
+jsonschema = { version = "0.67.0", default-features = false }
+# ECMAScript regular expressions, for flow-spec's `matches` and `pattern`, compiled as JavaScript compiles them.
+regress = "0.12.0"
 ignore = "0.4.35"
 # Native UI: gpui-kit re-exports GPUI (the `gpui-pre` snapshot it pins with `=`)
 # plus gpui-component. Releases break APIs weekly: pin exactly, upgrade on purpose.
@@ -194,6 +200,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 
 # shared
 helmsmith-contracts = { path = "crates/contracts/providers" }
+helmsmith-flow-spec = { path = "crates/contracts/flow-spec" }
 helmsmith-kernel = { path = "crates/kernel" }
 helmsmith-plugin-fixture = { path = "plugins/fixture" }
 helmsmith-plugin-github = { path = "plugins/github" }
@@ -210,6 +217,7 @@ helmsmith-agents-service = { path = "crates/features/agents/service" }
 helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
 helmsmith-agent-run = { path = "crates/providers/agent/run" }
 helmsmith-feedback-service = { path = "crates/features/feedback/service" }
+helmsmith-flows-service = { path = "crates/features/flows/service" }
 helmsmith-intents-service = { path = "crates/features/intents/service" }
 helmsmith-isolation-docker-sandboxes = { path = "crates/providers/isolation/docker-sandboxes" }
 helmsmith-isolation-service = { path = "crates/features/isolation/service" }

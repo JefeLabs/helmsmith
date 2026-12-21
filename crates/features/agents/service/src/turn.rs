@@ -10,6 +10,7 @@ use crate::copy_settings::{gather_deny, Gathered, OtherCopy};
 use crate::rows::agents::AgentRows;
 use crate::rows::messages::{MessageRows, NewMessage};
 use crate::rows::working_copies::{unit_of, WorkingCopyRows};
+use crate::turn_watch::{TurnOver, TurnStopping, STOPPED_BY_THE_FLOW};
 use crate::working_copies::turn_folders;
 use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPlace};
 use helmsmith_isolation_service::sandbox::{inside_clone, SandboxTurnEnd};
@@ -18,6 +19,7 @@ use helmsmith_kernel::paths::write_turn_settings;
 use helmsmith_programs_service::{ProgramService, Unusable};
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::RepoRows;
+use tokio_util::sync::CancellationToken;
 
 /// The line the turn's start carries for each copy in `Gathered::unread`.
 pub const DENY_RULES_UNREAD: &str =
@@ -33,6 +35,35 @@ pub const TURN_SETTINGS_UNWRITTEN: &str =
 /// A turn's settings file could not be written ([`TURN_SETTINGS_UNWRITTEN`]); the error's
 /// kind is logged where it happened.
 struct SettingsUnwritten;
+
+/// What [`AgentService::send_message_once`] did with its message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sent {
+    /// Stored, and its turn started.
+    Started(ChatMessage),
+    /// The agent had it already: nothing was sent.
+    AlreadySent(ChatMessage),
+}
+
+impl Sent {
+    /// The message, stored now or before.
+    pub fn into_message(self) -> ChatMessage {
+        match self {
+            Sent::Started(message) | Sent::AlreadySent(message) => message,
+        }
+    }
+}
+
+/// What a turn is started with, beside its agent and its claim.
+struct TurnStart {
+    program: AgentProgram,
+    text: String,
+    mode: TurnMode,
+    env: AgentEnv,
+    place: TurnPlace,
+    /// The id its user message is stored under, when its caller chose one.
+    once: Option<MessageId>,
+}
 
 impl AgentService {
     /// Records the user's message and starts a turn, returning the message.
@@ -82,7 +113,79 @@ impl AgentService {
         text: String,
         mode: TurnMode,
     ) -> Result<ChatMessage, ServiceError> {
+        self.send_as_once(id, text, mode, None)
+            .await
+            .map(Sent::into_message)
+    }
+
+    /// As `send_message`, with the user's message stored under `message_id`: when this
+    /// agent already has a message of that id, nothing is sent and it is answered
+    /// `AlreadySent`. It is looked for before the agent is claimed (so a send again while
+    /// that message's turn runs is answered so, not `turn_in_progress`) and again under
+    /// the claim. `env` given: as [`Self::send_message_with`], else as
+    /// [`Self::send_message`].
+    ///
+    /// # Errors
+    ///
+    /// `MessageIdTaken` when another agent has a message of that id (never the store's
+    /// raw refusal of a taken key); the rest as `send_message` or `send_message_with`.
+    pub async fn send_message_once(
+        &self,
+        id: AgentId,
+        text: String,
+        message_id: MessageId,
+        env: Option<AgentEnv>,
+    ) -> Result<Sent, ServiceError> {
+        if let Some(kept) = self.kept_once(id, Some(message_id)).await? {
+            return Ok(Sent::AlreadySent(kept));
+        }
+        let sent = match env {
+            Some(env) => self.send_with_once(id, text, env, Some(message_id)).await,
+            None => {
+                self.send_as_once(id, text, TurnMode::Agent, Some(message_id))
+                    .await
+            }
+        };
+        match sent {
+            // Another writer took the id between the look and the store.
+            Err(ServiceError::Store(e)) => match self.kept_once(id, Some(message_id)).await? {
+                Some(kept) => Ok(Sent::AlreadySent(kept)),
+                None => Err(ServiceError::Store(e)),
+            },
+            other => other,
+        }
+    }
+
+    /// The message `once` names when this agent has it; `MessageIdTaken` when another
+    /// agent has it; `None` when there is none, or no id.
+    async fn kept_once(
+        &self,
+        id: AgentId,
+        once: Option<MessageId>,
+    ) -> Result<Option<ChatMessage>, ServiceError> {
+        let Some(message_id) = once else {
+            return Ok(None);
+        };
+        match self.inner.store.message_by_id(message_id).await? {
+            Some(kept) if kept.agent_id == id => Ok(Some(kept)),
+            Some(_) => Err(ServiceError::MessageIdTaken),
+            None => Ok(None),
+        }
+    }
+
+    /// Body of [`Self::send_message_as`], the user's message stored under `once` when
+    /// given.
+    async fn send_as_once(
+        &self,
+        id: AgentId,
+        text: String,
+        mode: TurnMode,
+        once: Option<MessageId>,
+    ) -> Result<Sent, ServiceError> {
         let (agent, reservation) = self.reserve_turn(id).await?;
+        if let Some(kept) = self.kept_once(id, once).await? {
+            return Ok(Sent::AlreadySent(kept));
+        }
         if let Err(refused) = self.mode_refusal(&agent, mode) {
             // By its code and the mode's word, never the sentence.
             tracing::debug!(
@@ -141,8 +244,17 @@ impl AgentService {
                 return Err(e);
             }
         };
-        self.start_turn(id, agent.program, text, mode, env, place, reservation)
+        let turn = TurnStart {
+            program: agent.program,
+            text,
+            mode,
+            env,
+            place,
+            once,
+        };
+        self.start_turn(id, turn, reservation)
             .await
+            .map(Sent::Started)
     }
 
     /// Whether `agent` may run a turn in `mode`: a mode its program's
@@ -178,7 +290,24 @@ impl AgentService {
         text: String,
         env: AgentEnv,
     ) -> Result<ChatMessage, ServiceError> {
+        self.send_with_once(id, text, env, None)
+            .await
+            .map(Sent::into_message)
+    }
+
+    /// Body of [`Self::send_message_with`], the user's message stored under `once` when
+    /// given.
+    async fn send_with_once(
+        &self,
+        id: AgentId,
+        text: String,
+        env: AgentEnv,
+        once: Option<MessageId>,
+    ) -> Result<Sent, ServiceError> {
         let (agent, reservation) = self.reserve_turn(id).await?;
+        if let Some(kept) = self.kept_once(id, once).await? {
+            return Ok(Sent::AlreadySent(kept));
+        }
         let mut binding = None;
         if let Some(programs) = self.programs() {
             // With no programs service the binding stays `None`, and `turn_place`
@@ -195,16 +324,17 @@ impl AgentService {
         let place = self
             .turn_place(&agent, binding.as_ref(), &env, false)
             .await?;
-        self.start_turn(
-            id,
-            agent.program,
+        let turn = TurnStart {
+            program: agent.program,
             text,
-            TurnMode::Agent,
+            mode: TurnMode::Agent,
             env,
             place,
-            reservation,
-        )
-        .await
+            once,
+        };
+        self.start_turn(id, turn, reservation)
+            .await
+            .map(Sent::Started)
     }
 
     /// Claims open agent `id` for a turn, and the folder too for an agent
@@ -223,20 +353,27 @@ impl AgentService {
         Ok((agent, reservation))
     }
 
-    /// Records the user's message, with its mode, and spawns its turn, given
-    /// `env`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn start_turn(
+    /// Records the user's message, with its mode (under `turn.once` when given), and
+    /// spawns its turn, given `turn.env`.
+    async fn start_turn(
         &self,
         id: AgentId,
-        program: AgentProgram,
-        text: String,
-        mode: TurnMode,
-        env: AgentEnv,
-        place: TurnPlace,
+        turn: TurnStart,
         reservation: Reservation,
     ) -> Result<ChatMessage, ServiceError> {
-        let message = match self.append_as(id, Role::User, &text, Some(mode)).await {
+        let TurnStart {
+            program,
+            text,
+            mode,
+            env,
+            place,
+            once,
+        } = turn;
+        let appended = match once {
+            Some(message_id) => self.append_with_id(id, message_id, &text, mode).await,
+            None => self.append_as(id, Role::User, &text, Some(mode)).await,
+        };
+        let message = match appended {
             Ok(message) => message,
             Err(e) => {
                 // A sandbox was begun for this turn (its secrets given, its
@@ -251,9 +388,19 @@ impl AgentService {
         // cannot leave a recorded message without a turn. The task sets `Working`.
         let svc = self.clone();
         let message_id = message.id;
+        let stopping = self.register_turn_stop(id);
         self.inner.tasks.spawn(async move {
-            svc.run_turn(id, program, message_id, text, mode, env, place, reservation)
-                .await
+            svc.run_turn(
+                id,
+                program,
+                message_id,
+                text,
+                mode,
+                env,
+                place,
+                (reservation, stopping),
+            )
+            .await
         });
         Ok(message)
     }
@@ -352,6 +499,25 @@ impl AgentService {
         self.append_as(id, role, text, None).await
     }
 
+    /// As `append_as`, the user's message stored under `message_id`, and published.
+    async fn append_with_id(
+        &self,
+        id: AgentId,
+        message_id: MessageId,
+        text: &str,
+        mode: TurnMode,
+    ) -> Result<ChatMessage, ServiceError> {
+        let message = self
+            .inner
+            .store
+            .append_message_with_id(id, message_id, Role::User, text, Some(mode))
+            .await?;
+        self.inner
+            .bus
+            .publish(EventKind::MessageAppended(message.clone()));
+        Ok(message)
+    }
+
     /// As `append`, with the person's mode; `append` is this with `None`.
     pub(super) async fn append_as(
         &self,
@@ -411,7 +577,7 @@ impl AgentService {
         mode: TurnMode,
         env: AgentEnv,
         place: TurnPlace,
-        reservation: Reservation,
+        (reservation, stopping): (Reservation, TurnStopping),
     ) {
         let masker = Arc::new(Masker::new(&env));
         let key_turn = self.key_turn(program, mode, &env, &place);
@@ -431,8 +597,17 @@ impl AgentService {
             _ => None,
         };
         let mut parts = TurnParts::new();
+        let stop = stopping.token.clone();
         let outcome = AssertUnwindSafe(self.drive_turn(
-            id, message_id, prompt, mode, env, place, &masker, &mut watch, &mut parts,
+            id,
+            message_id,
+            prompt,
+            mode,
+            env,
+            place,
+            &masker,
+            &mut watch,
+            (&mut parts, &stop),
         ))
         .catch_unwind()
         .await;
@@ -478,8 +653,16 @@ impl AgentService {
             self.note_turn(program, signal).await;
         }
         self.touch_unit_copies(id).await;
+        let over = match end {
+            TurnEnd::Done => TurnOver::Done,
+            TurnEnd::Dead => TurnOver::Dead,
+            TurnEnd::Stopped => TurnOver::Stopped,
+        };
         match self.persist_state(id, end.state()).await {
-            Ok(agent) => reservation.release_with(EventKind::AgentUpdated(agent)),
+            Ok(agent) => {
+                reservation.release_with(EventKind::AgentUpdated(agent.clone()));
+                self.tell_ended(&agent, message_id, over).await;
+            }
             Err(e) => {
                 tracing::error!(
                     agent_id = %id,
@@ -490,6 +673,8 @@ impl AgentService {
             }
         }
         self.inner.deltas.prune(id);
+        // Its end is kept: a stop waiting on it returns.
+        drop(stopping);
         if let Some(again) = again {
             self.clean_again_later(again);
         }
@@ -568,9 +753,10 @@ impl AgentService {
     /// answered; one that died is read from what its events said, unless the
     /// daemon was stopping (a stop is not the program's fault), or it is a
     /// refusal that [`signed_in_apart`] sets aside.
-    fn run_end_of(&self, end: &TurnEnd, watch: &RunWatch, mode: TurnMode) -> RunEnd {
+    pub(crate) fn run_end_of(&self, end: &TurnEnd, watch: &RunWatch, mode: TurnMode) -> RunEnd {
         match end {
             TurnEnd::Done => watch.completed(),
+            TurnEnd::Stopped => RunEnd::NotCounted,
             TurnEnd::Dead if self.inner.tasks.token().is_cancelled() => RunEnd::NotCounted,
             TurnEnd::Dead => match watch.failed() {
                 RunEnd::Refused if signed_in_apart(mode, watch) => RunEnd::NotCounted,
@@ -582,9 +768,15 @@ impl AgentService {
     /// What a turn's end tells the agents' source: what its stream read, unless
     /// the daemon was stopping (a stop is not the program's fault), the
     /// stream never started, or [`signed_in_apart`] sets the turn aside.
-    fn signal_of(&self, end: &TurnEnd, watch: &RunWatch, mode: TurnMode) -> Option<TurnSignal> {
+    pub(crate) fn signal_of(
+        &self,
+        end: &TurnEnd,
+        watch: &RunWatch,
+        mode: TurnMode,
+    ) -> Option<TurnSignal> {
         match end {
             TurnEnd::Dead if self.inner.tasks.token().is_cancelled() => None,
+            TurnEnd::Stopped => None,
             _ if signed_in_apart(mode, watch) => None,
             TurnEnd::Done | TurnEnd::Dead => watch.signal(),
         }
@@ -870,7 +1062,7 @@ impl AgentService {
         place: TurnPlace,
         masker: &Arc<Masker>,
         watch: &mut RunWatch,
-        parts: &mut TurnParts,
+        (parts, stop): (&mut TurnParts, &CancellationToken),
     ) -> Result<TurnEnd, ServiceError> {
         if matches!(place, TurnPlace::Container(_)) {
             // The engine's and the image's failures are not the program's.
@@ -888,6 +1080,8 @@ impl AgentService {
             .get_agent(id)
             .await?
             .ok_or(ServiceError::AgentNotFound)?;
+        // Its message kept and the agent `Working`: told before the turn runs.
+        self.tell_began(&agent, message_id).await;
         let mut session = agent.harness_session_id.clone();
         parts.set_session(session.clone());
         let mut recorder = TurnRecorder {
@@ -938,6 +1132,9 @@ impl AgentService {
             _ = self.inner.tasks.cancelled() => {
                 return self.record_failure(id, message_id, None, "daemon shutting down").await;
             }
+            () = stop.cancelled() => {
+                return self.record_flow_stop(id, message_id, parts, None).await;
+            }
             res = self.inner.harness.run_turn(request) => res,
         };
         let mut stream = match started {
@@ -958,8 +1155,15 @@ impl AgentService {
         let fence = message_id;
         loop {
             let due = parts.next_due();
-            let next = match self.next_event(&mut stream, quiet, cancel, due).await {
+            let next = match self
+                .next_event(&mut stream, quiet, (cancel, stop), due)
+                .await
+            {
                 Next::Event(next) => next,
+                Next::Stopped => {
+                    drop(stream);
+                    return self.record_flow_stop(id, fence, parts, reply.take()).await;
+                }
                 Next::WriteDue => {
                     self.flush_due(id, fence, parts).await?;
                     continue;
@@ -1079,7 +1283,7 @@ impl AgentService {
         &self,
         stream: &mut BoxStream<'static, HarnessEvent>,
         quiet: bool,
-        cancel: &tokio_util::sync::CancellationToken,
+        (cancel, stop): (&CancellationToken, &CancellationToken),
         due: Option<tokio::time::Instant>,
     ) -> Next {
         let read = async {
@@ -1094,6 +1298,7 @@ impl AgentService {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Next::ShuttingDown,
+            () = stop.cancelled() => Next::Stopped,
             () = sleep_until_due(due), if due.is_some() => Next::WriteDue,
             read = read => match read {
                 Some(next) => Next::Event(next),
@@ -1178,6 +1383,25 @@ impl AgentService {
         Ok(TurnEnd::Dead)
     }
 
+    /// Ends a turn the flow stopped: the running thought and what the reply
+    /// had so far kept, then the notice [`STOPPED_BY_THE_FLOW`] (its own kind:
+    /// nothing failed). The agent ends `Done`.
+    async fn record_flow_stop(
+        &self,
+        id: AgentId,
+        fence: MessageId,
+        parts: &mut TurnParts,
+        partial: Option<ReplyText>,
+    ) -> Result<TurnEnd, ServiceError> {
+        self.store_thought(id, fence, parts).await?;
+        if let Some(partial) = partial {
+            self.insert_reply(id, fence, partial).await?;
+        }
+        self.append_notice(id, fence, STOPPED_BY_THE_FLOW, NoticeSeverity::Info, "flow")
+            .await?;
+        Ok(TurnEnd::Stopped)
+    }
+
     /// Stores the running thought, then records the failure
     /// ([`Self::record_failure`]): the thought keeps its place before the
     /// failure line.
@@ -1228,6 +1452,8 @@ enum Next {
     Event(Option<HarnessEvent>),
     /// The daemon is stopping.
     ShuttingDown,
+    /// The turn was stopped from outside ([`AgentService::stop_turn`]).
+    Stopped,
     /// Nothing came for `quiet_after`.
     WentQuiet,
     /// A part's held change is due ([`AgentService::flush_due`]).

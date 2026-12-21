@@ -448,19 +448,20 @@ fn note(text: impl Into<SharedString>, colour: Hsla) -> AnyElement {
 }
 
 /// The one line under copy `i`'s heading: `text`, in `colour`, named by it.
-fn copy_line(i: usize, text: &'static str, colour: Hsla) -> AnyElement {
+fn copy_line(i: usize, text: &str, colour: Hsla) -> AnyElement {
+    let text = SharedString::from(text.to_owned());
     div()
         .id((CHANGED_FILES_COPY_NOTE_ID, i))
         .role(Role::Label)
         .test_support()
-        .aria_label(text)
+        .aria_label(text.clone())
         .flex_none()
         .w_full()
         .px_3()
         .pb_2()
         .text_sm()
         .text_color(colour)
-        .child(plain(text.into()))
+        .child(plain(text))
         .into_any_element()
 }
 

@@ -65,7 +65,7 @@ use helmsmith_repositories_service::rows::repos::RepoRows;
 /// # Errors
 ///
 /// [`StoreError`] when the stored setting cannot be read.
-pub(crate) async fn meta_repo(store: &Store, repos: &[Repo]) -> Result<Option<RepoId>, StoreError> {
+pub async fn meta_repo(store: &Store, repos: &[Repo]) -> Result<Option<RepoId>, StoreError> {
     let stored: Option<FeedbackSettings> = store.get_setting(FEEDBACK_KEY).await?;
     Ok(effective_meta_repo(
         stored.and_then(|s| s.meta_repo_id),
@@ -822,7 +822,7 @@ impl FeedbackService {
     }
 
     /// How `gh` runs for this service.
-    fn gh(&self) -> Gh<'_> {
+    pub fn gh(&self) -> Gh<'_> {
         Gh {
             plugins: &self.parts.plugins,
             cwd: &self.parts.gh_dir,
@@ -832,9 +832,12 @@ impl FeedbackService {
     }
 
     /// The github.com repository `origin` names, as configured; `None` when
-    /// there is no `origin` or it is elsewhere. `OriginUnreadable` when git
-    /// cannot read it (see [`git::origin_url`]).
-    async fn github_of(&self, repo: &Repo) -> Result<Option<GithubRepo>, FeedbackError> {
+    /// there is no `origin` or it is elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// `OriginUnreadable` when git cannot read it (see [`git::origin_url`]).
+    pub async fn github_of(&self, repo: &Repo) -> Result<Option<GithubRepo>, FeedbackError> {
         let url = git::origin_url(&repo.path)
             .await
             .map_err(|_| FeedbackError::OriginUnreadable)?;
@@ -1728,6 +1731,8 @@ mod meta_tests {
             base_branch: None,
             origin: None,
             program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
         };
         let first = IntentVersion {
             intent_id: intent.id,

@@ -6,6 +6,7 @@ pub mod hosts;
 pub mod logs;
 pub mod sandbox;
 pub mod sets;
+pub mod state;
 pub mod vault;
 
 use std::path::Path;

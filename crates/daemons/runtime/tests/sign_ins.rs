@@ -990,6 +990,8 @@ impl Fx {
             programs: None,
             sign_ins: Some(self.svc.clone()),
             monitors: None,
+            flows: None,
+            flow_runs: None,
             tasks,
             token: Arc::from(TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

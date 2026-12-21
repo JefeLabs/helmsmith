@@ -97,6 +97,8 @@ fn intent(repo_id: RepoId, slug: &str, fixed: bool) -> Intent {
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 

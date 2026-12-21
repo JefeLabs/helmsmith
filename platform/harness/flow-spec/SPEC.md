@@ -39,6 +39,7 @@ Deliberately **not** here: graph compilation, routing, executors (harness-core);
 | `fixtures.ts` | `ExpressionCase`/`EXPRESSION_CASES` (28 cases, `expectedValue` pins value semantics), `ValidationCase`/`VALIDATION_CASES`, `UnsupportedCase`/`UNSUPPORTED_CASES` — all JSON-serializability guarded | Executable spec data for all three behaviors; replayed by this package's tests and harness-core's `flow-spec-conformance.test.ts` |
 | `schema.ts` | `validateSchemaShape`, `schemaViolations` | The enforced JSON-Schema subset — load-time keyword gate + runtime violation check (2.7) |
 | `schema/flow-spec.schema.json` | generated artifact (`pnpm schema`) | Language-neutral contract for Java/other consumers; drift-guarded by `schema-artifact.test.ts` (1.2) |
+| `schema/conformance.json` | generated artifact (`pnpm conformance`) | Generated from `fixtures.ts`, drift-guarded by `conformance-artifact.test.ts`: the four fixture sets as data, for implementations in other languages |
 | `index.ts` | curated named exports of all six modules | Public surface — adding a symbol to the list IS the API-review point (harness-core's `catalog.ts` re-export is curated the same way, minus the fixture sets) |
 
 ## 3. The contract in detail

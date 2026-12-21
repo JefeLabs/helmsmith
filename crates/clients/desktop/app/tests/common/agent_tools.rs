@@ -146,6 +146,7 @@ impl AgentToolCommands for FakeAgentTools {
                 files: Vec::new(),
                 truncated: false,
                 state: CopyState::Read,
+                note: None,
             }],
         };
         async move { Ok(empty) }.boxed_local()

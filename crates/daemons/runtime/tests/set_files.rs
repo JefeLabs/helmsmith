@@ -1054,6 +1054,45 @@ async fn a_repository_that_reads_each_worktree_s_configuration_is_unreadable_whe
     );
 }
 
+/// Why the panels do not read a copy whose repository includes settings by condition.
+const CONDITIONAL_SETTINGS: &str = "This repository's git settings include other settings by \
+     condition, so Helmsmith does not read it in an agent's copy.";
+
+#[tokio::test]
+async fn a_repository_with_conditional_settings_says_why_when_guarded() {
+    let fx = fx_guarded().await;
+    let w = &fx.world;
+    a_change_reading_a_blob(&fx);
+    // Nothing is included: the condition alone refuses the copy.
+    let config = api_common(&fx).join("config");
+    let included = w.root.join("never-included.inc");
+    let included = included.to_str().unwrap_or_else(|| panic!("not UTF-8"));
+    configure(w, &config, "includeIf.onbranch:nothing/**.path", included);
+
+    let (status, body) = w.get(&changes(fx.agent.id)).await;
+    let (files_status, listing) = w.get(&files(fx.agent.id, "shop-api")).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+    assert_eq!(body["copies"][1]["note"], CONDITIONAL_SETTINGS, "{body}");
+    assert!(body["copies"][0].get("note").is_none(), "{body}");
+    assert_eq!(
+        (
+            files_status,
+            listing["error"].as_str(),
+            listing["message"].as_str()
+        ),
+        (
+            409,
+            Some("agent_files_conditional_settings"),
+            Some(CONDITIONAL_SETTINGS)
+        ),
+        "{listing}"
+    );
+    let (status, listing) = w.get(&files(fx.agent.id, "shop-web")).await;
+    assert_eq!(status, 200, "{listing}");
+}
+
 #[tokio::test]
 async fn a_nested_repository_s_filter_never_runs_in_a_guarded_unit() {
     let fx = fx_guarded().await;

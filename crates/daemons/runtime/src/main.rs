@@ -40,6 +40,10 @@ use helmsmith_runtime::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKE
 use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
 use helmsmith_runtime::events::{DeltaHub, EventBus};
 use helmsmith_runtime::feedback::FeedbackService;
+use helmsmith_runtime::flow_programs::ServicePrograms;
+use helmsmith_runtime::flows::runs::{FlowRuns, RunParts};
+use helmsmith_runtime::flows::steps::{FlowStepRunner, StepParts};
+use helmsmith_runtime::flows::{FlowsParts, FlowsService};
 use helmsmith_runtime::git;
 use helmsmith_runtime::intents::rows::intents::repository_users;
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
@@ -649,6 +653,39 @@ async fn run(
     // Uploads and worktrees of submissions a previous daemon did not finish.
     // Only one daemon runs per home, and none is served yet.
     feedback.remove_leftovers().await;
+    let flows = FlowsService::new(FlowsParts {
+        store: store.clone(),
+        paths: paths.clone(),
+        bus: bus.clone(),
+        tasks: tasks.clone(),
+        feedback: Some(feedback.clone()),
+        programs: Arc::new(ServicePrograms(Some(program_service.clone()))),
+    });
+    // What a save a previous daemon did not finish left.
+    flows.remove_leftovers().await;
+    // Agent steps run as step intents of the daemon's own agents.
+    let steps = FlowStepRunner::new(StepParts {
+        store: store.clone(),
+        intents: intents.clone(),
+        agents: service.clone(),
+        flows: flows.clone(),
+        tasks: tasks.clone(),
+        programs: Arc::new(ServicePrograms(Some(program_service.clone()))),
+    });
+    let flow_runs = flow_runs_of(
+        RunParts {
+            store: store.clone(),
+            bus: bus.clone(),
+            tasks: tasks.clone(),
+            clock: Arc::new(SystemClock),
+            runner: steps.clone(),
+            flows: Some(flows.clone()),
+            intents: Some(intents.clone()),
+        },
+        &steps,
+        &service,
+    )
+    .await;
     let state = AppState {
         service: service.clone(),
         intents,
@@ -662,6 +699,8 @@ async fn run(
         programs: Some(program_service),
         sign_ins: Some(sign_ins.clone()),
         monitors: Some(monitors.clone()),
+        flows: Some(flows),
+        flow_runs: Some(flow_runs),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),
@@ -1219,6 +1258,38 @@ fn shutdown_signal() -> io::Result<impl Future<Output = &'static str> + Send + '
             Err(_) => std::future::pending().await,
         }
     })
+}
+
+/// The flows' runs over `parts`: no step runs yet but the engine's own, so
+/// the runner refuses every other kind before a run starts. They guard an
+/// intent's resolve, are taken up from the store before any route is
+/// served, and then their timer starts.
+async fn flow_runs_of(
+    parts: RunParts,
+    steps: &Arc<FlowStepRunner>,
+    agents: &AgentService,
+) -> FlowRuns {
+    let intents = parts.intents.clone();
+    let flow_runs = FlowRuns::new(parts);
+    // Its seams set before the runs are taken up, so what recovery starts
+    // is told and watched.
+    steps.connect(flow_runs.exits());
+    agents.set_turn_watch(Some(steps.turn_watch()));
+    if let Some(intents) = intents {
+        intents.set_resolve_guard(Some(flow_runs.resolve_guard()));
+        intents.set_flow_steps(Some(steps.flow_steps()));
+    }
+    match flow_runs.recover().await {
+        Ok(recovered) => tracing::info!(
+            runs = recovered.runs,
+            unreadable = recovered.unreadable,
+            stops_sent = recovered.stops_sent,
+            "recovered flow runs"
+        ),
+        Err(e) => tracing::warn!(code = e.code(), "flow runs could not be taken up"),
+    }
+    flow_runs.spawn_timer();
+    flow_runs
 }
 
 #[cfg(test)]

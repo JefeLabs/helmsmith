@@ -1,0 +1,53 @@
+[package]
+name = "helmsmith-flows-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The test hooks (the kernel's, the fake step runner, the flow builders), for
+# other crates' tests.
+test-util = ["helmsmith-kernel/test-util"]
+
+# The flows feature of the daemon: the flows a runtime keeps, read from and
+# saved to META's `flows/` folder through git plumbing alone (never the
+# person's checkout), or kept in the runtime's own folder without META;
+# checked with flow-spec, and their routes; and a flow's runs on intents,
+# whose agent steps run as step intents with step agents. It depends on the
+# protocol, the contracts, the kernel, and the intents', the agents',
+# feedback's and the repositories' services only.
+[dependencies]
+helmsmith-agents-service.workspace = true
+helmsmith-feedback-service.workspace = true
+helmsmith-flow-spec.workspace = true
+helmsmith-intents-service.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-repositories-service.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The crate's own test hooks (the fake step runner, the flow builders), so its
+# tests that use them run too.
+helmsmith-flows-service = { workspace = true, features = ["test-util"] }
+# The git program hooks (`programs_to_test`, `with_git_program`) and the log
+# capture.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# `shell_script`, for the hooks and filters a test plants.
+helmsmith-test-support.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

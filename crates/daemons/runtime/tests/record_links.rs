@@ -183,6 +183,8 @@ fn intent_from(
         base_branch: None,
         origin: record.map(|r| IntentOrigin::Record(r.clone())),
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 
