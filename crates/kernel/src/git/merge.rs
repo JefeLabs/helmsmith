@@ -15,8 +15,8 @@ use std::path::Path;
 use tokio::process::Command;
 
 use super::agent_folder::{
-    entry_is_the_copys, guarded_args, guarded_command, read_in, stop_above, without_gitlinks,
-    ContentGit, CopyRecord, Guard,
+    copy_hooks, entry_is_the_copys, guarded_args, guarded_command, has_conditional_includes,
+    read_in, stop_above, without_gitlinks, ContentGit, CopyRecord, Guard,
 };
 use super::{
     commit_identity, is_commit_id, isolated, isolated_command_with, local_timeout, run, run_capped,
@@ -67,21 +67,29 @@ pub async fn has_gitlinks(record: &CopyRecord) -> Result<bool, GitError> {
     Ok(!without_gitlinks(record, &guard).await?)
 }
 
-/// The copy's guard and its repository's hooks switched off by name; `None`
-/// when either cannot be had, so nothing may run.
+/// The copy's guard (which refuses a repository whose configuration holds a
+/// conditional include) and the hooks the copy's configuration names, read
+/// in the copy as its git reads them, switched off by name; `None` when
+/// either cannot be had, so nothing may run.
 async fn merge_guard(record: &CopyRecord) -> Result<Option<(Guard, HooksOff)>, GitError> {
-    let Some(repository) = record.repository.as_deref() else {
-        return Ok(None);
-    };
-    let Ok(hooks) = HooksOff::read_strictly(repository).await else {
-        return Ok(None);
-    };
     let content = ContentGit::Guarded(record.clone());
-    match content.guard(&record.work_tree, &record.work_tree).await {
-        Ok(Some(guard)) => Ok(Some((guard, hooks))),
-        Err(e @ (GitError::TimedOut | GitError::NotInstalled | GitError::Io(_))) => Err(e),
-        Ok(None) | Err(_) => Ok(None),
-    }
+    let guard = match content.guard(&record.work_tree, &record.work_tree).await {
+        Ok(Some(guard)) => guard,
+        Err(e @ (GitError::TimedOut | GitError::NotInstalled | GitError::Io(_))) => return Err(e),
+        Ok(None) | Err(_) => return Ok(None),
+    };
+    let Ok(hooks) = copy_hooks(&guard.folders).await else {
+        return Ok(None);
+    };
+    Ok(Some((guard, hooks)))
+}
+
+/// Whether the copy is still as the guard found it, looked at again just
+/// before git writes in it: its entry is the copy's, and no conditional
+/// include has been added to a configuration meanwhile.
+async fn still_guarded(guard: &Guard) -> Result<bool, GitError> {
+    Ok(entry_is_the_copys(&guard.folders).await
+        && !has_conditional_includes(&guard.folders).await?)
 }
 
 /// `git <args>` in the copy under `guard`, for a merge or its abort: the
@@ -228,8 +236,11 @@ pub async fn copy_settled(record: &CopyRecord) -> Result<bool, GitError> {
 /// `merge.verifySignatures=false`, `rerere.enabled=false`, the identity read
 /// from the repository and given with `-c`). Before it, in order: no merge
 /// in progress (`Unfinished`), the copy's index and `commit`'s tree hold no
-/// gitlink, the copy is clean, and the entry is the copy's. A conflict is
-/// aborted ([`abort_merge`]).
+/// gitlink, the copy is clean, and the entry is the copy's with no
+/// conditional include added to a configuration since the guard was made.
+/// A repository whose configuration holds a conditional include is
+/// `NotGuarded` before anything runs in the copy. A conflict is aborted
+/// ([`abort_merge`]).
 ///
 /// # Errors
 ///
@@ -280,7 +291,7 @@ pub async fn merge_into_copy(
         return Ok(MergeOutcome::NotGuarded);
     };
     // Checked last, just before git writes in the copy.
-    if !entry_is_the_copys(&guard.folders).await {
+    if !still_guarded(&guard).await? {
         return Ok(MergeOutcome::NotGuarded);
     }
     let user_name = format!("user.name={name}");
@@ -349,7 +360,7 @@ pub async fn abort_merge(
     let Some(tree) = merge_tree(record, &guard).await? else {
         return Ok(false);
     };
-    if !entry_is_the_copys(&guard.folders).await {
+    if !still_guarded(&guard).await? {
         return Ok(false);
     }
     let cmd = merge_command(record, &guard, &hooks, &tree, &["merge", "--abort"]);

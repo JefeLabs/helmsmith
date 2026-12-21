@@ -6,7 +6,7 @@ use std::path::Component;
 
 use helmsmith_protocol::agent_files::{ChangeStatus, ChangedFile};
 
-use super::worktree::GITDIR_MAX;
+use super::worktree::{GITDIR_MAX, HOOK_KEYS, HOOK_KEYS_PATTERN};
 use super::*;
 
 /// How the panels' git treats a copy: `Trusted` as the panels read a copy today, git finding
@@ -32,7 +32,8 @@ use super::*;
 /// names no entry, when its `.git` file does not name that entry (the panels would show what
 /// the agent does not see), when the repository's configuration turns on
 /// `extensions.worktreeConfig` (the entry's own configuration would then be read; a
-/// repository using `git sparse-checkout` has it on), when the common folder's
+/// repository using `git sparse-checkout` has it on), when a configuration of the repository's
+/// holds an `includeIf` ([`has_conditional_includes`]), when the common folder's
 /// `info/attributes` is there and not empty (`--attr-source` does not cover it), and when its
 /// git refuses `--attr-source` (a git older than 2.40). A repository that is a partial clone
 /// reads the same way whenever a diff needs an object it has not fetched, and so does a
@@ -112,6 +113,8 @@ impl ContentGit {
     /// - its folders ([`CopyRecord::folders`]);
     /// - the common folder's `info/attributes` must be absent or an empty file;
     /// - the common folder's configuration must not turn on `extensions.worktreeConfig`;
+    /// - neither the repository's configuration nor the copy's entry's own holds a conditional
+    ///   include ([`has_conditional_includes`]);
     /// - and the empty tree's id is the repository's own (a SHA-256 repository gets its own).
     ///
     /// # Errors
@@ -161,6 +164,9 @@ impl ContentGit {
             _ => true,
         };
         if on {
+            return Err(not_guarded());
+        }
+        if has_conditional_includes(&guard.folders).await? {
             return Err(not_guarded());
         }
         // From nothing on stdin and with no path, so no attributes are looked up.
@@ -430,6 +436,70 @@ pub(super) async fn entry_is_the_copys(folders: &GitFolders) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the repository's configuration (`config` in the common folder), or the copy's
+/// entry's own (`config.worktree`, read only with `extensions.worktreeConfig`, which the guard
+/// refuses, and looked at all the same), holds an `includeIf` section, in itself or in a file
+/// it includes with a plain `include`: git's own parser lists the keys (`git config --file
+/// <file> --includes --name-only --get-regexp ^includeif\.`), run in the folder of the file.
+///
+/// A conditional include gives the copy's git a configuration the repository's folder does
+/// not see (`onbranch:` on the run's branch, `gitdir:` in a linked worktree's entry), and its
+/// condition can change while a command runs (`onbranch:` during a merge): a hook defined
+/// there would run on a git that knows no switch by event (2.54). So a copy whose repository
+/// has one is not guarded at all. Any answer but "none" (a file git cannot read, a time out)
+/// is taken as one.
+///
+/// # Errors
+///
+/// `TimedOut` and `NotInstalled` as git gives them.
+pub(super) async fn has_conditional_includes(folders: &GitFolders) -> Result<bool, GitError> {
+    for (folder, file) in [
+        (&folders.common_dir, "config"),
+        (&folders.git_dir, "config.worktree"),
+    ] {
+        let listed = read_in(
+            folder,
+            folder,
+            None,
+            &[
+                "config",
+                "--file",
+                file,
+                "--includes",
+                "--name-only",
+                "--get-regexp",
+                r"^includeif\.",
+            ],
+        )
+        .await
+        .map_err(kept_or_not_guarded);
+        match listed {
+            Ok(ran) if ran.status.code() == Some(1) => {}
+            Ok(_) | Err(GitError::Failed { .. }) => return Ok(true),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
+/// The hooks the copy's configuration defines by name, each to be switched off by name
+/// ([`HooksOff`]), read where the copy's own git reads them: in the copy, with its folders
+/// from the record ([`GitFolders::apply`]), so an include git applies there is applied to
+/// the read too.
+///
+/// # Errors
+///
+/// `NotSafe` when the read fails or a name is not one an argument can hold.
+pub(super) async fn copy_hooks(folders: &GitFolders) -> Result<HooksOff, GitError> {
+    let mut read = HOOK_KEYS.to_vec();
+    read.push(HOOK_KEYS_PATTERN);
+    let mut cmd = isolated_command(&folders.work_tree, &read);
+    folders.apply(&mut cmd);
+    stop_above(&mut cmd, &folders.work_tree);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    HooksOff::strict(cmd).await
 }
 
 /// The first line of `path` (at most [`GITDIR_MAX`] of it read), its line

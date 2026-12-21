@@ -2819,6 +2819,163 @@ async fn a_hook_name_that_cannot_be_switched_off_refuses_the_merge() {
     assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
 }
 
+/// The events a merge, or its abort, may fire a hook on, planted through an include.
+const INCLUDED_EVENTS: [&str; 6] = [
+    "pre-merge-commit",
+    "commit-msg",
+    "post-merge",
+    "reference-transaction",
+    "post-index-change",
+    "post-checkout",
+];
+
+/// Hooks for [`INCLUDED_EVENTS`], each writing its mark in `marks`, in a file of their own
+/// that `repo`'s configuration includes only where `how` applies: on a run's branch
+/// (`onbranch`), in a linked worktree's git folder (`gitdir`), or through a plain include of
+/// a file that holds the conditional one (`nested`).
+fn plant_included_hooks(tmp: &Path, repo: &Path, marks: &Path, how: &str) {
+    let mut hooks = String::new();
+    for event in INCLUDED_EVENTS {
+        hooks += &format!(
+            "[hook \"included-{event}\"]\n\tevent = {event}\n\tcommand = \"touch '{}'\"\n",
+            marks.join(event).display()
+        );
+    }
+    let file = tmp.join(format!("{how}-hooks.inc"));
+    std::fs::write(&file, hooks).unwrap();
+    let path = file.to_str().unwrap();
+    match how {
+        "onbranch" => plain_git(repo, &["config", "includeIf.onbranch:intent/**.path", path]),
+        "gitdir" => plain_git(
+            repo,
+            &["config", "includeIf.gitdir:**/worktrees/**.path", path],
+        ),
+        _ => {
+            let nested = tmp.join("nested.inc");
+            std::fs::write(
+                &nested,
+                format!("[includeIf \"onbranch:intent/**\"]\n\tpath = {path}\n"),
+            )
+            .unwrap();
+            plain_git(repo, &["config", "include.path", nested.to_str().unwrap()])
+        }
+    };
+}
+
+/// `program` run in `dir` with the configuration of the system and the person left out and
+/// the hooks folder off, so only hooks defined in the repository's configuration can run.
+fn control_git(program: &Path, dir: &Path, args: &[&str]) -> std::process::ExitStatus {
+    std::process::Command::new(program)
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap()
+        .status
+}
+
+#[tokio::test]
+async fn a_hook_in_a_conditional_include_never_runs_and_refuses_the_merge() {
+    on_each_git(
+        "a_hook_in_a_conditional_include_never_runs_and_refuses_the_merge",
+        |program, version| async move {
+            for how in ["onbranch", "gitdir", "nested"] {
+                let tmp = TempDir::new().unwrap();
+                let marks = tmp.path().join("marks");
+                std::fs::create_dir(&marks).unwrap();
+                let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+                // A conflict to come: the copy and another step change the same line.
+                let theirs = commit_on(&repo, "other", "main", "a.txt", "theirs\n");
+                let control = tmp.path().join("control");
+                plain_git(
+                    &repo,
+                    &[
+                        "worktree",
+                        "add",
+                        "-q",
+                        "-b",
+                        "intent/control",
+                        control.to_str().unwrap(),
+                        "intent/x",
+                    ],
+                );
+                plant_included_hooks(tmp.path(), &repo, &marks, how);
+
+                // The positive control: where the condition holds (a run's branch in a
+                // linked worktree), the test's git runs the hooks; at the repository's own
+                // folder, its configuration names none.
+                let listed = control_git(&program, &repo, &["config", "--get-regexp", "^hook\\."]);
+                assert_eq!(
+                    listed.code(),
+                    Some(1),
+                    "{version} {how}: a hook at the root"
+                );
+                let merged = control_git(&program, &control, &["merge", "--no-edit", "-q", &tip]);
+                assert!(
+                    merged.success(),
+                    "{version} {how}: the control's merge failed"
+                );
+                let fired = taken(&marks);
+                if runs_hooks_from_configuration(&version) {
+                    assert!(
+                        fired.contains(&"post-merge".to_owned()),
+                        "{version} {how}: the plant did not fire: {fired:?}"
+                    );
+                } else {
+                    println!("{version} runs no hook defined in configuration");
+                }
+
+                // The guarded merge refuses, and runs nothing.
+                let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+                let merged = merge_into_copy(&record, &tip, "m").await.unwrap();
+                assert_eq!(taken(&marks), Vec::<String>::new(), "{version} {how}");
+                assert_eq!(merged, MergeOutcome::NotGuarded, "{version} {how}");
+                assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+
+                // A conflict left in the copy: its abort refuses too, the copy kept.
+                std::fs::write(copy.join("a.txt"), "ours\n").unwrap();
+                control_git(&program, &copy, &["commit", "-q", "-am", "ours"]);
+                let ours = plain_git(&copy, &["rev-parse", "HEAD"]);
+                let conflicted =
+                    control_git(&program, &copy, &["merge", "--no-edit", "-q", &theirs]);
+                assert!(!conflicted.success(), "{version} {how}: no conflict");
+                let merge_head = repo.join(".git/worktrees/copy/MERGE_HEAD");
+                assert!(merge_head.exists(), "{version} {how}");
+                clear(&marks);
+                let aborted = abort_merge(&record, &ours, &theirs).await.unwrap();
+                assert_eq!(taken(&marks), Vec::<String>::new(), "{version} {how}");
+                assert!(!aborted, "{version} {how}");
+                assert!(merge_head.exists(), "{version} {how}: the abort ran");
+            }
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_hooks_switched_off_by_name_are_read_where_the_copy_s_git_runs() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, _) = repo_with_copy(tmp.path());
+    plant_included_hooks(tmp.path(), &repo, &marks, "onbranch");
+    let folders = GitFolders {
+        git_dir: repo.join(".git/worktrees/copy"),
+        common_dir: repo.join(".git"),
+        work_tree: copy.clone(),
+    };
+    let switch = "hook.included-post-merge.enabled=false".to_owned();
+    // The control: read at the repository's own folder, the hook is not seen.
+    let at_root = HooksOff::read_strictly(&repo).await.unwrap();
+    assert!(!args_of(&isolated_command_with(&repo, &at_root, &[])).contains(&switch));
+    let in_copy = super::agent_folder::copy_hooks(&folders).await.unwrap();
+    assert!(args_of(&isolated_command_with(&repo, &in_copy, &[])).contains(&switch));
+}
+
 #[tokio::test]
 async fn a_conflict_is_aborted_and_leaves_the_copy_as_it_was() {
     let tmp = TempDir::new().unwrap();
