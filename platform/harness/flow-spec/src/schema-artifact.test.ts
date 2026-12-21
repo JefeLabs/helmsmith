@@ -13,11 +13,13 @@ import { describe, expect, it } from 'vitest';
 
 describe('generated JSON Schema artifact', () => {
   it('schema/flow-spec.schema.json matches the current types (run `pnpm schema` after type changes)', () => {
-    const generated = createGenerator({
+    // The generator runs the TypeScript compiler in a child process until it is disposed.
+    using generator = createGenerator({
       path: join(__dirname, 'schema-roots.ts'),
       type: 'FlowSpecSchemaRoots',
       tsconfig: join(__dirname, '..', 'tsconfig.json'),
-    }).createSchema('FlowSpecSchemaRoots');
+    });
+    const generated = generator.createSchema('FlowSpecSchemaRoots');
     const checkedIn = JSON.parse(
       readFileSync(join(__dirname, '..', 'schema', 'flow-spec.schema.json'), 'utf8'),
     );
