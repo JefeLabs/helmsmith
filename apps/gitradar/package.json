@@ -52,7 +52,7 @@
     "@helmsmith/cli-kit": "workspace:*",
     "@helmsmith/tui-view-components": "workspace:*",
     "@types/bun": "^1.4.4",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

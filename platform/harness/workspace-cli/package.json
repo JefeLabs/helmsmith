@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@helmsmith/harness-server": "workspace:*",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.2.18",
     "commander": "^15.1.0",
     "tsup": "^9.0.0",
