@@ -6,8 +6,8 @@
 //! The shell's and the models' modules are named here as the moved files
 //! name them (`crate::app_root`, `crate::workspace_vm`, ...).
 
-use helmsmith_desktop::{app_root, engine, model, registry, theme_adapter, view_models};
-use helmsmith_desktop_model::{check_vm, install_vm, workspace_vm, workspaces};
+use helmsmith_desktop::{app_root, engine, model, registry, shell, theme_adapter, view_models};
+use helmsmith_desktop_model::{check_vm, data_folder, install_vm, workspace_vm, workspaces};
 use helmsmith_isolation_model::isolation_vm;
 use helmsmith_limits_model::limits_vm;
 use helmsmith_secrets_model::secrets_vm;

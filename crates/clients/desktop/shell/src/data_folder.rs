@@ -1,0 +1,164 @@
+//! The move of the data folder, as the app runs it: what the app knows of
+//! its data folder ([`DataFolderMove`], a global set by `run` only, so no
+//! test's app has one), and the steps that stop the daemons on this
+//! computer and run `helmsmithd move-home` ([`DaemonSteps`]). What the card
+//! says, and the order of the steps, are the desktop model's
+//! ([`crate::desktop_model::data_folder`]).
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use futures::channel::oneshot;
+use futures::future::LocalBoxFuture;
+use futures::FutureExt as _;
+use gpui_kit::{App, AsyncApp, Global, WeakEntity};
+
+use crate::app_root::AppRoot;
+use crate::desktop_model::data_folder::{
+    failure_line, move_state, plan_to_move, DataFolder, MovePlan, MoveState, MoveSteps,
+};
+use crate::workspaces::WorkspaceList;
+
+/// The longest the app waits for a daemon to stop before a move.
+const STOP_WITHIN: Duration = Duration::from_secs(30);
+
+/// What the app knows of its data folder, for the card and Settings' Data
+/// folder section. Set by [`crate::app::run`] when the home was not given.
+pub struct DataFolderMove {
+    pub folder: DataFolder,
+    pub app_home: PathBuf,
+    /// The daemon's program, which runs `move-home`.
+    pub daemon_bin: PathBuf,
+    /// The window's root, once it is made: it lets go of its links and its
+    /// saves before a move.
+    pub root: Option<WeakEntity<AppRoot>>,
+}
+
+impl Global for DataFolderMove {}
+
+impl DataFolderMove {
+    /// What the card offers now, read from the disk, Workspaces named as the
+    /// root's list names them.
+    pub fn state(&self, cx: &App) -> MoveState {
+        match self.root.as_ref().and_then(WeakEntity::upgrade) {
+            Some(root) => move_state(&self.folder, &self.app_home, root.read(cx).list()),
+            None => move_state(&self.folder, &self.app_home, &WorkspaceList::local_only()),
+        }
+    }
+
+    /// The plan of the move from the old folder.
+    pub fn plan_to_move(&self, cx: &App) -> MovePlan {
+        match self.root.as_ref().and_then(WeakEntity::upgrade) {
+            Some(root) => plan_to_move(&self.folder, root.read(cx).list()),
+            None => plan_to_move(&self.folder, &WorkspaceList::local_only()),
+        }
+    }
+
+    /// The steps of a move, run from `cx`.
+    pub fn steps(&self, cx: &App) -> DaemonSteps {
+        let (root, app_home, async_cx) = (self.root.clone(), self.app_home.clone(), cx.to_async());
+        DaemonSteps::new(
+            self.daemon_bin.clone(),
+            Box::new(move || release(&async_cx, root.as_ref(), &app_home)),
+        )
+    }
+}
+
+/// The root lets go of its links and its saves; with no root, only the
+/// saves under the app home stop.
+fn release(cx: &AsyncApp, root: Option<&WeakEntity<AppRoot>>, app_home: &std::path::Path) {
+    crate::atomic_file::release_home(app_home);
+    let Some(root) = root.cloned() else {
+        return;
+    };
+    let released = cx.update(|cx| root.update(cx, |root, cx| root.release_home(cx)));
+    if released.is_err() {
+        tracing::warn!("the window's root is gone; nothing else to let go of");
+    }
+}
+
+/// The steps of a move on this computer: the daemon's own stop (a SIGTERM
+/// once it proved the home's token, never a SIGKILL) and `helmsmithd` run
+/// with the move's arguments. Its output is never logged: it holds paths.
+pub struct DaemonSteps {
+    daemon_bin: PathBuf,
+    release: Box<dyn Fn()>,
+}
+
+impl DaemonSteps {
+    /// Steps that run `daemon_bin` and let the app go of its folder with
+    /// `release`.
+    pub fn new(daemon_bin: PathBuf, release: Box<dyn Fn()>) -> DaemonSteps {
+        DaemonSteps {
+            daemon_bin,
+            release,
+        }
+    }
+}
+
+impl MoveSteps for DaemonSteps {
+    fn release(&self) {
+        (self.release)();
+    }
+
+    fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>> {
+        let (tx, rx) = oneshot::channel();
+        let started = std::thread::Builder::new()
+            .name("helmsmith-move-stop".into())
+            .spawn(move || {
+                let stopped = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())
+                    .and_then(|runtime| {
+                        runtime
+                            .block_on(helmsmith_client::stop_daemon(&home, STOP_WITHIN))
+                            .map_err(|e| e.to_string())
+                    });
+                let _ = tx.send(stopped);
+            });
+        async move {
+            if started.is_err() {
+                return Err("A daemon could not be stopped.".to_owned());
+            }
+            rx.await
+                .unwrap_or_else(|_| Err("A daemon could not be stopped.".to_owned()))
+        }
+        .boxed_local()
+    }
+
+    fn run(&self, args: Vec<OsString>) -> LocalBoxFuture<'static, Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let bin = self.daemon_bin.clone();
+        let started = std::thread::Builder::new()
+            .name("helmsmith-move-run".into())
+            .spawn(move || {
+                let ran = Command::new(&bin)
+                    .args(&args)
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| {
+                        tracing::warn!(kind = ?e.kind(), "the daemon's program could not be run");
+                        "The daemon's program could not be run.".to_owned()
+                    })
+                    .and_then(|out| {
+                        if out.status.success() {
+                            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+                        } else {
+                            Err(failure_line(&String::from_utf8_lossy(&out.stderr)))
+                        }
+                    });
+                let _ = tx.send(ran);
+            });
+        async move {
+            if started.is_err() {
+                return Err("The daemon's program could not be run.".to_owned());
+            }
+            rx.await
+                .unwrap_or_else(|_| Err("The daemon's program could not be run.".to_owned()))
+        }
+        .boxed_local()
+    }
+}

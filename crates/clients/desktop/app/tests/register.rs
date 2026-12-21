@@ -66,6 +66,49 @@ fn every_feature_registers_in_today_s_order(cx: &mut TestAppContext) {
     assert_eq!(settings, TODAY_SETTINGS_ORDER);
 }
 
+/// Settings' Data folder section is registered, last, only in an app given
+/// its data folder ([`DataFolderMove`], which only `run` sets): never in a
+/// test's app, so the order above is every test's.
+#[gpui_kit::test]
+fn the_data_folder_section_comes_last_in_an_app_given_its_data_folder(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::data_folder::DataFolderMove;
+    use helmsmith_desktop_model::data_folder::DataFolder;
+    use helmsmith_protocol::daemon::HomeKind;
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let (window, shell) = open_shell(cx, ShellModel::default());
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    let settings = window
+        .update(cx, |_, _, cx| {
+            cx.set_global(DataFolderMove {
+                folder: DataFolder {
+                    user_home: tmp.path().join("user"),
+                    kind: HomeKind::New,
+                },
+                app_home: tmp.path().join("user").join(".helmsmith").join("runtime"),
+                daemon_bin: tmp.path().join("no-helmsmithd"),
+                root: None,
+            });
+            let nothing: ShellHandle = Rc::new(|_, _, _| {});
+            let parts = ShellParts {
+                focus: cx.focus_handle(),
+                notifier: None,
+                shell: nothing,
+                given: Given::default(),
+            };
+            let mut registry = Registry::default();
+            register_all(&mut registry, &services, parts, cx);
+            let settings: Vec<&str> = registry
+                .settings_entries()
+                .iter()
+                .map(|entry| entry.id)
+                .collect();
+            settings
+        })
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    assert_eq!(settings[..7], TODAY_SETTINGS_ORDER);
+    assert_eq!(settings[7..], ["data_folder"]);
+}
+
 /// The shell registers only what it is given: a shell made with no
 /// features is a mistake, reported as soon as it is made (before it reads
 /// anything of the system's). The report is a `debug_assert!`, so a

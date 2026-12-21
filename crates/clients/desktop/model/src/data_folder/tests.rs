@@ -1,0 +1,420 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use futures::executor::block_on;
+use futures::FutureExt as _;
+
+use super::*;
+use crate::atomic_file;
+
+/// A user's home in a scratch folder, with its data folders.
+struct User {
+    tmp: tempfile::TempDir,
+}
+
+impl User {
+    fn new() -> User {
+        User {
+            tmp: tempfile::tempdir().unwrap_or_else(|e| panic!("{e}")),
+        }
+    }
+
+    fn folder(&self, kind: HomeKind) -> DataFolder {
+        DataFolder {
+            user_home: self.tmp.path().join("user"),
+            kind,
+        }
+    }
+
+    /// Makes `home` a runtime's home: a state database and, when `started`,
+    /// a run folder.
+    fn home(&self, home: &Path, started: bool) {
+        fs::create_dir_all(home).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(home.join(STATE_DATABASE), b"db").unwrap_or_else(|e| panic!("{e}"));
+        if started {
+            fs::create_dir_all(home.join(RUN_FOLDER)).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
+    fn marker(&self, path: &Path, json: serde_json::Value) {
+        fs::write(path, json.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// `new` as a move left it: its `moved-from` names `old`.
+    fn moved(&self, old: &Path, new: &Path, started: bool) {
+        self.home(new, started);
+        self.marker(
+            &new.join(MOVED_FROM),
+            serde_json::json!({"from": old, "label": "0123456789abcdef", "at": "x"}),
+        );
+    }
+}
+
+/// A list with one listed Workspace, `Studio`, and its id.
+fn studio() -> (WorkspaceList, WorkspaceId) {
+    let mut list = WorkspaceList::local_only();
+    let id = list.add_local("Studio".into());
+    (list, id)
+}
+
+/// The card shows the move only on an old home not moved; on a moved home
+/// until Done it offers Go back and Done; otherwise nothing.
+#[test]
+fn the_card_shows_only_for_an_old_home_not_moved() {
+    let user = User::new();
+    let (list, _) = studio();
+    let old = user.folder(HomeKind::OldNotMoved);
+    assert_eq!(move_state(&old, &old.old_home(), &list), MoveState::Offer);
+    let given = user.folder(HomeKind::Given);
+    assert_eq!(
+        move_state(&given, &user.tmp.path().join("given"), &list),
+        MoveState::Nothing
+    );
+    // A new home that was never moved there.
+    let new = user.folder(HomeKind::New);
+    user.home(&new.new_home(), true);
+    assert_eq!(move_state(&new, &new.new_home(), &list), MoveState::Nothing);
+
+    // Moved, the old folder still there with its marker: Go back and Done.
+    user.home(&new.old_home(), false);
+    user.moved(&new.old_home(), &new.new_home(), true);
+    user.marker(
+        &new.old_home().join(MOVED_TO),
+        serde_json::json!({"to": new.new_home(), "at": "x", "done": false}),
+    );
+    let MoveState::Moved(moved) = move_state(&new, &new.new_home(), &list) else {
+        panic!("a moved home offers nothing");
+    };
+    assert!(moved.done_offered());
+    // A `moved-from` naming another folder is not this move.
+    user.marker(
+        &new.new_home().join(MOVED_FROM),
+        serde_json::json!({"from": user.tmp.path().join("other"), "label": "x", "at": "x"}),
+    );
+    assert_eq!(move_state(&new, &new.new_home(), &list), MoveState::Nothing);
+    user.moved(&new.old_home(), &new.new_home(), true);
+
+    // After Done, nothing.
+    user.marker(
+        &new.old_home().join(MOVED_TO),
+        serde_json::json!({"to": new.new_home(), "at": "x", "done": true}),
+    );
+    assert_eq!(move_state(&new, &new.new_home(), &list), MoveState::Nothing);
+}
+
+/// Every Workspace's folder that holds a state database is paired, listed
+/// or not, both sides from `workspace_folder`; a folder with no database
+/// is left alone. The arguments hold every path, inside the user's home.
+#[test]
+fn the_plan_pairs_every_workspace_home_and_names_it() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    let removed = WorkspaceId::random();
+    let empty = WorkspaceId::random();
+    user.home(&folder.old_home(), true);
+    user.home(&workspace_folder(&folder.old_home(), &id), true);
+    user.home(&workspace_folder(&folder.old_home(), &removed), false);
+    fs::create_dir_all(workspace_folder(&folder.old_home(), &empty))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let plan = plan_to_move(&folder, &list);
+    assert!(plan.from == folder.old_home() && plan.to == folder.new_home());
+    let mut names: Vec<HomeName> = plan.nested.iter().map(|home| home.name.clone()).collect();
+    names.sort_by_key(HomeName::in_sentence);
+    assert_eq!(
+        names,
+        [HomeName::Workspace("Studio".into()), HomeName::Removed]
+    );
+    for home in &plan.nested {
+        let id = home
+            .old
+            .file_name()
+            .and_then(|name| WorkspaceId::parse(name.to_str()?))
+            .unwrap_or_else(|| panic!("a pair is not a Workspace's folder"));
+        assert!(home.old == workspace_folder(&folder.old_home(), &id));
+        assert!(home.new == workspace_folder(&folder.new_home(), &id));
+    }
+    let args = plan.args(MoveMode::Run);
+    assert_eq!(args[..2], ["move-home", "--run"]);
+    assert_eq!(args.iter().filter(|arg| *arg == "--home-pair").count(), 2);
+    let user_home = user.tmp.path().to_string_lossy().into_owned();
+    for arg in args.iter().filter_map(|arg| arg.to_str()) {
+        if arg.contains('/') {
+            assert!(
+                arg.split('=').all(|path| path.starts_with(&user_home)),
+                "an argument outside the user's home"
+            );
+        }
+    }
+    assert!(
+        !format!("{plan:?}").contains(&user_home),
+        "Debug prints a path"
+    );
+}
+
+/// The check's lines name agents by name and homes by the name the app
+/// knows them by; no sentence holds a path or an id; the app's own running
+/// daemons do not keep the move from being pressed.
+#[test]
+fn blockers_are_listed_by_agent_name_not_path() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    user.home(&workspace_folder(&folder.old_home(), &id), true);
+    let plan = plan_to_move(&folder, &list);
+    let agent = "0e6f5c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6";
+    let lines = [
+        serde_json::json!({"blocker": "open_working_copy", "agent": agent, "name": "fix-login"}),
+        serde_json::json!({"blocker": "open_container", "agent": agent, "name": "build-image"}),
+        serde_json::json!({"blocker": "open_sandbox", "agent": agent, "name": "try-it"}),
+        serde_json::json!({"blocker": "daemon_running", "home": folder.old_home()}),
+        serde_json::json!({"blocker": "daemon_running",
+            "home": workspace_folder(&folder.old_home(), &id)}),
+        serde_json::json!({"blocker": "home_not_in_plan",
+            "home": folder.old_home().join("stash").join("n2")}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    let blockers = read_check(&lines, &plan).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        blockers,
+        [
+            Blocker::WorkingCopy("fix-login".into()),
+            Blocker::Container("build-image".into()),
+            Blocker::Sandbox("try-it".into()),
+            Blocker::DaemonRunning(HomeName::BuiltIn),
+            Blocker::DaemonRunning(HomeName::Workspace("Studio".into())),
+            Blocker::UnknownHome,
+        ]
+    );
+    let user_home = user.tmp.path().to_string_lossy().into_owned();
+    for blocker in &blockers {
+        let sentence = blocker.sentence();
+        assert!(
+            !sentence.contains(&user_home) && !sentence.contains(agent),
+            "a sentence names a path or an id"
+        );
+    }
+    assert!(blockers[0].sentence().starts_with("fix-login "));
+    assert!(blockers[4].sentence().contains("Studio"));
+    let stopping: Vec<bool> = blockers.iter().map(Blocker::stops_the_move).collect();
+    assert_eq!(stopping, [true, true, true, false, false, true]);
+    assert!(read_check("not a line", &plan).is_err());
+    assert_eq!(read_check("", &plan), Ok(vec![]));
+}
+
+/// What the recording steps were asked, in order.
+#[derive(Clone, Default)]
+struct Recorded {
+    calls: Rc<RefCell<Vec<String>>>,
+    app_home: Option<PathBuf>,
+    report: String,
+}
+
+impl Recorded {
+    fn push(&self, call: String) {
+        self.calls.borrow_mut().push(call);
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl MoveSteps for Recorded {
+    fn release(&self) {
+        self.push("release".into());
+        if let Some(home) = &self.app_home {
+            atomic_file::release_home(home);
+        }
+    }
+
+    fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>> {
+        let name = home
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.push(format!("stop {name}"));
+        async { Ok(()) }.boxed_local()
+    }
+
+    fn run(&self, args: Vec<OsString>) -> LocalBoxFuture<'static, Result<String, String>> {
+        self.push(format!("run {}", args[1].to_string_lossy()));
+        let report = self.report.clone();
+        async move { Ok(report) }.boxed_local()
+    }
+}
+
+/// Move my data lets go of the app's links and saves first, stops the
+/// daemon of each old home (the built-in runtime's, then each
+/// Workspace's), and only then runs the move; after it, nothing is saved
+/// under the old folder.
+#[test]
+fn move_my_data_stops_the_local_daemons_before_it_runs_the_move() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    user.home(&folder.old_home(), true);
+    user.home(&workspace_folder(&folder.old_home(), &id), true);
+    let settings = b"{\"theme\":\"smith-light\"}";
+    fs::write(folder.old_home().join("app-settings.json"), settings)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let steps = Recorded {
+        app_home: Some(folder.old_home()),
+        report: serde_json::json!({"copied_files": 12, "databases": [{}, {}], "rewritten":
+            [{"count": 2}, {"count": 1}], "listed": [], "kept_in_place": [{}], "steps_left": false})
+        .to_string(),
+        ..Recorded::default()
+    };
+    let plan = plan_to_move(&folder, &list);
+    let report = block_on(move_my_data(&steps, &plan)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        steps.calls(),
+        [
+            "release".to_owned(),
+            "stop .smithagents".to_owned(),
+            format!("stop {}", id.as_str()),
+            "run --run".to_owned(),
+        ]
+    );
+    assert_eq!(
+        report,
+        MoveReport {
+            copied_files: 12,
+            databases: 2,
+            rewritten: 3,
+            listed: 0,
+            kept_in_place: 1,
+            steps_left: false,
+        }
+    );
+    // Nothing is saved under the old folder any more; another folder is.
+    let saved = atomic_file::write_private(&folder.old_home(), "app-settings.json", b"{}");
+    assert_eq!(
+        saved.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::PermissionDenied)
+    );
+    let made = atomic_file::create_private_dir(&folder.old_home().join("app-workspaces").join("x"));
+    assert!(made.is_err(), "a folder was made under the old folder");
+    assert_eq!(
+        fs::read(folder.old_home().join("app-settings.json"))
+            .ok()
+            .as_deref(),
+        Some(&settings[..])
+    );
+    atomic_file::write_private(user.tmp.path(), "other.json", b"{}")
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A daemon that does not stop ends the press before the move runs.
+#[test]
+fn a_daemon_that_does_not_stop_ends_the_press_before_the_move() {
+    struct Stuck(Recorded);
+    impl MoveSteps for Stuck {
+        fn release(&self) {
+            self.0.release();
+        }
+        fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>> {
+            drop(self.0.stop_daemon(home));
+            async { Err("The daemon on this home did not stop. Quit it and try again.".into()) }
+                .boxed_local()
+        }
+        fn run(&self, args: Vec<OsString>) -> LocalBoxFuture<'static, Result<String, String>> {
+            self.0.run(args)
+        }
+    }
+    let user = User::new();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    let steps = Stuck(Recorded::default());
+    let plan = plan_to_move(&folder, &WorkspaceList::local_only());
+    assert!(block_on(move_my_data(&steps, &plan)).is_err());
+    assert_eq!(steps.0.calls(), ["release", "stop .smithagents"]);
+}
+
+/// Go back stops the new homes' daemons, then sets them aside; Done runs
+/// only `--forget-old`. Done waits for each new home to have started once
+/// and for every old home's marker.
+#[test]
+fn go_back_stops_the_new_homes_daemons_and_done_waits_for_each_start() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::New);
+    let (old, new) = (folder.old_home(), folder.new_home());
+    user.home(&old, false);
+    user.home(&workspace_folder(&old, &id), false);
+    user.moved(&old, &new, true);
+    user.moved(
+        &workspace_folder(&old, &id),
+        &workspace_folder(&new, &id),
+        false,
+    );
+    user.marker(
+        &old.join(MOVED_TO),
+        serde_json::json!({"to": new, "at": "x"}),
+    );
+    let MoveState::Moved(moved) = move_state(&folder, &new, &list) else {
+        panic!("a moved home offers nothing");
+    };
+    assert_eq!(moved.plan.nested.len(), 1);
+    assert_eq!(moved.not_started, [HomeName::Workspace("Studio".into())]);
+    assert!(moved.steps_left, "a Workspace home has no moved-to");
+    assert!(!moved.done_offered());
+    let waits = moved.done_waits().unwrap_or_default();
+    assert!(waits.contains("Open Studio once first."), "{waits}");
+
+    fs::create_dir_all(workspace_folder(&new, &id).join(RUN_FOLDER))
+        .unwrap_or_else(|e| panic!("{e}"));
+    user.marker(
+        &workspace_folder(&old, &id).join(MOVED_TO),
+        serde_json::json!({"to": workspace_folder(&new, &id), "at": "x"}),
+    );
+    let MoveState::Moved(moved) = move_state(&folder, &new, &list) else {
+        panic!("a moved home offers nothing");
+    };
+    assert!(moved.done_offered() && moved.done_waits().is_none());
+
+    let steps = Recorded::default();
+    block_on(go_back(&steps, &moved.plan)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        steps.calls(),
+        [
+            "release".to_owned(),
+            "stop runtime".to_owned(),
+            format!("stop {}", id.as_str()),
+            "run --go-back".to_owned(),
+        ]
+    );
+    let steps = Recorded::default();
+    block_on(forget_old(&steps, &moved.plan)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(steps.calls(), ["run --forget-old"]);
+}
+
+/// The report and a failure are said by their counts and the program's
+/// sentence: no path.
+#[test]
+fn the_report_and_a_failure_are_said_without_a_path() {
+    let report = read_report(
+        &serde_json::json!({"copied_files": 3, "databases": [{"home": "/path/to/x"}],
+            "rewritten": [], "listed": [{"home": "/path/to/x", "place": "notes.txt"}],
+            "kept_in_place": [], "steps_left": true})
+        .to_string(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let lines = report.lines().join(" ");
+    assert!(!lines.contains("/path/to"), "{lines}");
+    assert!(
+        lines.contains("1 places still name the old folder"),
+        "{lines}"
+    );
+    assert!(lines.contains("finishes it when it opens again"), "{lines}");
+    assert!(read_report("{").is_err());
+    assert_eq!(
+        failure_line("helmsmithd move-home: the new home's folder is already there\n"),
+        "the new home's folder is already there"
+    );
+    assert_eq!(
+        failure_line(""),
+        "The move's program ended without saying why."
+    );
+}

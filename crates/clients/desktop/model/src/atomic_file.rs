@@ -4,7 +4,39 @@
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// The data folders this process gave up for a move ([`release_home`]).
+static RELEASED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// What a write under a released data folder fails with.
+const RELEASED_TEXT: &str = "the app's data folder was given up for a move";
+
+/// Gives up `home` for a move of the data folder: from now on, this
+/// process writes nothing under it through this module (every file and
+/// folder of the app's goes through it), so a move or a Go back is never
+/// written over, and no folder it set aside is made again. Never undone:
+/// the app is opened again to use a data folder.
+pub fn release_home(home: &Path) {
+    let mut released = RELEASED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !released.iter().any(|done| done == home) {
+        released.push(home.to_path_buf());
+    }
+}
+
+/// [`io::ErrorKind::PermissionDenied`], naming no path, when `path` is under
+/// a data folder given up for a move.
+fn refuse_released(path: &Path) -> io::Result<()> {
+    let released = RELEASED.lock().unwrap_or_else(PoisonError::into_inner);
+    if released.iter().any(|home| path.starts_with(home)) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            RELEASED_TEXT,
+        ));
+    }
+    Ok(())
+}
 
 /// Creates `dir` and missing parents, setting mode `0o700` on Unix.
 ///
@@ -12,6 +44,7 @@ use std::path::Path;
 ///
 /// The error of creating a folder that is not there.
 pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    refuse_released(dir)?;
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -29,6 +62,7 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
 /// The error of creating `dir`: among others, when it is already there or
 /// its parent is not.
 pub fn create_private_dir_single(dir: &Path) -> io::Result<()> {
+    refuse_released(dir)?;
     let mut builder = DirBuilder::new();
     #[cfg(unix)]
     {
@@ -79,8 +113,10 @@ pub fn open_private_lock(path: &Path) -> io::Result<fs::File> {
 /// # Errors
 ///
 /// The error of creating `dir`, the temp file, writing it, syncing it or
-/// putting it in place.
+/// putting it in place; [`io::ErrorKind::PermissionDenied`] under a data
+/// folder given up for a move ([`release_home`]).
 pub fn write_private(dir: &Path, file_name: &str, bytes: &[u8]) -> io::Result<()> {
+    refuse_released(dir)?;
     if !dir.is_dir() {
         create_private_dir(dir)?;
     }

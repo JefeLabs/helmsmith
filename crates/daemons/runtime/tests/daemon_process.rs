@@ -6652,6 +6652,68 @@ async fn after_the_move_agy_keeps_its_old_folder() {
     assert_eq!(home.kind, HomeKind::New);
 }
 
+/// The agents row of agy says whether its kept folder is there.
+#[cfg(unix)]
+async fn agy_kept(
+    client: &helmsmith_client::Client,
+) -> Option<helmsmith_protocol::sign_ins::KeptFolder> {
+    let overview = client
+        .sign_ins()
+        .await
+        .unwrap_or_else(|e| panic!("the sign-ins: {e}"));
+    overview
+        .sign_ins
+        .iter()
+        .find(|row| row.id == "agents:agy")
+        .and_then(|row| row.agents.as_ref())
+        .and_then(|agents| agents.kept)
+}
+
+/// "Sign in to agy again": once the folder agy kept in the old home is
+/// gone, moving agy's sign-in gives agy the new home's own folder at once,
+/// with no restart. The row said the folder was gone and says nothing
+/// after; the next turn runs with the new home's `agy-home`; the old home
+/// is never made again.
+#[cfg(unix)]
+#[tokio::test]
+async fn after_the_move_sign_in_to_agy_again_gives_agy_the_new_home_s_folder() {
+    use helmsmith_protocol::sign_ins::KeptFolder;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let old = dir.join("user").join(".smithagents");
+    let agy = agy_stand_in(dir, "agy_stream_hello.jsonl", &[]);
+    let mut daemon = spawn_with_agy_on(dir, &old, "daemon", &agy, &[]);
+    let (client, agent) = agy_agent_on(&mut daemon, dir, &old).await;
+    let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+    daemon.stop_for_its_whole_log().await;
+
+    let new = moved_home(dir, &old).await;
+    let mut moved = spawn_with_agy_on(dir, &new, "moved", &agy, &[]);
+    let info = moved.wait_for_lockfile(&new).await;
+    let client = helmsmith_client::Client::new(&info);
+    assert_eq!(agy_kept(&client).await, Some(KeptFolder::There));
+    std::fs::rename(&old, dir.join("old-aside")).unwrap_or_else(|e| panic!("moving aside: {e}"));
+    agy_folder_gone(&client, &moved, agent.id, (&old, &new), "before the move").await;
+    assert_eq!(agy_kept(&client).await, Some(KeptFolder::Gone));
+
+    client
+        .move_sign_in(AgentProgram::Agy)
+        .await
+        .unwrap_or_else(|e| panic!("the move of agy's sign-in: {e}; log:\n{}", moved.log_text()));
+    assert_eq!(agy_kept(&client).await, None);
+    let ended = send_turn(&client, &moved, agent.id, "again").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", moved.log_text());
+    let given = value_after(&dir.join("agy-args"), "--gemini_dir")
+        .unwrap_or_else(|| panic!("agy was given no --gemini_dir"));
+    assert!(
+        canonical(Path::new(&given)) == canonical(&new.join("agy-home")),
+        "agy did not run in the new home's folder"
+    );
+    moved.stop_for_its_whole_log().await;
+    assert!(!old.exists(), "the removed old home was made again");
+}
+
 // Five intents queued behind a limit of one: the first one's turn is
 // refused, which holds the program, and the other four wait: no agent, no
 // worktree, no branch and no start error, still `Queued`. A message to the

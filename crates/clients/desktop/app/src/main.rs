@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use helmsmith_desktop_app::app::app_root::Features;
 use helmsmith_desktop_app::app::tabs::PlaceholderHost;
 use helmsmith_desktop_app::app::AppConfig;
+use helmsmith_desktop_model::data_folder::DataFolder;
 
 /// The daemon's executable. It sits next to this one: in a dev build both
 /// land in `target/<profile>/`. `cargo run -p helmsmith-desktop-app` does not build
@@ -23,17 +24,24 @@ fn main() {
         use helmsmith_protocol::env::{old_name_read, OLD_HOME, RUNTIME_HOME};
         tracing::info!("{}", old_name_read(OLD_HOME, RUNTIME_HOME));
     }
-    let app_home = match helmsmith_protocol::daemon::resolve_home(
+    let home = match helmsmith_protocol::daemon::resolve_home(
         &inputs,
         &helmsmith_protocol::daemon::RealDisk,
     ) {
-        Ok(home) => home.path,
+        Ok(home) => home,
         Err(refused) => {
             eprintln!("helmsmith: {refused}");
             std::process::exit(1);
         }
     };
-    let app_home = std::path::absolute(&app_home).unwrap_or(app_home);
+    // The move of the data folder is offered from a default home only, and
+    // its paths are formed from the user's home read here, the one place:
+    // never made canonical, as the daemon compares them.
+    let data_folder = match (home.kind, inputs.user_home.clone()) {
+        (helmsmith_protocol::daemon::HomeKind::Given, _) | (_, None) => None,
+        (kind, Some(user_home)) => Some(DataFolder { user_home, kind }),
+    };
+    let app_home = std::path::absolute(&home.path).unwrap_or(home.path);
     let daemon_bin = daemon_bin();
     tracing::info!(
         "home {}, daemon {}",
@@ -51,6 +59,7 @@ fn main() {
         // A runtime on another machine is reached with the system's
         // `ssh`, found on PATH: the only place it is named.
         ssh_program: "ssh".into(),
+        data_folder,
     };
     // The real screen capturer and file dialog: given here and nowhere
     // else, so no test's shell has them.

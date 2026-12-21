@@ -1,0 +1,608 @@
+//! Moving the data folder, as the app shows it (the card on the Workspaces
+//! page and Settings' Data folder section): what the app knows of its data
+//! folder, the plan it gives `helmsmithd move-home`, what a check and a move
+//! answer, and the order of a move's steps. GPUI-free: the views, and the
+//! steps that stop daemons and run the program, are elsewhere
+//! ([`MoveSteps`]).
+//!
+//! The daemon knows a nested home only by what it holds; the app is the side
+//! that knows its Workspaces' homes, and names them. No text here holds a
+//! path, and no `Debug` prints one.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use futures::future::LocalBoxFuture;
+use helmsmith_protocol::daemon::{
+    HomeKind, MovedFrom, HELMSMITH_FOLDER, MOVED_FROM, MOVED_TO, OLD_HOME_FOLDER, RUNTIME_FOLDER,
+};
+use serde::Deserialize;
+
+use crate::workspaces::{workspace_folder, workspace_ids_on_disk, WorkspaceId, WorkspaceList};
+
+/// The app's name before the rename, which the card warns never to open.
+pub const OLD_APP_NAME: &str = "SmithAgents.app";
+/// A home's state database: a folder holding one is a runtime's home.
+const STATE_DATABASE: &str = "smithagents.db";
+/// What a daemon makes at its start, and a move leaves out: a new home
+/// holding it has started once.
+const RUN_FOLDER: &str = "run";
+/// What `helmsmithd move-home` puts before the one line it says on failure.
+const STDERR_PREFIX: &str = "helmsmithd move-home: ";
+
+/// The card's title, and Settings' section's.
+pub const TITLE: &str = "Data folder";
+/// What the card says before a move.
+pub fn offer_intro() -> String {
+    format!(
+        "Your data is in the folder the app used before it was renamed, ~/{OLD_HOME_FOLDER}. \
+         Move it to ~/{HELMSMITH_FOLDER}/{RUNTIME_FOLDER}, where Helmsmith keeps it now."
+    )
+}
+/// The warnings the card gives before a move.
+pub fn warnings() -> [String; 2] {
+    [
+        "macOS asks again for Screen Recording and for notifications: it knows Helmsmith as a \
+         new app."
+            .to_owned(),
+        format!("Never open {OLD_APP_NAME} again: it would go on using the old folder."),
+    ]
+}
+/// What the card says after a move, with its one button, Quit.
+pub const MOVED_QUIT: &str = "Your data was moved. Quit Helmsmith and open it again to use the \
+     new folder.";
+/// What the card says after Go back, with its one button, Quit.
+pub const WENT_BACK_QUIT: &str = "The new folder was set aside, not deleted. Quit Helmsmith and \
+     open it again to use the old folder.";
+/// What the card says on a moved home until Done.
+pub const MOVED_INTRO: &str = "Your data was moved to the new folder. The old folder is kept \
+     until you press Done.";
+/// What Go back warns of.
+pub const GO_BACK_WARNING: &str = "Going back discards what was done in the new folder since \
+     the move: it is set aside, not deleted.";
+/// What Settings' section says when there is nothing to offer.
+pub const NOTHING_TEXT: &str = "Your data is in Helmsmith's folder.";
+/// The buttons.
+pub const MOVE_LABEL: &str = "Move my data";
+pub const CHECK_LABEL: &str = "Check again";
+pub const QUIT_LABEL: &str = "Quit Helmsmith";
+pub const GO_BACK_LABEL: &str = "Go back to the old folder";
+pub const DONE_LABEL: &str = "Done: forget the old folder";
+pub const SHOW_LABEL: &str = "Show in Finder";
+
+/// What the app knows of its data folder at its start: the user's home it
+/// was resolved under, and how.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DataFolder {
+    pub user_home: PathBuf,
+    pub kind: HomeKind,
+}
+
+impl fmt::Debug for DataFolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DataFolder")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DataFolder {
+    /// `~/.smithagents`, formed from the user's home by its parts, never
+    /// made canonical: the daemon compares `moved-from` with it so.
+    pub fn old_home(&self) -> PathBuf {
+        self.user_home.join(OLD_HOME_FOLDER)
+    }
+
+    /// `~/.helmsmith/runtime`.
+    pub fn new_home(&self) -> PathBuf {
+        self.user_home.join(HELMSMITH_FOLDER).join(RUNTIME_FOLDER)
+    }
+}
+
+/// How the card names a home: never by its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HomeName {
+    /// The built-in Workspace's: the data folder itself.
+    BuiltIn,
+    /// A listed Workspace's, by its name.
+    Workspace(String),
+    /// The folder of a Workspace no longer in the list.
+    Removed,
+}
+
+impl HomeName {
+    fn of(list: &WorkspaceList, id: &WorkspaceId) -> HomeName {
+        list.get(id).map_or(HomeName::Removed, |workspace| {
+            HomeName::Workspace(workspace.name.clone())
+        })
+    }
+
+    /// The name in a sentence.
+    pub fn in_sentence(&self) -> String {
+        match self {
+            HomeName::BuiltIn => "the built-in Workspace".to_owned(),
+            HomeName::Workspace(name) => name.clone(),
+            HomeName::Removed => "a removed Workspace".to_owned(),
+        }
+    }
+}
+
+/// A home of a move: where it is, where it goes, and its name.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MoveHome {
+    pub old: PathBuf,
+    pub new: PathBuf,
+    pub name: HomeName,
+}
+
+impl fmt::Debug for MoveHome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MoveHome")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the app gives `helmsmithd move-home`: the data folder, its new
+/// place, and each Workspace's home inside it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MovePlan {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub nested: Vec<MoveHome>,
+}
+
+impl fmt::Debug for MovePlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MovePlan")
+            .field("nested", &self.nested)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What `move-home` is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveMode {
+    Check,
+    Run,
+    GoBack,
+    ForgetOld,
+}
+
+impl MoveMode {
+    fn flag(self) -> &'static str {
+        match self {
+            MoveMode::Check => "--check",
+            MoveMode::Run => "--run",
+            MoveMode::GoBack => "--go-back",
+            MoveMode::ForgetOld => "--forget-old",
+        }
+    }
+}
+
+impl MovePlan {
+    /// Every home, the built-in Workspace's first, each with its name: the
+    /// old place when `old`, else the new.
+    pub fn homes(&self, old: bool) -> Vec<(PathBuf, HomeName)> {
+        let place = |home: &MoveHome| {
+            if old {
+                home.old.clone()
+            } else {
+                home.new.clone()
+            }
+        };
+        let top = if old { &self.from } else { &self.to };
+        std::iter::once((top.clone(), HomeName::BuiltIn))
+            .chain(
+                self.nested
+                    .iter()
+                    .map(|home| (place(home), home.name.clone())),
+            )
+            .collect()
+    }
+
+    /// `move-home`'s arguments for `mode`: every path is given, none is
+    /// resolved there.
+    pub fn args(&self, mode: MoveMode) -> Vec<OsString> {
+        let mut args: Vec<OsString> = vec![
+            "move-home".into(),
+            mode.flag().into(),
+            "--from".into(),
+            self.from.clone().into(),
+            "--to".into(),
+            self.to.clone().into(),
+        ];
+        for home in &self.nested {
+            let mut pair = home.old.clone().into_os_string();
+            pair.push("=");
+            pair.push(&home.new);
+            args.push("--home-pair".into());
+            args.push(pair);
+        }
+        args
+    }
+
+    /// The name of the home at `path`, old or new; `None` for any other.
+    fn name_of(&self, path: &Path) -> Option<HomeName> {
+        self.homes(true)
+            .into_iter()
+            .chain(self.homes(false))
+            .find(|(home, _)| home == path)
+            .map(|(_, name)| name)
+    }
+}
+
+/// The plan of a move of `folder`'s old home: every Workspace's folder in it
+/// that holds a state database, listed or not, paired with its place in the
+/// new home. Both sides of each pair are [`workspace_folder`]'s.
+pub fn plan_to_move(folder: &DataFolder, list: &WorkspaceList) -> MovePlan {
+    let (from, to) = (folder.old_home(), folder.new_home());
+    let nested = workspace_ids_on_disk(&from)
+        .into_iter()
+        .filter(|id| workspace_folder(&from, id).join(STATE_DATABASE).is_file())
+        .map(|id| MoveHome {
+            old: workspace_folder(&from, &id),
+            new: workspace_folder(&to, &id),
+            name: HomeName::of(list, &id),
+        })
+        .collect();
+    MovePlan { from, to, nested }
+}
+
+/// What the card offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveState {
+    /// The data is in the old folder: the move.
+    Offer,
+    /// The data was moved and Done not pressed: Go back and Done.
+    Moved(Moved),
+    /// Nothing: the data is in the new folder (Done, or never moved), or
+    /// the home was given (`--home`, a variable).
+    Nothing,
+}
+
+/// A moved data folder, until Done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    /// The move's plan, as the new homes' markers say it.
+    pub plan: MovePlan,
+    /// The homes whose daemon has not started on the new folder yet.
+    pub not_started: Vec<HomeName>,
+    /// An old home has no `moved-to` yet: the next start of its daemon
+    /// writes it.
+    pub steps_left: bool,
+}
+
+impl Moved {
+    /// Done is offered once each new home has started and no step is left.
+    pub fn done_offered(&self) -> bool {
+        self.not_started.is_empty() && !self.steps_left
+    }
+
+    /// Why Done is not offered yet; `None` when it is.
+    pub fn done_waits(&self) -> Option<String> {
+        if !self.not_started.is_empty() {
+            let names: Vec<String> = self.not_started.iter().map(HomeName::in_sentence).collect();
+            return Some(format!(
+                "Done is offered once every Workspace has opened on the new folder. Open {} once \
+                 first.",
+                names.join(", ")
+            ));
+        }
+        self.steps_left.then(|| {
+            "Done is offered once Helmsmith has finished the move: open it again.".to_owned()
+        })
+    }
+}
+
+/// What `moved-to` holds that the app reads.
+#[derive(Deserialize)]
+struct MovedTo {
+    #[serde(default)]
+    done: bool,
+}
+
+/// What a home's marker holds, or why not.
+fn moved_from(home: &Path) -> Option<MovedFrom> {
+    serde_json::from_slice(&fs::read(home.join(MOVED_FROM)).ok()?).ok()
+}
+
+/// What the card offers for `folder`, the app home being `app_home`, read
+/// from the disk: the markers a move wrote, and each new home's run folder.
+pub fn move_state(folder: &DataFolder, app_home: &Path, list: &WorkspaceList) -> MoveState {
+    match folder.kind {
+        HomeKind::OldNotMoved => MoveState::Offer,
+        HomeKind::Given => MoveState::Nothing,
+        HomeKind::New => moved_state(folder, app_home, list),
+    }
+}
+
+fn moved_state(folder: &DataFolder, app_home: &Path, list: &WorkspaceList) -> MoveState {
+    let (old, new) = (folder.old_home(), folder.new_home());
+    if app_home != new || !moved_from(&new).is_some_and(|moved| moved.from == old) {
+        return MoveState::Nothing;
+    }
+    if !old.is_dir() {
+        // The person removed it: nothing is left to go back to or forget.
+        return MoveState::Nothing;
+    }
+    let read_to = |home: &Path| -> Option<MovedTo> {
+        serde_json::from_slice(&fs::read(home.join(MOVED_TO)).ok()?).ok()
+    };
+    if read_to(&old).is_some_and(|moved| moved.done) {
+        return MoveState::Nothing;
+    }
+    let nested: Vec<MoveHome> = workspace_ids_on_disk(&new)
+        .into_iter()
+        .filter_map(|id| {
+            let home = workspace_folder(&new, &id);
+            let moved = moved_from(&home)?;
+            moved.from.starts_with(&old).then(|| MoveHome {
+                old: moved.from,
+                new: home,
+                name: HomeName::of(list, &id),
+            })
+        })
+        .collect();
+    let plan = MovePlan {
+        from: old,
+        to: new,
+        nested,
+    };
+    let not_started = plan
+        .homes(false)
+        .into_iter()
+        .filter(|(home, _)| !home.join(RUN_FOLDER).is_dir())
+        .map(|(_, name)| name)
+        .collect();
+    let steps_left = plan
+        .homes(true)
+        .iter()
+        .any(|(home, _)| read_to(home).is_none());
+    MoveState::Moved(Moved {
+        plan,
+        not_started,
+        steps_left,
+    })
+}
+
+/// What stops a move, as the card says it: by agent name or by home name,
+/// never by path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Blocker {
+    /// An open agent with a working copy in a home.
+    WorkingCopy(String),
+    /// An open agent working in a container.
+    Container(String),
+    /// An open agent working in a sandbox.
+    Sandbox(String),
+    /// A home's daemon runs: Move my data stops it first.
+    DaemonRunning(HomeName),
+    /// A runtime's home inside the old folder that the app does not know.
+    UnknownHome,
+}
+
+impl Blocker {
+    /// The card's sentence.
+    pub fn sentence(&self) -> String {
+        match self {
+            Blocker::WorkingCopy(name) => format!(
+                "{name} has an open working copy in the data folder. Deliver or close the agent \
+                 first."
+            ),
+            Blocker::Container(name) => {
+                format!("{name} works in a container. Close the agent first.")
+            }
+            Blocker::Sandbox(name) => format!("{name} works in a sandbox. Close the agent first."),
+            Blocker::DaemonRunning(home) => format!(
+                "The daemon of {} is running. {MOVE_LABEL} stops it first.",
+                home.in_sentence()
+            ),
+            Blocker::UnknownHome => "A folder inside the old data folder holds a runtime's data \
+                 that Helmsmith does not know. Move it out of the data folder, then press Check \
+                 again."
+                .to_owned(),
+        }
+    }
+
+    /// Whether it keeps Move my data from being pressed: a running daemon
+    /// of the plan does not, since the press stops it first.
+    pub fn stops_the_move(&self) -> bool {
+        !matches!(self, Blocker::DaemonRunning(_))
+    }
+}
+
+/// One line of `move-home --check`.
+#[derive(Deserialize)]
+#[serde(tag = "blocker", rename_all = "snake_case")]
+enum CheckLine {
+    OpenWorkingCopy { name: String },
+    OpenContainer { name: String },
+    OpenSandbox { name: String },
+    DaemonRunning { home: PathBuf },
+    HomeNotInPlan {},
+}
+
+/// The blockers `move-home --check` printed for `plan`, one JSON line each.
+///
+/// # Errors
+/// A sentence, naming nothing of what was printed, when a line is not one.
+pub fn read_check(stdout: &str, plan: &MovePlan) -> Result<Vec<Blocker>, String> {
+    stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let read: CheckLine = serde_json::from_str(line)
+                .map_err(|_| "The check's answer could not be read.".to_owned())?;
+            Ok(match read {
+                CheckLine::OpenWorkingCopy { name } => Blocker::WorkingCopy(name),
+                CheckLine::OpenContainer { name } => Blocker::Container(name),
+                CheckLine::OpenSandbox { name } => Blocker::Sandbox(name),
+                CheckLine::DaemonRunning { home } => match plan.name_of(&home) {
+                    Some(name) => Blocker::DaemonRunning(name),
+                    None => Blocker::UnknownHome,
+                },
+                CheckLine::HomeNotInPlan {} => Blocker::UnknownHome,
+            })
+        })
+        .collect()
+}
+
+/// What a move did, by its counts: the report's paths are never kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MoveReport {
+    pub copied_files: u64,
+    pub databases: usize,
+    pub rewritten: usize,
+    pub listed: usize,
+    pub kept_in_place: usize,
+    pub steps_left: bool,
+}
+
+#[derive(Deserialize)]
+struct ReportLine {
+    copied_files: u64,
+    databases: Vec<serde_json::Value>,
+    rewritten: Vec<Rewrite>,
+    listed: Vec<serde_json::Value>,
+    kept_in_place: Vec<serde_json::Value>,
+    #[serde(default)]
+    steps_left: bool,
+}
+
+#[derive(Deserialize)]
+struct Rewrite {
+    count: usize,
+}
+
+/// The report `move-home --run` printed.
+///
+/// # Errors
+/// A sentence, naming nothing of what was printed, when it is not one.
+pub fn read_report(stdout: &str) -> Result<MoveReport, String> {
+    let read: ReportLine = serde_json::from_str(stdout.trim())
+        .map_err(|_| "The move's report could not be read.".to_owned())?;
+    Ok(MoveReport {
+        copied_files: read.copied_files,
+        databases: read.databases.len(),
+        rewritten: read.rewritten.iter().map(|place| place.count).sum(),
+        listed: read.listed.len(),
+        kept_in_place: read.kept_in_place.len(),
+        steps_left: read.steps_left,
+    })
+}
+
+impl MoveReport {
+    /// The card's lines.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "Copied {} files, and checked {} databases against their backups.",
+            self.copied_files, self.databases
+        )];
+        if self.rewritten > 0 {
+            lines.push(format!(
+                "The old folder's path was changed to the new one in {} places.",
+                self.rewritten
+            ));
+        }
+        if self.listed > 0 {
+            lines.push(format!(
+                "{} places still name the old folder in a way that was not changed: check them \
+                 by hand.",
+                self.listed
+            ));
+        }
+        if self.kept_in_place > 0 {
+            lines.push(
+                "The sign-in folders stay in the old folder, so the sign-ins keep working."
+                    .to_owned(),
+            );
+        }
+        if self.steps_left {
+            lines.push(
+                "A last step was left: Helmsmith finishes it when it opens again.".to_owned(),
+            );
+        }
+        lines
+    }
+}
+
+/// The one line `move-home` says on failure, without its program's name;
+/// a fixed sentence when it said none.
+pub fn failure_line(stderr: &str) -> String {
+    stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(
+            || "The move's program ended without saying why.".to_owned(),
+            |line| line.strip_prefix(STDERR_PREFIX).unwrap_or(line).to_owned(),
+        )
+}
+
+/// What a move's steps do, given by the app (and by a test, which records
+/// them).
+pub trait MoveSteps {
+    /// Stops the app's links to its daemons on this computer and its writes
+    /// under the data folder: after it, the app starts and saves nothing
+    /// there, until it is opened again.
+    fn release(&self);
+    /// Stops the daemon on `home`, if one runs, and returns once its lock
+    /// is free.
+    fn stop_daemon(&self, home: PathBuf) -> LocalBoxFuture<'static, Result<(), String>>;
+    /// Runs `helmsmithd` with `args`: what it printed, or its one line of
+    /// failure.
+    fn run(&self, args: Vec<OsString>) -> LocalBoxFuture<'static, Result<String, String>>;
+}
+
+/// Check again: what holds the move.
+///
+/// # Errors
+/// The program's sentence, or why its answer could not be read.
+pub async fn check(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<Vec<Blocker>, String> {
+    let out = steps.run(plan.args(MoveMode::Check)).await?;
+    read_check(&out, plan)
+}
+
+/// Move my data: the app lets go of the folder, stops each daemon on the
+/// old homes (the built-in runtime's, then each Workspace's), then runs the
+/// move.
+///
+/// # Errors
+/// A daemon that did not stop, the program's sentence, or why its report
+/// could not be read. Nothing is started again: the app is opened again.
+pub async fn move_my_data(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<MoveReport, String> {
+    steps.release();
+    for (home, _) in plan.homes(true) {
+        steps.stop_daemon(home).await?;
+    }
+    let out = steps.run(plan.args(MoveMode::Run)).await?;
+    read_report(&out)
+}
+
+/// Go back to the old folder: the app lets go of the new folder, stops each
+/// daemon on the new homes, then sets them aside.
+///
+/// # Errors
+/// A daemon that did not stop, or the program's sentence.
+pub async fn go_back(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<(), String> {
+    steps.release();
+    for (home, _) in plan.homes(false) {
+        steps.stop_daemon(home).await?;
+    }
+    steps.run(plan.args(MoveMode::GoBack)).await.map(drop)
+}
+
+/// Done: the old folder is no longer read. It is never deleted.
+///
+/// # Errors
+/// The program's sentence.
+pub async fn forget_old(steps: &dyn MoveSteps, plan: &MovePlan) -> Result<(), String> {
+    steps.run(plan.args(MoveMode::ForgetOld)).await.map(drop)
+}
+
+#[cfg(test)]
+mod tests;

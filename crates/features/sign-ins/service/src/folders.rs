@@ -7,6 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::sign_ins::{KeptFolder, SignInChoice};
+
+use super::record::SignInsRecord;
 
 /// The folder of `program`: `stored` when the record holds one (a moved
 /// home's program keeps the folder it signed in from), else the one under
@@ -19,6 +22,24 @@ pub fn own_folder(stored: Option<&Path>, home: &Path, program: AgentProgram) -> 
             .map(Path::to_path_buf)
             .or_else(|| home_own_folder(home, program)),
     }
+}
+
+/// Whether `program` signs in from a folder a move kept in the old data
+/// folder, and whether that folder is still there (checked, never made):
+/// Claude Code's and Codex's while their choice is `own_folder`, the only
+/// choice that uses it; agy's whatever the choice, since agy runs in its
+/// folder for every sign-in.
+pub fn kept_folder(record: &SignInsRecord, program: AgentProgram) -> Option<KeptFolder> {
+    let stored = record.own_folder_of(program)?;
+    if program != AgentProgram::Agy && record.assignment(program).choice != SignInChoice::OwnFolder
+    {
+        return None;
+    }
+    Some(if stored_folder_is_there(stored).is_ok() {
+        KeptFolder::There
+    } else {
+        KeptFolder::Gone
+    })
 }
 
 /// The folder of `program` under `home`, whatever the record holds.
@@ -152,6 +173,40 @@ mod tests {
         assert!(!e.to_string().contains(tmp.path().to_str().unwrap()));
         std::fs::create_dir_all(&gone).unwrap();
         stored_folder_is_there(&gone).unwrap();
+    }
+
+    #[test]
+    fn a_kept_folder_is_reported_where_it_is_used_and_checked_never_made() {
+        use crate::assignment::Assignment;
+        use helmsmith_protocol::sign_ins::SignInChoice;
+        let tmp = tempfile::tempdir().unwrap();
+        let kept = tmp.path().join("old").join("claude-config");
+        let mut record = SignInsRecord::default();
+        assert_eq!(kept_folder(&record, AgentProgram::ClaudeCode), None);
+        record.set_own_folder(AgentProgram::ClaudeCode, kept.clone());
+        record.set_own_folder(AgentProgram::Agy, tmp.path().join("old").join("agy-home"));
+        // Claude Code's kept folder is used only with the choice own_folder;
+        // agy's always.
+        assert_eq!(kept_folder(&record, AgentProgram::ClaudeCode), None);
+        assert_eq!(
+            kept_folder(&record, AgentProgram::Agy),
+            Some(KeptFolder::Gone)
+        );
+        let own = Assignment {
+            choice: SignInChoice::OwnFolder,
+            ..Assignment::default()
+        };
+        record.set_assignment(AgentProgram::ClaudeCode, &own);
+        assert_eq!(
+            kept_folder(&record, AgentProgram::ClaudeCode),
+            Some(KeptFolder::Gone)
+        );
+        assert!(!tmp.path().join("old").exists(), "a kept folder was made");
+        std::fs::create_dir_all(&kept).unwrap();
+        assert_eq!(
+            kept_folder(&record, AgentProgram::ClaudeCode),
+            Some(KeptFolder::There)
+        );
     }
 
     #[test]

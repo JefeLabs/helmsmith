@@ -360,6 +360,10 @@ pub struct AppRoot {
     /// The shown shell's connection, heard for its connects; replaced with
     /// the shell.
     connection_watch: Subscription,
+    /// The data folder was given up for a move ([`AppRoot::release_home`]):
+    /// no shell is built, so no link starts a daemon, until the app is
+    /// opened again.
+    released: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -563,6 +567,7 @@ impl AppRoot {
             isolation_pushes: HashSet::new(),
             isolation_chosen_here: HashSet::new(),
             connection_watch,
+            released: false,
             _subscriptions: subscriptions,
         };
         root.tell_others_here(&root.open_id, cx);
@@ -581,6 +586,18 @@ impl AppRoot {
     }
 
     /// The Workspaces this app knows.
+    /// Gives up the data folder for a move: the shown shell's link stops
+    /// (only one shell, so one link, is ever open), no shell is built after
+    /// it, and nothing is saved under the app home
+    /// ([`crate::atomic_file::release_home`]). The daemons are stopped by
+    /// the move's steps. Never undone: the app is opened again.
+    pub fn release_home(&mut self, cx: &mut Context<Self>) {
+        tracing::info!("giving up the data folder for a move");
+        self.released = true;
+        crate::atomic_file::release_home(&self.app_home);
+        self.shell.update(cx, |shell, cx| shell.stop_link(cx));
+    }
+
     pub fn list(&self) -> &WorkspaceList {
         &self.list
     }
@@ -2374,6 +2391,10 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.released {
+            tracing::info!("the data folder was given up for a move: no shell is built");
+            return;
+        }
         // Steps whose "Connect" row follows this shell are told why it
         // goes.
         self.shell_goes(why, cx);

@@ -1029,6 +1029,12 @@ fn register_settings(
             SectionView::new(cx.new(|cx| OperationsSection::new(s.clone(), watch.clone(), cx)))
         },
     ));
+    // Only in an app that found its data folder by default: never a test's.
+    if cx.has_global::<helmsmith_desktop::data_folder::DataFolderMove>() {
+        registry.settings_section(settings_entry(SettingsSection::DataFolder, |_, cx| {
+            SectionView::new(crate::app::views::workspaces::move_card::data_folder_section(cx))
+        }));
+    }
 }
 
 /// The rail's entries, top to bottom: Settings, Feedback and Intents in the

@@ -443,6 +443,10 @@
     },
     {
       "method": "POST",
+      "path": "/v1/sign-ins/agents/{program}/move-sign-in"
+    },
+    {
+      "method": "POST",
       "path": "/v1/sign-ins/agents/{program}/sign-out"
     },
     {
@@ -24085,6 +24089,18 @@
               ],
               "description": "The program hold of the program, read from it whatever the reason\n(`limit` and `failing` included); `null` while the program is not\nheld."
             },
+            "kept": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/KeptFolder"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The program signs in from a folder that stayed in the old data folder\nwhen the data folder moved (Claude Code's own folder, agy's folder):\nwhether that folder is still there. `null` when the program uses its\nown folder in this daemon's home, or none."
+            },
             "label": {
               "description": "The label the owner gave the assignment (\"Max (personal)\"). Never\nlogged.",
               "type": [
@@ -24257,6 +24273,21 @@
             "by_daemon"
           ],
           "type": "object"
+        },
+        "KeptFolder": {
+          "description": "Whether a sign-in folder kept in the old data folder is still there.",
+          "oneOf": [
+            {
+              "const": "there",
+              "description": "The folder is there: the program still signs in from it.",
+              "type": "string"
+            },
+            {
+              "const": "gone",
+              "description": "The folder is gone: the program cannot start until it is signed in\nagain in this daemon's home.",
+              "type": "string"
+            }
+          ]
         },
         "LastTurn": {
           "description": "What the program's last turn showed of its sign-in.",

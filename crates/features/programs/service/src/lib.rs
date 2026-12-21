@@ -289,7 +289,9 @@ pub struct ProgramService {
     key_names: Arc<tokio::sync::Mutex<bool>>,
     /// agy's folders in the daemon's home; none until
     /// [`ProgramService::with_agy`], and without them agy is `unsupported`.
-    agy: Option<AgyFolders>,
+    /// Shared by every clone, so [`ProgramService::set_agy_folders`] changes
+    /// them for the runs that follow.
+    agy: Option<Arc<Mutex<AgyFolders>>>,
     /// The plan runs: one at a time, and each program's last answer.
     plans: Arc<PlanRuns>,
     /// Where a new plan run's readings are recorded; none until
@@ -645,8 +647,17 @@ impl ProgramService {
     /// `new`, before `start` and before any clone.
     #[must_use]
     pub fn with_agy(mut self, folders: AgyFolders) -> ProgramService {
-        self.agy = Some(folders);
+        self.agy = Some(Arc::new(Mutex::new(folders)));
         self
+    }
+
+    /// Gives agy `folders` from its next run on, for every clone of the
+    /// service; nothing when it was given none ([`ProgramService::with_agy`]).
+    /// A run under way keeps the folders it started with.
+    pub fn set_agy_folders(&self, folders: AgyFolders) {
+        if let Some(agy) = &self.agy {
+            *agy.lock().unwrap_or_else(PoisonError::into_inner) = folders;
+        }
     }
 
     /// Where agy's key use is read from without a run: the names of
@@ -726,9 +737,12 @@ impl ProgramService {
         ))
     }
 
-    /// agy's folders [`ProgramService::with_agy`] gave, if any.
-    pub fn agy_folders(&self) -> Option<&AgyFolders> {
-        self.agy.as_ref()
+    /// agy's folders now ([`ProgramService::with_agy`],
+    /// [`ProgramService::set_agy_folders`]), if any.
+    pub fn agy_folders(&self) -> Option<AgyFolders> {
+        self.agy
+            .as_ref()
+            .map(|agy| agy.lock().unwrap_or_else(PoisonError::into_inner).clone())
     }
 
     /// Where a new plan run's readings go, and the scope of the plan run a
@@ -804,7 +818,7 @@ impl ProgramService {
             return None;
         }
         let args = provider.plan_windows_args()?;
-        let folders = self.agy.as_ref()?;
+        let folders = self.agy_folders()?;
         // A program refused before any check never starts one.
         if let Derived::Refused(_) = self.derive_found(program, None) {
             return None;
@@ -831,7 +845,7 @@ impl ProgramService {
             &run.file,
             args,
             &run.fixed_env,
-            folders,
+            &folders,
             self.plan_run_timeout,
         )
         .await;

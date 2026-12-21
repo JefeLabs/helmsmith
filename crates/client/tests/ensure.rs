@@ -215,6 +215,86 @@ async fn an_old_daemon_on_the_home_is_recognised_and_stopped() {
     .await;
 }
 
+/// What a move of a home needs: the daemon on the home is stopped (it
+/// proved the home's token), and the call returns once the home's lock is
+/// free. With no daemon on the home, nothing is done.
+#[tokio::test]
+async fn stop_daemon_stops_the_daemon_on_a_home_and_returns_once_its_lock_is_free() {
+    let home = TestHome::new();
+    bounded(async {
+        within(
+            "a stop with no daemon",
+            helmsmith_client::stop_daemon(home.path(), PATIENCE),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let pid = ready(&home, &SpawnOptions::default())
+            .await
+            .health()
+            .await
+            .unwrap()
+            .pid;
+        within(
+            "a stop",
+            helmsmith_client::stop_daemon(home.path(), PATIENCE),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", home.log()));
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(home.path().join("run").join("daemon.lock"))
+            .unwrap();
+        assert!(lock.try_lock_exclusive().is_ok(), "the home's lock is held");
+        common::wait_until_ended(pid, PATIENCE)
+            .unwrap_or_else(|e| panic!("the daemon did not end: {e}"));
+    })
+    .await;
+}
+
+/// A process that holds the home's lock but does not prove the home's
+/// token is never signalled: the stop says the daemon did not stop.
+#[tokio::test]
+async fn stop_daemon_never_signals_a_process_that_does_not_prove_the_token() {
+    let home = TestHome::new();
+    bounded(async {
+        let mut bystander = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let run = home.path().join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let lock = std::fs::File::create(run.join("daemon.lock")).unwrap();
+        lock.lock_exclusive().unwrap();
+        write_lockfile(
+            &home,
+            &DaemonInfo {
+                pid: bystander.id(),
+                port: closed_port(),
+                token: "unproved".into(),
+                version: VERSION.into(),
+                tls: None,
+            },
+        );
+        let stopped = within(
+            "a stop",
+            helmsmith_client::stop_daemon(home.path(), Duration::from_secs(2)),
+        )
+        .await;
+        assert!(
+            matches!(stopped, Err(EnsureError::DaemonDidNotStop)),
+            "{stopped:?}"
+        );
+        assert!(
+            common::pid_alive(bystander.id()),
+            "a process that proved nothing was signalled"
+        );
+        let _ = bystander.kill();
+        let _ = bystander.wait();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn ensure_reuses_running_daemon() {
     let home = TestHome::new();

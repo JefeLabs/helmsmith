@@ -123,7 +123,7 @@ impl Programs {
     /// service's own key note; none when the service has no folders (then
     /// `runnable` refuses agy, so it is not reached).
     fn agy(&self, run: &ProgramRun) -> Option<AgyHarness> {
-        let folders = self.service.agy_folders()?.clone();
+        let folders = self.service.agy_folders()?;
         Some(AgyHarness::from_run(
             run,
             folders,

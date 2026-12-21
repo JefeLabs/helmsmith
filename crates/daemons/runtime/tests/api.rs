@@ -3394,6 +3394,11 @@ async fn the_sign_in_routes_answer_503_without_the_service() {
             "/v1/sign-ins/agents/claude_code/sign-out",
             Some(json!({})),
         ),
+        (
+            Method::POST,
+            "/v1/sign-ins/agents/claude_code/move-sign-in",
+            Some(json!({})),
+        ),
     ] {
         let (status, body) = fx.call(method, path, body).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");

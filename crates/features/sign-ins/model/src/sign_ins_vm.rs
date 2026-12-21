@@ -19,8 +19,8 @@ use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::intent::{Intent, IntentState};
 use helmsmith_protocol::secrets::PointerInput;
 use helmsmith_protocol::sign_ins::{
-    Account, AgentsSignIn, EndsBy, HowToSignIn, SignIn, SignInChoice, SignInHoldReason, SignInKind,
-    SignInState, SignInsOverview, TurnFound,
+    Account, AgentsSignIn, EndsBy, HowToSignIn, KeptFolder, SignIn, SignInChoice, SignInHoldReason,
+    SignInKind, SignInState, SignInsOverview, TurnFound,
 };
 
 use helmsmith_desktop_model::runtime_info::GivenLines;
@@ -50,6 +50,11 @@ pub const ASSIGN_LABEL: &str = "Assign…";
 pub const CHANGE_LABEL: &str = "Change…";
 pub const RENEW_LABEL: &str = "Renew…";
 pub const KEEP_IT_LABEL: &str = "Keep it";
+/// A sign-in kept in the folder the app used before the rename: moved to
+/// the runtime's own folder in Helmsmith's, then signed in again there.
+pub const MOVE_SIGN_IN_LABEL: &str = "Move this sign-in";
+/// agy's, once the folder it kept is gone.
+pub const SIGN_IN_AGAIN_AGY_LABEL: &str = "Sign in to agy again";
 pub use helmsmith_desktop_model::words::COPY_LABEL;
 
 /// The variable of Claude Code's token, the one a token's date is about.
@@ -443,6 +448,37 @@ pub struct SignInRowVm {
     /// Agents rows only.
     pub assign: Option<AssignButton>,
     pub renew: bool,
+    /// The row's sign-in is in a folder kept from before the rename: what it
+    /// says of it ([`kept_line`]).
+    pub kept: Option<String>,
+    /// The button that moves it to the runtime's own folder
+    /// ([`move_sign_in_label`]).
+    pub move_sign_in: Option<&'static str>,
+}
+
+/// What a row says of a sign-in kept in the folder the app used before the
+/// rename; none for any other.
+pub fn kept_line(program: AgentProgram, agents: &AgentsSignIn) -> Option<String> {
+    let name = program.name();
+    match agents.kept? {
+        KeptFolder::There => Some(format!(
+            "{name} signs in from a folder kept in the old data folder. {MOVE_SIGN_IN_LABEL} to \
+             keep it in Helmsmith's folder: you then sign in once more there."
+        )),
+        KeptFolder::Gone => Some(format!(
+            "The folder {name} signed in from, kept in the old data folder, is gone, so {name} \
+             cannot start. Sign in again in Helmsmith's folder."
+        )),
+    }
+}
+
+/// The button of a row whose sign-in is in a kept folder: "Sign in to agy
+/// again" once agy's is gone, else "Move this sign-in".
+pub fn move_sign_in_label(program: AgentProgram, agents: &AgentsSignIn) -> Option<&'static str> {
+    match (program, agents.kept?) {
+        (AgentProgram::Agy, KeptFolder::Gone) => Some(SIGN_IN_AGAIN_AGY_LABEL),
+        _ => Some(MOVE_SIGN_IN_LABEL),
+    }
 }
 
 /// The cleaned text of a daemon's sentence, none when it is blank.
@@ -531,6 +567,12 @@ fn row_vm(row: &SignIn, now: DateTime<Utc>, zone: &dyn LocalZone) -> SignInRowVm
         try_again: parts.as_ref().is_some_and(|p| p.try_again),
         assign: parts.as_ref().map(|p| p.assign),
         renew: parts.as_ref().is_some_and(|p| p.renew),
+        kept: program
+            .zip(row.agents.as_ref())
+            .and_then(|(program, agents)| kept_line(program, agents)),
+        move_sign_in: program
+            .zip(row.agents.as_ref())
+            .and_then(|(program, agents)| move_sign_in_label(program, agents)),
     }
 }
 

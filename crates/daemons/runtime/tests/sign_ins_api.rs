@@ -33,7 +33,7 @@ use helmsmith_runtime::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig, CreateAgentOptions};
-use helmsmith_runtime::sign_ins::folders::{make_own_folder, own_folder};
+use helmsmith_runtime::sign_ins::folders::{kept_folder, make_own_folder, own_folder};
 use helmsmith_runtime::sign_ins::found::ExpectedSource;
 use helmsmith_runtime::sign_ins::record::SignInsRecord;
 use helmsmith_runtime::sign_ins::rows::{agents_row, AgentsFacts};
@@ -136,10 +136,11 @@ impl SignInSources for FakeSources {
     async fn rows(&self, record: &SignInsRecord) -> Vec<RowPlan> {
         self.rows_asked.fetch_add(1, Ordering::SeqCst);
         let assignment = record.assignment(AgentProgram::ClaudeCode);
+        let stored = record.own_folder_of(AgentProgram::ClaudeCode);
         let folder = (assignment.choice == SignInChoice::OwnFolder)
-            .then(|| own_folder(None, &self.home, AgentProgram::ClaudeCode))
+            .then(|| own_folder(stored, &self.home, AgentProgram::ClaudeCode))
             .flatten();
-        vec![agents_row(&AgentsFacts {
+        let mut row = agents_row(&AgentsFacts {
             program: AgentProgram::ClaudeCode,
             label: "Claude Code",
             command: "claude",
@@ -152,7 +153,11 @@ impl SignInSources for FakeSources {
             folder,
             hold: None,
             gone: false,
-        })]
+        });
+        if let Some(agents) = row.row.agents.as_mut() {
+            agents.kept = kept_folder(record, AgentProgram::ClaudeCode);
+        }
+        vec![row]
     }
 
     async fn check(
@@ -191,7 +196,7 @@ impl SignInSources for FakeSources {
         _skip: &SkipFn<'_>,
     ) -> Result<AgentEnv, EnvRefusal> {
         let own = record.assignment(program).choice == SignInChoice::OwnFolder;
-        match own_folder(None, &self.home, program).filter(|_| own) {
+        match own_folder(record.own_folder_of(program), &self.home, program).filter(|_| own) {
             Some(folder) => Ok(AgentEnv::default().with(
                 "CLAUDE_CONFIG_DIR",
                 Secret::new(folder.to_string_lossy().into_owned()),
@@ -305,6 +310,10 @@ impl SignInSources for FakeSources {
         let folder = own_folder(None, &self.home, program)
             .ok_or_else(|| std::io::Error::other("no own folder"))?;
         make_own_folder(&folder)
+    }
+
+    fn home_folder_again(&self, program: AgentProgram) {
+        self.ask("home_folder_again", program);
     }
 
     async fn sign_out(&self, program: AgentProgram) -> Result<(), SignInError> {
@@ -677,6 +686,7 @@ async fn a_client_that_gives_up_mid_save_cannot_cancel_it() {
 const OWN_FOLDER: fn() -> Value =
     || json!({"choice": "own_folder", "label": null, "assigned_on": null});
 const TURN_IN_PROGRESS: &str = "A turn of a Claude Code agent is running. Change Claude Code's sign-in folder when none is running.";
+const NO_KEPT_FOLDER: &str = "Claude Code's sign-in is not in a folder kept from the old data folder, so there is nothing to move.";
 
 impl Fx {
     async fn put_agents(&self, program: &str, body: Value) -> (StatusCode, Value) {
@@ -772,6 +782,44 @@ impl Fx {
             assert!(Instant::now() < deadline, "the turn never ended");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    async fn move_sign_in(&self, program: &str) -> (StatusCode, Value) {
+        self.call(
+            Method::POST,
+            &format!("/v1/sign-ins/agents/{program}/move-sign-in"),
+            Some(json!({})),
+        )
+        .await
+    }
+
+    /// Stores `folder` as `program`'s folder kept in the old data folder, as
+    /// the first start on a moved home does; made, so it is there.
+    fn keep_folder(&self, program: AgentProgram, folder: &std::path::Path) {
+        std::fs::create_dir_all(folder).unwrap_or_else(|e| panic!("the kept folder: {e}"));
+        self.fake
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_own_folder(program, folder.to_path_buf());
+    }
+
+    /// The folder a move kept, beside this fixture's home.
+    fn old_folder(&self) -> PathBuf {
+        self.home
+            .parent()
+            .unwrap_or_else(|| panic!("the home has a parent"))
+            .join("old")
+            .join("claude-config")
+    }
+
+    fn stored(&self, program: AgentProgram) -> bool {
+        self.fake
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .own_folder_of(program)
+            .is_some()
     }
 
     async fn claude_row(&self) -> Value {
@@ -903,6 +951,143 @@ async fn changing_to_own_folder_forgets_every_open_agents_session_and_keeps_its_
         request.env.get("CLAUDE_CONFIG_DIR").map(Secret::expose),
         fx.folder().to_str()
     );
+}
+
+/// "Move this sign-in": the record forgets the folder the move kept, the
+/// home's own folder is made, the sessions made in the kept folder are
+/// forgotten, the next turn runs under the home's own folder, and the kept
+/// folder is left as it was.
+#[tokio::test]
+async fn moving_a_kept_sign_in_uses_the_home_s_own_folder_and_forgets_the_sessions() {
+    let fx = Fx::with(quick_turns(1)).await;
+    // Stored before the service first reads the record, as the first start
+    // on a moved home stores it.
+    fx.keep_folder(AgentProgram::ClaudeCode, &fx.old_folder());
+    let assigned = fx.put_agents("claude_code", OWN_FOLDER()).await;
+    assert_eq!(assigned, (StatusCode::NO_CONTENT, Value::Null));
+    std::fs::remove_dir(fx.folder()).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(fx.old_folder().join("login"), b"kept").unwrap_or_else(|e| panic!("{e}"));
+    let agent = fx.agent_with_session(AgentProgram::ClaudeCode).await;
+    assert_eq!(fx.claude_row().await["agents"]["kept"], "there");
+
+    let moved = fx.move_sign_in("claude_code").await;
+    assert_eq!(moved, (StatusCode::NO_CONTENT, Value::Null));
+    assert!(
+        !fx.stored(AgentProgram::ClaudeCode),
+        "the kept folder is still stored"
+    );
+    assert_eq!(
+        fx.session(agent).await,
+        None,
+        "the kept folder's session stays"
+    );
+    assert!(fx.folder().is_dir(), "the home's own folder was not made");
+    assert!(
+        std::fs::read(fx.old_folder().join("login")).ok().as_deref() == Some(&b"kept"[..]),
+        "the kept folder was changed"
+    );
+    assert_eq!(fx.claude_row().await["agents"]["kept"], Value::Null);
+    fx.state
+        .service
+        .send_message(agent, "go".into())
+        .await
+        .unwrap_or_else(|e| panic!("a message: {e}"));
+    fx.until_idle(agent).await;
+    let request = &fx.harness.requests()[0];
+    assert_eq!(request.resume_session_id, None);
+    assert!(
+        request.env.get("CLAUDE_CONFIG_DIR").map(Secret::expose) == fx.folder().to_str(),
+        "the turn ran under another folder"
+    );
+}
+
+/// agy's kept folder is forgotten the same way, and the daemon is told to
+/// give agy the home's own folder from its next run on.
+#[tokio::test]
+async fn moving_agy_s_kept_folder_gives_agy_the_home_s_own_folder() {
+    let fx = Fx::new().await;
+    fx.keep_folder(
+        AgentProgram::Agy,
+        &fx.old_folder().with_file_name("agy-home"),
+    );
+    assert_eq!(
+        fx.move_sign_in("agy").await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    assert!(
+        !fx.stored(AgentProgram::Agy),
+        "the kept folder is still stored"
+    );
+    let asked = fx
+        .fake
+        .asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert!(
+        asked.iter().any(|what| what == "home_folder_again agy"),
+        "agy was not given the home's own folder: {asked:?}"
+    );
+}
+
+/// With no kept folder, or while a turn of the program runs, nothing
+/// changes; a refusal repeats nothing that was sent.
+#[tokio::test]
+async fn a_move_of_a_sign_in_is_refused_with_no_kept_folder_or_while_a_turn_runs() {
+    let fx = Fx::with(a_turn_that_lasts()).await;
+    let before = fx.record_text();
+    assert_eq!(
+        fx.move_sign_in("claude_code").await,
+        (
+            StatusCode::CONFLICT,
+            error("no_kept_folder", NO_KEPT_FOLDER)
+        )
+    );
+    assert_eq!(fx.record_text(), before);
+    assert_eq!(
+        fx.move_sign_in("nope").await,
+        (
+            StatusCode::BAD_REQUEST,
+            error(
+                "unknown_program",
+                "The program is claude_code, agy or codex."
+            )
+        )
+    );
+    for bad in [json!([]), json!({"LEAK-5ecret": 1}), json!(null)] {
+        let uri = "/v1/sign-ins/agents/claude_code/move-sign-in";
+        assert_eq!(
+            fx.call(Method::POST, uri, Some(bad)).await,
+            (
+                StatusCode::BAD_REQUEST,
+                error("bad_request", "the body must be {}")
+            )
+        );
+    }
+
+    // A new fixture: its service has not read the record yet.
+    let fx = Fx::with(a_turn_that_lasts()).await;
+    fx.keep_folder(AgentProgram::ClaudeCode, &fx.old_folder());
+    let assigned = fx.put_agents("claude_code", OWN_FOLDER()).await;
+    assert_eq!(assigned.0, StatusCode::NO_CONTENT);
+    let running = fx.agent_with_session(AgentProgram::ClaudeCode).await;
+    fx.state
+        .service
+        .send_message(running, "work".into())
+        .await
+        .unwrap_or_else(|e| panic!("a message: {e}"));
+    assert_eq!(
+        fx.move_sign_in("claude_code").await,
+        (
+            StatusCode::CONFLICT,
+            error("turn_in_progress", TURN_IN_PROGRESS)
+        )
+    );
+    assert!(
+        fx.stored(AgentProgram::ClaudeCode),
+        "the kept folder was forgotten"
+    );
+    assert_eq!(fx.session(running).await.as_deref(), Some("s1"));
 }
 
 // Decision 182 (c): an assignment's quiet window reserves and forgets the

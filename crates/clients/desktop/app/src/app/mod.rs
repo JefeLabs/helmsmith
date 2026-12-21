@@ -19,9 +19,9 @@ pub mod views;
 pub use helmsmith_plugins_desktop::plugins_elements;
 
 pub use helmsmith_desktop::{
-    app_lock, app_root, app_state, appearance, assets, dot_shapes, engine, layout_store, model,
-    notifier, registry, remote_runner, settings, shell, tabs, theme_adapter, tool_icons, update,
-    view_models,
+    app_lock, app_root, app_state, appearance, assets, data_folder, dot_shapes, engine,
+    layout_store, model, notifier, registry, remote_runner, settings, shell, tabs, theme_adapter,
+    tool_icons, update, view_models,
 };
 pub use helmsmith_desktop::{
     init, init_root, main_window_options, remote_options, run, shell_options, AppConfig, AppError,

@@ -1,0 +1,392 @@
+//! The data folder's card: on the Workspaces page and as Settings' Data
+//! folder section. It offers the move of the data folder from the folder the
+//! app used before the rename, then, until Done, Go back and Done. What it
+//! says and the order of the steps are the desktop model's
+//! ([`crate::data_folder`]); this file draws them and runs them off the
+//! window's thread. It is made only in an app given a data folder
+//! ([`DataFolderMove`]), so never in a test's.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::{
+    div, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
+};
+
+use crate::data_folder::{
+    check, forget_old, go_back, move_my_data, offer_intro, warnings, Blocker, MoveState, Moved,
+    CHECK_LABEL, DONE_LABEL, GO_BACK_LABEL, GO_BACK_WARNING, MOVED_INTRO, MOVED_QUIT, MOVE_LABEL,
+    NOTHING_TEXT, QUIT_LABEL, SHOW_LABEL, TITLE, WENT_BACK_QUIT,
+};
+use crate::shell::Quit;
+use helmsmith_desktop::data_folder::DataFolderMove;
+
+/// Element id of the card.
+pub const DATA_FOLDER_ID: &str = "data-folder";
+/// Element id of Move my data.
+pub const MOVE_ID: &str = "data-folder-move";
+/// Element id of Check again.
+pub const CHECK_AGAIN_ID: &str = "data-folder-check";
+/// Element id of Go back.
+pub const GO_BACK_ID: &str = "data-folder-go-back";
+/// Element id of Done.
+pub const DONE_ID: &str = "data-folder-done";
+/// Element id of Show in Finder.
+pub const SHOW_ID: &str = "data-folder-show";
+/// Element id of Quit.
+pub const QUIT_ID: &str = "data-folder-quit";
+
+/// What the card shows.
+enum Stage {
+    /// The move is offered: what the last check found, while none runs.
+    Offer {
+        checked: Option<Result<Vec<Blocker>, String>>,
+        checking: bool,
+    },
+    /// Move my data, Go back or Done runs.
+    Running(&'static str),
+    /// The app let go of its folder: what happened, and Quit.
+    Released { lines: Vec<String>, text: String },
+    /// Moved, until Done; why the last press failed.
+    Moved {
+        moved: Moved,
+        failed: Option<String>,
+    },
+    /// Done was pressed: the old folder is no longer read.
+    Forgotten,
+    /// Nothing to offer.
+    Nothing,
+}
+
+/// The data folder's card.
+pub struct DataFolderCard {
+    stage: Stage,
+}
+
+/// The Workspaces page's card, made in an app given a data folder while the
+/// move or its Done is offered; `None` otherwise.
+pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
+    let state = cx.try_global::<DataFolderMove>()?.state(cx);
+    (state != MoveState::Nothing).then(|| cx.new(|cx| DataFolderCard::new(state, cx)))
+}
+
+/// Settings' Data folder section: the card, or the sentence that there is
+/// nothing to offer. Registered only in an app given a data folder.
+pub fn data_folder_section(cx: &mut App) -> Entity<DataFolderCard> {
+    let state = cx
+        .try_global::<DataFolderMove>()
+        .map_or(MoveState::Nothing, |moves| moves.state(cx));
+    cx.new(|cx| DataFolderCard::new(state, cx))
+}
+
+impl DataFolderCard {
+    fn new(state: MoveState, cx: &mut Context<Self>) -> Self {
+        let stage = match state {
+            MoveState::Offer => Stage::Offer {
+                checked: None,
+                checking: false,
+            },
+            MoveState::Moved(moved) => Stage::Moved {
+                moved,
+                failed: None,
+            },
+            MoveState::Nothing => Stage::Nothing,
+        };
+        let mut card = Self { stage };
+        if matches!(card.stage, Stage::Offer { .. }) {
+            card.check(cx);
+        }
+        card
+    }
+
+    /// Check again: what holds the move, run off the window's thread.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        let Some(moves) = cx.try_global::<DataFolderMove>() else {
+            return;
+        };
+        let (plan, steps) = (moves.plan_to_move(cx), moves.steps(cx));
+        if let Stage::Offer { checking, .. } = &mut self.stage {
+            *checking = true;
+        }
+        cx.notify();
+        cx.spawn(async move |card, cx| {
+            let found = check(&steps, &plan).await;
+            let _ = card.update(cx, |card, cx| {
+                if let Stage::Offer { checked, checking } = &mut card.stage {
+                    *checked = Some(found);
+                    *checking = false;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Move my data: the app lets go of its folder, the daemons stop, the
+    /// move runs; then only Quit is offered.
+    fn move_data(&mut self, cx: &mut Context<Self>) {
+        let Some(moves) = cx.try_global::<DataFolderMove>() else {
+            return;
+        };
+        let (plan, steps) = (moves.plan_to_move(cx), moves.steps(cx));
+        tracing::info!("moving the data folder");
+        self.stage = Stage::Running("Stopping the daemons and moving your data…");
+        cx.notify();
+        cx.spawn(async move |card, cx| {
+            let moved = move_my_data(&steps, &plan).await;
+            let _ = card.update(cx, |card, cx| {
+                card.stage = match moved {
+                    Ok(report) => Stage::Released {
+                        lines: report.lines(),
+                        text: MOVED_QUIT.to_owned(),
+                    },
+                    Err(why) => {
+                        tracing::warn!("the move of the data folder did not finish");
+                        Stage::Released {
+                            lines: vec![format!("The move did not finish: {why}")],
+                            text: "Your data is still in the old folder. Quit Helmsmith and \
+                                   open it again."
+                                .to_owned(),
+                        }
+                    }
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Go back to the old folder: the new one is set aside, never deleted.
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        let (Some(moves), Stage::Moved { moved, .. }) =
+            (cx.try_global::<DataFolderMove>(), &self.stage)
+        else {
+            return;
+        };
+        let (plan, steps) = (moved.plan.clone(), moves.steps(cx));
+        tracing::info!("going back to the old data folder");
+        self.stage = Stage::Running("Stopping the daemons and setting the new folder aside…");
+        cx.notify();
+        cx.spawn(async move |card, cx| {
+            let went = go_back(&steps, &plan).await;
+            let _ = card.update(cx, |card, cx| {
+                card.stage = Stage::Released {
+                    lines: went
+                        .err()
+                        .map(|why| vec![format!("Going back did not finish: {why}")])
+                        .unwrap_or_default(),
+                    text: WENT_BACK_QUIT.to_owned(),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Done: the old folder is no longer read; it stays on disk.
+    fn done(&mut self, cx: &mut Context<Self>) {
+        let (Some(moves), Stage::Moved { moved, .. }) =
+            (cx.try_global::<DataFolderMove>(), &self.stage)
+        else {
+            return;
+        };
+        let (kept, plan, steps) = (moved.clone(), moved.plan.clone(), moves.steps(cx));
+        self.stage = Stage::Running("Forgetting the old folder…");
+        cx.notify();
+        cx.spawn(async move |card, cx| {
+            let done = forget_old(&steps, &plan).await;
+            let _ = card.update(cx, |card, cx| {
+                card.stage = match done {
+                    Ok(()) => Stage::Forgotten,
+                    Err(why) => Stage::Moved {
+                        moved: kept,
+                        failed: Some(why),
+                    },
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The old folder, in the Finder.
+    fn show_old(cx: &mut App) {
+        if let Some(moves) = cx.try_global::<DataFolderMove>() {
+            let old = moves.folder.old_home();
+            cx.reveal_path(&old);
+        }
+    }
+}
+
+/// A line of the card's text.
+fn line(text: impl Into<SharedString>, color: Hsla) -> Label {
+    Label::new(text).text_sm().text_color(color)
+}
+
+/// The card's colors.
+#[derive(Clone, Copy)]
+struct Paint {
+    foreground: Hsla,
+    muted: Hsla,
+    danger: Hsla,
+}
+
+/// Show in Finder, on the old folder.
+fn show_button() -> Button {
+    Button::new(SHOW_ID)
+        .label(SHOW_LABEL)
+        .ghost()
+        .small()
+        .on_click(|_, _, cx| DataFolderCard::show_old(cx))
+}
+
+impl DataFolderCard {
+    /// The offer: what macOS asks again, what holds the move, Move my data
+    /// and Check again.
+    fn offer_parts(
+        checked: Option<&Result<Vec<Blocker>, String>>,
+        checking: bool,
+        paint: Paint,
+        cx: &Context<Self>,
+    ) -> (Div, Div) {
+        let mut body = v_flex()
+            .gap_2()
+            .child(line(offer_intro(), paint.foreground));
+        for warning in warnings() {
+            body = body.child(line(warning, paint.muted));
+        }
+        let holds = match checked {
+            Some(Ok(blockers)) => {
+                for blocker in blockers {
+                    body = body.child(line(blocker.sentence(), paint.foreground));
+                }
+                blockers.iter().any(Blocker::stops_the_move)
+            }
+            Some(Err(why)) => {
+                body = body.child(line(why.clone(), paint.danger));
+                true
+            }
+            None => true,
+        };
+        let buttons = h_flex()
+            .gap_2()
+            .child(
+                Button::new(MOVE_ID)
+                    .label(MOVE_LABEL)
+                    .primary()
+                    .small()
+                    .disabled(holds || checking)
+                    .on_click(cx.listener(|card, _, _, cx| card.move_data(cx))),
+            )
+            .child(
+                Button::new(CHECK_AGAIN_ID)
+                    .label(CHECK_LABEL)
+                    .outline()
+                    .small()
+                    .disabled(checking)
+                    .on_click(cx.listener(|card, _, _, cx| card.check(cx))),
+            );
+        (body, buttons)
+    }
+
+    /// A moved folder until Done: Done, Go back and Show in Finder.
+    fn moved_parts(
+        moved: &Moved,
+        failed: Option<&String>,
+        paint: Paint,
+        cx: &Context<Self>,
+    ) -> (Div, Div) {
+        let body = v_flex()
+            .gap_2()
+            .child(line(MOVED_INTRO, paint.foreground))
+            .child(line(GO_BACK_WARNING, paint.muted))
+            .children(moved.done_waits().map(|waits| line(waits, paint.muted)))
+            .children(failed.map(|why| line(why.clone(), paint.danger)));
+        let buttons = h_flex()
+            .gap_2()
+            .child(
+                Button::new(DONE_ID)
+                    .label(DONE_LABEL)
+                    .primary()
+                    .small()
+                    .disabled(!moved.done_offered())
+                    .on_click(cx.listener(|card, _, _, cx| card.done(cx))),
+            )
+            .child(
+                Button::new(GO_BACK_ID)
+                    .label(GO_BACK_LABEL)
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(|card, _, _, cx| card.go_back(cx))),
+            )
+            .child(show_button());
+        (body, buttons)
+    }
+
+    /// What the card holds now, and its buttons.
+    fn parts(&self, paint: Paint, cx: &Context<Self>) -> (Div, Div) {
+        let (body, buttons) = (v_flex().gap_2(), h_flex().gap_2());
+        match &self.stage {
+            Stage::Offer { checked, checking } => {
+                Self::offer_parts(checked.as_ref(), *checking, paint, cx)
+            }
+            Stage::Running(text) => (body.child(line(*text, paint.muted)), buttons),
+            Stage::Released { lines, text } => (
+                body.children(
+                    lines
+                        .iter()
+                        .map(|each| line(each.clone(), paint.foreground)),
+                )
+                .child(line(text.clone(), paint.foreground)),
+                buttons.child(
+                    Button::new(QUIT_ID)
+                        .label(QUIT_LABEL)
+                        .primary()
+                        .small()
+                        .on_click(|_, _, cx| cx.dispatch_action(&Quit)),
+                ),
+            ),
+            Stage::Moved { moved, failed } => Self::moved_parts(moved, failed.as_ref(), paint, cx),
+            Stage::Forgotten => (
+                body.child(line(
+                    "The old folder is no longer read. It stays on disk until you remove it.",
+                    paint.foreground,
+                )),
+                buttons.child(show_button()),
+            ),
+            Stage::Nothing => (body.child(line(NOTHING_TEXT, paint.muted)), buttons),
+        }
+    }
+}
+
+impl Render for DataFolderCard {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let paint = Paint {
+            foreground: theme.foreground,
+            muted: theme.muted_foreground,
+            danger: theme.danger,
+        };
+        let border = theme.border;
+        let (body, buttons) = self.parts(paint, cx);
+        div()
+            .id(DATA_FOLDER_ID)
+            .role(Role::Group)
+            .test_support()
+            .aria_label(TITLE)
+            .w_full()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(border)
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(Label::new(TITLE).text_color(paint.foreground))
+                    .child(body)
+                    .child(buttons),
+            )
+    }
+}

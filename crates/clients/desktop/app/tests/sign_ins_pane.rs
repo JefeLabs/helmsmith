@@ -63,6 +63,7 @@ use helmsmith_desktop_app::app::views::sign_ins::{
     sign_in_state_id, sign_in_steps_id, sign_in_time_id, sign_out_cancel_id, sign_out_confirm_id,
     sign_out_open_id, sign_out_question_id, sign_out_steps_id, try_again_id, SignInPlace,
 };
+use helmsmith_desktop_app::app::views::sign_ins::{move_sign_in_id, sign_in_kept_id};
 use helmsmith_desktop_app::app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::AgentProgram;
@@ -1519,6 +1520,79 @@ fn try_again_is_offered_only_for_the_reasons_it_can_lift(cx: &mut TestAppContext
             "{reason:?}"
         );
     }
+}
+
+/// Move this sign-in: a row whose sign-in is in a folder kept from before
+/// the rename says so and offers it; the press asks the daemon to forget the
+/// kept folder, and its answer opens the row's Sign in steps, as Sign in
+/// opens them, once the row reads signed out in the runtime's own folder.
+#[gpui_kit::test]
+fn move_this_sign_in_clears_the_stored_folder_then_signs_in(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::sign_ins_vm::MOVE_SIGN_IN_LABEL;
+    use helmsmith_protocol::sign_ins::KeptFolder;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut kept = sign_ins_overview();
+    if let Some(agents) = kept.sign_ins[0].agents.as_mut() {
+        agents.kept = Some(KeptFolder::There);
+    }
+    let opened = open_with(cx, Some(kept), true);
+    let window = opened.window;
+    let button = move_sign_in_id(CLAUDE);
+    let steps = sign_in_steps_id(place(), CLAUDE);
+    assert_eq!(
+        label_of(cx, window, button.clone()).as_deref(),
+        Some(MOVE_SIGN_IN_LABEL)
+    );
+    let said = label_of(cx, window, sign_in_kept_id(place(), CLAUDE)).unwrap_or_default();
+    assert!(said.contains("kept in the old data folder"), "{said}");
+
+    click(cx, window, button.clone());
+    assert_eq!(
+        calls(&opened),
+        [SignInCall::MoveSignIn(AgentProgram::ClaudeCode)]
+    );
+    assert!(disabled(cx, window, button.clone()), "one at a time");
+    assert!(
+        !is_shown(cx, window, steps.clone()),
+        "the steps opened first"
+    );
+    opened.fake.answer(SignInReply::Done);
+    frame(cx, window);
+    // The daemon then reads the row in the runtime's own folder: no login
+    // yet, and nothing kept.
+    dispatch(
+        cx,
+        &opened,
+        Action::SignInsLoaded(claude_signed_out(sign_ins_overview())),
+    );
+    assert!(is_shown(cx, window, steps), "Sign in's steps did not open");
+    assert!(!is_shown(cx, window, button));
+    assert!(!is_shown(cx, window, sign_in_kept_id(place(), CLAUDE)));
+}
+
+/// A refused move shows its sentence under the row and opens nothing.
+#[gpui_kit::test]
+fn a_refused_move_of_a_sign_in_says_why_under_its_row(cx: &mut TestAppContext) {
+    use helmsmith_protocol::sign_ins::KeptFolder;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut kept = sign_ins_overview();
+    if let Some(agents) = kept.sign_ins[0].agents.as_mut() {
+        agents.kept = Some(KeptFolder::There);
+    }
+    let opened = open_with(cx, Some(kept), true);
+    let window = opened.window;
+    click(cx, window, move_sign_in_id(CLAUDE));
+    opened.fake.answer(SignInReply::Failed(api_error(
+        409,
+        "turn_in_progress",
+        "A turn of a Claude Code agent is running.",
+    )));
+    frame(cx, window);
+    assert_eq!(
+        label_of(cx, window, sign_in_row_error_id(place(), CLAUDE)).as_deref(),
+        Some("A turn of a Claude Code agent is running.")
+    );
+    assert!(!is_shown(cx, window, sign_in_steps_id(place(), CLAUDE)));
 }
 
 /// `overview` with Claude Code signed out and offering no Sign out.

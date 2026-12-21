@@ -178,6 +178,16 @@ A section of Settings of its own, between Agent defaults and Secrets. It holds, 
 
 **Try again is also in the program's block in Settings, Agent defaults**, for these three holds and for `limit` and `failing` too, with the same request ([agent programs](agent-programs.md#settings-agent-defaults)). In Sign-ins it stays on the program's row, also when the program's own sentence names Agent defaults. A `refused` that the program hold set alone reaches the row as `refused` and has Try again there too.
 
+### Move this sign-in
+
+After the data folder moved ([moving the data folder](workspaces.md#moving-the-data-folder)), Claude Code's own folder and agy's folder stay in the old data folder, so the sign-ins in them keep working: Claude Code keys its login to its folder's path. The row of such a sign-in says so (its `kept` is `there`): `Claude Code signs in from a folder kept in the old data folder. Move this sign-in to keep it in Helmsmith's folder: you then sign in once more there.` In Settings it has **Move this sign-in**.
+
+The press sends `POST /v1/sign-ins/agents/{program}/move-sign-in` with `{}`. The daemon forgets the kept folder, makes the runtime's own folder in its home (Claude Code), forgets the open agents' sessions (they were made in the kept folder: their chats are kept, and each agent's next message starts a new session), and checks the row again. agy is given the home's own `agy-home` from its next run, with no restart. Once it answers, the row's **Sign in** steps open, as Sign in opens them: sign in once more, then Check now. The kept folder is never read, changed or removed: remove the old data folder yourself once nothing uses it.
+
+If the kept folder is gone (its `kept` is `gone`), the program cannot start: agy's turns say `agy's sign-in folder is gone, so agy cannot start. Sign in to agy again from Settings.`, and the row says the folder is gone. agy's row then has **Sign in to agy again**, and Claude Code's **Move this sign-in**: the same request.
+
+The move is refused with 409 `no_kept_folder` when no folder was kept, and with 409 `turn_in_progress` while a turn of the program runs; nothing changes then.
+
 ### Assigning, changing, keeping and renewing
 
 These are in Settings, Sign-ins only, on a program's row, where the forms live.
@@ -470,6 +480,7 @@ All five need the daemon's token, as every route does. An error is `{"error": CO
 | `PUT /v1/sign-ins/settings` | `{"interval_mins": 15}`, or `{"interval_mins": null}` for only when asked | 204. The member is required. |
 | `PUT /v1/sign-ins/agents/{program}` | `{"choice": "own_folder", "label": "Max (personal)", "assigned_on": null}`: every member present; `choice` is `machine`, `own_folder` or `secrets`, `label` a text or `null`, `assigned_on` `YYYY-MM-DD` or `null` | 204, once the choice, label and date are kept (and, for `own_folder`, the folder made); the program's row is then checked again at once, as a person's check, and not waited for. |
 | `POST /v1/sign-ins/agents/{program}/sign-out` | `{}` | 204 once `claude auth logout` ended; the row is then checked again the same way ([signing out](#signing-out)). |
+| `POST /v1/sign-ins/agents/{program}/move-sign-in` | `{}` | 204 once the folder kept in the old data folder is forgotten and the runtime's own is used; the row is then checked again ([move this sign-in](#move-this-sign-in)). 409 `no_kept_folder` or `turn_in_progress`. |
 
 `{program}` is `claude_code`, `agy` or `codex`; another word is 400 `unknown_program` with `The program is claude_code, agy or codex.`. An assignment is taken one at a time with an interval change and a sign-out. In the order it is taken: the label and the date are checked; an `own_folder` for agy is refused, and so is a move to `own_folder` while `[agent_env]` names one of the program's sign-in variables; a change to or from `own_folder` asks for the quiet window ([the assignment](#the-assignment)); the folder is made; then the record is saved with the sessions it forgets, and the window is given back. A refusal before the save changes nothing: a folder that was made stays (it holds nothing).
 
@@ -501,6 +512,7 @@ All five need the daemon's token, as every route does. An error is `{"error": CO
 - `set_sign_in_interval(interval_mins)` is `PUT /v1/sign-ins/settings` (`None` is only when asked).
 - `assign_agents(program, choice, label, assigned_on)` is `PUT /v1/sign-ins/agents/{program}`. It fails with the daemon's code and sentence (`invalid_label`, `invalid_date`, `sign_in_assigned_in_file`, `own_folder_not_offered`, `turn_in_progress`, `io_error`).
 - `sign_agents_out(program)` is `POST /v1/sign-ins/agents/{program}/sign-out`: it returns once `claude auth logout` ended. It fails with `not_own_folder`, `program_unavailable`, `agent_env_unresolved`, `command_failed` or `io_error`.
+- `move_sign_in(program)` is `POST /v1/sign-ins/agents/{program}/move-sign-in`. It fails with `no_kept_folder`, `turn_in_progress`, `io_error` or the save's error.
 
 ## Going back
 

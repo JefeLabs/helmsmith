@@ -109,6 +109,7 @@ fn app_config(home: &Path) -> AppConfig {
         daemon_bin: "/path/to/helmsmithd".into(),
         version: "0.1.0".into(),
         ssh_program: "/path/to/fake-ssh".into(),
+        data_folder: None,
     }
 }
 

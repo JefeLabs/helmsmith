@@ -1833,3 +1833,35 @@ fn today_is_a_day() {
         )
     );
 }
+
+/// A sign-in kept in the folder the app used before the rename: its line
+/// and its button; agy's, once that folder is gone, is "Sign in to agy
+/// again". No other row has either.
+#[test]
+fn a_kept_sign_in_offers_its_move_and_agy_s_gone_one_signs_in_again() {
+    use helmsmith_desktop_app::app::sign_ins_vm::{
+        kept_line, move_sign_in_label, MOVE_SIGN_IN_LABEL, SIGN_IN_AGAIN_AGY_LABEL,
+    };
+    use helmsmith_protocol::sign_ins::KeptFolder;
+    let mut kept = agents(SignInChoice::OwnFolder, &[]);
+    assert_eq!(move_sign_in_label(AgentProgram::ClaudeCode, &kept), None);
+    assert_eq!(kept_line(AgentProgram::ClaudeCode, &kept), None);
+    kept.kept = Some(KeptFolder::There);
+    for program in [AgentProgram::ClaudeCode, AgentProgram::Agy] {
+        assert_eq!(move_sign_in_label(program, &kept), Some(MOVE_SIGN_IN_LABEL));
+    }
+    assert_eq!(MOVE_SIGN_IN_LABEL, "Move this sign-in");
+    kept.kept = Some(KeptFolder::Gone);
+    assert_eq!(
+        move_sign_in_label(AgentProgram::Agy, &kept),
+        Some(SIGN_IN_AGAIN_AGY_LABEL)
+    );
+    assert_eq!(SIGN_IN_AGAIN_AGY_LABEL, "Sign in to agy again");
+    assert_eq!(
+        move_sign_in_label(AgentProgram::ClaudeCode, &kept),
+        Some(MOVE_SIGN_IN_LABEL)
+    );
+    let gone = kept_line(AgentProgram::Agy, &kept).unwrap_or_default();
+    assert!(gone.contains("agy cannot start"), "{gone}");
+    assert!(!gone.contains('/'), "a path in {gone}");
+}

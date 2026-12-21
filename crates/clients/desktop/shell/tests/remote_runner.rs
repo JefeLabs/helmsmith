@@ -388,6 +388,7 @@ fn app_with_daemon_bin(scratch: &Path, daemon_bin: PathBuf) -> AppConfig {
         daemon_bin,
         version: "0.0.0".into(),
         ssh_program: scratch.join("no-ssh"),
+        data_folder: None,
     }
 }
 

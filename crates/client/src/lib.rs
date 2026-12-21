@@ -13,5 +13,7 @@ pub use api::{
     ReplyChunk, ReplyStream, ShapeQuery, ICON_TIMEOUT, LONG_OP_TOTAL_TIMEOUT, MAX_ANSWER_BYTES,
     MAX_MESSAGE_PAGES, MESSAGE_PAGE, MUTATION_TIMEOUT, READ_TIMEOUT, REPLY_SILENCE,
 };
-pub use ensure::{ensure_daemon, ensure_daemon_with, EnsureError, SpawnOptions, UNKNOWN_VERSION};
+pub use ensure::{
+    ensure_daemon, ensure_daemon_with, stop_daemon, EnsureError, SpawnOptions, UNKNOWN_VERSION,
+};
 pub use error::{ClientError, EventStreamError};

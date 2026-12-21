@@ -200,7 +200,8 @@ async fn db(home: &Path) -> sqlx::SqliteConnection {
         .unwrap_or_else(|e| panic!("the database: {e}"))
 }
 
-/// Adds a repository at `path` and an open agent of `isolation` on it.
+/// Adds a repository at `path` and an open agent of `isolation` on it,
+/// named `fix-<isolation>`.
 async fn open_agent(home: &Path, path: &Path, isolation: &str) -> AgentId {
     let mut conn = db(home).await;
     let repo = AgentId::new().to_string();
@@ -216,17 +217,26 @@ async fn open_agent(home: &Path, path: &Path, isolation: &str) -> AgentId {
     let agent = AgentId::new();
     sqlx::query(
         "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, state, \
-         created_at, isolation) VALUES (?1, 'a', '{}', ?2, ?3, 'agent/a', 'idle', \
+         created_at, isolation) VALUES (?1, ?5, '{}', ?2, ?3, 'agent/a', 'idle', \
          '2026-12-18T00:00:00Z', ?4)",
     )
     .bind(agent.to_string())
     .bind(&repo)
     .bind(format!("{path}/wt"))
     .bind(isolation)
+    .bind(format!("fix-{isolation}"))
     .execute(&mut conn)
     .await
     .unwrap_or_else(|e| panic!("the agent: {e}"));
     agent
+}
+
+/// The blocker of an open worktree agent `agent` named `name`.
+fn working_copy(agent: AgentId, name: &str) -> Blocker {
+    Blocker::OpenWorkingCopy {
+        agent,
+        name: name.to_owned(),
+    }
 }
 
 /// Every file under `dir` and its bytes.
@@ -255,7 +265,8 @@ async fn an_open_worktree_agent_blocks_the_move() {
     let plan = user.plan(&[], 0);
     assert_eq!(
         blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
-        [Blocker::OpenWorkingCopy { agent: worktree }]
+        [working_copy(worktree, "fix-worktree")],
+        "the open agent is not named"
     );
     assert!(matches!(
         move_homes(&plan).await,
@@ -338,7 +349,7 @@ async fn an_older_database_is_read_for_blockers() {
     );
     assert_eq!(
         blockers(&plan).await.unwrap_or_else(|e| panic!("{e}")),
-        [Blocker::OpenWorkingCopy { agent: worktree }]
+        [working_copy(worktree, "a")]
     );
 }
 
@@ -493,7 +504,7 @@ async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the
         matches!(&found[0], Blocker::HomeNotInPlan { home } if *home == w2),
         "the unpaired home is not named"
     );
-    assert!(!found.contains(&Blocker::OpenWorkingCopy { agent: orphan }));
+    assert!(!found.contains(&working_copy(orphan, "fix-worktree")));
     let before = snapshot(&user.old());
     assert!(matches!(
         move_homes(&plan).await,
@@ -515,7 +526,7 @@ async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the
     );
     assert_eq!(
         blockers(&paired).await.unwrap_or_else(|e| panic!("{e}")),
-        [Blocker::OpenWorkingCopy { agent: orphan }],
+        [working_copy(orphan, "fix-worktree")],
         "the paired home's open agent does not block"
     );
     let mut conn = db(&w2).await;

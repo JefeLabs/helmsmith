@@ -173,6 +173,61 @@ impl SignInService {
         Ok(())
     }
 
+    /// Moves `program`'s sign-in from the folder a move of the data folder
+    /// kept in the old one to its own folder in this daemon's home: the
+    /// record forgets the kept folder, and the program's agents run with
+    /// the home's own folder from then on.
+    ///
+    /// The folder the agents run with changes, so it is done as an
+    /// assignment that changes the folder is: under the settings lock,
+    /// inside the program's quiet window, the home's own folder made first
+    /// (Claude Code and Codex), the record kept and the open agents'
+    /// sessions forgotten in one step (they were made in the kept folder),
+    /// the program's runs told while the window holds it, then the row
+    /// checked at once as a person's. The kept folder is never read,
+    /// changed or removed. A failure before the save changes nothing.
+    ///
+    /// # Errors
+    /// [`SignInError::NoKeptFolder`] when the record keeps no folder of the
+    /// program's; [`SignInError::TurnInProgress`],
+    /// [`SignInError::FolderNotMade`] and [`SignInError::Save`].
+    pub async fn move_sign_in(
+        &self,
+        program: AgentProgram,
+        sessions: &dyn AgentSessions,
+    ) -> Result<(), SignInError> {
+        let _one_change = self.inner.settings.lock().await;
+        let record = self.inner.record().await;
+        if record.own_folder_of(program).is_none() {
+            return Err(SignInError::NoKeptFolder { program });
+        }
+        let window = quiet(sessions, program).await?;
+        if self.inner.sources.offers_own_folder(program)
+            && record.assignment(program).choice == SignInChoice::OwnFolder
+        {
+            self.inner
+                .sources
+                .make_own_folder(program)
+                .map_err(SignInError::FolderNotMade)?;
+        }
+        let mut next = record;
+        next.clear_own_folder(program);
+        self.inner
+            .sources
+            .save_forgetting(&next, window.agents())
+            .await
+            .map_err(SignInError::Save)?;
+        self.inner.lock().record = Some(next);
+        self.inner.sources.home_folder_again(program);
+        drop(window);
+        tracing::info!(
+            program = program.name(),
+            "a sign-in moved to this home's own folder"
+        );
+        self.after_assignment(program).await;
+        Ok(())
+    }
+
     /// An own folder is not for a program with none, and not while the file
     /// names one of the program's sign-in variables (names only, from the
     /// overview's row).

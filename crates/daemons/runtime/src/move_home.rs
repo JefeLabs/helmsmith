@@ -86,16 +86,18 @@ pub struct MovePlan {
     pub stamp: String,
 }
 
-/// Why a move cannot start, by agent or by home.
+/// Why a move cannot start, by agent or by home. An agent is given by its
+/// id and the name its row holds, so the app can name it in a home it is
+/// not connected to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "blocker", rename_all = "snake_case")]
 pub enum Blocker {
     /// An open agent with a working copy in the home.
-    OpenWorkingCopy { agent: AgentId },
+    OpenWorkingCopy { agent: AgentId, name: String },
     /// An open agent that works in a container.
-    OpenContainer { agent: AgentId },
+    OpenContainer { agent: AgentId, name: String },
     /// An open agent that works in a sandbox.
-    OpenSandbox { agent: AgentId },
+    OpenSandbox { agent: AgentId, name: String },
     /// A daemon holds the home.
     DaemonRunning { home: PathBuf },
     /// A nested home under the old home that the plan does not name.
@@ -336,15 +338,16 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
             let Ok(agent) = AgentId::from_str(&id) else {
                 continue;
             };
+            let name: String = row.try_get("name")?;
             let isolation: String = row.try_get("isolation")?;
             let sandboxed: bool = row.try_get("sandboxed")?;
             let has_set: bool = row.try_get("has_set")?;
             if sandboxed {
-                found.push(Blocker::OpenSandbox { agent });
+                found.push(Blocker::OpenSandbox { agent, name });
             } else if isolation == "container" {
-                found.push(Blocker::OpenContainer { agent });
+                found.push(Blocker::OpenContainer { agent, name });
             } else if isolation == "worktree" || has_set {
-                found.push(Blocker::OpenWorkingCopy { agent });
+                found.push(Blocker::OpenWorkingCopy { agent, name });
             }
         }
         conn.close().await?;
@@ -433,7 +436,7 @@ async fn open_agents_query(conn: &mut SqliteConnection) -> Result<String, sqlx::
     };
     let has_set = if has("has_set") { "has_set" } else { "0" };
     Ok(format!(
-        "SELECT id, {isolation} AS isolation, {sandboxed} AS sandboxed, {has_set} AS has_set \
+        "SELECT id, name, {isolation} AS isolation, {sandboxed} AS sandboxed, {has_set} AS has_set \
          FROM agents WHERE closed_at IS NULL ORDER BY created_at, id"
     ))
 }

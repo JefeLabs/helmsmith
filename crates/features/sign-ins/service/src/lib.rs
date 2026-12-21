@@ -322,6 +322,12 @@ pub trait SignInSources: Send + Sync + 'static {
     /// folder cannot be made.
     fn make_own_folder(&self, program: AgentProgram) -> std::io::Result<()>;
 
+    /// `program`'s folder kept in the old data folder was just forgotten
+    /// (the record no longer stores it): from now on its runs use its own
+    /// folder in this daemon's home. agy's folder is given to agy at each
+    /// run, so it is changed here; the others read the record at each run.
+    fn home_folder_again(&self, program: AgentProgram);
+
     /// Signs `program` out of its own sign-in folder: Claude Code's
     /// `auth logout`, run as the program's agents run it, in an environment
     /// that names the folder variable with exactly the daemon's own folder
@@ -366,6 +372,9 @@ pub enum SignInError {
     /// A sign-out of a program whose sign-in is not the daemon's own folder.
     #[error("Only this daemon's own sign-in folder can be signed out from here.")]
     NotOwnFolder,
+    /// A move of a sign-in whose folder was not kept in the old data folder.
+    #[error("{}'s sign-in is not in a folder kept from the old data folder, so there is nothing to move.", .program.name())]
+    NoKeptFolder { program: AgentProgram },
     /// A sign-out of a program the daemon cannot run (E1's sentence).
     #[error("{0}")]
     ProgramUnavailable(String),
@@ -2084,6 +2093,8 @@ mod tests {
         fn make_own_folder(&self, _program: AgentProgram) -> std::io::Result<()> {
             Ok(())
         }
+
+        fn home_folder_again(&self, _program: AgentProgram) {}
 
         async fn sign_out(&self, _program: AgentProgram) -> Result<(), SignInError> {
             Ok(())

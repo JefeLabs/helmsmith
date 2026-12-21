@@ -115,6 +115,7 @@ pub fn claude_row(choice: SignInChoice, variables: &[&str]) -> SignIn {
             ends_by: None,
             last_turn: None,
             hold: None,
+            kept: None,
         }),
     }
 }
@@ -228,6 +229,7 @@ pub enum SignInCall {
     Interval(Option<u32>),
     SignOut(AgentProgram),
     TryAgain(AgentProgram),
+    MoveSignIn(AgentProgram),
     Assign(Vec<AssignStep>),
 }
 
@@ -265,6 +267,7 @@ impl SignInReply {
                     SignInCall::Check(_)
                         | SignInCall::Interval(_)
                         | SignInCall::SignOut(_)
+                        | SignInCall::MoveSignIn(_)
                         | SignInCall::Assign(_),
                     SignInReply::Done
                 )
@@ -405,6 +408,14 @@ impl SignInCommands for FakeSignIns {
     fn sign_agents_out(&self, program: AgentProgram) -> SignInAnswer<()> {
         self.reply(
             SignInCall::SignOut(program),
+            SignInReply::done,
+            link_stopped,
+        )
+    }
+
+    fn move_sign_in(&self, program: AgentProgram) -> SignInAnswer<()> {
+        self.reply(
+            SignInCall::MoveSignIn(program),
             SignInReply::done,
             link_stopped,
         )

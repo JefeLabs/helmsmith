@@ -6,6 +6,7 @@ pub mod calls;
 pub mod check_vm;
 pub mod choices;
 pub mod connection;
+pub mod data_folder;
 pub mod form_vm;
 pub mod install_vm;
 pub mod link_types;

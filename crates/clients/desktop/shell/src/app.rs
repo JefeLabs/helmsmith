@@ -53,6 +53,10 @@ pub struct AppConfig {
     /// The `ssh` program a runtime on another machine is reached with.
     /// `helmsmith` names the system's `ssh`; tests name `fake-ssh`.
     pub ssh_program: PathBuf,
+    /// How the data folder was found, when it was not given (`--home`, a
+    /// variable): the move of the data folder is offered from it
+    /// ([`crate::data_folder::DataFolderMove`]). `None` in every test.
+    pub data_folder: Option<crate::desktop_model::data_folder::DataFolder>,
 }
 
 /// The shell of `workspace` at its usable runtime `runtime`, whose folder on
@@ -266,6 +270,14 @@ fn open_main_window(
     };
     let options = main_window_options(Some(window_bounds), display_id);
     let remote = remote_options(&app, daemons_dir_env);
+    if let Some(folder) = app.data_folder.clone() {
+        cx.set_global(crate::data_folder::DataFolderMove {
+            folder,
+            app_home: app_home.clone(),
+            daemon_bin: app.daemon_bin.clone(),
+            root: None,
+        });
+    }
     let shells: ShellFactory = Box::new(move |workspace, runtime, folder| {
         let mut options = shell_options(&app, features, workspace, runtime, folder);
         options.page_origin = Some(page_origin.clone());
@@ -290,6 +302,10 @@ fn open_main_window(
                 window,
                 cx,
             );
+            let weak = cx.entity().downgrade();
+            if cx.has_global::<crate::data_folder::DataFolderMove>() {
+                cx.global_mut::<crate::data_folder::DataFolderMove>().root = Some(weak);
+            }
             // Said once, here: a root never told runs no steps.
             root.lock_is(lock, cx);
             root

@@ -372,10 +372,16 @@ pub enum SettingsSection {
     /// Runtime scope: the daemon's prompt-based operations, a person's own
     /// with Edit… and Delete….
     PromptOperations,
+    /// App scope: the move of the data folder from the folder the app used
+    /// before it was renamed. Drawn last, and only in an app that found its
+    /// data folder by default, so it is not in [`SettingsSection::ALL`].
+    DataFolder,
 }
 
 impl SettingsSection {
-    /// Every section, in the pane's order (the order is the scroll index).
+    /// Every section of every app, in the pane's order (the order is the
+    /// scroll index); [`SettingsSection::DataFolder`] comes after them when
+    /// it is drawn.
     pub const ALL: [SettingsSection; 7] = [
         SettingsSection::Appearance,
         SettingsSection::AgentDefaults,
@@ -396,6 +402,7 @@ impl SettingsSection {
             SettingsSection::Repositories => "Source repositories",
             SettingsSection::Limits => "Limits",
             SettingsSection::PromptOperations => "Prompt-based operations",
+            SettingsSection::DataFolder => "Data folder",
         }
     }
 
@@ -409,6 +416,7 @@ impl SettingsSection {
             SettingsSection::Repositories => "repositories",
             SettingsSection::Limits => "limits",
             SettingsSection::PromptOperations => "prompt_operations",
+            SettingsSection::DataFolder => "data_folder",
         }
     }
 
@@ -416,6 +424,7 @@ impl SettingsSection {
     pub fn parse(text: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
+            .chain([SettingsSection::DataFolder])
             .find(|section| section.as_str() == text)
     }
 
@@ -429,6 +438,7 @@ impl SettingsSection {
             SettingsSection::Repositories => 4,
             SettingsSection::Limits => 5,
             SettingsSection::PromptOperations => 6,
+            SettingsSection::DataFolder => 7,
         }
     }
 }

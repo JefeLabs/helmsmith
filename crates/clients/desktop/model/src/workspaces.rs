@@ -1307,6 +1307,24 @@ pub fn workspace_folder(app_home: &Path, id: &WorkspaceId) -> PathBuf {
     }
 }
 
+/// The Workspaces that have a folder of their own in `app_home`, listed or
+/// not (removing a Workspace deletes nothing), by the folder's name: each
+/// folder of `<app home>/app-workspaces/` whose name is a Workspace's id
+/// other than `local`. Sorted; none when the folder cannot be read.
+pub fn workspace_ids_on_disk(app_home: &Path) -> Vec<WorkspaceId> {
+    let Ok(entries) = fs::read_dir(app_home.join(WORKSPACES_FOLDER)) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<WorkspaceId> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| WorkspaceId::parse(entry.file_name().to_str()?))
+        .filter(|id| !id.is_local())
+        .collect();
+    ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    ids
+}
+
 /// Which sign-in folders a Workspace's folder holds ([`sign_in_folders`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SignInFolders {

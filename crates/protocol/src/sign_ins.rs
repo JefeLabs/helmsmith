@@ -288,6 +288,24 @@ pub struct AgentsSignIn {
     /// (`limit` and `failing` included); `null` while the program is not
     /// held.
     pub hold: Option<SignInHold>,
+    /// The program signs in from a folder that stayed in the old data folder
+    /// when the data folder moved (Claude Code's own folder, agy's folder):
+    /// whether that folder is still there. `null` when the program uses its
+    /// own folder in this daemon's home, or none.
+    #[serde(default)]
+    pub kept: Option<KeptFolder>,
+}
+
+/// Whether a sign-in folder kept in the old data folder is still there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum KeptFolder {
+    /// The folder is there: the program still signs in from it.
+    There,
+    /// The folder is gone: the program cannot start until it is signed in
+    /// again in this daemon's home.
+    Gone,
 }
 
 impl fmt::Debug for AgentsSignIn {
@@ -304,6 +322,7 @@ impl fmt::Debug for AgentsSignIn {
             .field("ends_by", &self.ends_by)
             .field("last_turn", &self.last_turn)
             .field("hold", &self.hold)
+            .field("kept", &self.kept)
             .finish()
     }
 }
@@ -594,6 +613,7 @@ mod tests {
                 ends_by: Some(EndsBy::Login),
                 last_turn: None,
                 hold: None,
+                kept: None,
             }),
         }
     }
@@ -649,7 +669,7 @@ mod tests {
                 "assigned_on": null, "auth_method": "claude.ai",
                 "account": {"email": "owner@example.com", "organization": "Example Org", "subscription": "max"},
                 "ends_at": "2026-12-20T17:04:11Z", "ends_by": "login",
-                "last_turn": null, "hold": null
+                "last_turn": null, "hold": null, "kept": null
             })
         );
         assert_eq!(
@@ -682,6 +702,14 @@ mod tests {
         assert_eq!(later.hold.unwrap().reason, SignInHoldReason::Refused);
         assert_eq!(later.last_turn.unwrap().found, TurnFound::Refused);
         assert_eq!(later.assigned_on, NaiveDate::from_ymd_opt(2026, 11, 29));
+        // an older row has no `kept`: none was kept
+        assert_eq!(later.kept, None);
+        let kept: AgentsSignIn = serde_json::from_value(json!({
+        "choice": "machine", "variables": [], "folder": null, "label": null,
+        "assigned_on": null, "auth_method": null, "account": null, "ends_at": null,
+        "ends_by": null, "last_turn": null, "hold": null, "kept": "gone"}))
+        .unwrap();
+        assert_eq!(kept.kept, Some(KeptFolder::Gone));
     }
 
     #[test]

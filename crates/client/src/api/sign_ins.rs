@@ -93,4 +93,21 @@ impl Client {
         self.send_mutation(self.http.post(url).json(&serde_json::json!({})))
             .await
     }
+
+    /// `POST /v1/sign-ins/agents/{program}/move-sign-in` with `{}`: moves
+    /// the program's sign-in from the folder a move of the data folder kept
+    /// in the old one to its own folder in the daemon's home. 204 once kept;
+    /// the program's row is checked again.
+    ///
+    /// # Errors
+    /// [`ClientError`]: 409 `no_kept_folder` when no folder was kept,
+    /// `turn_in_progress` while a turn of the program runs.
+    pub async fn move_sign_in(&self, program: AgentProgram) -> Result<(), ClientError> {
+        let url = self.url(&format!(
+            "/v1/sign-ins/agents/{}/move-sign-in",
+            program.adapter()
+        ));
+        self.send_mutation(self.http.post(url).json(&serde_json::json!({})))
+            .await
+    }
 }

@@ -36,6 +36,10 @@ pub fn routes(state: SignInRoutes) -> Router {
             "/v1/sign-ins/agents/{program}/sign-out",
             post(post_sign_in_agents_sign_out),
         )
+        .route(
+            "/v1/sign-ins/agents/{program}/move-sign-in",
+            post(post_sign_in_agents_move),
+        )
         .with_state(state)
 }
 
@@ -149,6 +153,31 @@ pub(super) async fn post_sign_in_agents_sign_out(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Moves the program's sign-in from the folder kept in the old data folder
+/// to its own folder in this daemon's home, and answers 204; the program's
+/// row is checked again at once as a person's. The body is `{}`. Detached,
+/// as every write: a client that gives up cannot cancel a move half way. A
+/// refusal answers a fixed sentence, never a path.
+pub(super) async fn post_sign_in_agents_move(
+    State(s): State<SignInRoutes>,
+    ApiPath(word): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<StatusCode, ApiError> {
+    let program = program_of(&word)?;
+    let service = sign_in_service(&s)?;
+    let value: serde_json::Value =
+        json_object(&body).ok_or_else(|| ApiError::bad_request(SIGN_OUT_BODY))?;
+    if !value.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Err(ApiError::bad_request(SIGN_OUT_BODY));
+    }
+    let sessions = Arc::clone(&s.sessions);
+    detached(&s.tasks, async move {
+        service.move_sign_in(program, sessions.as_ref()).await
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Keeps what the body assigns to the program's agents and answers 204; the
 /// program's row is checked again at once as a person's. Every member of the
 /// body is required, and any other member is refused. Detached, as every
@@ -188,6 +217,7 @@ impl From<SignInError> for ApiError {
             SignInError::OwnFolderNotOffered => (S::CONFLICT, "own_folder_not_offered"),
             SignInError::TurnInProgress { .. } => (S::CONFLICT, "turn_in_progress"),
             SignInError::NotOwnFolder => (S::CONFLICT, "not_own_folder"),
+            SignInError::NoKeptFolder { .. } => (S::CONFLICT, "no_kept_folder"),
             SignInError::ProgramUnavailable(_) => (S::CONFLICT, "program_unavailable"),
             SignInError::EnvUnresolved(_) => (S::CONFLICT, "agent_env_unresolved"),
             SignInError::CommandFailed { .. }

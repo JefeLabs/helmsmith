@@ -1175,6 +1175,14 @@ impl Shell {
             .update(cx, |conn, cx| conn.stop_link(cx));
     }
 
+    /// Stops the shell's link to its daemon, which is left running: what a
+    /// move of the data folder does first, before it stops the daemon.
+    pub fn stop_link(&self, cx: &mut App) {
+        self.services
+            .connection
+            .update(cx, |conn, cx| conn.stop_link(cx));
+    }
+
     /// Shuts the tab host down (once, whichever of quit and close comes
     /// first).
     fn shut_down_tabs(&self, cx: &mut App) {

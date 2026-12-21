@@ -223,6 +223,17 @@ pub fn renew_id(id: &str) -> ElementId {
     row_part(SignInPlace::Settings, id, "renew")
 }
 
+/// A row's Move this sign-in, or Sign in to agy again (Settings only).
+pub fn move_sign_in_id(id: &str) -> ElementId {
+    row_part(SignInPlace::Settings, id, "move-sign-in")
+}
+
+/// The line that says a row's sign-in is in a folder kept from before the
+/// rename.
+pub fn sign_in_kept_id(place: SignInPlace, id: &str) -> ElementId {
+    row_part(place, id, "kept")
+}
+
 /// A row's Try again.
 pub fn try_again_id(place: SignInPlace, id: &str) -> ElementId {
     row_part(place, id, "try-again")
@@ -258,6 +269,8 @@ pub enum Asked {
     Interval,
     SignOut,
     TryAgain,
+    /// Move this sign-in.
+    MoveSignIn,
     /// The Assign form's Save (its failure is logged with how many calls
     /// were made, by the form).
     Assign,
@@ -271,6 +284,7 @@ impl Asked {
             Asked::Interval => "interval",
             Asked::SignOut => "sign out",
             Asked::TryAgain => "try again",
+            Asked::MoveSignIn => "move sign-in",
             Asked::Assign => "assign",
         }
     }
@@ -280,7 +294,9 @@ impl Asked {
     /// (a change of the interval).
     fn goes_on(self) -> Option<&'static str> {
         match self {
-            Asked::Check | Asked::SignOut | Asked::TryAgain => Some(SIGN_IN_CHECK_GOES_ON_TEXT),
+            Asked::Check | Asked::SignOut | Asked::TryAgain | Asked::MoveSignIn => {
+                Some(SIGN_IN_CHECK_GOES_ON_TEXT)
+            }
             Asked::CheckAll | Asked::Assign => Some(ASSIGN_GOES_ON_TEXT),
             Asked::Interval => None,
         }
@@ -427,6 +443,7 @@ pub struct SignInRows {
     checks: CommandMap<String>,
     sign_outs: CommandMap<String>,
     tries: CommandMap<String>,
+    moves: CommandMap<String>,
     errors: BTreeMap<String, ErrorLine>,
     /// The panel open under each row.
     panels: BTreeMap<String, Panel>,
@@ -577,6 +594,7 @@ impl SignInRows {
                     this.checks.give_up_all();
                     this.sign_outs.give_up_all();
                     this.tries.give_up_all();
+                    this.moves.give_up_all();
                     this.probes.clear();
                     // No question or steps are kept over a lost link.
                     this.panels.clear();
@@ -594,6 +612,7 @@ impl SignInRows {
             checks: CommandMap::new(),
             sign_outs: CommandMap::new(),
             tries: CommandMap::new(),
+            moves: CommandMap::new(),
             errors: BTreeMap::new(),
             panels: BTreeMap::new(),
             probes: BTreeMap::new(),
@@ -890,6 +909,49 @@ impl SignInRows {
         );
     }
 
+    /// Move this sign-in (or Sign in to agy again) on the row `id`: the
+    /// daemon forgets the folder kept from before the rename and uses the
+    /// runtime's own; once it answers, the row's Sign in steps open, as
+    /// Sign in opens them.
+    fn move_sign_in(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.moves.contains_key(&id) {
+            return;
+        }
+        let program = self.overview_row(&id, cx).and_then(|row| row.program);
+        let Some(program) = program else {
+            return;
+        };
+        let Some((command, timeout)) =
+            self.prepare(&id, cx, |commands| commands.move_sign_in(program))
+        else {
+            return;
+        };
+        tracing::debug!("moving a sign-in to the runtime's own folder");
+        self.moves.spawn_in(
+            |this| &mut this.moves,
+            id,
+            timeout,
+            command,
+            window,
+            cx,
+            |this, id, outcome, _, cx| this.moved_sign_in(id, outcome, cx),
+        );
+    }
+
+    /// Move this sign-in was answered: the row's Sign in steps open, or
+    /// the line that says why not shows under it.
+    fn moved_sign_in(&mut self, id: String, outcome: CommandOutcome<()>, cx: &mut Context<Self>) {
+        match heard(outcome, Asked::MoveSignIn) {
+            Heard::Answered(()) => {
+                self.panels.insert(id, Panel::SignIn);
+            }
+            Heard::Said(line) => {
+                self.errors.insert(id, line);
+            }
+        }
+        cx.notify();
+    }
+
     /// Try again was answered: when the daemon says the program is being
     /// probed, its row keeps the hold and the last turn it has now, and
     /// says so until either changes.
@@ -1027,8 +1089,9 @@ impl SignInRows {
         } else {
             None
         };
-        let lines: [(Option<&String>, LineId); 5] = [
+        let lines: [(Option<&String>, LineId); 6] = [
             (row.message.as_ref(), sign_in_message_id),
+            (row.kept.as_ref(), sign_in_kept_id),
             (row.account.as_ref(), sign_in_account_id),
             (row.assignment.as_ref(), sign_in_assignment_id),
             (row.ends.as_ref(), sign_in_ends_id),
@@ -1168,6 +1231,22 @@ impl SignInRows {
             }
             if row.renew {
                 buttons.push(self.form_button(FormButton::Renew, &row.id, RENEW_LABEL, cx));
+            }
+            if let Some(label) = row.move_sign_in {
+                let owned = row.id.clone();
+                let moving = self.moves.contains_key(&row.id);
+                buttons.push(
+                    Button::new(move_sign_in_id(id))
+                        .label(label)
+                        .outline()
+                        .small()
+                        .loading(moving)
+                        .disabled(moving)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.move_sign_in(owned.clone(), window, cx)
+                        }))
+                        .into_any_element(),
+                );
             }
         }
         h_flex().flex_wrap().gap_2().pt_1().children(buttons)

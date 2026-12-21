@@ -1067,6 +1067,7 @@ mod every_route {
         ("PUT", "/v1/sign-ins/settings"),
         ("PUT", "/v1/sign-ins/agents/x"),
         ("POST", "/v1/sign-ins/agents/x/sign-out"),
+        ("POST", "/v1/sign-ins/agents/x/move-sign-in"),
         ("POST", "/v1/monitors"),
         ("GET", "/v1/monitors"),
         ("GET", "/v1/monitors/x"),

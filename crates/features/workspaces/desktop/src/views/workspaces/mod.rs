@@ -69,6 +69,7 @@ mod card;
 mod check;
 mod daemon_log;
 mod form;
+pub mod move_card;
 mod remove;
 mod sign_ins_popover;
 mod start_page;
@@ -269,6 +270,8 @@ pub struct WorkspacesPage {
     /// aside while the log's panel is in their place, and shown again when
     /// it goes. `None` for a log read from a runtime's menu.
     steps_aside: Option<StepsVm>,
+    /// The data folder's card, while the move or its Done is offered.
+    data_folder: Option<gpui_kit::Entity<move_card::DataFolderCard>>,
     /// The panel's own focus, which it takes as it is shown.
     panel_focus: FocusHandle,
     /// The panel, scrolled into view as it is shown.
@@ -296,6 +299,7 @@ impl WorkspacesPage {
             steps: None,
             log: None,
             steps_aside: None,
+            data_folder: move_card::data_folder_card(cx),
             panel_focus: cx.focus_handle(),
             panel_part: Part::new(window, cx),
             operation_error: None,
@@ -1417,6 +1421,7 @@ impl Render for WorkspacesPage {
                             )
                             .children(new_workspace),
                     )
+                    .children(self.data_folder.clone())
                     .children(notice)
                     .children(form)
                     .children(panel)

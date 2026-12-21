@@ -63,6 +63,9 @@ pub trait SignInCommands {
     fn sign_agents_out(&self, program: AgentProgram) -> SignInAnswer<()>;
     /// Ends `program`'s hold on the daemon and starts its probe.
     fn try_again(&self, program: AgentProgram) -> SignInAnswer<ProgramsStatus>;
+    /// Move this sign-in: the daemon forgets the folder `program` kept in
+    /// the old data folder and uses its own; the sign-ins are read again.
+    fn move_sign_in(&self, program: AgentProgram) -> SignInAnswer<()>;
     /// Sends `steps` one after another, on the link's runtime, and stops at
     /// the first refusal.
     fn assign(&self, steps: Vec<AssignStep>) -> LocalBoxFuture<'static, Result<(), AssignError>>;
@@ -127,6 +130,16 @@ impl SignInCommands for DaemonLink {
         self.runner()
             .run(move |c, tx| async move {
                 let edit = c.sign_agents_out(program);
+                edited(&c, &tx, LIMITS_READ_TIMEOUT, edit, &known).await
+            })
+            .boxed_local()
+    }
+
+    fn move_sign_in(&self, program: AgentProgram) -> SignInAnswer<()> {
+        let known = self.runner().known(Known::SignIns);
+        self.runner()
+            .run(move |c, tx| async move {
+                let edit = c.move_sign_in(program);
                 edited(&c, &tx, LIMITS_READ_TIMEOUT, edit, &known).await
             })
             .boxed_local()

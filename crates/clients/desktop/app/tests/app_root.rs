@@ -261,6 +261,7 @@ fn missing_daemon_shells(home: &Path) -> ShellFactory {
         daemon_bin: home.join("bin").join("helmsmithd"),
         version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: home.join("bin").join("no-ssh"),
+        data_folder: None,
     };
     Box::new(move |workspace, runtime, folder| {
         let mut options = shell_options(
@@ -6019,6 +6020,7 @@ fn reopening_a_stopped_workspace_drops_its_old_link_first(cx: &mut TestAppContex
         daemon_bin: home.join("bin").join("helmsmithd"),
         version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: fake.ssh().program().to_owned(),
+        data_folder: None,
     };
     type Remotes = Asked<std::sync::Weak<dyn Remote>>;
     fn alive(remotes: &Remotes) -> usize {
@@ -6221,6 +6223,7 @@ fn ssh_entries_this_version_cannot_read_are_kept_and_never_reach_ssh(cx: &mut Te
         daemon_bin: home.join("bin").join("helmsmithd"),
         version: helmsmith_protocol::VERSION.to_owned(),
         ssh_program: fake.ssh().program().to_owned(),
+        data_folder: None,
     };
     let (mut offline, _) = offline_shells(&home, |_| vec![]);
     let shells: ShellFactory = Box::new(move |workspace, runtime, folder| match &runtime.place {

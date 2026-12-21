@@ -718,6 +718,8 @@ fn agents_part(facts: &AgentsFacts<'_>) -> AgentsSignIn {
             reason: hold.reason.into(),
             since: hold.since,
         }),
+        // Set by the sources, which read the record's kept folder.
+        kept: None,
     }
 }
 

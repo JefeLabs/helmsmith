@@ -87,6 +87,12 @@ pub enum EnsureError {
          start. Quit it and try again."
     )]
     OldDaemonDidNotStop,
+    /// A daemon held the home and did not stop when asked
+    /// ([`stop_daemon`]): it did not prove it holds the home's token, so it
+    /// was not signalled, or it still held the home at the deadline. It is
+    /// never killed. No path is named.
+    #[error("The daemon on this home did not stop. Quit it and try again.")]
+    DaemonDidNotStop,
     /// No daemon answered before the deadline. `log` is where the output of
     /// a daemon started for this home goes.
     #[error("helmsmithd did not become ready in time; see {}", log.display())]
@@ -272,16 +278,59 @@ fn program_name(pid: u32) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Stops the old daemon `pid`, which proved it holds the home's token: a
-/// SIGTERM, which it answers by stopping in order, then a wait until the
-/// home's instance lock is free, or `deadline`. Never a SIGKILL: one that
-/// still holds the home at `deadline` is left, and
-/// [`EnsureError::OldDaemonDidNotStop`] says so.
+/// Stops the old daemon `pid`, which proved it holds the home's token
+/// ([`term_and_wait`]); [`EnsureError::OldDaemonDidNotStop`] when it still
+/// holds the home at `deadline`.
 async fn stop_old_daemon(home: &Path, pid: u32, deadline: Instant) -> Result<(), EnsureError> {
     tracing::info!(
         pid,
         "a daemon of the old name ({OLD_DAEMON_PROGRAM}) runs on this home; stopping it"
     );
+    if term_and_wait(home, pid, deadline).await? {
+        Ok(())
+    } else {
+        Err(EnsureError::OldDaemonDidNotStop)
+    }
+}
+
+/// Stops the daemon that holds `home`, whatever its name, and returns once
+/// the home's instance lock is free: what a move of the home needs. Nothing
+/// is done when no daemon holds the home. A daemon is signalled only once it
+/// proved it holds the home's token (the identity challenge), then waited
+/// for at most `within` ([`term_and_wait`]). Never a SIGKILL.
+///
+/// # Errors
+/// [`EnsureError::DaemonDidNotStop`] when the daemon holding the home did
+/// not prove the token (it is not signalled) or still holds the home after
+/// `within`; [`EnsureError::Io`] when the home's lock or lockfile cannot be
+/// read.
+pub async fn stop_daemon(home: &Path, within: Duration) -> Result<(), EnsureError> {
+    let deadline = Instant::now() + within;
+    if probe_instance_lock(home).await? == LockProbe::Free {
+        return Ok(());
+    }
+    let http = Client::build_http(Duration::from_secs(5));
+    let proved = match lockfile_async(home).await? {
+        Some(info) => (daemon_process_alive(info.pid).await && verify_identity(&info, &http).await)
+            .then_some(info.pid),
+        None => None,
+    };
+    let Some(pid) = proved else {
+        return Err(EnsureError::DaemonDidNotStop);
+    };
+    tracing::info!(pid, "stopping the daemon on a home");
+    if term_and_wait(home, pid, deadline).await? {
+        Ok(())
+    } else {
+        Err(EnsureError::DaemonDidNotStop)
+    }
+}
+
+/// A SIGTERM to `pid`, which a daemon answers by stopping in order, then a
+/// wait until `home`'s instance lock is free, or `deadline`: true once it
+/// is free. Never a SIGKILL: one that still holds the home at `deadline` is
+/// left.
+async fn term_and_wait(home: &Path, pid: u32, deadline: Instant) -> Result<bool, EnsureError> {
     #[cfg(unix)]
     if let Some(pid) = i32::try_from(pid)
         .ok()
@@ -291,14 +340,11 @@ async fn stop_old_daemon(home: &Path, pid: u32, deadline: Instant) -> Result<(),
     }
     while Instant::now() < deadline {
         if probe_instance_lock(home).await? == LockProbe::Free {
-            return Ok(());
+            return Ok(true);
         }
         tokio::time::sleep(POLL).await;
     }
-    if probe_instance_lock(home).await? == LockProbe::Free {
-        return Ok(());
-    }
-    Err(EnsureError::OldDaemonDidNotStop)
+    Ok(probe_instance_lock(home).await? == LockProbe::Free)
 }
 
 /// Reads the lockfile on a blocking thread; `None` when absent or unparseable JSON.

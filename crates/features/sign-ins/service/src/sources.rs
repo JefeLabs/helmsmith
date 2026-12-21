@@ -29,7 +29,7 @@ use super::claude::{
     run_auth_status, unusable_outcome, StatusRun, FOLDER_NOT_MADE, LOGOUT_ARGS, LOGOUT_TIMEOUT,
 };
 use super::declared::{check_secrets, declared_outcome, run_declared};
-use super::folders::{make_own_folder, own_folder, stored_folder_is_there};
+use super::folders::{kept_folder, make_own_folder, own_folder, stored_folder_is_there};
 use super::found::{expected_source, ExpectedSource};
 use super::record::{self, upgrade, SignInsRecord};
 use super::rows::{agents_row, ordered, plugin_row, provider_row, AgentsFacts, HoldView};
@@ -234,7 +234,7 @@ impl DaemonSources {
                 let folder = (assignment.choice == SignInChoice::OwnFolder)
                     .then(|| own_folder(record.own_folder_of(*program), &self.home, *program))
                     .flatten();
-                agents_row(&AgentsFacts {
+                let mut plan = agents_row(&AgentsFacts {
                     program: *program,
                     label: command.map_or(program.name(), |command| command.label.as_str()),
                     command: command.map_or(program.adapter(), |command| command.name.as_str()),
@@ -247,7 +247,11 @@ impl DaemonSources {
                         .as_ref()
                         .map(HoldView::of),
                     gone,
-                })
+                });
+                if let Some(agents) = plan.row.agents.as_mut() {
+                    agents.kept = kept_folder(record, *program);
+                }
+                plan
             })
             .collect()
     }
@@ -801,6 +805,16 @@ impl SignInSources for DaemonSources {
         let folder = own_folder(None, &self.home, program)
             .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no own folder"))?;
         make_own_folder(&folder)
+    }
+
+    fn home_folder_again(&self, program: AgentProgram) {
+        if program == AgentProgram::Agy {
+            let paths = helmsmith_kernel::paths::Paths {
+                home: self.home.clone(),
+            };
+            self.programs
+                .set_agy_folders(helmsmith_agent_agy::agy::AgyFolders::of(&paths));
+        }
     }
 
     async fn sign_out(&self, program: AgentProgram) -> Result<(), SignInError> {
