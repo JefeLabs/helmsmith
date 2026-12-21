@@ -57,7 +57,7 @@ use helmsmith_flow_spec::check::CheckedFlow;
 use helmsmith_flow_spec::run::RejectionPayload;
 use helmsmith_flow_spec::{StepKind, TaskStep};
 use helmsmith_protocol::flow_run::{MergeHow, NeedsYouReason};
-use helmsmith_protocol::ids::{FlowRunId, IntentId};
+use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -90,6 +90,13 @@ pub enum StepEvent {
     },
     /// The attempt runs again after waiting on the person.
     Resumed,
+    /// The attempt's step intent, and its agent once made: written on its
+    /// row whatever its state (a short first turn can end before the agent
+    /// is told made), with nothing else changed and the row's version kept.
+    Working {
+        intent_id: IntentId,
+        agent_id: Option<AgentId>,
+    },
 }
 
 /// Where an attempt is, as its runner knows it after a restart.
@@ -131,6 +138,8 @@ pub struct StepStart {
     pub attempt: u32,
     pub input: String,
     pub reason: StartReason,
+    /// The run's guidance (`$.steering`), each entry as the person gave it.
+    pub guidance: Vec<String>,
 }
 
 /// A person's action on an attempt.
@@ -208,7 +217,7 @@ pub const PUBLISH_NOT_BUILT: &str = "Publish steps are not run by this Helmsmith
 /// The sentence of an approval this build does not run yet.
 pub const APPROVAL_NOT_BUILT: &str = "Approvals are not run by this Helmsmith yet.";
 /// What a runner that runs nothing answers a start or an action.
-const RUNS_NOTHING: &str = "This Helmsmith does not run this step yet.";
+pub(crate) const RUNS_NOTHING: &str = "This Helmsmith does not run this step yet.";
 
 /// The daemon's runner until agents and publish run. `runs` refuses every
 /// kind it is asked about (the engine runs trigger, gate and transform
@@ -366,7 +375,8 @@ impl EngineError {
 /// Applies one event: changes `run`'s rows and state, runs the steps the
 /// engine runs itself, and answers what the runner must start or stop, in
 /// order. An event for an attempt that is not live, or for a step id the
-/// flow lacks, changes nothing and answers no action. Sets
+/// flow lacks, changes nothing and answers no action; but `Working`, which
+/// writes its attempt's ids whatever the attempt's or the run's state. Sets
 /// `run.row.version` one higher, and every row it writes to that version,
 /// when it changes anything.
 pub(crate) fn apply(run: &mut Run, event: Event, ctx: &Ctx) -> Vec<Action> {

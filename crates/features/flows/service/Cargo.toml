@@ -16,10 +16,12 @@ test-util = ["helmsmith-kernel/test-util"]
 # The flows feature of the daemon: the flows a runtime keeps, read from and
 # saved to META's `flows/` folder through git plumbing alone (never the
 # person's checkout), or kept in the runtime's own folder without META;
-# checked with flow-spec, and their routes; and a flow's runs on intents.
-# It depends on the protocol, the contracts, the kernel, and the intents',
+# checked with flow-spec, and their routes; and a flow's runs on intents,
+# whose agent steps run as step intents with step agents. It depends on the
+# protocol, the contracts, the kernel, and the intents', the agents',
 # feedback's and the repositories' services only.
 [dependencies]
+helmsmith-agents-service.workspace = true
 helmsmith-feedback-service.workspace = true
 helmsmith-flow-spec.workspace = true
 helmsmith-intents-service.workspace = true

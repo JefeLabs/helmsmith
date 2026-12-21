@@ -132,6 +132,7 @@ mod commit;
 mod credential;
 mod exec;
 mod inspect;
+mod merge;
 mod repo;
 mod sandbox;
 mod worktree;
@@ -151,6 +152,8 @@ pub use credential::*;
 pub use exec::*;
 #[allow(unused_imports)]
 pub use inspect::*;
+#[allow(unused_imports)]
+pub use merge::*;
 #[allow(unused_imports)]
 pub use repo::*;
 #[allow(unused_imports)]

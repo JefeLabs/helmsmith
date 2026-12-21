@@ -20,6 +20,7 @@ pub mod rows;
 pub mod runs;
 mod runtime_folder;
 mod save;
+pub mod steps;
 
 /// The flows' routes.
 pub mod routes {
@@ -33,7 +34,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use helmsmith_feedback_service::{meta_repo, FeedbackService};
-use helmsmith_flow_spec::run_table::Programs;
+use helmsmith_flow_spec::run_table::{Program, Programs};
 use helmsmith_kernel::events::EventBus;
 use helmsmith_kernel::paths::{ensure_private_real_dir, Paths};
 use helmsmith_kernel::store::Store;
@@ -73,6 +74,13 @@ const TMP_FOLDER: &str = "flows-tmp";
 #[async_trait::async_trait]
 pub trait ProgramsHere: Send + Sync {
     async fn programs(&self) -> Programs;
+
+    /// The models `program` offers here, when known. The daemon's answer is
+    /// the ids of its program status's models, read from the program
+    /// service's kept status: no program is run.
+    async fn models(&self, _program: Program) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// A runtime with no agent program.

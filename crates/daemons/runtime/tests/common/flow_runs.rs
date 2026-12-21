@@ -12,6 +12,7 @@ use helmsmith_flow_spec::run_table::Program;
 use helmsmith_flows_service::engine::{FakeRunner, StepRunner};
 use helmsmith_flows_service::rows::runs::FlowRunRows;
 use helmsmith_flows_service::runs::{FlowRuns, RunParts};
+use helmsmith_flows_service::steps::{FlowStepRunner, StepParts};
 use helmsmith_flows_service::{FlowId, FlowsParts, FlowsService, ProgramsHere};
 use helmsmith_kernel::clock::FixedClock;
 use helmsmith_kernel::paths::UnitKey;
@@ -49,6 +50,8 @@ pub struct StartWorld {
     pub clock: Arc<FixedClock>,
     /// Feedback over the fake commands, when the world was made with them.
     pub feedback: Option<(FeedbackService, PluginManager)>,
+    /// The daemon's step runner, when the world runs its steps with it.
+    pub steps: Option<Arc<FlowStepRunner>>,
 }
 
 /// How a [`StartWorld`] is made.
@@ -57,6 +60,8 @@ struct Options {
     programs: Arc<dyn ProgramsHere>,
     meta: bool,
     commands: Option<CommandFinder>,
+    /// Steps run by the daemon's step runner over the world's agents.
+    steps: bool,
 }
 
 impl StartWorld {
@@ -66,6 +71,7 @@ impl StartWorld {
             programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
             meta: false,
             commands: None,
+            steps: false,
         })
         .await
     }
@@ -77,6 +83,7 @@ impl StartWorld {
             programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
             meta: false,
             commands: None,
+            steps: false,
         })
         .await
     }
@@ -88,6 +95,7 @@ impl StartWorld {
             programs,
             meta: false,
             commands: None,
+            steps: false,
         })
         .await
     }
@@ -99,6 +107,7 @@ impl StartWorld {
             programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
             meta: true,
             commands: None,
+            steps: false,
         })
         .await
     }
@@ -111,6 +120,35 @@ impl StartWorld {
             programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
             meta: false,
             commands: Some(commands),
+            steps: false,
+        })
+        .await
+    }
+
+    /// With the daemon's step runner over the world's agents and intents (its seams
+    /// set), `programs` the programs and their models here.
+    pub async fn with_steps(programs: Arc<dyn ProgramsHere>) -> StartWorld {
+        Self::build(Options {
+            runner: None,
+            programs,
+            meta: false,
+            commands: None,
+            steps: true,
+        })
+        .await
+    }
+
+    /// [`Self::with_steps`] with feedback over `commands` (the fake `gh`).
+    pub async fn with_steps_and_gh(
+        programs: Arc<dyn ProgramsHere>,
+        commands: CommandFinder,
+    ) -> StartWorld {
+        Self::build(Options {
+            runner: None,
+            programs,
+            meta: false,
+            commands: Some(commands),
+            steps: true,
         })
         .await
     }
@@ -145,10 +183,24 @@ impl StartWorld {
             bus: fx.bus.clone(),
             tasks: tasks.clone(),
             feedback: feedback.as_ref().map(|(f, _)| f.clone()),
-            programs: options.programs,
+            programs: options.programs.clone(),
         });
         let fake = FakeRunner::new();
-        let runner: Arc<dyn StepRunner> = options.runner.unwrap_or_else(|| fake.clone());
+        let steps = options.steps.then(|| {
+            FlowStepRunner::new(StepParts {
+                store: fx.store.clone(),
+                intents: fx.intents.clone(),
+                agents: fx.agents.clone(),
+                flows: flows.clone(),
+                tasks: tasks.clone(),
+                programs: options.programs.clone(),
+            })
+        });
+        let runner: Arc<dyn StepRunner> = match (&steps, options.runner) {
+            (Some(steps), _) => steps.clone(),
+            (None, Some(runner)) => runner,
+            (None, None) => fake.clone(),
+        };
         let clock = Arc::new(FixedClock::new(
             t("2026-12-29T10:00:00Z"),
             FixedOffset::east_opt(0).must(),
@@ -163,6 +215,10 @@ impl StartWorld {
             intents: Some(fx.intents.clone()),
         });
         fx.intents.set_resolve_guard(Some(runs.resolve_guard()));
+        if let Some(steps) = &steps {
+            steps.connect(runs.exits());
+            fx.intents.set_flow_steps(Some(steps.flow_steps()));
+        }
         StartWorld {
             fx,
             web,
@@ -174,6 +230,7 @@ impl StartWorld {
             runner: fake,
             clock,
             feedback,
+            steps,
         }
     }
 

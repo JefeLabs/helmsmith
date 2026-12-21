@@ -10,7 +10,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use helmsmith_contracts::agent::HarnessEvent;
+use helmsmith_flow_spec::run_table::{Program, Programs};
+use helmsmith_flows_service::ProgramsHere;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
+use helmsmith_protocol::flow_run::FlowRun;
 use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId, MessageId};
 use helmsmith_protocol::intent::Intent;
 use helmsmith_runtime::events::DeltaHub;
@@ -91,6 +94,8 @@ impl FlowSteps for StubSteps {
 pub struct StepWorld {
     pub start: StartWorld,
     pub stub: Arc<StubSteps>,
+    /// What Claude Code offers here, in a world with the daemon's runner.
+    pub models: Arc<ModelsHere>,
 }
 
 impl Deref for StepWorld {
@@ -101,7 +106,140 @@ impl Deref for StepWorld {
     }
 }
 
+/// Claude Code here, and the models a test says it offers (`None`: not known).
+#[derive(Default)]
+pub struct ModelsHere(pub Mutex<Option<Vec<String>>>);
+
+#[async_trait]
+impl ProgramsHere for ModelsHere {
+    async fn programs(&self) -> Programs {
+        Programs {
+            on_this_runtime: vec![Program::ClaudeCode],
+        }
+    }
+
+    async fn models(&self, program: Program) -> Option<Vec<String>> {
+        match program {
+            Program::ClaudeCode => held(&self.0).clone(),
+            Program::Agy => None,
+        }
+    }
+}
+
 impl StepWorld {
+    /// The world with the daemon's step runner (no stub): its steps run as step intents
+    /// on the fake harness.
+    pub async fn with_steps() -> StepWorld {
+        isolate_git_config();
+        crate::common::sets::daemon_git();
+        let models = Arc::new(ModelsHere::default());
+        StepWorld {
+            start: StartWorld::with_steps(models.clone()).await,
+            stub: Arc::new(StubSteps::new()),
+            models,
+        }
+    }
+
+    /// The models Claude Code offers here from now on.
+    pub fn offers(&self, models: &[&str]) {
+        *held(&self.models.0) = Some(models.iter().map(|m| (*m).to_owned()).collect());
+    }
+
+    /// `flow` kept as `demo` and started on a new complete intent of `shop-web`.
+    pub async fn start_flow(&self, flow: serde_json::Value) -> FlowRun {
+        let intent = self.complete_intent(&[]).await;
+        self.keep_flow(flow).await;
+        self.runs.start(intent, self.request("demo")).await.must()
+    }
+
+    /// The run as it is now.
+    pub async fn run(&self, run: &FlowRun) -> FlowRun {
+        self.runs.get(run.id, false).await.must()
+    }
+
+    /// The run once `holds` holds of it, read again until then, within 10 s.
+    pub async fn until_run(&self, run: &FlowRun, holds: impl Fn(&FlowRun) -> bool) -> FlowRun {
+        let read = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let now = self.run(run).await;
+                if holds(&now) {
+                    return now;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        match read {
+            Ok(now) => now,
+            Err(_) => panic!(
+                "the run did not come to what the test waits for within 10 s: {:?}",
+                self.run(run).await.steps
+            ),
+        }
+    }
+
+    /// The step intent of `intent`'s run for `step`, once made, within 10 s.
+    pub async fn wait_step_intent(&self, intent: IntentId, step: &str) -> IntentId {
+        let run_id = self.run_of(intent).await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let made = self
+                    .fx
+                    .intents
+                    .step_intent(intent, run_id, step)
+                    .await
+                    .must();
+                if let Some(made) = made {
+                    return made.id;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no step intent of {step} within 10 s"))
+    }
+
+    /// The harness's requests once there are `n` of them, within 10 s.
+    pub async fn requests(&self, n: usize) -> Vec<helmsmith_contracts::agent::TurnRequest> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let requests = self.fx.harness.requests();
+                if requests.len() >= n {
+                    return requests;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the harness was not given {n} turns within 10 s"))
+    }
+
+    /// The next turn held open until [`Self::turn_now`] ends it.
+    pub fn turn_pending(&self) {
+        self.fx.harness.pending_turn();
+    }
+
+    /// Ends the oldest held turn with `text`, once one runs (within 10 s).
+    pub async fn turn_now(&self, text: &str) {
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if self.fx.harness.pending_turns() > 0 {
+                    return self.fx.harness.end_pending_turn(vec![
+                        HarnessEvent::AssistantText { text: text.into() },
+                        HarnessEvent::TurnCompleted {
+                            session_id: helmsmith_agent_run::fake::PENDING_SESSION.into(),
+                            is_error: false,
+                            result_text: None,
+                        },
+                    ]);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(matches!(ended, Ok(true)), "no held turn ran within 10 s");
+    }
+
     /// The world, its git kept from the user's configuration, and no seam set.
     pub async fn new() -> StepWorld {
         isolate_git_config();
@@ -109,6 +247,7 @@ impl StepWorld {
         StepWorld {
             start: StartWorld::new().await,
             stub: Arc::new(StubSteps::new()),
+            models: Arc::default(),
         }
     }
 

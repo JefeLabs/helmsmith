@@ -95,7 +95,7 @@ impl GitFolders {
 }
 
 /// What a guarded git call is given.
-struct Guard {
+pub(super) struct Guard {
     /// `--attr-source=<the repository's empty tree>`; `None` only while the guard is made.
     attr_source: Option<String>,
     folders: GitFolders,
@@ -118,7 +118,7 @@ impl ContentGit {
     ///
     /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
     /// for every refusal above and for any other failure while it is made.
-    async fn guard(&self, folder: &Path, top: &Path) -> Result<Option<Guard>, GitError> {
+    pub(super) async fn guard(&self, folder: &Path, top: &Path) -> Result<Option<Guard>, GitError> {
         let ContentGit::Guarded(record) = self else {
             return Ok(None);
         };
@@ -386,7 +386,7 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
 /// Whether the copy's index, listed under `guard`, holds no gitlink. An
 /// index that cannot be listed, or whose listing reaches [`OUTPUT_MAX`], is
 /// taken as holding one.
-async fn without_gitlinks(record: &CopyRecord, guard: &Guard) -> Result<bool, GitError> {
+pub(super) async fn without_gitlinks(record: &CopyRecord, guard: &Guard) -> Result<bool, GitError> {
     let listed = read_in(
         &record.work_tree,
         &record.work_tree,

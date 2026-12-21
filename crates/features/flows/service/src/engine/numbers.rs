@@ -1,13 +1,18 @@
 //! The flow's numbers this build uses, each checked against its range
 //! before a run starts (or a stored run is read), so none is ever clamped
 //! or reaches a conversion that can panic. flow-spec's schema bounds none
-//! of them.
+//! of them. An agent's `config.model` and `config.effort` are checked
+//! here too: a model name, and one of the efforts' names.
 
-use helmsmith_flow_spec::{BackoffPolicy, Edge, FlowDef, JoinStrategy, TaskStep};
+use helmsmith_flow_spec::{BackoffPolicy, Edge, FlowDef, JoinStrategy, StepConfig, TaskStep};
+use helmsmith_protocol::agent::{is_model_name, Effort};
 use helmsmith_protocol::flow::FlowNotRun;
+use serde_json::{Map, Value};
 
 /// The id of every number line.
 pub const NUMBER_ID: &str = "number-out-of-range";
+/// The id of a line of an agent's `config.model` or `config.effort`.
+pub const CONFIG_ID: &str = "agent-config";
 /// Thirty days in milliseconds: the longest time limit or wait.
 pub(crate) const MAX_MS: f64 = 2_592_000_000.0;
 /// The most tries, reject rounds or join sources a number may name.
@@ -105,6 +110,53 @@ fn step_numbers(step: &TaskStep, lines: &mut Vec<FlowNotRun>) {
     }
     if let Some(JoinStrategy::NOfM { n_of_m }) = step.join_strategy {
         check(id, "joinStrategy.nOfM", n_of_m, &COUNT, lines);
+    }
+    if let StepConfig::Agent(agent) = &step.config {
+        if let Some(config) = &agent.agent.config {
+            config_lines(id, config, lines);
+        }
+    }
+}
+
+/// An agent's `config.model` that is not a model name, and its
+/// `config.effort` that is not one of the efforts' names.
+fn config_lines(id: &str, config: &Map<String, Value>, lines: &mut Vec<FlowNotRun>) {
+    let shown = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    if let Some(model) = config.get("model") {
+        if !model.as_str().is_some_and(is_model_name) {
+            lines.push(config_line(
+                id,
+                format!(
+                    "{id}'s config.model must be a model name, not {}.",
+                    shown(model)
+                ),
+            ));
+        }
+    }
+    if let Some(effort) = config.get("effort") {
+        let known = effort
+            .as_str()
+            .is_some_and(|word| Effort::ALL.iter().any(|e| e.word() == word));
+        if !known {
+            lines.push(config_line(
+                id,
+                format!(
+                    "{id}'s config.effort must be one of low, medium, high, xhigh, max, not {}.",
+                    shown(effort)
+                ),
+            ));
+        }
+    }
+}
+
+fn config_line(step: &str, message: String) -> FlowNotRun {
+    FlowNotRun {
+        id: CONFIG_ID.to_owned(),
+        step: Some(step.to_owned()),
+        message,
     }
 }
 

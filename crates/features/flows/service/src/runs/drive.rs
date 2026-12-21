@@ -170,8 +170,15 @@ impl FlowRuns {
     /// engine fails the run with its code and records nothing of the event.
     pub(crate) async fn commit(&self, mut run: Run, event: Event) -> Result<(), FlowRunError> {
         let id = run.row.id;
+        let working = matches!(
+            event,
+            Event::Exit {
+                event: StepEvent::Working { .. },
+                ..
+            }
+        );
         if let Event::Exit { step, attempt, .. } | Event::Refused { step, attempt, .. } = &event {
-            if !run.is_live_attempt(step, *attempt) {
+            if !working && !run.is_live_attempt(step, *attempt) {
                 tracing::debug!(run_id = %id, step = %step, attempt, "exit dropped: not the step's live attempt");
                 return Ok(());
             }

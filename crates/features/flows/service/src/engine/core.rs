@@ -135,6 +135,19 @@ impl<'a> Engine<'a> {
             self.finish();
             return self.actions;
         }
+        if let Event::Exit {
+            step,
+            attempt,
+            event:
+                StepEvent::Working {
+                    intent_id,
+                    agent_id,
+                },
+        } = &event
+        {
+            self.working(step, *attempt, *intent_id, *agent_id);
+            return Vec::new();
+        }
         if self.run.ended() {
             return Vec::new();
         }
@@ -184,6 +197,40 @@ impl<'a> Engine<'a> {
         self.drain();
         self.finish();
         self.actions
+    }
+
+    /// `Working`: the attempt's ids written on its row, whatever its state;
+    /// nothing else changes, and the row keeps its version, so a start's
+    /// refusal is still checked against the row the start wrote.
+    fn working(
+        mut self,
+        step: &str,
+        attempt: u32,
+        intent_id: helmsmith_protocol::ids::IntentId,
+        agent_id: Option<helmsmith_protocol::ids::AgentId>,
+    ) {
+        let Some(old) = self.row(step, attempt).cloned() else {
+            return;
+        };
+        let agent_id = agent_id.or(old.agent_id);
+        if old.intent_id == Some(intent_id) && old.agent_id == agent_id {
+            return;
+        }
+        let version = old.version;
+        let mut row = old.clone();
+        row.intent_id = Some(intent_id);
+        row.agent_id = agent_id;
+        self.force_grow(row_delta(Some(&old), &row));
+        self.put_row(row);
+        self.finish();
+        if let Some(row) = self
+            .run
+            .steps
+            .iter_mut()
+            .find(|r| r.step_id == step && r.attempt == attempt)
+        {
+            row.version = version;
+        }
     }
 
     /// The run fails with `error`, at `step`.
@@ -362,6 +409,8 @@ impl<'a> Engine<'a> {
                 self.put_row(row);
                 Ok(())
             }
+            // Applied before any other event, by `apply`.
+            StepEvent::Working { .. } => Ok(()),
             StepEvent::Resumed => {
                 let Some(old) = self.row(step, attempt).cloned() else {
                     return Ok(());
@@ -1264,6 +1313,7 @@ impl<'a> Engine<'a> {
             attempt,
             input,
             reason: arrival.reason,
+            guidance: self.run.state.steering.clone(),
         })));
         Ok(())
     }

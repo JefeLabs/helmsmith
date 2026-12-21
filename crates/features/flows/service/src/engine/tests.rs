@@ -6,7 +6,7 @@ use helmsmith_flow_spec::check::check_flow;
 use helmsmith_flow_spec::run::ExitKind;
 use helmsmith_protocol::flow::FlowNotRun;
 use helmsmith_protocol::flow_run::{RunState, StepState};
-use helmsmith_protocol::ids::FlowRunId;
+use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId};
 use serde_json::{json, Map, Value};
 
 use super::run::step_states;
@@ -962,4 +962,88 @@ fn stop_retry_and_again_change_nothing_on_a_run_in_the_wrong_state() {
     assert!(applied(&mut sim, Event::Again { step: "a".into() }).is_empty());
     assert!(applied(&mut sim, Event::RetryFrom { step: "a".into() }).is_empty());
     assert_eq!((sim.run.row.clone(), sim.run.steps.clone()), ended);
+}
+
+/// An agent step `a` whose agent has `config`.
+fn agent_with_config(config: Value) -> Value {
+    json!({"id": "a", "kind": "agent",
+        "config": {"agent": {"id": "a", "role": "Builder", "adapter": "claude-code-cli",
+            "config": config}}})
+}
+
+#[test]
+fn config_model_and_effort_are_checked_before_the_run() {
+    let lines = |config: Value| -> Vec<String> {
+        let checked = check_flow(
+            &flow(
+                vec![trigger("t"), agent_with_config(config)],
+                vec![seq("t", "a")],
+            ),
+            "demo.flow.json",
+        )
+        .unwrap();
+        check_numbers(checked.flow())
+            .into_iter()
+            .map(|line| line.message)
+            .collect()
+    };
+    assert_eq!(
+        lines(json!({"model": "no spaces allowed"})),
+        ["a's config.model must be a model name, not no spaces allowed."]
+    );
+    assert_eq!(
+        lines(json!({"effort": "extreme"})),
+        ["a's config.effort must be one of low, medium, high, xhigh, max, not extreme."]
+    );
+    assert!(lines(json!({"model": "claude-sonnet-4-6", "effort": "xhigh"})).is_empty());
+    assert!(lines(json!({})).is_empty());
+}
+
+#[test]
+fn working_writes_the_attempt_s_ids_whatever_its_state_and_keeps_its_version() {
+    let mut sim = Sim::begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]));
+    let intent = IntentId::new();
+    let agent = AgentId::new();
+    let version = sim.row("a", 1).version;
+    let working = |agent_id| Event::Exit {
+        step: "a".into(),
+        attempt: 1,
+        event: StepEvent::Working {
+            intent_id: intent,
+            agent_id,
+        },
+    };
+    assert!(applied(&mut sim, working(None)).is_empty());
+    assert_eq!(
+        (sim.row("a", 1).intent_id, sim.row("a", 1).agent_id),
+        (Some(intent), None)
+    );
+    assert_eq!(
+        sim.row("a", 1).version,
+        version,
+        "the row keeps its version"
+    );
+    assert_eq!(sim.row("a", 1).state, StepState::Running);
+    // After the attempt ended, and the run with it.
+    sim.exit("a", 1, ok("made"));
+    assert_eq!(sim.run.row.state, RunState::Done);
+    applied(&mut sim, working(Some(agent)));
+    assert_eq!(
+        (sim.row("a", 1).agent_id, sim.row("a", 1).state),
+        (Some(agent), StepState::Done)
+    );
+}
+
+#[test]
+fn a_start_carries_the_run_s_guidance() {
+    let mut sim = Sim::begin(flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("a", "b")],
+    ));
+    sim.run.state.steering = vec!["notes: keep the API stable".to_owned()];
+    let actions = sim.exit("a", 1, ok("made"));
+    let Some(Action::Start(b)) = actions.first() else {
+        panic!("b did not start: {actions:?}");
+    };
+    assert_eq!(b.guidance, ["notes: keep the API stable"]);
 }

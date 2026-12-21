@@ -30,10 +30,11 @@ fn every_git_command_is_built_in_the_plumbing_module() {
     let files = rust_files_under(&src);
     assert!(files.len() >= 7, "found only {files:?}");
     // Outside plumbing.rs, only these of the kernel's git functions: each runs isolated with hooks off.
-    const KERNEL_GIT: [&str; 8] = [
+    const KERNEL_GIT: [&str; 9] = [
         "changes_since",
         "commit_identity",
         "exit_status_text",
+        "has_gitlinks",
         "is_commit_id",
         "publication",
         "push_commit",

@@ -2451,3 +2451,20 @@ async fn the_other_branches_check_refuses_what_it_cannot_say_safely() {
         Err(GitError::UnsafeArgument)
     ));
 }
+
+#[tokio::test]
+async fn a_gitlink_in_the_copy_s_index_is_found() {
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record) = repo_with_copy(tmp.path());
+    assert!(!has_gitlinks(&record).await.unwrap());
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{},nested", head.trim());
+    plain_git(&copy, &["update-index", "--add", "--cacheinfo", &entry]);
+    assert!(has_gitlinks(&record).await.unwrap());
+    // A copy the guard will not read is taken as holding one.
+    let unguarded = CopyRecord {
+        entry: Some("not-its-entry".into()),
+        ..record
+    };
+    assert!(has_gitlinks(&unguarded).await.unwrap());
+}

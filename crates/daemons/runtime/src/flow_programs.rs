@@ -36,4 +36,72 @@ impl ProgramsHere for ServicePrograms {
             .collect();
         Programs { on_this_runtime }
     }
+
+    /// The ids of the models the program status lists for `program`, as the
+    /// program service keeps it: no program is run.
+    async fn models(&self, program: Program) -> Option<Vec<String>> {
+        let service = self.0.as_ref()?;
+        let wanted = match program {
+            Program::ClaudeCode => AgentProgram::ClaudeCode,
+            Program::Agy => AgentProgram::Agy,
+        };
+        let status = service.status().await;
+        let listed = status.programs.into_iter().find(|p| p.program == wanted);
+        Some(listed.map_or_else(Vec::new, |p| p.models.into_iter().map(|m| m.id).collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::events::EventBus;
+    use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+    use crate::store::Store;
+    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+
+    /// The ids of `program`'s models in the status `service` keeps.
+    async fn listed(service: &ProgramService, program: AgentProgram) -> Vec<String> {
+        service
+            .status()
+            .await
+            .programs
+            .into_iter()
+            .find(|p| p.program == program)
+            .map(|p| p.models.into_iter().map(|m| m.id).collect())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn the_models_are_the_status_s_model_ids() {
+        // The programs' files are looked for in an empty folder: none is found, and none
+        // runs.
+        let tmp = tempfile::TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+        let manager = PluginManager::start(
+            Store::open_in_memory()
+                .await
+                .unwrap_or_else(|e| panic!("no store: {e}")),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![tmp.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("no plugins: {e}"));
+        let service = ProgramService::new(manager);
+        let claude = listed(&service, AgentProgram::ClaudeCode).await;
+        assert!(!claude.is_empty(), "Claude Code lists its models");
+        let here = ServicePrograms(Some(service.clone()));
+        assert_eq!(here.models(Program::ClaudeCode).await, Some(claude));
+        let agy = listed(&service, AgentProgram::Agy).await;
+        assert_eq!(here.models(Program::Agy).await, Some(agy));
+        assert_eq!(
+            ServicePrograms(None).models(Program::ClaudeCode).await,
+            None
+        );
+    }
 }

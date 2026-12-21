@@ -4336,6 +4336,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "helmsmith-agents-service",
  "helmsmith-feedback-service",
  "helmsmith-flow-spec",
  "helmsmith-flows-service",
