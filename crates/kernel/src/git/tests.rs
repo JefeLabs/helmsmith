@@ -3793,3 +3793,23 @@ async fn a_recorded_entry_is_the_run_s_only_while_it_is_still_that_copy() {
         "a recycled entry"
     );
 }
+
+#[tokio::test]
+async fn a_foreign_worktree_with_no_reflog_is_judged_by_its_head() {
+    let own = ["intent/x"];
+    // Its reflog file deleted while reflogs are kept: refused.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    let made = foreign_commit_taken(&repo, &copy, &tmp.path().join("foreign"));
+    std::fs::remove_file(repo.join(".git/worktrees/foreign/logs/HEAD")).unwrap();
+    let answer = not_own(&repo, &made, None, &own).await;
+    assert!(answer.is_err(), "{answer:?}");
+    // Reflogs turned off: its `HEAD` itself holds the commit, so it is not the run's.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    plain_git(&repo, &["config", "core.logAllRefUpdates", "false"]);
+    let foreign = tmp.path().join("foreign");
+    let made = foreign_commit_taken(&repo, &copy, &foreign);
+    std::fs::remove_dir_all(repo.join(".git/worktrees/foreign/logs")).ok();
+    assert!(not_own(&repo, &made, None, &own).await.unwrap());
+}

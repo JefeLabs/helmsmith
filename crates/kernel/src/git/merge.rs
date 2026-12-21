@@ -513,7 +513,7 @@ async fn reflog_reach(
     own_copies: &[(&str, &Path)],
 ) -> Result<Option<Vec<u8>>, GitError> {
     let (git_dir, common_dir) = git_folders(repo_root).await?;
-    let files_store = ref_store(repo_root).await? == "files";
+    let store = ref_store(repo_root).await?;
     let refs = ["for-each-ref", "--format=%(refname)"];
     let Some(listed) = run_capped(repo_root, &refs, "", OUTPUT_MAX).await? else {
         return Ok(None);
@@ -534,7 +534,7 @@ async fn reflog_reach(
         } else if !name.starts_with("refs/tags/") && !name.starts_with("refs/remotes/") {
             tips.push(format!("{name}^{{commit}}"));
             // In another ref store no reflog is a file: git is asked for each.
-            if !files_store || has_log_file(&git_dir, &common_dir, &name).await? {
+            if !store.files || has_log_file(&git_dir, &common_dir, &name).await? {
                 others.push(name);
             }
         }
@@ -550,8 +550,7 @@ async fn reflog_reach(
         entries.push_str(&logged);
     }
     let folders = (git_dir.as_path(), common_dir.as_path());
-    let Some(head) = head_entries(repo_root, folders, files_store, &owned, own_copies).await?
-    else {
+    let Some(head) = head_entries(repo_root, folders, store, &owned, own_copies).await? else {
         return Ok(None);
     };
     entries.push_str(&head);
@@ -589,15 +588,18 @@ const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 /// not the run's own. The reflogs are read as git writes them (`logs/HEAD`
 /// in a git folder, `logs/<ref>` in the common one); `repo_root`'s `HEAD`
 /// reflog that git has but that is not such a file (another ref store) has
-/// no entry that is the run's own. A linked worktree with no `logs/HEAD` file
-/// is read through git (`worktrees/<entry>/HEAD`), every entry not the run's
-/// own, when the refs are kept as files; in any other ref store it fails
-/// closed (`Failed`), as does a worktree's file that cannot be read. `None` past [`MAX_REFLOGS`] worktrees or
+/// no entry that is the run's own. Every linked worktree read has its `HEAD`
+/// commit taken too, unless an own branch's reflog shows the run made it
+/// (an entry the exact-update rule takes as own), whatever its reflog
+/// says; one that does not resolve fails closed (`Failed`). One with no
+/// `logs/HEAD` file fails closed while reflogs are kept, or in a ref store
+/// that keeps none as files; with reflogs turned off, its `HEAD` alone is
+/// read. A worktree's file that cannot be read fails closed too. `None` past [`MAX_REFLOGS`] worktrees or
 /// [`OUTPUT_MAX`].
 async fn head_entries(
     repo_root: &Path,
     (git_dir, common_dir): (&Path, &Path),
-    files_store: bool,
+    store: RefStore,
     owned: &[String],
     own_copies: &[(&str, &Path)],
 ) -> Result<Option<String>, GitError> {
@@ -613,6 +615,11 @@ async fn head_entries(
                 .map(str::to_owned),
         );
     }
+    // The commits the run made on an own branch, by those entries.
+    let own_made: std::collections::HashSet<&str> = own_lines
+        .iter()
+        .filter_map(|line| line.split(' ').nth(1))
+        .collect();
     let mut entries = String::new();
     match log_file(&git_dir.join("logs").join("HEAD")).await? {
         Some(head) => not_own_entries(&head, &own_lines, &mut entries),
@@ -660,22 +667,35 @@ async fn head_entries(
         if read > MAX_REFLOGS {
             return Ok(None);
         }
+        // Its `HEAD` itself, whatever its reflog says: not the run's unless
+        // the run made it on an own branch (a published one drops out of the
+        // reach).
+        let Some(name) = name.to_str() else {
+            return Err(GitError::Failed { status: None });
+        };
+        let at = format!("worktrees/{name}/HEAD^{{commit}}");
+        let resolved = isolated(repo_root, &["rev-parse", "--verify", "--quiet", &at]).await?;
+        if !resolved.status.success() {
+            return Err(GitError::Failed { status: None });
+        }
+        let head = resolved.stdout_text();
+        let head = head.trim();
+        if !is_commit_id(head) {
+            return Err(GitError::Failed { status: None });
+        }
+        if !own_made.contains(head) {
+            entries.push_str(head);
+            entries.push('\n');
+        }
         match log_file(&place.join("logs").join("HEAD")).await? {
             Some(logged) => not_own_entries(&logged, &own_lines, &mut entries),
-            // No file: git's own reading, every entry not the run's own; and a
-            // ref store that writes no such file is not read at all.
-            None => {
-                if !files_store {
-                    return Err(GitError::Failed { status: None });
-                }
-                let Some(name) = worktree.file_name().to_str().map(str::to_owned) else {
-                    return Err(GitError::Failed { status: None });
-                };
-                match reflog_of(repo_root, &format!("worktrees/{name}/HEAD")).await? {
-                    Some(all) => entries.push_str(&all),
-                    None => return Ok(None),
-                }
+            // No file: in a store that keeps reflogs as files, with reflogs
+            // kept, it was taken away, and in any other store none is a file:
+            // either way it is not read, so the check fails closed.
+            None if !store.files || store.logs_kept => {
+                return Err(GitError::Failed { status: None });
             }
+            None => {}
         }
         if entries.len() as u64 > OUTPUT_MAX {
             return Ok(None);
@@ -712,16 +732,27 @@ async fn still_the_copy(place: &Path, folder: &Path) -> bool {
     }
 }
 
-/// How `repo_root`'s refs are kept (`files`, `reftable`), as git says
-/// (`rev-parse --show-ref-format`); `files` for a git too old to say, which
-/// knows no other.
-async fn ref_store(repo_root: &Path) -> Result<String, GitError> {
+/// How a repository keeps its refs and reflogs ([`ref_store`]).
+#[derive(Debug, Clone, Copy)]
+struct RefStore {
+    /// Refs kept as files (`files`), each reflog a file under `logs/`.
+    files: bool,
+    /// Reflogs kept for `HEAD` (`core.logAllRefUpdates` not false).
+    logs_kept: bool,
+}
+
+/// How `repo_root` keeps its refs: `files` or not, as git says
+/// (`rev-parse --show-ref-format`; `files` for a git too old to say, which
+/// knows no other), and whether it keeps reflogs (`core.logAllRefUpdates`,
+/// kept unless it says false).
+async fn ref_store(repo_root: &Path) -> Result<RefStore, GitError> {
     let ran = isolated(repo_root, &["rev-parse", "--show-ref-format"]).await?;
-    Ok(if ran.status.success() {
-        ran.stdout_text().trim().to_owned()
-    } else {
-        "files".to_owned()
-    })
+    let files = !ran.status.success() || ran.stdout_text().trim() == "files";
+    let kept = isolated(repo_root, &["config", "--get", "core.logAllRefUpdates"]).await?;
+    let said = kept.stdout_text().trim().to_ascii_lowercase();
+    let logs_kept =
+        !(kept.status.success() && matches!(said.as_str(), "false" | "no" | "off" | "0"));
+    Ok(RefStore { files, logs_kept })
 }
 
 /// `repo_root`'s git folder and its common folder, absolute.
