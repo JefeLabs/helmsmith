@@ -9,11 +9,13 @@ use std::rc::Rc;
 use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::{Div, InteractiveElement as _};
 
-/// What a page is asked.
+/// What a page is asked: by the Edit menu, or by the page's right-click menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edit {
     Undo,
     Redo,
+    Copy,
+    SelectAll,
 }
 
 /// Run in every page before its own scripts: `window.__helmsmithEdit(command)`.
@@ -24,6 +26,8 @@ pub fn edit_script(edit: Edit) -> String {
     let command = match edit {
         Edit::Undo => "undo",
         Edit::Redo => "redo",
+        Edit::Copy => "copy",
+        Edit::SelectAll => "selectAll",
     };
     format!("if(window.__helmsmithEdit){{window.__helmsmithEdit(\"{command}\");}}")
 }

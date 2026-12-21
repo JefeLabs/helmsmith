@@ -5,17 +5,18 @@
 use std::borrow::Cow;
 use std::path::Path;
 use std::ptr::NonNull;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    div, AnyElement, App, Hsla, IntoElement, NativeView, ParentElement as _, Rgba, Styled as _,
-    Window,
+    div, AnyElement, App, Focusable as _, Hsla, IntoElement, NativeView, ParentElement as _, Rgba,
+    Styled as _, Window,
 };
 use wry::http::Response;
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS as _, RGBA};
 
-use crate::edit::{edit_script, take_edits, EDIT_SCRIPT};
+use crate::edit::{edit_script, take_edits, Edit, EDIT_SCRIPT};
+use crate::menu::PageMenu;
 use crate::scheme::{serve, Served, SCHEME};
 
 /// A builder for a page of `web_root`, loaded from `helmsmith://app`. Web
@@ -56,9 +57,12 @@ pub struct EmbeddedPage {
     // Dropped first, in this order: GPUI lets go of the view, then wry ends
     // the page.
     view: NativeView,
-    // Shared only with the page's element for one frame, which holds a
-    // weak handle: the page still ends with this value.
+    // Shared only with what asks the page, which holds a weak handle: the
+    // page still ends with this value.
     webview: Rc<WebView>,
+    /// Asks the page for an edit.
+    ask: Rc<dyn Fn(Edit)>,
+    menu: PageMenu,
 }
 
 /// Builds `builder`'s page in `window`, as a native view of it. `background`
@@ -89,10 +93,40 @@ pub fn embed(
     // which is harmless.
     let view = unsafe { NativeView::new(NonNull::from(&*page).cast(), window, cx) }?;
     view.set_background(background, cx);
+    let webview = Rc::new(webview);
+    let page = Rc::downgrade(&webview);
+    let ask: Rc<dyn Fn(Edit)> = Rc::new(move |edit| {
+        if let Some(page) = page.upgrade() {
+            if page.evaluate_script(&edit_script(edit)).is_err() {
+                tracing::warn!("a page did not take an edit");
+            }
+        }
+    });
+    let menu = PageMenu::new(view.focus_handle(cx), ask.clone(), inspector(&webview));
     Ok(EmbeddedPage {
         view,
-        webview: Rc::new(webview),
+        webview,
+        ask,
+        menu,
     })
+}
+
+/// Opens Web Inspector on the page: in a debug build only.
+fn inspector(webview: &Rc<WebView>) -> Option<Rc<dyn Fn()>> {
+    #[cfg(debug_assertions)]
+    {
+        let page = Rc::downgrade(webview);
+        Some(Rc::new(move || {
+            if let Some(page) = page.upgrade() {
+                page.open_devtools();
+            }
+        }))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = webview;
+        None
+    }
 }
 
 /// A color as wry takes it.
@@ -112,18 +146,12 @@ impl EmbeddedPage {
 
     /// The page as an element, for one frame, as [`Self::view`] is: its view,
     /// in an element that gives the page the Edit menu's Undo and Redo while
-    /// the page has the keyboard.
+    /// the page has the keyboard, and that opens the app's menu on a right
+    /// click in it.
     pub fn element(&self) -> AnyElement {
-        let page: Weak<WebView> = Rc::downgrade(&self.webview);
-        let ask = Rc::new(move |edit| {
-            if let Some(page) = page.upgrade() {
-                if page.evaluate_script(&edit_script(edit)).is_err() {
-                    tracing::warn!("a page did not take an edit");
-                }
-            }
-        });
-        take_edits(div().size_full(), ask)
-            .child(self.view())
+        let page = take_edits(div().size_full(), self.ask.clone()).child(self.view());
+        self.menu
+            .around(div().size_full().child(page))
             .into_any_element()
     }
 

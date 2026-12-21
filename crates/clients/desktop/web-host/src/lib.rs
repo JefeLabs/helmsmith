@@ -7,6 +7,7 @@
 //! a page is asked for are plain Rust.
 
 pub mod edit;
+pub mod menu;
 pub mod scheme;
 
 #[cfg(target_os = "macos")]
