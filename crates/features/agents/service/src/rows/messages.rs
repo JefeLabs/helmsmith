@@ -283,6 +283,52 @@ pub trait MessageRows {
         seq: u64,
     ) -> Result<Option<ChatMessage>, StoreError>;
 
+    /// The message `id`, of any agent (the id is the table's one key: its
+    /// `agent_id` says whose), with its part folded; `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn message_by_id(&self, id: MessageId) -> Result<Option<ChatMessage>, StoreError>;
+
+    /// The newest assistant text row after the agent's newest user row, with
+    /// its part folded; `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn last_reply(&self, agent_id: AgentId) -> Result<Option<ChatMessage>, StoreError>;
+
+    /// Whether a row that ends the turn of the user message `message` (an
+    /// assistant row: its reply, or its failure line) follows it, by `seq`,
+    /// before the agent's next user row; `false` for a message the agent
+    /// does not have.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn turn_end_after(
+        &self,
+        agent_id: AgentId,
+        message: MessageId,
+    ) -> Result<bool, StoreError>;
+
+    /// As `append_message_as`, the row stored under `id`, which its caller
+    /// chose.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] (a taken id included) or
+    /// [`StoreError::Corrupt`] on failure.
+    async fn append_message_with_id(
+        &self,
+        agent_id: AgentId,
+        id: MessageId,
+        role: Role,
+        text: &str,
+        mode: Option<TurnMode>,
+    ) -> Result<ChatMessage, StoreError>;
+
     /// The agent's rows with `open = 1`, in `seq` order, each part decoded
     /// on its own, so one that does not decode never fails the rest.
     ///
@@ -458,6 +504,82 @@ impl MessageRows for Store {
         row.as_ref()
             .map(|row| message_from(row, Form::Whole))
             .transpose()
+    }
+
+    async fn message_by_id(&self, id: MessageId) -> Result<Option<ChatMessage>, StoreError> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM messages WHERE id = ?"
+        ))
+        .bind(id.to_string())
+        .fetch_optional(self.reader())
+        .await?;
+        row.as_ref()
+            .map(|row| message_from(row, Form::Folded))
+            .transpose()
+    }
+
+    async fn last_reply(&self, agent_id: AgentId) -> Result<Option<ChatMessage>, StoreError> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM messages WHERE agent_id = ?1 AND role = 'assistant' \
+             AND (kind = 'text' OR kind IS NULL) \
+             AND seq > COALESCE((SELECT MAX(seq) FROM messages \
+                 WHERE agent_id = ?1 AND role = 'user'), 0) \
+             ORDER BY seq DESC LIMIT 1"
+        ))
+        .bind(agent_id.to_string())
+        .fetch_optional(self.reader())
+        .await?;
+        row.as_ref()
+            .map(|row| message_from(row, Form::Folded))
+            .transpose()
+    }
+
+    async fn turn_end_after(
+        &self,
+        agent_id: AgentId,
+        message: MessageId,
+    ) -> Result<bool, StoreError> {
+        let ends: i64 = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM messages AS e, messages AS m \
+             WHERE m.id = ?2 AND m.agent_id = ?1 AND e.agent_id = ?1 \
+             AND e.role = 'assistant' AND e.seq > m.seq \
+             AND e.seq < COALESCE((SELECT MIN(n.seq) FROM messages AS n \
+                 WHERE n.agent_id = ?1 AND n.role = 'user' AND n.seq > m.seq), \
+                 9223372036854775807))",
+        )
+        .bind(agent_id.to_string())
+        .bind(message.to_string())
+        .fetch_one(self.reader())
+        .await?;
+        Ok(ends != 0)
+    }
+
+    async fn append_message_with_id(
+        &self,
+        agent_id: AgentId,
+        id: MessageId,
+        role: Role,
+        text: &str,
+        mode: Option<TurnMode>,
+    ) -> Result<ChatMessage, StoreError> {
+        let kind = match role {
+            Role::User | Role::Assistant => Some(PartKind::Text),
+            Role::Tool => None,
+        };
+        let row = RowToStore {
+            id,
+            role,
+            text,
+            kind,
+            part: None,
+            open: false,
+            mode,
+        };
+        insert_row(self, agent_id, row).await
     }
 
     async fn open_part_rows(&self, agent_id: AgentId) -> Result<Vec<OpenPart>, StoreError> {

@@ -129,6 +129,9 @@ pub struct CopyChanges {
     pub files: Vec<ChangedFile>,
     pub truncated: bool,
     pub state: CopyState,
+    /// Why the copy was not read, in a sentence, when it is one the person can act on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// What an agent's working copies change, as `GET /v1/agents/{id}/changes` answers it: each
@@ -162,5 +165,26 @@ mod tests {
         let wire = serde_json::to_value(&file).unwrap();
         assert_eq!(wire, json!({"name": "b.txt", "kind": "file", "size": 3}));
         assert_eq!(serde_json::from_value::<FolderEntry>(wire).unwrap(), file);
+    }
+
+    #[test]
+    fn a_copy_without_a_note_has_no_note_key_and_an_older_answer_reads() {
+        let wire = json!({
+            "name": "shop-api",
+            "repo_id": "65f294d3-5398-40e0-85e8-a4e0b07c2a67",
+            "git": true,
+            "base": "main",
+            "files": [],
+            "truncated": false,
+            "state": "unreadable"
+        });
+        let copy: CopyChanges = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(copy.note, None);
+        assert_eq!(serde_json::to_value(&copy).unwrap(), wire);
+        let noted = CopyChanges {
+            note: Some("Why.".into()),
+            ..copy
+        };
+        assert_eq!(serde_json::to_value(&noted).unwrap()["note"], "Why.");
     }
 }

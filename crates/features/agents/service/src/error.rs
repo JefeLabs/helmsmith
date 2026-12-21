@@ -41,6 +41,11 @@ pub enum ServiceError {
     /// flight: one agent works in a folder at a time.
     #[error("Another agent is working in this folder.")]
     FolderBusy,
+    /// A message sent once under an id its caller chose
+    /// ([`AgentService::send_message_once`]), whose id another agent's
+    /// message has (a message's id is the table's one key).
+    #[error("That message id belongs to another agent.")]
+    MessageIdTaken,
     /// Source control cannot be switched while the repository is in use: an
     /// agent of it is not closed, an agent that is not closed works in a
     /// copy of it, or an intent that is not resolved names it among its
@@ -212,6 +217,7 @@ impl ServiceError {
             | Self::SandboxCleaning
             | Self::NeedsSourceControl
             | Self::FolderBusy
+            | Self::MessageIdTaken
             | Self::RepoInUse
             | Self::RepoOverlaps
             | Self::FeedbackIntentsOpen
@@ -236,6 +242,7 @@ impl ServiceError {
             }
             Self::NeedsSourceControl => (S::CONFLICT, "needs_source_control"),
             Self::FolderBusy => (S::CONFLICT, "folder_busy"),
+            Self::MessageIdTaken => (S::CONFLICT, "message_id_taken"),
             Self::RepoInUse => (S::CONFLICT, "repo_in_use"),
             Self::RepoOverlaps => (S::CONFLICT, "repo_overlaps"),
             Self::FeedbackIntentsOpen => (S::CONFLICT, "repo_has_feedback_intents"),
@@ -252,7 +259,7 @@ impl ServiceError {
             Self::AgentFiles(r) => {
                 let status = match r {
                     FilesRefusal::InvalidPath => S::BAD_REQUEST,
-                    FilesRefusal::Unavailable => S::CONFLICT,
+                    FilesRefusal::Unavailable | FilesRefusal::ConditionalSettings => S::CONFLICT,
                     FilesRefusal::TimedOut => S::GATEWAY_TIMEOUT,
                 };
                 (status, r.code())
@@ -539,7 +546,7 @@ mod tests {
 
     /// What the repositories' routes answer each of
     /// [`every_repository_error`] with, in that order.
-    const REPOSITORY_ANSWERS: [&str; 51] = [
+    const REPOSITORY_ANSWERS: [&str; 52] = [
         "404 repo_not_found | repo not found",
         "404 agent_not_found | agent not found",
         "409 repo_in_use | this repository is in use by an agent that is not closed or an intent that is not resolved",
@@ -591,6 +598,7 @@ mod tests {
         "500 git_error | git: made up | logged: git failed: git_error",
         "500 git_error | git: the commit's files are not all in the repository, and none may be fetched | logged: git failed: git_error",
         "500 git_error | git: git could run a hook on the files of the checkout | logged: git failed: git_error",
+        "500 git_error | git: the repository's git settings include other settings by condition | logged: git failed: git_error",
     ];
 
     #[test]
@@ -609,7 +617,7 @@ mod tests {
     }
 
     /// How many variants `GitError` has; [`git_ordinal`] numbers them.
-    const GIT_ERRORS: usize = 18;
+    const GIT_ERRORS: usize = 19;
 
     /// A number of its own for each `GitError` variant. The match has no
     /// wildcard, so a new variant does not build until it is numbered here,
@@ -634,6 +642,7 @@ mod tests {
             GitError::Io(_) => 15,
             GitError::NotFetched => 16,
             GitError::NotSafe => 17,
+            GitError::ConditionalSettings => 18,
         }
     }
 
@@ -661,6 +670,7 @@ mod tests {
             GitError::Io(std::io::Error::other("made up")),
             GitError::NotFetched,
             GitError::NotSafe,
+            GitError::ConditionalSettings,
         ]
     }
 

@@ -966,6 +966,7 @@ fn a_long_copy_heading_stays_in_its_panel_at_the_largest_text(cx: &mut TestAppCo
             files: vec![],
             truncated: false,
             state: CopyState::Read,
+            note: None,
         }],
     };
     let window = open_changes_at(cx, LARGEST, &earth, repo, answer);
@@ -1020,6 +1021,7 @@ fn a_copy_s_lines_wrap_in_their_panel_at_the_largest_text(cx: &mut TestAppContex
             files,
             truncated,
             state,
+            note: None,
         };
     let lib = ChangedFile {
         path: "src/lib.rs".into(),

@@ -1498,6 +1498,23 @@ async fn feedback_leftovers_are_removed_when_the_daemon_starts() {
 }
 
 #[tokio::test]
+async fn flow_runs_are_taken_up_when_the_daemon_starts() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let home = tmp.path().join("home");
+    let mut daemon = Daemon::spawn(tmp.path(), "daemon", &home, &[], None);
+    daemon.wait_for_lockfile(&home).await;
+    let log = daemon.log_text();
+    let line = log
+        .lines()
+        .find(|l| l.contains("recovered flow runs"))
+        .unwrap_or_else(|| panic!("no recovery line; log:\n{log}"));
+    assert!(
+        line.contains("runs=0") && line.contains("unreadable=0") && line.contains("stops_sent=0"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
 async fn clone_templates_left_behind_are_removed_when_the_daemon_starts() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
@@ -2241,6 +2258,7 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
                 files: vec![],
                 truncated: false,
                 state: CopyState::Read,
+                note: None,
             }]
         }
     );
@@ -4306,6 +4324,8 @@ async fn home_with_queued_intents(
             base_branch: None,
             origin: None,
             program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
         };
         let first = IntentVersion {
             intent_id: intent.id,

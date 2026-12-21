@@ -140,6 +140,8 @@ fn make_intent(repo_id: RepoId, slug: &str, updated_at: DateTime<Utc>) -> Intent
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 
@@ -794,6 +796,8 @@ async fn keyset_pagination_for_agents_and_intents_handles_ties_and_http_routes()
         programs: None,
         sign_ins: None,
         monitors: None,
+        flows: None,
+        flow_runs: None,
         tasks,
         token: Arc::from("tok"),
         instance_id: Arc::from("inst"),

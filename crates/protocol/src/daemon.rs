@@ -409,6 +409,10 @@ const OWN_ENTRIES: &[(&str, HomeEntry)] = &[
     ("mise", HomeEntry::Whole),
     // A move's backups.
     ("backups", HomeEntry::Whole),
+    // The runtime's own flows, and the files a flow's pull request is
+    // written from.
+    ("flows", HomeEntry::Whole),
+    ("flows-tmp", HomeEntry::Whole),
     // The app's feedback drafts, and the daemons it installs on other
     // machines.
     ("feedback", HomeEntry::Whole),
@@ -759,6 +763,8 @@ mod tests {
                 "box",
                 "mise",
                 "backups",
+                "flows",
+                "flows-tmp",
                 "feedback",
                 "daemons",
                 "bin",

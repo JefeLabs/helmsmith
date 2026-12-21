@@ -2,6 +2,12 @@
   "workspace_root": "/path/to/repo",
   "packages": [
     {
+      "name": "helmsmith-flow-spec",
+      "manifest_path": "/path/to/repo/crates/contracts/flow-spec/Cargo.toml",
+      "features": {},
+      "dependencies": []
+    },
+    {
       "name": "helmsmith-plugin-protocol",
       "manifest_path": "/path/to/repo/crates/contracts/plugin-protocol/Cargo.toml",
       "features": {
@@ -603,6 +609,22 @@
           "path": "/path/to/repo/crates/features/feedback/service"
         },
         {
+          "name": "helmsmith-flow-spec",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/flow-spec"
+        },
+        {
+          "name": "helmsmith-flows-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/flows/service"
+        },
+        {
           "name": "helmsmith-intents-service",
           "rename": null,
           "kind": null,
@@ -747,6 +769,16 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-flows-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/flows/service"
         },
         {
           "name": "helmsmith-plugin-fixture",
@@ -2086,6 +2118,101 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/providers/context/host"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-flows-service",
+      "manifest_path": "/path/to/repo/crates/features/flows/service/Cargo.toml",
+      "features": {
+        "test-util": [
+          "helmsmith-kernel/test-util"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-feedback-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/feedback/service"
+        },
+        {
+          "name": "helmsmith-flow-spec",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/flow-spec"
+        },
+        {
+          "name": "helmsmith-intents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/service"
+        },
+        {
+          "name": "helmsmith-flows-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/flows/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
         }
       ]
     },

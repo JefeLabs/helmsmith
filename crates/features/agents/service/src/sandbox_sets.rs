@@ -323,12 +323,12 @@ impl AgentService {
             starts.push(self.branch_of_member(member, at, held, made).await?);
         }
         let paths = &self.inner.paths;
-        let folder = paths.sandbox_agent_dir(held.id);
+        let folder = paths.sandbox_agent_dir(held.agent_id());
         ensure_private_dir(&paths.sandboxes_dir())
             .and_then(|()| ensure_private_dir(&folder))
             .map_err(|e| ServiceError::Git(GitError::Io(e)))?;
         let agent = Agent {
-            id: held.id,
+            id: held.agent_id(),
             name: held.name.clone(),
             color: held.color,
             repo_id: primary.repo.id,
@@ -398,8 +398,8 @@ impl AgentService {
         held: &Held,
         made: &mut Vec<MadeBranch>,
     ) -> Result<String, ServiceError> {
-        self.unless_stopping(held.id)?;
-        let _git = self.git_lock_or_stop(&member.repo, held.id).await?;
+        self.unless_stopping(&held.maker)?;
+        let _git = self.git_lock_or_stop(&member.repo, &held.maker).await?;
         let host = HostGit::open(&member.repo.path, None)
             .await
             .map_err(unguarded)?;
@@ -501,10 +501,10 @@ impl AgentService {
             let _git = self.inner.repo_coord.git_lock_of(&member.repo).await;
             delete_made_branch(&member.repo.path, held, &branch.commit).await;
         }
-        let folder = self.inner.paths.sandbox_agent_dir(held.id);
+        let folder = self.inner.paths.sandbox_agent_dir(held.agent_id());
         if let Err(e) = tokio::fs::remove_dir(&folder).await {
             if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(agent_id = %held.id, kind = ?e.kind(), "could not remove the folder of an unsaved agent");
+                tracing::warn!(agent_id = %held.agent_id(), kind = ?e.kind(), "could not remove the folder of an unsaved agent");
             }
         }
     }
@@ -517,13 +517,13 @@ async fn delete_made_branch(repository: &std::path::Path, held: &Held, commit: &
     let host = match HostGit::open(repository, None).await {
         Ok(host) => host,
         Err(e) => {
-            tracing::warn!(agent_id = %held.id, "a branch of an unsaved agent was left: {}", e.line());
+            tracing::warn!(agent_id = %held.agent_id(), "a branch of an unsaved agent was left: {}", e.line());
             return;
         }
     };
     if let Err(e) = host.delete_branch_at(&held.branch, commit).await {
         let logged = ServiceError::Git(e).logged().into_owned();
-        tracing::warn!(agent_id = %held.id, "could not delete a branch of an unsaved agent: {logged}");
+        tracing::warn!(agent_id = %held.agent_id(), "could not delete a branch of an unsaved agent: {logged}");
     }
 }
 

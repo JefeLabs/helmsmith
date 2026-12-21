@@ -347,6 +347,8 @@ pub fn intent_in(repo_id: RepoId, slug: &str, state: IntentState, feedback: bool
             .into()
         }),
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 

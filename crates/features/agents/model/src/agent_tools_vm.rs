@@ -285,11 +285,12 @@ pub fn copy_heading(name: &str, base: Option<&str>) -> String {
 }
 
 /// The one line a copy's section draws in place of its rows; `None` for a copy read with files.
-pub fn copy_note(copy: &CopyChanges) -> Option<&'static str> {
+/// An unreadable copy draws the daemon's note when it has one, which says why.
+pub fn copy_note(copy: &CopyChanges) -> Option<&str> {
     match copy.state {
         CopyState::TimedOut => Some(COPY_TIMED_OUT),
         CopyState::Gone => Some(COPY_GONE),
-        CopyState::Unreadable => Some(COPY_UNREADABLE),
+        CopyState::Unreadable => Some(copy.note.as_deref().unwrap_or(COPY_UNREADABLE)),
         CopyState::Read if !copy.git => Some(NO_SOURCE_CONTROL),
         CopyState::Read if copy.files.is_empty() => Some(NO_CHANGES),
         CopyState::Read => None,
@@ -300,7 +301,7 @@ pub fn copy_note(copy: &CopyChanges) -> Option<&'static str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangesView<'a> {
     /// One line alone.
-    Line(&'static str),
+    Line(&'a str),
     /// An agent with no set, its one copy read: the line naming its base, then its rows, with
     /// no heading.
     One(&'a CopyChanges),
@@ -310,8 +311,9 @@ pub enum ChangesView<'a> {
 
 /// What Changed files draws of `answer`. An agent with a set (`has_set`, a set of one copy
 /// too) draws a section per copy. An agent with no set draws its one copy with no heading:
-/// [`READ_FAILED`] when it was not read, [`NO_SOURCE_CONTROL`] without source control, else
-/// its list. An answer with no copies draws [`NO_CHANGES`] alone.
+/// the daemon's note when it is unreadable with one, [`READ_FAILED`] when it was not read
+/// otherwise, [`NO_SOURCE_CONTROL`] without source control, else its list. An answer with no
+/// copies draws [`NO_CHANGES`] alone.
 pub fn changes_view(answer: &AgentChanges, has_set: bool) -> ChangesView<'_> {
     if has_set {
         return if answer.copies.is_empty() {
@@ -322,6 +324,11 @@ pub fn changes_view(answer: &AgentChanges, has_set: bool) -> ChangesView<'_> {
     }
     match answer.copies.first() {
         None => ChangesView::Line(NO_CHANGES),
+        Some(CopyChanges {
+            state: CopyState::Unreadable,
+            note: Some(note),
+            ..
+        }) => ChangesView::Line(note),
         Some(copy) if copy.state != CopyState::Read => ChangesView::Line(READ_FAILED),
         Some(copy) if !copy.git => ChangesView::Line(NO_SOURCE_CONTROL),
         Some(copy) => ChangesView::One(copy),

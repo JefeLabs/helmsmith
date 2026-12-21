@@ -243,7 +243,8 @@ impl Client {
     /// # Errors
     ///
     /// The daemon's refusal (`agent_not_found`, `agent_closed`, `agent_files_unavailable`,
-    /// `invalid_path`, `agent_files_timeout`), or the transport's.
+    /// `agent_files_conditional_settings`, `invalid_path`, `agent_files_timeout`), or the
+    /// transport's.
     pub async fn agent_files(&self, id: AgentId, path: &str) -> Result<FolderListing, ClientError> {
         let params: &[(&str, &str)] = if path.is_empty() {
             &[]
@@ -258,7 +259,8 @@ impl Client {
     /// uncommitted and untracked files, a copy in the order of the agent's `working_copies`.
     /// For a repository added without source control, `git` is false and nothing is listed.
     /// One copy's trouble is that copy's `state` alone (`timed_out`, `gone` or `unreadable`,
-    /// with no files), and the others are still answered.
+    /// with no files, and a `note` when the person can act on it), and the others are still
+    /// answered.
     ///
     /// # Errors
     ///

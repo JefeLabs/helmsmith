@@ -24,7 +24,8 @@
 #     pipe, on one line), else `[]`;
 #   - `issue create`: copies the file named by `--body-file=` to
 #     `issue-body.md` and prints the file `issue-url`, else an issue URL;
-#   - `pr create`: copies it to `pr-body.md` and prints a pull request URL;
+#   - `pr create`: copies it to `pr-body.md` and prints a pull request URL
+#     (the file `pr-url`, else a fixed one);
 #   - anything else exits 0.
 #
 # With STAND_IN_WARM_UP set it exits 0 at once and writes nothing: a test
@@ -112,7 +113,8 @@ case "$1 $2" in
   "pr create")
     find_body "$@"
     cp "$body" "$dir/pr-body.md" || exit 1
-    echo "https://github.com/helmsmith-test-invalid/widgets/pull/8"
+    print_or pr-url "https://github.com/helmsmith-test-invalid/widgets/pull/8"
+    echo
     ;;
 esac
 exit 0

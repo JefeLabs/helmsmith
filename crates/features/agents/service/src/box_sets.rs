@@ -156,7 +156,7 @@ impl AgentService {
         };
         if grant_folder(&held.branch).is_none() {
             let refused = ServiceError::Set(boxed_branch_refused(&held.branch));
-            tracing::debug!(agent_id = %held.id, "{}", refused.logged());
+            tracing::debug!(agent_id = %held.agent_id(), "{}", refused.logged());
             return Err(refused);
         }
         self.make_copies(plan, held, made, true).await?;
@@ -198,7 +198,7 @@ impl AgentService {
         made: &[Made],
     ) -> Result<Vec<CopyGrant>, ServiceError> {
         let unread = || {
-            tracing::warn!(agent_id = %held.id, "a Strands Box set's working copy has no git entry");
+            tracing::warn!(agent_id = %held.agent_id(), "a Strands Box set's working copy has no git entry");
             ServiceError::Sandbox(could_not_set_up("its repository could not be read"))
         };
         let mut grants = Vec::with_capacity(plan.members.len() + plan.outside.len());
@@ -286,7 +286,7 @@ impl AgentService {
 /// branch, in its sandbox, with a set.
 fn boxed_agent(opts: &CreateAgentOptions, new: &NewSandbox, held: &Held, repo_id: RepoId) -> Agent {
     Agent {
-        id: held.id,
+        id: held.agent_id(),
         name: held.name.clone(),
         color: held.color,
         repo_id,

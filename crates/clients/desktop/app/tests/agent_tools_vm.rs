@@ -539,6 +539,7 @@ fn copy(name: &str, state: CopyState, files: Vec<ChangedFile>) -> CopyChanges {
         files,
         truncated: false,
         state,
+        note: None,
     }
 }
 
@@ -554,6 +555,37 @@ fn a_copy_s_heading_names_it_and_its_base() {
         "shop-web \u{b7} Against main"
     );
     assert_eq!(copy_heading("shop-web", None), "shop-web");
+}
+
+/// The daemon's sentence for a copy whose repository includes settings by condition.
+const CONDITIONAL: &str = "This repository's git settings include other settings by condition, \
+     so Helmsmith does not read it in an agent's copy.";
+
+#[test]
+fn an_unreadable_copy_with_the_daemon_s_note_shows_the_note() {
+    let noted = CopyChanges {
+        note: Some(CONDITIONAL.to_owned()),
+        ..copy("shop-api", CopyState::Unreadable, vec![])
+    };
+    assert_eq!(copy_note(&noted), Some(CONDITIONAL));
+    // A note is shown only for an unreadable copy.
+    let read = CopyChanges {
+        note: Some(CONDITIONAL.to_owned()),
+        ..copy("shop-api", CopyState::Read, vec![])
+    };
+    assert_eq!(copy_note(&read), Some(NO_CHANGES));
+    // An agent with no set draws the note as its one line.
+    let one = AgentChanges {
+        copies: vec![noted.clone()],
+    };
+    assert_eq!(changes_view(&one, false), ChangesView::Line(CONDITIONAL));
+    let without = AgentChanges {
+        copies: vec![copy("shop-api", CopyState::Unreadable, vec![])],
+    };
+    assert_eq!(
+        changes_view(&without, false),
+        ChangesView::Line(READ_FAILED)
+    );
 }
 
 #[test]

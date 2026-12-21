@@ -1829,3 +1829,2012 @@ async fn the_commit_identity_is_the_repository_s_first() {
     std::fs::create_dir_all(&outside).unwrap();
     assert!(commit_identity(&outside).await.is_err());
 }
+
+/// git for a fixture with neither the system's nor the user's configuration.
+fn plain_git(cwd: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Flow Tester",
+            "-c",
+            "user.email=flows@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(cwd)
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {} failed",
+        args.first().copied().unwrap_or_default()
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repository `repo` with one file, and a copy of it at `copy` on its new branch
+/// `intent/x`, as the daemon records it.
+fn repo_with_copy(tmp: &Path) -> (PathBuf, PathBuf, CopyRecord) {
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    let copy = tmp.join("unit").join("copy");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x",
+            copy.to_str().unwrap(),
+        ],
+    );
+    let record = CopyRecord {
+        repository: Some(repo.clone()),
+        entry: Some("copy".into()),
+        work_tree: copy.clone(),
+    };
+    (repo, copy, record)
+}
+
+fn listed(repo: &Path) -> (String, String) {
+    (
+        plain_git(repo, &["worktree", "list", "--porcelain"]),
+        plain_git(
+            repo,
+            &["branch", "--list", "--format=%(refname:short)", "intent/x"],
+        ),
+    )
+}
+
+#[tokio::test]
+async fn a_clean_worktree_is_removed_and_its_branch_kept() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::Removed
+    );
+    assert!(!copy.exists());
+    let (worktrees, branch) = listed(&repo);
+    assert!(!worktrees.contains("copy"), "the copy is still a worktree");
+    assert_eq!(branch, "intent/x");
+    assert!(tmp.path().join("unit").is_dir());
+}
+
+#[tokio::test]
+async fn a_worktree_with_an_untracked_file_is_not_clean() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::write(copy.join("new.txt"), "new\n").unwrap();
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotClean
+    );
+    assert!(copy.join("new.txt").is_file());
+    let (worktrees, branch) = listed(&repo);
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
+    assert_eq!(branch, "intent/x");
+}
+
+#[tokio::test]
+async fn a_worktree_with_a_staged_change_is_not_clean() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::write(copy.join("a.txt"), "changed\n").unwrap();
+    plain_git(&copy, &["add", "a.txt"]);
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotClean
+    );
+    let (worktrees, branch) = listed(&repo);
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
+    assert_eq!(branch, "intent/x");
+}
+
+#[tokio::test]
+async fn a_worktree_whose_folder_is_gone_is_gone() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::remove_dir_all(&copy).unwrap();
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::Gone
+    );
+    let (worktrees, branch) = listed(&repo);
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
+    assert_eq!(branch, "intent/x");
+}
+
+/// The names of the marks in `marks`.
+fn marks_in(marks: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(marks)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn clear(marks: &Path) {
+    for name in marks_in(marks) {
+        std::fs::remove_file(marks.join(name)).unwrap();
+    }
+}
+
+/// An executable script at `path`.
+fn script(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// Moves `file`'s time to now, so git must read it again to know it is unchanged.
+fn make_racy(file: &Path) {
+    let text = std::fs::read(file).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+#[tokio::test]
+async fn removing_a_clean_worktree_runs_no_hook_and_no_filter() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".gitattributes"), "* filter=planted\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", ".gitattributes", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    let filter = tmp.path().join("clean-filter");
+    script(
+        &filter,
+        &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+    );
+    plain_git(
+        &repo,
+        &["config", "filter.planted.clean", filter.to_str().unwrap()],
+    );
+    for hook in ["post-checkout", "reference-transaction"] {
+        script(
+            &repo.join(".git/hooks").join(hook),
+            &format!("echo x >> '{}'", marks.join(hook).display()),
+        );
+    }
+    // The positive control: the test's own git runs every plant.
+    let copy = tmp.path().join("unit").join("copy");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x",
+            copy.to_str().unwrap(),
+        ],
+    );
+    make_racy(&copy.join("a.txt"));
+    plain_git(&copy, &["status", "--porcelain"]);
+    assert_eq!(
+        marks_in(&marks),
+        ["filter", "post-checkout", "reference-transaction"]
+    );
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    let record = CopyRecord {
+        repository: Some(repo.clone()),
+        entry: Some("copy".into()),
+        work_tree: copy.clone(),
+    };
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::Removed
+    );
+    assert_eq!(marks_in(&marks), Vec::<String>::new());
+    assert!(!copy.exists());
+}
+
+#[tokio::test]
+async fn a_planted_info_attributes_keeps_the_copy_unchecked() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=planted2\n").unwrap();
+    let filter = tmp.path().join("clean-filter");
+    script(
+        &filter,
+        &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+    );
+    plain_git(
+        &repo,
+        &["config", "filter.planted2.clean", filter.to_str().unwrap()],
+    );
+    // The positive control: the test's own git runs the filter on an add.
+    std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+    plain_git(&repo, &["add", "b.txt"]);
+    assert_eq!(marks_in(&marks), ["filter"]);
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotChecked
+    );
+    assert!(copy.join("a.txt").is_file());
+    assert_eq!(marks_in(&marks), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_copy_the_guard_refuses_is_not_checked() {
+    for case in ["worktree config", "another entry"] {
+        let tmp = TempDir::new().unwrap();
+        let (repo, copy, record) = repo_with_copy(tmp.path());
+        match case {
+            "worktree config" => {
+                plain_git(&repo, &["config", "extensions.worktreeConfig", "true"]);
+            }
+            _ => {
+                let other = tmp.path().join("other");
+                plain_git(
+                    &repo,
+                    &[
+                        "worktree",
+                        "add",
+                        "-q",
+                        "-b",
+                        "intent/y",
+                        other.to_str().unwrap(),
+                    ],
+                );
+                let named = std::fs::read_to_string(other.join(".git")).unwrap();
+                std::fs::write(copy.join(".git"), named).unwrap();
+            }
+        }
+        assert_eq!(
+            remove_worktree_if_clean(&record).await.unwrap(),
+            CleanRemoval::NotChecked,
+            "{case}"
+        );
+        assert!(copy.join("a.txt").is_file(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_copy_with_a_nested_repository_is_kept_and_runs_nothing_of_it() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    // A repository nested in the copy, committed as a gitlink, whose own
+    // configuration and `info/attributes` choose a clean filter.
+    let nested = copy.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    plain_git(&nested, &["init", "-q", "-b", "main"]);
+    std::fs::write(nested.join("b.txt"), "b\n").unwrap();
+    plain_git(&nested, &["add", "b.txt"]);
+    plain_git(&nested, &["commit", "-q", "-m", "nested"]);
+    plain_git(&copy, &["add", "nested"]);
+    plain_git(&copy, &["commit", "-q", "-m", "a nested repository"]);
+    let filter = tmp.path().join("clean-filter");
+    script(
+        &filter,
+        &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+    );
+    plain_git(
+        &nested,
+        &["config", "filter.nested.clean", filter.to_str().unwrap()],
+    );
+    let info = nested.join(".git").join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "* filter=nested\n").unwrap();
+    // The positive control: the test's own status looks into it and runs it.
+    make_racy(&nested.join("b.txt"));
+    plain_git(
+        &copy,
+        &["status", "--porcelain", "--ignore-submodules=none"],
+    );
+    assert_eq!(marks_in(&marks), ["filter"]);
+    clear(&marks);
+    make_racy(&nested.join("b.txt"));
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotChecked
+    );
+    assert!(nested.join("b.txt").is_file());
+    assert_eq!(marks_in(&marks), Vec::<String>::new());
+    let (worktrees, _) = listed(&repo);
+    assert!(
+        worktrees.contains("copy"),
+        "the copy is no longer a worktree"
+    );
+}
+
+#[tokio::test]
+async fn a_rewritten_entry_keeps_the_copy_and_runs_nothing() {
+    for case in ["commondir", "commondir link", "gitdir"] {
+        let tmp = TempDir::new().unwrap();
+        let marks = tmp.path().join("marks");
+        std::fs::create_dir(&marks).unwrap();
+        let (repo, copy, record) = repo_with_copy(tmp.path());
+        let entry = repo.join(".git").join("worktrees").join("copy");
+        // A copy of the repository's git folder whose configuration and
+        // `info/attributes` choose a clean filter for every file.
+        let planted = tmp.path().join("planted");
+        let copied = std::process::Command::new("cp")
+            .args([
+                "-R",
+                repo.join(".git").to_str().unwrap(),
+                planted.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(copied.success());
+        let filter = tmp.path().join("clean-filter");
+        script(
+            &filter,
+            &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+        );
+        let planted_config = planted.join("config");
+        plain_git(
+            tmp.path(),
+            &[
+                "config",
+                "--file",
+                planted_config.to_str().unwrap(),
+                "filter.planted.clean",
+                filter.to_str().unwrap(),
+            ],
+        );
+        std::fs::create_dir_all(planted.join("info")).unwrap();
+        std::fs::write(
+            planted.join("info").join("attributes"),
+            "* filter=planted\n",
+        )
+        .unwrap();
+        match case {
+            "commondir" => {
+                std::fs::write(entry.join("commondir"), format!("{}\n", planted.display()))
+                    .unwrap();
+            }
+            "commondir link" => {
+                std::fs::remove_file(entry.join("commondir")).unwrap();
+                let target = tmp.path().join("commondir-target");
+                std::fs::write(&target, format!("{}\n", planted.display())).unwrap();
+                std::os::unix::fs::symlink(&target, entry.join("commondir")).unwrap();
+            }
+            _ => {
+                let other = tmp.path().join("other");
+                std::fs::create_dir_all(&other).unwrap();
+                std::fs::write(
+                    entry.join("gitdir"),
+                    format!("{}\n", other.join(".git").display()),
+                )
+                .unwrap();
+            }
+        }
+        // The positive control: the test's own status in the copy, through
+        // the entry, runs the planted filter (once the entry leads there).
+        if case != "gitdir" {
+            make_racy(&copy.join("a.txt"));
+            plain_git(&copy, &["status", "--porcelain"]);
+            assert_eq!(marks_in(&marks), ["filter"], "{case}");
+            clear(&marks);
+        }
+        make_racy(&copy.join("a.txt"));
+        assert_eq!(
+            remove_worktree_if_clean(&record).await.unwrap(),
+            CleanRemoval::NotChecked,
+            "{case}"
+        );
+        assert!(copy.join("a.txt").is_file(), "{case}");
+        assert_eq!(marks_in(&marks), Vec::<String>::new(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn the_clean_removal_is_forced_pinned_and_fetches_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = repo_with_copy(tmp.path());
+    plain_git(&repo, &["config", "hook.marker.event", "post-index-change"]);
+    plain_git(&repo, &["config", "hook.marker.command", "true"]);
+    let hooks = HooksOff::read_strictly(&repo).await.unwrap();
+    let folders = GitFolders {
+        git_dir: repo.join(".git/worktrees/copy"),
+        common_dir: repo.join(".git"),
+        work_tree: copy.clone(),
+    };
+    let attr_source = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let cmd = super::agent_folder::remove_command(&repo, &hooks, attr_source, &folders);
+    let args: Vec<String> = cmd
+        .as_std()
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let place = copy.to_string_lossy().into_owned();
+    let tail = ["worktree", "remove", "--force", "--", place.as_str()];
+    assert!(
+        args.ends_with(&tail.map(str::to_owned)),
+        "the removal does not end with its forced remove of the copy"
+    );
+    for wanted in [
+        attr_source,
+        "core.attributesFile=/dev/null",
+        "core.hooksPath=/dev/null",
+        "hook.marker.enabled=false",
+        "hook.post-index-change.enabled=false",
+    ] {
+        assert!(args.iter().any(|a| a == wanted), "{wanted} is missing");
+    }
+    let envs: std::collections::HashMap<_, _> = cmd.as_std().get_envs().collect();
+    let val = |name: &str| envs.get(std::ffi::OsStr::new(name)).copied().flatten();
+    let os = std::ffi::OsStr::new;
+    let common = repo.join(".git");
+    assert_eq!(val("GIT_COMMON_DIR"), Some(common.as_os_str()));
+    assert_eq!(val("GIT_NO_LAZY_FETCH"), Some(os("1")));
+    // Set, and empty: no transport is allowed.
+    assert_eq!(val("GIT_ALLOW_PROTOCOL"), Some(os("")));
+    assert_eq!(val("GIT_ATTR_NOSYSTEM"), Some(os("1")));
+    assert_eq!(val("GIT_OPTIONAL_LOCKS"), Some(os("0")));
+}
+
+#[tokio::test]
+async fn a_configured_hook_that_cannot_be_switched_off_keeps_the_copy() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    let note = format!("echo x >> '{}'", marks.join("hook").display());
+    for event in ["post-index-change", "reference-transaction"] {
+        let key = format!("hook.marker {event}");
+        plain_git(&repo, &["config", &format!("{key}.event"), event]);
+        plain_git(&repo, &["config", &format!("{key}.command"), &note]);
+    }
+    // The positive control, where git runs hooks from its configuration:
+    // the test's own status writes the index again and runs it.
+    make_racy(&copy.join("a.txt"));
+    plain_git(&copy, &["status", "--porcelain"]);
+    let fired = !marks_in(&marks).is_empty();
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotChecked
+    );
+    assert!(copy.join("a.txt").is_file());
+    assert_eq!(
+        marks_in(&marks),
+        Vec::<String>::new(),
+        "a configured hook ran (the test's own git ran it: {fired})"
+    );
+}
+
+#[tokio::test]
+async fn removing_a_clean_worktree_runs_no_hook_of_the_configuration() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    let note = format!("echo x >> '{}'", marks.join("hook").display());
+    for event in [
+        "post-index-change",
+        "reference-transaction",
+        "post-checkout",
+    ] {
+        let name = format!("marker-{event}");
+        plain_git(&repo, &["config", &format!("hook.{name}.event"), event]);
+        plain_git(&repo, &["config", &format!("hook.{name}.command"), &note]);
+    }
+    // The positive control: the test's own git runs the configured hook
+    // when its status writes the index again (git that runs hooks from its
+    // configuration).
+    make_racy(&copy.join("a.txt"));
+    plain_git(&copy, &["status", "--porcelain"]);
+    let fired = !marks_in(&marks).is_empty();
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    let answer = remove_worktree_if_clean(&record).await.unwrap();
+    assert!(
+        matches!(answer, CleanRemoval::Removed | CleanRemoval::NotChecked),
+        "{answer:?}"
+    );
+    assert_eq!(
+        marks_in(&marks),
+        Vec::<String>::new(),
+        "a configured hook ran (the test's own git ran it: {fired})"
+    );
+}
+
+/// A repository `repo` with one commit on `main`, pushed to a bare
+/// `origin` and fetched, then the run's branch `intent/x` with a commit of
+/// its own: its tip.
+fn repo_with_origin_and_run_branch(tmp: &Path) -> (PathBuf, String) {
+    let origin = tmp.join("origin.git");
+    plain_git(
+        tmp,
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            origin.to_str().unwrap(),
+        ],
+    );
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    plain_git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    plain_git(&repo, &["push", "-q", "origin", "main"]);
+    plain_git(&repo, &["fetch", "-q", "origin"]);
+    plain_git(&repo, &["switch", "-q", "-c", "intent/x"]);
+    std::fs::write(repo.join("run.txt"), "run\n").unwrap();
+    plain_git(&repo, &["add", "run.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "the run's work"]);
+    let tip = plain_git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    (repo, tip)
+}
+
+#[tokio::test]
+async fn a_tip_of_its_own_work_shares_nothing_with_other_branches() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["branch", "other", "main"]);
+    assert!(!not_own(&repo, &tip, None, &["intent/x"]).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_tip_holding_another_branch_s_unpushed_commit_shares_it() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["switch", "-q", "-c", "side", "main"]);
+    std::fs::write(repo.join("side.txt"), "side\n").unwrap();
+    plain_git(&repo, &["add", "side.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "side"]);
+    // The merge is the run's, made in its own copy as a run makes it.
+    let copy = tmp.path().join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    plain_git(&copy, &["merge", "-q", "--no-edit", "side"]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]).trim().to_owned();
+    assert!(not_own(&repo, &tip, None, &["intent/x"]).await.unwrap());
+    // Once `side` is on `origin`, nothing unpushed is shared.
+    plain_git(&repo, &["push", "-q", "origin", "side"]);
+    assert!(!not_own(&repo, &tip, None, &["intent/x"]).await.unwrap());
+}
+
+#[tokio::test]
+async fn the_other_branches_check_refuses_what_it_cannot_say_safely() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
+    for own in ["", "-x", "intent/*", "intent/[x]", "intent/x?"] {
+        assert!(
+            matches!(
+                not_own(&repo, &tip, None, &[own]).await,
+                Err(GitError::UnsafeArgument)
+            ),
+            "{own}"
+        );
+    }
+    for copy in ["", "..", "a/b", "/abs"] {
+        assert!(
+            matches!(
+                unpublished_not_own(&repo, &tip, None, &["intent/x"], &[(copy, tmp.path())]).await,
+                Err(GitError::UnsafeArgument)
+            ),
+            "{copy}"
+        );
+    }
+    assert!(matches!(
+        not_own(&repo, "HEAD", None, &["intent/x"]).await,
+        Err(GitError::UnsafeArgument)
+    ));
+}
+
+#[tokio::test]
+async fn a_gitlink_in_the_copy_s_index_is_found() {
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record) = repo_with_copy(tmp.path());
+    assert!(!has_gitlinks(&record).await.unwrap());
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{},nested", head.trim());
+    plain_git(&copy, &["update-index", "--add", "--cacheinfo", &entry]);
+    assert!(has_gitlinks(&record).await.unwrap());
+    // A copy the guard will not read is taken as holding one.
+    let unguarded = CopyRecord {
+        entry: Some("not-its-entry".into()),
+        ..record
+    };
+    assert!(has_gitlinks(&unguarded).await.unwrap());
+}
+
+/// [`repo_with_copy`] whose repository has an identity, and a branch `step` from `main`
+/// with one commit adding `file` holding `text`: the repository, the copy, its record and
+/// the step's tip.
+fn merge_world(tmp: &Path, file: &str, text: &str) -> (PathBuf, PathBuf, CopyRecord, String) {
+    let (repo, copy, record) = repo_with_copy(tmp);
+    plain_git(&repo, &["config", "user.name", "Flow Tester"]);
+    plain_git(&repo, &["config", "user.email", "flows@example.invalid"]);
+    let tip = commit_on(&repo, "step", "main", file, text);
+    (repo, copy, record, tip)
+}
+
+/// A commit on `branch` (made from `from` when new) adding `file` holding `text`, made in
+/// a scratch worktree so no checkout of the repository moves: its id.
+fn commit_on(repo: &Path, branch: &str, from: &str, file: &str, text: &str) -> String {
+    let place = repo
+        .parent()
+        .unwrap()
+        .join(format!("wt-{}", branch.replace('/', "-")));
+    let exists = !plain_git(repo, &["branch", "--list", branch]).is_empty();
+    if place.exists() {
+    } else if exists {
+        plain_git(
+            repo,
+            &["worktree", "add", "-q", place.to_str().unwrap(), branch],
+        );
+    } else {
+        plain_git(
+            repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                place.to_str().unwrap(),
+                from,
+            ],
+        );
+    }
+    std::fs::write(place.join(file), text).unwrap();
+    plain_git(&place, &["add", "--", file]);
+    plain_git(&place, &["commit", "-q", "-m", file]);
+    plain_git(&place, &["rev-parse", "HEAD"])
+}
+
+#[tokio::test]
+async fn a_merge_makes_one_merge_commit_with_its_message() {
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    let before = plain_git(&copy, &["rev-parse", "HEAD"]);
+    let merged = merge_into_copy(&record, &tip, "flow demo: merge step a")
+        .await
+        .unwrap();
+    let MergeOutcome::Merged { commit } = merged else {
+        panic!("not merged: {merged:?}");
+    };
+    assert_eq!(commit, plain_git(&copy, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        plain_git(&copy, &["log", "-1", "--format=%s"]),
+        "flow demo: merge step a"
+    );
+    let parents = plain_git(&copy, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(
+        parents.split_whitespace().collect::<Vec<_>>(),
+        [commit.as_str(), before.as_str(), tip.as_str()]
+    );
+    assert!(copy.join("a.txt").is_file() && copy.join("b.txt").is_file());
+    assert_eq!(
+        merge_into_copy(&record, &tip, "flow demo: merge step a")
+            .await
+            .unwrap(),
+        MergeOutcome::AlreadyIn
+    );
+}
+
+#[tokio::test]
+async fn every_guarded_command_names_the_text_merge() {
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record) = repo_with_copy(tmp.path());
+    let unguarded = args_of(&guarded_command(&copy, None, &["status"]));
+    let content = ContentGit::Guarded(record);
+    let guard = content.guard(&copy, &copy).await.unwrap().unwrap();
+    let guarded = args_of(&guarded_command(&copy, Some(&guard), &["status"]));
+    for args in [unguarded, guarded] {
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "-c" && w[1] == "merge.default=text"),
+            "{args:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_merge_tree_holds_only_the_merge_attribute() {
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record) = repo_with_copy(tmp.path());
+    let content = ContentGit::Guarded(record.clone());
+    let guard = content.guard(&copy, &copy).await.unwrap().unwrap();
+    let tree = merge_tree(&record, &guard).await.unwrap().unwrap();
+    let listed = plain_git(&copy, &["ls-tree", &tree]);
+    let entries: Vec<&str> = listed.lines().collect();
+    assert_eq!(entries.len(), 1, "{listed}");
+    let (mode_kind_id, name) = entries[0].split_once('\t').unwrap();
+    assert_eq!(name, ".gitattributes");
+    let parts: Vec<&str> = mode_kind_id.split(' ').collect();
+    assert_eq!((parts[0], parts[1]), ("100644", "blob"));
+    let content = std::process::Command::new("git")
+        .args(["cat-file", "blob", parts[2]])
+        .current_dir(&copy)
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(content, b"* merge\n");
+}
+
+/// The marks the plants of `marks` wrote, then cleared.
+fn taken(marks: &Path) -> Vec<String> {
+    let found = marks_in(marks);
+    clear(marks);
+    found
+}
+
+/// The merge's hooks planted in `repo`, each writing its mark in `marks`: in its
+/// hooks folder, and the same events as hooks its configuration names. The folder.
+fn plant_merge_hooks(tmp: &Path, repo: &Path, marks: &Path) -> PathBuf {
+    let mark = |name: &str| format!("touch '{}'", marks.join(name).display());
+    let hooks = repo.join(".git").join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    for hook in [
+        "pre-merge-commit",
+        "commit-msg",
+        "post-merge",
+        "reference-transaction",
+    ] {
+        script(&hooks.join(hook), &mark(hook));
+        let configured = tmp.join(format!("configured-{hook}"));
+        script(&configured, &mark(&format!("configured-{hook}")));
+        plain_git(
+            repo,
+            &["config", &format!("hook.planted-{hook}.event"), hook],
+        );
+        plain_git(
+            repo,
+            &[
+                "config",
+                &format!("hook.planted-{hook}.command"),
+                configured.to_str().unwrap(),
+            ],
+        );
+    }
+    hooks
+}
+
+#[tokio::test]
+async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    plain_git(&repo, &["config", "user.name", "Flow Tester"]);
+    plain_git(&repo, &["config", "user.email", "flows@example.invalid"]);
+    let mark = |name: &str| format!("touch '{}'", marks.join(name).display());
+    let hooks = plant_merge_hooks(tmp.path(), &repo, &marks);
+    let filter = tmp.path().join("filter");
+    script(&filter, &format!("{}\ncat", mark("filter")));
+    let driver = tmp.path().join("driver");
+    script(&driver, &format!("{}\nexit 0", mark("driver")));
+    plain_git(
+        &repo,
+        &["config", "filter.planted.clean", filter.to_str().unwrap()],
+    );
+    plain_git(
+        &repo,
+        &["config", "filter.planted.smudge", filter.to_str().unwrap()],
+    );
+    let driver_line = format!("{} %O %A %B", driver.display());
+    plain_git(&repo, &["config", "merge.planted.driver", &driver_line]);
+    // Both sides change one file, on different lines, under attributes that choose
+    // the plants: git's own merge takes both, so a merge commit is made.
+    let attributes = "* filter=planted merge=planted\n";
+    commit_on(&repo, "base-attrs", "main", ".gitattributes", attributes);
+    let lines = "one\ntwo\nthree\nfour\nfive\n";
+    commit_on(&repo, "base-attrs", "main", "a.txt", lines);
+    plain_git(&copy, &["merge", "-q", "--ff-only", "base-attrs"]);
+    std::fs::write(copy.join("a.txt"), lines.replace("one", "ONE")).unwrap();
+    plain_git(&copy, &["commit", "-q", "-am", "ours"]);
+    let theirs = commit_on(
+        &repo,
+        "base-attrs",
+        "main",
+        "a.txt",
+        &lines.replace("five", "FIVE"),
+    );
+    clear(&marks);
+    // The positive control: the same merge by the test's own git in a scratch clone.
+    let clone = tmp.path().join("clone");
+    plain_git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    for key in ["filter.planted.clean", "filter.planted.smudge"] {
+        plain_git(&clone, &["config", key, filter.to_str().unwrap()]);
+    }
+    plain_git(&clone, &["config", "merge.planted.driver", &driver_line]);
+    plain_git(
+        &clone,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    plain_git(&clone, &["fetch", "-q", "origin", "intent/x:intent/x"]);
+    plain_git(&clone, &["switch", "-q", "intent/x"]);
+    plain_git(&clone, &["merge", "--no-edit", "-q", &theirs]);
+    let fired = taken(&marks);
+    for plant in [
+        "driver",
+        "filter",
+        "pre-merge-commit",
+        "commit-msg",
+        "post-merge",
+        "reference-transaction",
+    ] {
+        assert!(
+            fired.contains(&plant.to_owned()),
+            "{plant} did not fire: {fired:?}"
+        );
+    }
+    let merged = merge_into_copy(&record, &theirs, "flow demo: merge step a")
+        .await
+        .unwrap();
+    assert!(matches!(merged, MergeOutcome::Merged { .. }), "{merged:?}");
+    assert_eq!(taken(&marks), Vec::<String>::new());
+    let text = std::fs::read_to_string(copy.join("a.txt")).unwrap();
+    assert_eq!(
+        text, "ONE\ntwo\nthree\nfour\nFIVE\n",
+        "git's own merge took both"
+    );
+}
+
+#[tokio::test]
+async fn a_merge_driver_in_the_repository_s_config_never_runs() {
+    for plant in ["default", "text", "both"] {
+        let tmp = TempDir::new().unwrap();
+        let marks = tmp.path().join("marks");
+        std::fs::create_dir(&marks).unwrap();
+        let (repo, copy, record) = repo_with_copy(tmp.path());
+        plain_git(&repo, &["config", "user.name", "Flow Tester"]);
+        plain_git(&repo, &["config", "user.email", "flows@example.invalid"]);
+        let driver = tmp.path().join("driver");
+        script(
+            &driver,
+            &format!("touch '{}'\nexit 0", marks.join("driver").display()),
+        );
+        let line = format!("{} %O %A %B", driver.display());
+        if plant != "text" {
+            plain_git(&repo, &["config", "merge.default", "planted"]);
+            plain_git(&repo, &["config", "merge.planted.driver", &line]);
+        }
+        if plant != "default" {
+            plain_git(&repo, &["config", "merge.text.driver", &line]);
+        }
+        std::fs::write(copy.join("a.txt"), "ours\n").unwrap();
+        plain_git(&copy, &["commit", "-q", "-am", "ours"]);
+        let theirs = commit_on(&repo, "step", "main", "a.txt", "theirs\n");
+        // The positive control: the test's own git, hooks off alone, runs the plant. A
+        // `merge.text.driver` is looked up only under a default named `text`, which the
+        // guarded commands give, so its control is given that knob too.
+        let control = tmp.path().join("control");
+        plain_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                control.to_str().unwrap(),
+                "intent/x",
+            ],
+        );
+        let knob: &[&str] = if plant == "text" {
+            &["-c", "merge.default=text"]
+        } else {
+            &[]
+        };
+        let ran = std::process::Command::new("git")
+            .args(knob)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "merge",
+                "--no-edit",
+                "-q",
+                &theirs,
+            ])
+            .current_dir(&control)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .unwrap();
+        assert!(ran.success(), "{plant}: the control's merge failed");
+        assert_eq!(taken(&marks), ["driver"], "{plant}: the plant did not fire");
+        let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            merge_into_copy(&record, &theirs, "flow demo: merge step a")
+                .await
+                .unwrap(),
+            MergeOutcome::Conflict,
+            "{plant}"
+        );
+        assert_eq!(taken(&marks), Vec::<String>::new(), "{plant}");
+        assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+        assert_eq!(plain_git(&copy, &["status", "--porcelain"]), "");
+    }
+}
+
+#[tokio::test]
+async fn a_planted_info_attributes_refuses_the_merge() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    let info = repo.join(".git").join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "* merge=planted\n").unwrap();
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        merge_into_copy(&record, &tip, "m").await.unwrap(),
+        MergeOutcome::NotGuarded
+    );
+    assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+    // The positive control: the test's own git reads the planted file.
+    let checked = plain_git(&copy, &["check-attr", "merge", "--", "b.txt"]);
+    assert!(checked.ends_with("planted"), "{checked}");
+}
+
+#[tokio::test]
+async fn a_hook_name_that_cannot_be_switched_off_refuses_the_merge() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    plain_git(&repo, &["config", "hook.has space.event", "post-merge"]);
+    plain_git(&repo, &["config", "hook.has space.command", "true"]);
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        merge_into_copy(&record, &tip, "m").await.unwrap(),
+        MergeOutcome::NotGuarded
+    );
+    assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+}
+
+/// The events a merge, or its abort, may fire a hook on, planted through an include.
+const INCLUDED_EVENTS: [&str; 6] = [
+    "pre-merge-commit",
+    "commit-msg",
+    "post-merge",
+    "reference-transaction",
+    "post-index-change",
+    "post-checkout",
+];
+
+/// Hooks for [`INCLUDED_EVENTS`], each writing its mark in `marks`, in a file of their own
+/// that `repo`'s configuration includes only where `how` applies: on a run's branch
+/// (`onbranch`), in a linked worktree's git folder (`gitdir`), or through a plain include of
+/// a file that holds the conditional one (`nested`).
+fn plant_included_hooks(tmp: &Path, repo: &Path, marks: &Path, how: &str) {
+    let mut hooks = String::new();
+    for event in INCLUDED_EVENTS {
+        hooks += &format!(
+            "[hook \"included-{event}\"]\n\tevent = {event}\n\tcommand = \"touch '{}'\"\n",
+            marks.join(event).display()
+        );
+    }
+    let file = tmp.join(format!("{how}-hooks.inc"));
+    std::fs::write(&file, hooks).unwrap();
+    let path = file.to_str().unwrap();
+    match how {
+        "onbranch" => plain_git(repo, &["config", "includeIf.onbranch:intent/**.path", path]),
+        "gitdir" => plain_git(
+            repo,
+            &["config", "includeIf.gitdir:**/worktrees/**.path", path],
+        ),
+        _ => {
+            let nested = tmp.join("nested.inc");
+            std::fs::write(
+                &nested,
+                format!("[includeIf \"onbranch:intent/**\"]\n\tpath = {path}\n"),
+            )
+            .unwrap();
+            plain_git(repo, &["config", "include.path", nested.to_str().unwrap()])
+        }
+    };
+}
+
+/// `program` run in `dir` with the configuration of the system and the person left out and
+/// the hooks folder off, so only hooks defined in the repository's configuration can run.
+fn control_git(program: &Path, dir: &Path, args: &[&str]) -> std::process::ExitStatus {
+    std::process::Command::new(program)
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap()
+        .status
+}
+
+#[tokio::test]
+async fn a_hook_in_a_conditional_include_never_runs_and_refuses_the_merge() {
+    on_each_git(
+        "a_hook_in_a_conditional_include_never_runs_and_refuses_the_merge",
+        |program, version| async move {
+            for how in ["onbranch", "gitdir", "nested"] {
+                let tmp = TempDir::new().unwrap();
+                let marks = tmp.path().join("marks");
+                std::fs::create_dir(&marks).unwrap();
+                let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+                // A conflict to come: the copy and another step change the same line.
+                let theirs = commit_on(&repo, "other", "main", "a.txt", "theirs\n");
+                let control = tmp.path().join("control");
+                plain_git(
+                    &repo,
+                    &[
+                        "worktree",
+                        "add",
+                        "-q",
+                        "-b",
+                        "intent/control",
+                        control.to_str().unwrap(),
+                        "intent/x",
+                    ],
+                );
+                plant_included_hooks(tmp.path(), &repo, &marks, how);
+
+                // The positive control: where the condition holds (a run's branch in a
+                // linked worktree), the test's git runs the hooks; at the repository's own
+                // folder, its configuration names none.
+                let listed = control_git(&program, &repo, &["config", "--get-regexp", "^hook\\."]);
+                assert_eq!(
+                    listed.code(),
+                    Some(1),
+                    "{version} {how}: a hook at the root"
+                );
+                let merged = control_git(&program, &control, &["merge", "--no-edit", "-q", &tip]);
+                assert!(
+                    merged.success(),
+                    "{version} {how}: the control's merge failed"
+                );
+                let fired = taken(&marks);
+                if runs_hooks_from_configuration(&version) {
+                    assert!(
+                        fired.contains(&"post-merge".to_owned()),
+                        "{version} {how}: the plant did not fire: {fired:?}"
+                    );
+                } else {
+                    println!("{version} runs no hook defined in configuration");
+                }
+
+                // The guarded merge refuses, and runs nothing.
+                let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+                let merged = merge_into_copy(&record, &tip, "m").await.unwrap();
+                assert_eq!(taken(&marks), Vec::<String>::new(), "{version} {how}");
+                assert_eq!(merged, MergeOutcome::NotGuarded, "{version} {how}");
+                assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+
+                // A conflict left in the copy: its abort refuses too, the copy kept.
+                std::fs::write(copy.join("a.txt"), "ours\n").unwrap();
+                control_git(&program, &copy, &["commit", "-q", "-am", "ours"]);
+                let ours = plain_git(&copy, &["rev-parse", "HEAD"]);
+                let conflicted =
+                    control_git(&program, &copy, &["merge", "--no-edit", "-q", &theirs]);
+                assert!(!conflicted.success(), "{version} {how}: no conflict");
+                let merge_head = repo.join(".git/worktrees/copy/MERGE_HEAD");
+                assert!(merge_head.exists(), "{version} {how}");
+                clear(&marks);
+                let aborted = abort_merge(&record, &ours, &theirs).await.unwrap();
+                assert_eq!(taken(&marks), Vec::<String>::new(), "{version} {how}");
+                assert!(!aborted, "{version} {how}");
+                assert!(merge_head.exists(), "{version} {how}: the abort ran");
+            }
+        },
+    )
+    .await;
+}
+
+/// `program` run in `dir` with `home` as its `HOME` (so the person's configuration is
+/// `home`'s `.gitconfig`), no system configuration and the hooks folder off.
+fn home_git(program: &Path, home: &Path, dir: &Path, args: &[&str]) -> std::process::ExitStatus {
+    std::process::Command::new(program)
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap()
+        .status
+}
+
+#[tokio::test]
+async fn a_hook_only_the_copy_s_git_sees_is_switched_off_in_the_merge_and_its_abort() {
+    on_each_git(
+        "a_hook_only_the_copy_s_git_sees_is_switched_off_in_the_merge_and_its_abort",
+        |program, version| async move {
+            let tmp = TempDir::new().unwrap();
+            let marks = tmp.path().join("marks");
+            std::fs::create_dir(&marks).unwrap();
+            let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+            let theirs = commit_on(&repo, "other", "main", "a.txt", "theirs\n");
+            let control = tmp.path().join("control");
+            plain_git(
+                &repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "intent/control",
+                    control.to_str().unwrap(),
+                    "intent/x",
+                ],
+            );
+            // The person's own configuration (not the repository's, which the guard would
+            // refuse) includes hooks in every linked worktree's git folder: the copy's git
+            // sees them, the repository's folder does not.
+            let mut hooks = String::new();
+            for event in INCLUDED_EVENTS {
+                hooks += &format!(
+                    "[hook \"person-{event}\"]\n\tevent = {event}\n\tcommand = \"touch '{}'\"\n",
+                    marks.join(event).display()
+                );
+            }
+            let included = tmp.path().join("person-hooks.inc");
+            std::fs::write(&included, hooks).unwrap();
+            let home = tmp.path().join("home");
+            std::fs::create_dir(&home).unwrap();
+            std::fs::write(
+                home.join(".gitconfig"),
+                format!(
+                    "[includeIf \"gitdir:**/worktrees/**\"]\n\tpath = {}\n",
+                    included.display()
+                ),
+            )
+            .unwrap();
+            let with_home = tmp.path().join("git-with-home");
+            script(
+                &with_home,
+                &format!(
+                    "HOME='{}' exec '{}' \"$@\"",
+                    home.display(),
+                    program.display()
+                ),
+            );
+            let listed = |dir: &Path| {
+                home_git(
+                    &program,
+                    &home,
+                    dir,
+                    &["config", "--get-regexp", "^hook\\."],
+                )
+            };
+            assert!(listed(&copy).success(), "{version}: the copy sees no hook");
+            assert_eq!(
+                listed(&repo).code(),
+                Some(1),
+                "{version}: a hook at the root"
+            );
+            // The positive control: the hooks run in a linked worktree.
+            let merged = home_git(
+                &program,
+                &home,
+                &control,
+                &["merge", "--no-edit", "-q", &tip],
+            );
+            assert!(merged.success(), "{version}: the control's merge failed");
+            let fired = taken(&marks);
+            if runs_hooks_from_configuration(&version) {
+                assert!(
+                    fired.contains(&"post-merge".to_owned()),
+                    "{version}: the plant did not fire: {fired:?}"
+                );
+            }
+
+            // The guarded merge, by the same git: merged, no hook run.
+            let merged =
+                with_git_program(with_home.clone(), merge_into_copy(&record, &tip, "m")).await;
+            assert_eq!(taken(&marks), Vec::<String>::new(), "{version}");
+            assert!(
+                matches!(merged, Ok(MergeOutcome::Merged { .. })),
+                "{version}: {merged:?}"
+            );
+
+            // A conflict left in the copy: aborted, no hook run.
+            std::fs::write(copy.join("a.txt"), "ours\n").unwrap();
+            plain_git(&copy, &["commit", "-q", "-am", "ours"]);
+            let ours = plain_git(&copy, &["rev-parse", "HEAD"]);
+            let conflicted = control_git(&program, &copy, &["merge", "--no-edit", "-q", &theirs]);
+            assert!(!conflicted.success(), "{version}: no conflict");
+            clear(&marks);
+            let aborted =
+                with_git_program(with_home.clone(), abort_merge(&record, &ours, &theirs)).await;
+            assert_eq!(taken(&marks), Vec::<String>::new(), "{version}");
+            assert!(aborted.unwrap(), "{version}: not aborted");
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_hooks_switched_off_by_name_are_read_where_the_copy_s_git_runs() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, _) = repo_with_copy(tmp.path());
+    plant_included_hooks(tmp.path(), &repo, &marks, "onbranch");
+    let folders = GitFolders {
+        git_dir: repo.join(".git/worktrees/copy"),
+        common_dir: repo.join(".git"),
+        work_tree: copy.clone(),
+    };
+    let switch = "hook.included-post-merge.enabled=false".to_owned();
+    // The control: read at the repository's own folder, the hook is not seen.
+    let at_root = HooksOff::read_strictly(&repo).await.unwrap();
+    assert!(!args_of(&isolated_command_with(&repo, &at_root, &[])).contains(&switch));
+    let in_copy = super::agent_folder::copy_hooks(&folders).await.unwrap();
+    assert!(args_of(&isolated_command_with(&repo, &in_copy, &[])).contains(&switch));
+}
+
+#[tokio::test]
+async fn a_conditional_include_keeps_the_copy_and_runs_none_of_its_hooks() {
+    for how in ["onbranch", "gitdir", "nested"] {
+        let tmp = TempDir::new().unwrap();
+        let marks = tmp.path().join("marks");
+        std::fs::create_dir(&marks).unwrap();
+        let (repo, copy, record) = repo_with_copy(tmp.path());
+        plant_included_hooks(tmp.path(), &repo, &marks, how);
+        // The control: the copy's git sees the hooks, the repository's folder does not.
+        let seen = |dir: &Path| {
+            control_git(
+                Path::new("git"),
+                dir,
+                &["config", "--get-regexp", "^hook\\."],
+            )
+        };
+        assert!(seen(&copy).success(), "{how}");
+        assert_eq!(seen(&repo).code(), Some(1), "{how}");
+        clear(&marks);
+        assert_eq!(
+            remove_worktree_if_clean(&record).await.unwrap(),
+            CleanRemoval::NotChecked,
+            "{how}"
+        );
+        assert!(copy.join("a.txt").is_file(), "{how}");
+        assert_eq!(taken(&marks), Vec::<String>::new(), "{how}");
+        assert!(!copy_settled(&record).await.unwrap(), "{how}");
+    }
+}
+
+#[tokio::test]
+async fn a_conflict_is_aborted_and_leaves_the_copy_as_it_was() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    plain_git(&repo, &["config", "user.name", "Flow Tester"]);
+    plain_git(&repo, &["config", "user.email", "flows@example.invalid"]);
+    std::fs::write(copy.join("a.txt"), "ours\n").unwrap();
+    plain_git(&copy, &["commit", "-q", "-am", "ours"]);
+    let theirs = commit_on(&repo, "step", "main", "a.txt", "theirs\n");
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    let staged = plain_git(&copy, &["ls-files", "-s"]);
+    assert_eq!(
+        merge_into_copy(&record, &theirs, "m").await.unwrap(),
+        MergeOutcome::Conflict
+    );
+    assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+    assert_eq!(plain_git(&copy, &["status", "--porcelain"]), "");
+    assert!(!repo.join(".git/worktrees/copy/MERGE_HEAD").exists());
+    assert_eq!(plain_git(&copy, &["ls-files", "-s"]), staged);
+}
+
+#[tokio::test]
+async fn an_unfinished_merge_is_reported_and_aborted_only_when_it_is_this_one() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    let other = commit_on(&repo, "other", "main", "c.txt", "c\n");
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    // Another commit's merge left in progress: never aborted.
+    plain_git(&copy, &["merge", "-q", "--no-commit", "--no-ff", &other]);
+    assert_eq!(
+        merge_into_copy(&record, &tip, "m").await.unwrap(),
+        MergeOutcome::Unfinished
+    );
+    assert!(!abort_merge(&record, &head, &tip).await.unwrap());
+    assert!(repo.join(".git/worktrees/copy/MERGE_HEAD").exists());
+    plain_git(&copy, &["merge", "--abort"]);
+    // This commit's merge left in progress: aborted.
+    plain_git(&copy, &["merge", "-q", "--no-commit", "--no-ff", &tip]);
+    assert!(abort_merge(&record, &head, &tip).await.unwrap());
+    assert!(!repo.join(".git/worktrees/copy/MERGE_HEAD").exists());
+    assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+    // With `HEAD` moved: not aborted.
+    plain_git(&copy, &["merge", "-q", "--no-commit", "--no-ff", &tip]);
+    assert!(!abort_merge(&record, &tip, &tip).await.unwrap());
+    plain_git(&copy, &["merge", "--abort"]);
+}
+
+#[tokio::test]
+async fn a_copy_with_changes_is_not_merged_into() {
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    std::fs::write(copy.join("left.txt"), "left\n").unwrap();
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        merge_into_copy(&record, &tip, "m").await.unwrap(),
+        MergeOutcome::NotClean
+    );
+    assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+    assert!(copy.join("left.txt").is_file());
+}
+
+#[tokio::test]
+async fn a_gitlink_in_the_copy_or_the_commit_refuses_the_merge() {
+    // In the commit merged.
+    let tmp = TempDir::new().unwrap();
+    let (repo, _copy, record, _) = merge_world(tmp.path(), "b.txt", "b\n");
+    let place = repo.parent().unwrap().join("wt-step");
+    let head = plain_git(&place, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{head},nested");
+    plain_git(&place, &["update-index", "--add", "--cacheinfo", &entry]);
+    plain_git(&place, &["commit", "-q", "-m", "nested"]);
+    let nested = plain_git(&place, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        merge_into_copy(&record, &nested, "m").await.unwrap(),
+        MergeOutcome::NotGuarded
+    );
+    // In the copy's index.
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    let own = plain_git(&copy, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{own},nested");
+    plain_git(&copy, &["update-index", "--add", "--cacheinfo", &entry]);
+    plain_git(&copy, &["commit", "-q", "-m", "nested here"]);
+    assert_eq!(
+        merge_into_copy(&record, &tip, "m").await.unwrap(),
+        MergeOutcome::NotGuarded
+    );
+}
+
+#[tokio::test]
+async fn a_rewritten_entry_refuses_the_merge() {
+    let tmp = TempDir::new().unwrap();
+    let (_repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    let other = tmp.path().join("other-entry");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(copy.join(".git"), format!("gitdir: {}\n", other.display())).unwrap();
+    assert_eq!(
+        merge_into_copy(&record, &tip, "m").await.unwrap(),
+        MergeOutcome::NotGuarded
+    );
+}
+
+#[tokio::test]
+async fn a_repository_with_no_identity_is_not_merged() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    // Empty in the repository's own configuration, whatever another one says.
+    plain_git(&repo, &["config", "user.name", ""]);
+    let head = plain_git(&copy, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        merge_into_copy(&record, &tip, "m").await.unwrap(),
+        MergeOutcome::NoIdentity
+    );
+    assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
+}
+
+#[tokio::test]
+async fn a_step_branch_s_tip_and_a_merge_are_read_from_the_repository() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, _copy, record, tip) = merge_world(tmp.path(), "b.txt", "b\n");
+    assert_eq!(branch_tip(&repo, "step").await.unwrap(), Some(tip.clone()));
+    assert_eq!(branch_tip(&repo, "gone").await.unwrap(), None);
+    assert!(!is_merged_into(&repo, &tip, "intent/x").await.unwrap());
+    merge_into_copy(&record, &tip, "m").await.unwrap();
+    assert!(is_merged_into(&repo, &tip, "intent/x").await.unwrap());
+    assert!(matches!(
+        branch_tip(&repo, "-x").await,
+        Err(GitError::UnsafeArgument)
+    ));
+}
+
+/// [`repo_with_origin_and_run_branch`] and a commit `keep` makes on its own branch from
+/// `main`, not on `origin`: the repository, the run's tip and that commit.
+fn unpushed_world(tmp: &Path) -> (PathBuf, String, String) {
+    let (repo, _) = repo_with_origin_and_run_branch(tmp);
+    plain_git(&repo, &["switch", "-q", "-c", "keep", "main"]);
+    std::fs::write(repo.join("keep.txt"), "keep\n").unwrap();
+    plain_git(&repo, &["add", "keep.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "keep"]);
+    let kept = plain_git(&repo, &["rev-parse", "HEAD"]);
+    plain_git(&repo, &["switch", "-q", "--detach", "main"]);
+    // The merge is the run's, made in its own copy as a run makes it.
+    let copy = tmp.join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    plain_git(&copy, &["merge", "-q", "--no-edit", "keep"]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
+    (repo, tip, kept)
+}
+
+/// [`unpublished_not_own`] with the run's own copies of these tests' worlds, beside the
+/// folder `repo_root` is in: the run's copy (`run-copy`) and another of its own branch
+/// (`own-copy`), each where it was made. One no worktree has is passed over.
+async fn not_own(
+    repo_root: &Path,
+    tip: &str,
+    since: Option<&str>,
+    own: &[&str],
+) -> Result<bool, GitError> {
+    let tmp = repo_root.parent().unwrap();
+    let (run, other) = (tmp.join("run-copy"), tmp.join("own-copy"));
+    let copies = [("run-copy", run.as_path()), ("own-copy", other.as_path())];
+    unpublished_not_own(repo_root, tip, since, own, &copies).await
+}
+
+/// Takes out every entry of `HEAD`'s reflog in `repo`, so only the refs a case plants
+/// can find a commit.
+fn forget_head_s_reflog(repo: &Path) {
+    plain_git(repo, &["reflog", "expire", "--expire=all", "HEAD"]);
+}
+
+#[tokio::test]
+async fn unpublished_not_own_reads_branches_and_their_reflogs() {
+    let own = ["intent/x"];
+    // On `keep` only.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, _) = unpushed_world(tmp.path());
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    // `keep` counted as the run's own.
+    assert!(!not_own(&repo, &tip, None, &["intent/x", "keep"])
+        .await
+        .unwrap());
+    // `since` holding the commit.
+    let kept = plain_git(&repo, &["rev-parse", "keep"]);
+    assert!(!not_own(&repo, &tip, Some(&kept), &own).await.unwrap());
+    // Reset away from `keep`, still in its reflog.
+    plain_git(&repo, &["branch", "-f", "keep", "main"]);
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    // The same with reflogs turned off before: refs alone, so not seen.
+    let tmp = TempDir::new().unwrap();
+    let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["config", "core.logAllRefUpdates", "false"]);
+    std::fs::remove_dir_all(repo.join(".git/logs")).unwrap();
+    plain_git(&repo, &["switch", "-q", "-c", "keep", "main"]);
+    std::fs::write(repo.join("keep.txt"), "keep\n").unwrap();
+    plain_git(&repo, &["add", "keep.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "keep"]);
+    plain_git(&repo, &["switch", "-q", "intent/x"]);
+    plain_git(&repo, &["merge", "-q", "--no-edit", "keep"]);
+    let tip = plain_git(&repo, &["rev-parse", "HEAD"]);
+    plain_git(&repo, &["branch", "-f", "keep", "main"]);
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
+}
+
+#[tokio::test]
+async fn unpublished_not_own_reads_tags_the_stash_and_other_remotes() {
+    let own = ["intent/x"];
+    // Reachable only from a local tag.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, kept) = unpushed_world(tmp.path());
+    plain_git(&repo, &["tag", "v-local", &kept]);
+    plain_git(&repo, &["branch", "-D", "keep"]);
+    forget_head_s_reflog(&repo);
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    // Reachable only from another remote's branch.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, kept) = unpushed_world(tmp.path());
+    plain_git(&repo, &["update-ref", "refs/remotes/upstream/main", &kept]);
+    plain_git(&repo, &["branch", "-D", "keep"]);
+    forget_head_s_reflog(&repo);
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    // Reachable from an `origin` branch: published.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, kept) = unpushed_world(tmp.path());
+    plain_git(&repo, &["update-ref", "refs/remotes/origin/feature", &kept]);
+    plain_git(&repo, &["branch", "-D", "keep"]);
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
+    // Reachable only from the stash, then only from `stash@{1}`.
+    let tmp = TempDir::new().unwrap();
+    let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
+    std::fs::write(repo.join("run.txt"), "stashed\n").unwrap();
+    plain_git(&repo, &["stash", "-q"]);
+    let stashed = plain_git(&repo, &["rev-parse", "refs/stash"]);
+    plain_git(&repo, &["merge", "-q", "--no-edit", &stashed]);
+    let tip = plain_git(&repo, &["rev-parse", "HEAD"]);
+    forget_head_s_reflog(&repo);
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    std::fs::write(repo.join("other.txt"), "other\n").unwrap();
+    plain_git(&repo, &["add", "other.txt"]);
+    plain_git(&repo, &["stash", "-q"]);
+    forget_head_s_reflog(&repo);
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    // The worktrees of the run's own branches are never read for their `HEAD`.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["switch", "-q", "main"]);
+    let place = tmp.path().join("own-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", place.to_str().unwrap(), "intent/x"],
+    );
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
+    // A published commit.
+    let main = plain_git(&repo, &["rev-parse", "main"]);
+    assert!(!not_own(&repo, &main, None, &own).await.unwrap());
+}
+
+/// A repository with `origin`, the run's branch `intent/x` at `main` in a copy of its
+/// own, and a commit made with `HEAD` detached at `main` in the repository's folder:
+/// the repository, the copy and the commit.
+fn detached_world(tmp: &Path) -> (PathBuf, PathBuf, String) {
+    let (repo, _) = repo_with_origin_and_run_branch(tmp);
+    plain_git(&repo, &["switch", "-q", "--detach", "main"]);
+    plain_git(&repo, &["branch", "-f", "intent/x", "main"]);
+    std::fs::write(repo.join("left.txt"), "left\n").unwrap();
+    plain_git(&repo, &["add", "left.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "left"]);
+    let left = plain_git(&repo, &["rev-parse", "HEAD"]);
+    let copy = tmp.join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    (repo, copy, left)
+}
+
+#[tokio::test]
+async fn unpublished_not_own_reads_head_s_reflog_and_any_other_ref() {
+    let own = ["intent/x"];
+    // A commit made detached in the repository's own folder and left, then merged by the
+    // run in its copy: only `HEAD`'s reflog holds it.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, left) = detached_world(tmp.path());
+    std::fs::write(copy.join("run.txt"), "run\n").unwrap();
+    plain_git(&copy, &["add", "run.txt"]);
+    plain_git(&copy, &["commit", "-q", "-m", "the run's work"]);
+    let made = plain_git(&copy, &["rev-parse", "HEAD"]);
+    plain_git(&copy, &["merge", "-q", "--no-edit", &left]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+    // The run's own commit alone is its own.
+    assert!(!not_own(&repo, &made, None, &own).await.unwrap());
+    // Taken onto the run's branch by a fast-forward, or by `reset --hard`: the own
+    // branch's reflog holds the commit, but not as a commit the run made.
+    for how in [
+        &["merge", "-q", "--ff-only"][..],
+        &["reset", "-q", "--hard"],
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (repo, copy, left) = detached_world(tmp.path());
+        let mut args = how.to_vec();
+        args.push(&left);
+        plain_git(&copy, &args);
+        assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), left);
+        assert!(not_own(&repo, &left, None, &own).await.unwrap(), "{how:?}");
+    }
+    // A commit the run made with `HEAD` on its branch in the repository's own folder
+    // is its own.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
+    // Reachable only from a ref outside the branches, tags, remotes and the stash.
+    for custom in ["refs/keep/x", "refs/original/refs/heads/keep"] {
+        let tmp = TempDir::new().unwrap();
+        let (repo, tip, kept) = unpushed_world(tmp.path());
+        plain_git(&repo, &["update-ref", custom, &kept]);
+        plain_git(&repo, &["branch", "-D", "keep"]);
+        // `HEAD`'s reflog holds the commit too (it was made with `HEAD` on `keep`):
+        // taken out, so only the ref is left to find it.
+        forget_head_s_reflog(&repo);
+        assert!(not_own(&repo, &tip, None, &own).await.unwrap(), "{custom}");
+        plain_git(&repo, &["update-ref", "-d", custom]);
+        assert!(
+            !not_own(&repo, &tip, None, &own).await.unwrap(),
+            "{custom}: the control"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unpublished_not_own_reads_the_head_of_every_other_worktree() {
+    let own = ["intent/x"];
+    // Another agent's copy, detached at `main`, makes a commit; the run's copy takes it
+    // by a fast-forward.
+    let tmp = TempDir::new().unwrap();
+    let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["switch", "-q", "--detach", "main"]);
+    plain_git(&repo, &["branch", "-f", "intent/x", "main"]);
+    let other = tmp.path().join("other-agent");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            other.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(other.join("left.txt"), "left\n").unwrap();
+    plain_git(&other, &["add", "left.txt"]);
+    plain_git(&other, &["commit", "-q", "-m", "left"]);
+    let left = plain_git(&other, &["rev-parse", "HEAD"]);
+    let copy = tmp.path().join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
+    assert!(not_own(&repo, &left, None, &own).await.unwrap());
+    // The run's own copy is not read for its `HEAD`: a merge made there is the run's.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, _) = unpushed_world(tmp.path());
+    assert!(!not_own(&repo, &tip, None, &["intent/x", "keep"])
+        .await
+        .unwrap());
+    // A worktree's reflog that cannot be read refuses.
+    let other = tmp.path().join("other-agent");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            other.to_str().unwrap(),
+            "main",
+        ],
+    );
+    let entry = repo.join(".git/worktrees/other-agent/logs/HEAD");
+    std::fs::remove_file(&entry).unwrap();
+    std::fs::create_dir(&entry).unwrap();
+    assert!(not_own(&repo, &tip, None, &["intent/x", "keep"])
+        .await
+        .is_err());
+}
+
+/// Writes the refs `lines` (`create <ref> <id>`, one a line) in `repo` in one
+/// transaction, with no reflog of their own.
+fn create_refs(repo: &Path, lines: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .args(["update-ref", "--stdin"])
+        .current_dir(repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(lines.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success(), "update-ref failed");
+}
+
+#[tokio::test]
+async fn many_refs_read_by_their_tip_alone_are_checked_in_one_batch() {
+    let own = ["intent/x"];
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, kept) = unpushed_world(tmp.path());
+    plain_git(&repo, &["branch", "-D", "keep"]);
+    forget_head_s_reflog(&repo);
+    let main = plain_git(&repo, &["rev-parse", "main"]);
+    let published: String = (0..1_500)
+        .map(|n| format!("create refs/pull/{n}/head {main}\n"))
+        .collect();
+    create_refs(&repo, &published);
+    // 1,500 refs, every one published: the run's work is its own.
+    assert!(!not_own(&repo, &tip, None, &own).await.unwrap());
+    // One of them holding a commit that is not on origin: refused.
+    create_refs(&repo, &format!("create refs/pull/1500/head {kept}\n"));
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+}
+
+#[tokio::test]
+async fn unpublished_not_own_reads_the_main_checkout_from_a_linked_worktree() {
+    let own = ["intent/x"];
+    // The repository registered at a linked worktree; the main checkout makes a commit
+    // with `HEAD` detached, and the run's copy fast-forwards onto it.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, left) = detached_world(tmp.path());
+    let registered = tmp.path().join("registered");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            registered.to_str().unwrap(),
+            "main",
+        ],
+    );
+    plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
+    assert!(not_own(&registered, &left, None, &own).await.unwrap());
+    // The main checkout's reflog that cannot be read refuses.
+    let main_log = repo.join(".git/logs/HEAD");
+    std::fs::remove_file(&main_log).unwrap();
+    std::fs::create_dir(&main_log).unwrap();
+    assert!(not_own(&registered, &left, None, &own).await.is_err());
+}
+
+#[tokio::test]
+async fn a_worktree_on_an_own_branch_is_not_taken_for_the_run_s_copy() {
+    // The run's branches: `intent/x` (its copy) and `intent/x--a` (a step's, not
+    // checked out). A foreign worktree makes a commit with `HEAD` detached, then checks
+    // out the step's branch name and fast-forwards it there.
+    let own = ["intent/x", "intent/x--a"];
+    let tmp = TempDir::new().unwrap();
+    let (repo, _copy, _) = detached_world(tmp.path());
+    plain_git(&repo, &["branch", "intent/x--a", "main"]);
+    let foreign = tmp.path().join("foreign");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            foreign.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(foreign.join("smuggled.txt"), "smuggled\n").unwrap();
+    plain_git(&foreign, &["add", "smuggled.txt"]);
+    plain_git(&foreign, &["commit", "-q", "-m", "smuggled"]);
+    let smuggled = plain_git(&foreign, &["rev-parse", "HEAD"]);
+    plain_git(&foreign, &["switch", "-q", "intent/x--a"]);
+    plain_git(&foreign, &["merge", "-q", "--ff-only", &smuggled]);
+    // Its `HEAD` names an own branch now, but it is not the run's copy.
+    assert!(not_own(&repo, &smuggled, None, &own).await.unwrap());
+}
+
+/// A repository whose refs are kept in a reftable (no `logs/` files), its `main` taken as
+/// on `origin`, and the run's branch `intent/x` at `main` in its own copy `run-copy`: the
+/// repository and the copy.
+fn reftable_world(tmp: &Path) -> (PathBuf, PathBuf) {
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(
+        &repo,
+        &["init", "-q", "-b", "main", "--ref-format=reftable"],
+    );
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    let main = plain_git(&repo, &["rev-parse", "main"]);
+    plain_git(&repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    plain_git(&repo, &["branch", "intent/x", "main"]);
+    let copy = tmp.join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    assert!(!repo.join(".git/logs").exists(), "not a reftable");
+    (repo, copy)
+}
+
+#[tokio::test]
+async fn a_worktree_with_no_reflog_file_in_another_ref_store_refuses() {
+    let own = ["intent/x"];
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy) = reftable_world(tmp.path());
+    let foreign = tmp.path().join("foreign");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            foreign.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(foreign.join("left.txt"), "left\n").unwrap();
+    plain_git(&foreign, &["add", "left.txt"]);
+    plain_git(&foreign, &["commit", "-q", "-m", "left"]);
+    let left = plain_git(&foreign, &["rev-parse", "HEAD"]);
+    plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
+    // The foreign worktree's reflog is no file git writes: refused.
+    let answer = not_own(&repo, &left, None, &own).await;
+    assert!(answer.is_err(), "{answer:?}");
+}
+
+#[tokio::test]
+async fn a_custom_ref_s_reflog_is_read_through_git_in_another_ref_store() {
+    let own = ["intent/x"];
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy) = reftable_world(tmp.path());
+    // A commit no `HEAD` ever held, kept by `refs/keep/x` and then left in its reflog.
+    let tree = plain_git(&repo, &["rev-parse", "main^{tree}"]);
+    let kept = plain_git(&repo, &["commit-tree", &tree, "-p", "main", "-m", "kept"]);
+    plain_git(
+        &repo,
+        &["update-ref", "--create-reflog", "refs/keep/x", &kept],
+    );
+    plain_git(&repo, &["update-ref", "refs/keep/x", "main"]);
+    plain_git(&copy, &["merge", "-q", "--no-edit", &kept]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
+    assert!(not_own(&repo, &tip, None, &own).await.unwrap());
+}
+
+/// The detached commit a foreign worktree at `place` makes and the run's copy
+/// fast-forwards onto, in a world from [`detached_world`]'s repository: its id.
+fn foreign_commit_taken(repo: &Path, copy: &Path, place: &Path) -> String {
+    plain_git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            place.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(place.join("foreign.txt"), "foreign\n").unwrap();
+    plain_git(place, &["add", "foreign.txt"]);
+    plain_git(place, &["commit", "-q", "-m", "foreign"]);
+    let made = plain_git(place, &["rev-parse", "HEAD"]);
+    plain_git(copy, &["reset", "-q", "--hard", "main"]);
+    plain_git(copy, &["merge", "-q", "--ff-only", &made]);
+    made
+}
+
+#[tokio::test]
+async fn a_recorded_entry_is_the_run_s_only_while_it_is_still_that_copy() {
+    let own = ["intent/x", "intent/x--a"];
+    // A step's copy, removed; a foreign worktree then takes its entry name.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    let step = tmp.path().join("step-copy");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x--a",
+            step.to_str().unwrap(),
+            "main",
+        ],
+    );
+    plain_git(&repo, &["worktree", "remove", step.to_str().unwrap()]);
+    std::fs::create_dir(tmp.path().join("elsewhere")).unwrap();
+    let foreign = tmp.path().join("elsewhere").join("step-copy");
+    let made = foreign_commit_taken(&repo, &copy, &foreign);
+    assert!(repo.join(".git/worktrees/step-copy").is_dir());
+    assert!(
+        unpublished_not_own(
+            &repo,
+            &made,
+            None,
+            &own,
+            &[("run-copy", copy.as_path()), ("step-copy", step.as_path())]
+        )
+        .await
+        .unwrap(),
+        "a removed copy's entry name"
+    );
+    // A live copy's folder removed outside Helmsmith, its entry recycled.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    let step = tmp.path().join("step-copy");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x--a",
+            step.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::remove_dir_all(&step).unwrap();
+    plain_git(&repo, &["worktree", "prune"]);
+    std::fs::create_dir(tmp.path().join("elsewhere")).unwrap();
+    let foreign = tmp.path().join("elsewhere").join("step-copy");
+    let made = foreign_commit_taken(&repo, &copy, &foreign);
+    assert!(
+        unpublished_not_own(
+            &repo,
+            &made,
+            None,
+            &own,
+            &[("run-copy", copy.as_path()), ("step-copy", step.as_path())]
+        )
+        .await
+        .unwrap(),
+        "a recycled entry"
+    );
+}
+
+#[tokio::test]
+async fn a_foreign_worktree_with_no_reflog_is_judged_by_its_head() {
+    let own = ["intent/x"];
+    // Its reflog file deleted while reflogs are kept: refused.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    let made = foreign_commit_taken(&repo, &copy, &tmp.path().join("foreign"));
+    std::fs::remove_file(repo.join(".git/worktrees/foreign/logs/HEAD")).unwrap();
+    let answer = not_own(&repo, &made, None, &own).await;
+    assert!(answer.is_err(), "{answer:?}");
+    // Reflogs turned off: its `HEAD` itself holds the commit, so it is not the run's.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, _) = detached_world(tmp.path());
+    plain_git(&repo, &["config", "core.logAllRefUpdates", "false"]);
+    let foreign = tmp.path().join("foreign");
+    let made = foreign_commit_taken(&repo, &copy, &foreign);
+    std::fs::remove_dir_all(repo.join(".git/worktrees/foreign/logs")).ok();
+    assert!(not_own(&repo, &made, None, &own).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_strict_read_of_the_hooks_says_why_it_refuses() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    init_repo(&repo, "main");
+    plain_git(&repo, &["config", "hook.plain.event", "post-commit"]);
+    assert!(HooksOff::read_strictly_why(&repo).await.is_ok());
+    plain_git(&repo, &["config", "hook.odd name.event", "post-commit"]);
+    assert_eq!(
+        HooksOff::read_strictly_why(&repo).await.err(),
+        Some(HooksNotOff::NameNotSwitchable)
+    );
+    assert!(matches!(
+        HooksOff::read_strictly(&repo).await,
+        Err(GitError::NotSafe)
+    ));
+    assert_eq!(
+        HooksOff::read_strictly_why(&tmp.path().join("gone"))
+            .await
+            .err(),
+        Some(HooksNotOff::Unreadable)
+    );
+}
