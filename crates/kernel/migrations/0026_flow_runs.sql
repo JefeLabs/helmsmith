@@ -60,3 +60,7 @@ ALTER TABLE intents ADD COLUMN flow_run_id TEXT;
 ALTER TABLE intents ADD COLUMN parent_intent_id TEXT REFERENCES intents(id);
 ALTER TABLE intents ADD COLUMN flow_step_id TEXT;
 CREATE INDEX intents_parent ON intents (parent_intent_id) WHERE parent_intent_id IS NOT NULL;
+
+-- The commit a working copy's branch was cut from, when Helmsmith cut it; null for a copy
+-- made before, or taken up where an earlier start left it.
+ALTER TABLE working_copies ADD COLUMN start_commit TEXT;

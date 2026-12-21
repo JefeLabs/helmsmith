@@ -5,11 +5,12 @@
 
 use helmsmith_feedback_service::issue::{no_mentions_in_body, no_mentions_in_title};
 use helmsmith_intents_service::rows::intents::IntentRows;
+use helmsmith_intents_service::UnitCopy;
 use helmsmith_protocol::flow_run::{RunPullRequest, RunPullRequestAnswer, RunState};
 use helmsmith_protocol::ids::FlowRunId;
 use helmsmith_repositories_service::rows::repos::RepoRows;
 
-use crate::deliver::{publisher, Delivery, DeliverySentences};
+use crate::deliver::{publisher, require_published, Delivery, DeliverySentences};
 use crate::error::READ_REPOSITORY;
 use crate::plumbing::MetaGit;
 use crate::FlowsError;
@@ -74,26 +75,8 @@ impl FlowRuns {
             .await?
             .ok_or_else(invalid)?;
         let git = MetaGit::open_reading(&repo.path, READ_REPOSITORY).await?;
-        let nothing = || FlowRunError::NothingToDeliver {
-            name: copy.name.clone(),
-            branch: copy.branch.clone(),
-        };
-        let tip = git
-            .commit_of(&format!("refs/heads/{}", copy.branch))
-            .await?
-            .ok_or_else(nothing)?;
-        let base_tip = git
-            .commit_of(&format!("refs/heads/{}", copy.base))
-            .await?
-            .ok_or(FlowsError::git(READ_REPOSITORY, None))?;
-        let base = git
-            .merge_base(&tip, &base_tip)
-            .await?
-            .ok_or(FlowsError::git(READ_REPOSITORY, None))?;
-        if base == tip {
-            return Err(nothing());
-        }
         let sentences = run_sentences(&copy.name, &copy.base);
+        let (tip, base) = to_deliver(&git, &copy, &sentences).await?;
         let publisher = publisher(
             feedback,
             &repo,
@@ -132,6 +115,63 @@ impl FlowRuns {
         );
         Ok(RunPullRequestAnswer { url })
     }
+}
+
+/// The tip of `copy`'s branch and its merge base with the copy's base, once
+/// the local checks pass: the branch has commits past its base, and the
+/// commit the copy was cut from is on `origin` already, whatever its base
+/// branch says now.
+async fn to_deliver(
+    git: &MetaGit,
+    copy: &UnitCopy,
+    sentences: &DeliverySentences,
+) -> Result<(String, String), FlowRunError> {
+    let nothing = || FlowRunError::NothingToDeliver {
+        name: copy.name.clone(),
+        branch: copy.branch.clone(),
+    };
+    let tip = git
+        .commit_of(&format!("refs/heads/{}", copy.branch))
+        .await?
+        .ok_or_else(nothing)?;
+    let base_tip = git
+        .commit_of(&format!("refs/heads/{}", copy.base))
+        .await?
+        .ok_or(FlowsError::git(READ_REPOSITORY, None))?;
+    let base = git
+        .merge_base(&tip, &base_tip)
+        .await?
+        .ok_or(FlowsError::git(READ_REPOSITORY, None))?;
+    if base == tip {
+        return Err(nothing());
+    }
+    // What the copy was cut from must be on `origin` already, whatever
+    // its base branch says now.
+    let Some(start) = copy.start_commit.as_deref() else {
+        return Err(FlowsError::Unpublished(no_start(&copy.name)).into());
+    };
+    require_published(
+        git,
+        start,
+        &cut_from_unpushed(&copy.name, &copy.base),
+        &sentences.never_fetched,
+    )
+    .await?;
+    Ok((tip, base))
+}
+
+/// `unpushed_commits` for a copy cut from commits `origin` has not got.
+fn cut_from_unpushed(name: &str, base: &str) -> String {
+    format!(
+        "{name}'s copy was cut from commits that are not on origin. Push {base} first, so they are not published with the run's work."
+    )
+}
+
+/// `unpushed_commits` for a copy with no record of what it was cut from.
+fn no_start(name: &str) -> String {
+    format!(
+        "{name}'s copy has no record of the commit it was cut from, so its work is not delivered from here."
+    )
 }
 
 /// A run's pull request's sentences, about the copy `name`'s repository and

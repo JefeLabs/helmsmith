@@ -60,6 +60,28 @@ pub(crate) struct Delivery<'a> {
     pub published_base: &'a str,
 }
 
+/// The publication gate both pull requests use: `Ok` when `rev` (a full
+/// commit id), with its history, is on `origin` as far as the repository
+/// knows; else `Unpublished` with `unpushed`, or `never_fetched` when nothing
+/// of `origin` is known.
+///
+/// # Errors
+///
+/// `Unpublished`; `Git` (the repository's own read step).
+pub(crate) async fn require_published(
+    git: &MetaGit,
+    rev: &str,
+    unpushed: &str,
+    never_fetched: &str,
+) -> Result<(), FlowsError> {
+    match git::publication(git.root(), &[rev]).await {
+        Ok(Publication::Published) => Ok(()),
+        Ok(Publication::Unpushed) => Err(FlowsError::Unpublished(unpushed.to_owned())),
+        Ok(Publication::NeverFetched) => Err(FlowsError::Unpublished(never_fetched.to_owned())),
+        Err(_) => Err(FlowsError::git(git.read_step(), None)),
+    }
+}
+
 /// The repository `repo` (read through `git`) on GitHub, with `gh` ready
 /// and the repository private or `acknowledged` (asked on every press).
 ///
@@ -136,16 +158,13 @@ impl Publisher<'_> {
     /// `Ok` when `base`, with its history, is on `origin`: the push then
     /// publishes the branch's own commits alone.
     async fn published(&self, base: &str) -> Result<(), FlowsError> {
-        match git::publication(self.git.root(), &[base]).await {
-            Ok(Publication::Published) => Ok(()),
-            Ok(Publication::Unpushed) => {
-                Err(FlowsError::Unpublished(self.sentences.unpushed.clone()))
-            }
-            Ok(Publication::NeverFetched) => Err(FlowsError::Unpublished(
-                self.sentences.never_fetched.clone(),
-            )),
-            Err(_) => Err(FlowsError::git(self.git.read_step(), None)),
-        }
+        require_published(
+            self.git,
+            base,
+            &self.sentences.unpushed,
+            &self.sentences.never_fetched,
+        )
+        .await
     }
 
     /// The pull request of `head` whose head is `tip`, when there is one;

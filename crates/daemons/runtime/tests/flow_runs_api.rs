@@ -712,6 +712,12 @@ struct PrRun {
 
 impl PrRun {
     async fn new() -> PrRun {
+        PrRun::with(|_| {}).await
+    }
+
+    /// [`Self::new`], with `prepare` run in `shop-web` once its `main` is on
+    /// `origin` and before the run starts.
+    async fn with(prepare: impl FnOnce(&std::path::Path)) -> PrRun {
         isolate_git_config();
         daemon_git();
         let dir = tempfile::tempdir().must();
@@ -725,6 +731,7 @@ impl PrRun {
         scratch_git(&s.web.path, &["config", &instead, WEB_URL]);
         scratch_git(&s.web.path, &["push", "-q", "origin", "main"]);
         scratch_git(&s.web.path, &["fetch", "-q", "origin"]);
+        prepare(&s.web.path);
         let app = app_with_runs(&s).await;
         let run = started(
             &s,
@@ -1045,4 +1052,31 @@ async fn the_setting_reads_its_default_and_refuses_outside_its_range() {
         (200, json!({"agents_at_once": 4}))
     );
     assert!(s.fx.harness.requests().is_empty());
+}
+
+/// A commit of `name` in the folder `at`, on what it has checked out.
+fn commit_in(at: &std::path::Path, name: &str) {
+    common::sets::write_file(&at.join(name), b"not for the run\n");
+    scratch_git(at, &["add", name]);
+    scratch_git(at, &["commit", "-q", "-m", name]);
+}
+
+#[tokio::test]
+async fn a_copy_cut_from_an_unpushed_commit_is_never_pushed() {
+    // `main` has a commit `origin` has not got when the run's copy is cut
+    // from it; then `main` goes back to what `origin` has.
+    let pr = PrRun::with(|web| commit_in(web, "local.txt")).await;
+    pr.commit("hometowns.txt");
+    pr.stop().await;
+    scratch_git(&pr.s.web.path, &["reset", "-q", "--hard", "origin/main"]);
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "unpushed_commits", "message": "shop-web's copy was cut from commits that are not on origin. Push main first, so they are not published with the run's work."})
+        )
+    );
+    assert_eq!(pr.origin_tip(&pr.branch), None);
+    assert!(pr.creates().is_empty());
 }

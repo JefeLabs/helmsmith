@@ -979,10 +979,17 @@ impl AgentService {
         saved: &mut bool,
     ) -> Result<Vec<CopyRow>, ServiceError> {
         self.make_copies(plan, held, made, false).await?;
-        let rows: Vec<NewCopy> = made
+        let made_rows: Vec<(NewCopy, Option<String>)> = made
             .iter()
-            .filter_map(|copy| new_row(plan, held, copy))
+            .filter_map(|copy| new_row(plan, held, copy).map(|row| (row, copy.made_at.clone())))
             .collect();
+        // What each copy cut here was cut from: a copy taken up as an
+        // earlier start left it has none.
+        let starts: Vec<(WorkingCopyId, String)> = made_rows
+            .iter()
+            .filter_map(|(row, start)| start.clone().map(|commit| (row.id, commit)))
+            .collect();
+        let rows: Vec<NewCopy> = made_rows.into_iter().map(|(row, _)| row).collect();
         let removed: Vec<WorkingCopyId> = plan
             .members
             .iter()
@@ -1000,6 +1007,7 @@ impl AgentService {
                 crate::rows::working_copies::mark_removed_in(&mut tx, &removed, now).await?;
                 crate::rows::working_copies::insert_copies_in(&mut tx, held.unit, &rows, now)
                     .await?;
+                crate::rows::working_copies::set_start_commits_in(&mut tx, &starts).await?;
                 tx.commit().await.map_err(StoreError::from)?;
                 *saved = true;
                 Ok::<(), ServiceError>(())
