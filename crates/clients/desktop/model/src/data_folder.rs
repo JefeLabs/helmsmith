@@ -513,8 +513,13 @@ impl Blocker {
                 "{name} is still open with a working copy. Close the session, then press Check \
                  again."
             ),
+            // A daemon is a runtime's, never a Workspace's: the home is that
+            // of the Workspace's runtime on this computer.
             Blocker::DaemonRunning(HomeName::BuiltIn(name) | HomeName::Workspace(name)) => {
-                format!("{name}'s daemon is running. {MOVE_LABEL} stops it first.")
+                format!(
+                    "The daemon of {name}'s runtime on this computer is running. {MOVE_LABEL} \
+                     stops it first."
+                )
             }
             Blocker::DaemonRunning(HomeName::Removed) => {
                 format!(

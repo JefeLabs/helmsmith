@@ -207,11 +207,11 @@ fn blockers_are_listed_by_agent_name_not_path() {
     assert!(blockers[0].sentence().starts_with("fix-login "));
     assert_eq!(
         blockers[3].sentence(),
-        "Main's daemon is running. Move my data stops it first."
+        "The daemon of Main's runtime on this computer is running. Move my data stops it first."
     );
     assert_eq!(
         blockers[4].sentence(),
-        "Studio's daemon is running. Move my data stops it first."
+        "The daemon of Studio's runtime on this computer is running. Move my data stops it first."
     );
     assert_eq!(
         Blocker::DaemonRunning(HomeName::Removed).sentence(),
@@ -254,12 +254,12 @@ fn the_built_in_workspace_is_named_as_the_list_names_it() {
     };
     assert_eq!(
         sentence(&list),
-        ["Main's daemon is running. Move my data stops it first."]
+        ["The daemon of Main's runtime on this computer is running. Move my data stops it first."]
     );
     assert!(list.rename(&WorkspaceId::local(), "Local".into()));
     assert_eq!(
         sentence(&list),
-        ["Local's daemon is running. Move my data stops it first."]
+        ["The daemon of Local's runtime on this computer is running. Move my data stops it first."]
     );
 
     let moved = user.folder(HomeKind::New);
