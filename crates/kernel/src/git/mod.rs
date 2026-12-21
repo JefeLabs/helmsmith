@@ -82,6 +82,11 @@ pub enum GitError {
     /// ([`Checkout::Untrusted`]).
     #[error("git could run a hook on the files of the checkout")]
     NotSafe,
+    /// A guarded read of a copy refused it because a configuration of its
+    /// repository holds an `includeIf`, which can set any setting by a
+    /// condition that may change while git runs ([`ContentGit`]).
+    #[error("the repository's git settings include other settings by condition")]
+    ConditionalSettings,
 }
 
 /// `exit status <n>`, or `no exit status` for a process killed by a signal.

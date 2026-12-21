@@ -786,6 +786,7 @@ fn set_changes(name: &str, state: CopyState, files: Vec<ChangedFile>) -> CopyCha
         files,
         truncated: false,
         state,
+        note: None,
     }
 }
 

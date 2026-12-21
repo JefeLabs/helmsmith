@@ -38,7 +38,15 @@ pub enum FilesRefusal {
     Unavailable,
     /// The read did not finish in its time (HTTP 504).
     TimedOut,
+    /// The copy's repository includes settings by condition, so a guarded read refuses it
+    /// (HTTP 409).
+    ConditionalSettings,
 }
+
+/// Why a guarded copy whose repository includes settings by condition is not read: the
+/// Files refusal's sentence and the copy's note in its changes.
+pub const CONDITIONAL_SETTINGS_SENTENCE: &str = "This repository's git settings include other \
+     settings by condition, so Helmsmith does not read it in an agent's copy.";
 
 impl FilesRefusal {
     /// The stable code the refusal is answered and logged with.
@@ -47,6 +55,7 @@ impl FilesRefusal {
             Self::InvalidPath => "invalid_path",
             Self::Unavailable => "agent_files_unavailable",
             Self::TimedOut => "agent_files_timeout",
+            Self::ConditionalSettings => "agent_files_conditional_settings",
         }
     }
 }
@@ -61,6 +70,7 @@ impl fmt::Display for FilesRefusal {
                 "the daemon does not read the folder of an agent in a container or a sandbox"
             }
             Self::TimedOut => "reading the agent's folder took too long",
+            Self::ConditionalSettings => CONDITIONAL_SETTINGS_SENTENCE,
         })
     }
 }
@@ -98,6 +108,9 @@ pub(crate) async fn list_folder_of(
             .map_err(|e| match (content, e) {
                 (ContentGit::Guarded(_), GitError::Failed { .. }) => {
                     ServiceError::AgentFiles(FilesRefusal::Unavailable)
+                }
+                (ContentGit::Guarded(_), GitError::ConditionalSettings) => {
+                    ServiceError::AgentFiles(FilesRefusal::ConditionalSettings)
                 }
                 (_, e) => git_refused(e),
             })?;
@@ -199,6 +212,7 @@ async fn copy_changes(
     read_max: u64,
     time: Duration,
 ) -> Result<CopyChanges, ServiceError> {
+    let mut note = None;
     let (listing, state) = if !copy.git {
         (ChangesListing::plain(), CopyState::Read)
     } else if !is_folder(&copy.folder).await {
@@ -212,7 +226,14 @@ async fn copy_changes(
             Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
                 (unread(&copy), CopyState::TimedOut)
             }
-            Ok(Err(e)) => (unread(&copy), state_after(agent, &copy.folder, e).await?),
+            Ok(Err(e)) => {
+                let conditional = matches!(e, ServiceError::Git(GitError::ConditionalSettings));
+                let state = state_after(agent, &copy.folder, e).await?;
+                if conditional && state == CopyState::Unreadable {
+                    note = Some(CONDITIONAL_SETTINGS_SENTENCE.to_owned());
+                }
+                (unread(&copy), state)
+            }
         }
     };
     Ok(CopyChanges {
@@ -223,6 +244,7 @@ async fn copy_changes(
         files: listing.files,
         truncated: listing.truncated,
         state,
+        note,
     })
 }
 
@@ -270,6 +292,7 @@ fn unreadable_kind(e: &ServiceError) -> Option<&'static str> {
         GitError::NoDefaultBranch => "NoDefaultBranch",
         GitError::Command { .. } => "Command",
         GitError::Failed { .. } => "Failed",
+        GitError::ConditionalSettings => "ConditionalSettings",
         _ => return None,
     })
 }

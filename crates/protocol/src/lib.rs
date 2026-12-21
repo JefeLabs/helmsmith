@@ -89,7 +89,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// …/pull-request, POST /v1/flow-runs/{id}/steps/{step}/decision, …/done,
 /// …/again and …/merge, GET and PUT /v1/settings/flow-runs, a refusal's
 /// not_run (FlowErrorBody), an intent's flow_run_id, parent_intent_id and
-/// origin flow_step, and the event flow_run_updated.
+/// origin flow_step, and the event flow_run_updated; a working copy's note in
+/// GET /v1/agents/{id}/changes, and GET /v1/agents/{id}/files' refusal
+/// agent_files_conditional_settings.
 pub const PROTOCOL: u32 = 26;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));

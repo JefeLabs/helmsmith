@@ -539,6 +539,7 @@ fn copy(name: &str, state: CopyState, files: Vec<ChangedFile>) -> CopyChanges {
         files,
         truncated: false,
         state,
+        note: None,
     }
 }
 

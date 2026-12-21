@@ -1962,6 +1962,13 @@
             "name": {
               "type": "string"
             },
+            "note": {
+              "description": "Why the copy was not read, in a sentence, when it is one the person can act on.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "repo_id": {
               "$ref": "#/$defs/RepoId"
             },
@@ -5132,6 +5139,13 @@
         },
         "name": {
           "type": "string"
+        },
+        "note": {
+          "description": "Why the copy was not read, in a sentence, when it is one the person can act on.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "repo_id": {
           "$ref": "#/$defs/RepoId"

@@ -5772,7 +5772,10 @@ null` and no files, and runs no git.
   `agent_files_timeout`, and a git still running is stopped with the read.
 - **Refusals:** 404 `agent_not_found`; 409 `agent_closed`; 409
   `agent_files_unavailable` (`the daemon does not read the folder of an agent
-  in a container or a sandbox`); 400 `git_not_installed` when git cannot be
+  in a container or a sandbox`); 409 `agent_files_conditional_settings`
+  (`This repository's git settings include other settings by condition, so
+  Helmsmith does not read it in an agent's copy.`) for a copy read guarded
+  whose repository's configuration holds an `includeIf`; 400 `git_not_installed` when git cannot be
   started; and 500 `git_error` when it fails otherwise. For `files`, also 400
   `invalid_path` (`a path is relative to the agent's folder, separated by /,
   and stays inside it`) for a `path` holding a NUL, a backslash, an empty
@@ -5784,7 +5787,9 @@ null` and no files, and runs no git.
   (`reading the agent's folder took too long`); and 400 `bad_request` (`a key
   of the query is given twice`) for `path` given twice. For `changes`, a copy
   removed during the read is `gone` and one git cannot read is `unreadable`,
-  so its `git_error` is only a fault of the daemon or the machine.
+  so its `git_error` is only a fault of the daemon or the machine. A copy read
+  guarded whose repository includes settings by condition is `unreadable` with
+  a `note` holding the same sentence as the 409.
 - **When the app reads:** only while a panel is shown, and for the active
   agent alone: when the panel is shown, when another agent becomes active, at
   the end of the agent's turn, when `↻` is pressed, and each time the app

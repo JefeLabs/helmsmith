@@ -2258,6 +2258,7 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
                 files: vec![],
                 truncated: false,
                 state: CopyState::Read,
+                note: None,
             }]
         }
     );

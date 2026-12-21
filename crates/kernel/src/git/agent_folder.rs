@@ -119,8 +119,9 @@ impl ContentGit {
     ///
     /// # Errors
     ///
-    /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
-    /// for every refusal above and for any other failure while it is made.
+    /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started;
+    /// `ConditionalSettings` for a conditional include; `Failed` for every other refusal above
+    /// and for any other failure while it is made.
     pub(super) async fn guard(&self, folder: &Path, top: &Path) -> Result<Option<Guard>, GitError> {
         let ContentGit::Guarded(record) = self else {
             return Ok(None);
@@ -167,7 +168,7 @@ impl ContentGit {
             return Err(not_guarded());
         }
         if has_conditional_includes(&guard.folders).await? {
-            return Err(not_guarded());
+            return Err(GitError::ConditionalSettings);
         }
         // From nothing on stdin and with no path, so no attributes are looked up.
         let tree = read_in(
@@ -629,8 +630,9 @@ pub(super) fn guarded_command(folder: &Path, guard: Option<&Guard>, args: &[&str
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
 /// as missing then); `Failed` when git fails (what it printed is not kept), when `top`
-/// has no repository of its own, and when a guarded read cannot be guarded; `Io` when it
-/// cannot be run.
+/// has no repository of its own, and when a guarded read cannot be guarded;
+/// `ConditionalSettings` when a guarded read refuses a repository that includes settings by
+/// condition; `Io` when it cannot be run.
 pub async fn ignored_names(
     folder: &Path,
     top: &Path,
@@ -759,7 +761,8 @@ async fn not_started_in(folder: &Path, e: GitError) -> GitError {
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
 /// as missing then); `Failed` when git fails (what it printed is not kept), when `folder`
 /// has no repository of its own, when `HEAD` names a commit that is not there, and when a
-/// guarded read cannot be guarded; `Io` when it cannot be run.
+/// guarded read cannot be guarded; `ConditionalSettings` as [`ignored_names`]; `Io` when it
+/// cannot be run.
 pub async fn start_of(folder: &Path, base: &str, content: &ContentGit) -> Result<String, GitError> {
     let guard = content.guard(folder, folder).await?;
     let guard = guard.as_ref();
