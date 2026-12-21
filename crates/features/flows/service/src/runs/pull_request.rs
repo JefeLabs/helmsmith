@@ -73,7 +73,7 @@ impl FlowRuns {
             .ok_or_else(invalid)?;
         let git = MetaGit::open_reading(&repo.path, READ_REPOSITORY).await?;
         let sentences = run_sentences(&copy.name, &copy.base);
-        let (tip, base) = to_deliver(&git, &copy, &starts, &sentences).await?;
+        let (tip, base) = to_deliver(&git, &copy, starts.as_deref(), &sentences).await?;
         let publisher = publisher(
             feedback,
             &repo,
@@ -116,31 +116,36 @@ impl FlowRuns {
 
 /// The copy named `name` among the unit's rows: the live one, else the most
 /// recent; with every start commit recorded by a row of its repository and
-/// branch, so a copy made again from elsewhere is held to each.
-fn copy_named(rows: &[UnitCopy], name: &str) -> Option<(UnitCopy, Vec<String>)> {
+/// branch, so a copy made again from elsewhere is held to each. The starts
+/// are none when the newest of those rows records none.
+fn copy_named(rows: &[UnitCopy], name: &str) -> Option<(UnitCopy, Option<Vec<String>>)> {
     let named = rows.iter().filter(|copy| copy.name == name);
     let copy = named
         .clone()
         .find(|copy| !copy.removed)
         .or_else(|| named.max_by_key(|copy| copy.created_at))?
         .clone();
-    let starts = rows
+    let branch = rows
         .iter()
-        .filter(|row| row.repo_id == copy.repo_id && row.branch == copy.branch)
-        .filter_map(|row| row.start_commit.clone())
-        .collect();
-    Some((copy, starts))
+        .filter(|row| row.repo_id == copy.repo_id && row.branch == copy.branch);
+    let newest_has_one = branch
+        .clone()
+        .max_by_key(|row| row.created_at)
+        .is_some_and(|row| row.start_commit.is_some());
+    let starts = branch.filter_map(|row| row.start_commit.clone()).collect();
+    Some((copy, newest_has_one.then_some(starts)))
 }
 
 /// The tip of `copy`'s branch and its merge base with the copy's base, once
 /// the local checks pass: the branch has commits past its base, every
 /// commit a copy of it was cut from (`starts`) is on `origin` already,
-/// whatever its base branch says now (and `copy` has one recorded), and none of the branch's commits `origin` has not got is on
-/// another local branch.
+/// whatever its base branch says now (`copy` and the newest row of its
+/// branch each record one; `starts` is none otherwise), and none of the
+/// branch's commits `origin` has not got is on another local branch.
 async fn to_deliver(
     git: &MetaGit,
     copy: &UnitCopy,
-    starts: &[String],
+    starts: Option<&[String]>,
     sentences: &DeliverySentences,
 ) -> Result<(String, String), FlowRunError> {
     let nothing = || FlowRunError::NothingToDeliver {
@@ -164,9 +169,9 @@ async fn to_deliver(
     }
     // What the copy was cut from must be on `origin` already, whatever
     // its base branch says now.
-    if copy.start_commit.is_none() {
+    let Some(starts) = starts.filter(|_| copy.start_commit.is_some()) else {
         return Err(FlowsError::Unpublished(no_start(&copy.name)).into());
-    }
+    };
     for start in starts {
         require_published(
             git,

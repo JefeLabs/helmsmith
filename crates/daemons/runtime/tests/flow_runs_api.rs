@@ -1172,3 +1172,44 @@ async fn a_copy_remade_from_an_unpushed_commit_is_never_pushed() {
     assert_eq!(pr.origin_tip(&pr.branch), None);
     assert!(pr.creates().is_empty());
 }
+
+#[tokio::test]
+async fn a_newer_row_of_the_branch_with_no_start_commit_is_never_pushed() {
+    let pr = PrRun::new().await;
+    pr.commit("hometowns.txt");
+    pr.stop().await;
+    // A newer row of the same repository and branch, under another name,
+    // records no commit it was cut from; the live copy's own is published.
+    let store = pr.s.fx.store.writer();
+    let first: String = sqlx::query_scalar(
+        "SELECT id FROM working_copies WHERE intent_id = ? AND name = 'shop-web'",
+    )
+    .bind(pr.intent.to_string())
+    .fetch_one(store)
+    .await
+    .must();
+    sqlx::query(
+        "INSERT INTO working_copies (id, intent_id, work_session_id, repo_id, name, path, \
+         branch, base, ord, created_at, last_used_at, git_entry, from_sandbox, start_commit, \
+         removed_at) \
+         SELECT ?, intent_id, work_session_id, repo_id, 'shop-web-before', path, branch, base, \
+         ord, '2026-12-30T10:00:00Z', last_used_at, git_entry, from_sandbox, NULL, \
+         '2026-12-30T11:00:00Z' \
+         FROM working_copies WHERE id = ?",
+    )
+    .bind(helmsmith_protocol::ids::WorkingCopyId::new().to_string())
+    .bind(&first)
+    .execute(store)
+    .await
+    .must();
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "unpushed_commits", "message": "shop-web's copy has no record of the commit it was cut from, so its work is not delivered from here."})
+        )
+    );
+    assert_eq!(pr.origin_tip(&pr.branch), None);
+    assert!(pr.creates().is_empty());
+}
