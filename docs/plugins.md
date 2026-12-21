@@ -5823,6 +5823,8 @@ it, and it lives on when the client goes.
   (`SHELL`, then the system's user database), run as a login shell. It gets
   the daemon's environment without the daemon's own variables (`HELMSMITH_*`
   and `SMITHAGENTS_*`, plugin secrets among them), and never an agent's.
+  It starts through `/bin/sh`, which goes into the agent's folder and then
+  becomes the shell, so `PWD`, `OLDPWD`, `SHLVL` and `_` may be set.
 - **It ends** when it is deleted, when its agent is closed, when the daemon
   stops, when its shell ends, or when nothing has been attached to it for 10
   minutes. Its process group is hung up, asked to stop, and killed after 2
