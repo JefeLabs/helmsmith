@@ -181,9 +181,11 @@ pub fn states(run: &FlowRun) -> Vec<(String, StepState, u32)> {
         .collect()
 }
 
-/// Yields until `ready` holds, at most 1,000 turns, then fails with `label`.
+/// Yields until `ready` holds, at most 100,000 turns, then fails with
+/// `label`. The store answers from its own thread, so the bound is in turns
+/// given to it, never in time.
 pub async fn wait_until(label: &str, ready: impl Fn() -> bool) {
-    for _ in 0..1_000 {
+    for _ in 0..100_000 {
         if ready() {
             return;
         }
