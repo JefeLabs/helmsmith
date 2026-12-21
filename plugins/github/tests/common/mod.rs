@@ -134,7 +134,7 @@ pub fn assert_standard(req: &HttpRequest) {
     };
     assert_eq!(header("Accept"), Some("application/vnd.github+json"));
     assert_eq!(header("X-GitHub-Api-Version"), Some("2022-11-28"));
-    assert_eq!(header("User-Agent"), Some("smithagents"));
+    assert_eq!(header("User-Agent"), Some("helmsmith"));
     assert!(header("Authorization").is_none());
     assert!(header("Cookie").is_none());
 }
@@ -162,7 +162,7 @@ pub fn header<'a>(req: &'a HttpRequest, name: &str) -> Option<&'a str> {
 pub fn assert_write(req: &HttpRequest) {
     assert_eq!(header(req, "Accept"), Some("application/vnd.github+json"));
     assert_eq!(header(req, "X-GitHub-Api-Version"), Some("2022-11-28"));
-    assert_eq!(header(req, "User-Agent"), Some("smithagents"));
+    assert_eq!(header(req, "User-Agent"), Some("helmsmith"));
     assert_eq!(header(req, "Content-Type"), Some("application/json"));
     assert_eq!(req.headers.len(), 4, "{:?}", req.headers);
     assert_eq!(

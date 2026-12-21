@@ -213,7 +213,7 @@ fn headers() -> Vec<(String, String)> {
     vec![
         ("Accept".into(), "application/vnd.github+json".into()),
         ("X-GitHub-Api-Version".into(), "2022-11-28".into()),
-        ("User-Agent".into(), "smithagents".into()),
+        ("User-Agent".into(), "helmsmith".into()),
     ]
 }
 

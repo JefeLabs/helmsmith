@@ -1,5 +1,6 @@
 //! The product's name before the rename, and its name before that, appear
-//! nowhere in product code (`crates/**/src`), the web pages (`web/`) or the
+//! nowhere in product code (`crates/**/src`, `plugins/**/src`,
+//! `tools/**/src`), the web pages (`web/`) or the
 //! guides (`docs/*.md`), but where an old name is still read on purpose:
 //! a fallback a person may have set, a folder, a label, a program or a file
 //! an older build left, and the plugin contract's frozen package. Those
@@ -100,6 +101,20 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
     (
         "crates/providers/runtime/ssh/src/scripts/tools_bootstrap.sh",
         &[(r#""$h_arg/bin/smithagentsd""#, 1)],
+    ),
+    // The test stand-ins of an older daemon and of a remote runtime's saved
+    // home, which the tests above recognise and keep.
+    ("tools/test-support/src/daemon.rs", &[("`smithagentsd`", 1)]),
+    (
+        "tools/test-support/src/remote.rs",
+        &[
+            (r#"".smithagents""#, 2),
+            (r#""/path/to/home/.smithagents""#, 2),
+            (r#""~/.smithagents""#, 2),
+            ("/bin/smithagentsd", 2),
+            ("`.smithagents/bin/helmsmithd`", 1),
+            ("`~/.smithagents`", 7),
+        ],
     ),
     // The machine script's markers before the rename, which its reader
     // refuses (a test of it).
@@ -473,18 +488,20 @@ fn files_under(dir: &Path, skip: &[&str], out: &mut Vec<PathBuf>) {
 }
 
 /// The files the guard reads under `root`, by root, each root's list
-/// sorted: every file in a `src` folder of `crates/`, every file of `web/`
+/// sorted: every file in a `src` folder of `crates/`, `plugins/` and
+/// `tools/`, every file of `web/`
 /// but its installed packages and its build, and the guides `docs/*.md`.
 fn read_set(root: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
-    let mut crates = Vec::new();
-    let mut all = Vec::new();
-    files_under(&root.join("crates"), &["target"], &mut all);
-    for path in all {
-        let inside = path.strip_prefix(root).unwrap_or(&path);
-        if inside.components().any(|part| part.as_os_str() == "src") {
-            crates.push(path);
-        }
-    }
+    let sources = |folder: &str| {
+        let mut all = Vec::new();
+        files_under(&root.join(folder), &["target"], &mut all);
+        all.into_iter()
+            .filter(|path| {
+                let inside = path.strip_prefix(root).unwrap_or(path);
+                inside.components().any(|part| part.as_os_str() == "src")
+            })
+            .collect::<Vec<PathBuf>>()
+    };
     let mut web = Vec::new();
     files_under(&root.join("web"), &["node_modules", "dist"], &mut web);
     let mut docs: Vec<PathBuf> = std::fs::read_dir(root.join("docs"))
@@ -493,7 +510,13 @@ fn read_set(root: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
         .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "md"))
         .collect();
     docs.sort();
-    vec![("crates/**/src", crates), ("web", web), ("docs/*.md", docs)]
+    vec![
+        ("crates/**/src", sources("crates")),
+        ("plugins/**/src", sources("plugins")),
+        ("tools/**/src", sources("tools")),
+        ("web", web),
+        ("docs/*.md", docs),
+    ]
 }
 
 /// The words of `line` that hold the old name, in any case: each a run of
@@ -660,6 +683,11 @@ fn a_planted_name_is_found_and_an_allowed_one_is_not() {
             "The old folder, `~/.smithagents`.\nThe Singularity app, `~/.smithagents`.\n",
         ),
         write(
+            "plugins/p/src/http.rs",
+            "(\"User-Agent\", \"smithagents\")\n",
+        ),
+        write("tools/t/src/lib.rs", "ok\n// the smithagents home\n"),
+        write(
             "web/page.ts",
             "smithagents.db and SMITHAGENTS_LOG\nconst A = \"smithagentsd\";\n\
              const B = \"smithagentsd\";\nconst C = \"smithagentsd-x\";\n",
@@ -682,6 +710,8 @@ fn a_planted_name_is_found_and_an_allowed_one_is_not() {
         [
             "crates/a/src/lib.rs:2",
             "docs/guide.md:2",
+            "plugins/p/src/http.rs:1",
+            "tools/t/src/lib.rs:2",
             "web/page.ts: \"smithagentsd\" is written 2 times, 1 allowed",
             "web/page.ts:4",
         ]
@@ -699,7 +729,16 @@ fn a_planted_name_is_found_and_an_allowed_one_is_not() {
         .iter()
         .map(|(pattern, files)| (*pattern, files.len()))
         .collect();
-    assert_eq!(counts, [("crates/**/src", 1), ("web", 1), ("docs/*.md", 1)]);
+    assert_eq!(
+        counts,
+        [
+            ("crates/**/src", 1),
+            ("plugins/**/src", 1),
+            ("tools/**/src", 1),
+            ("web", 1),
+            ("docs/*.md", 1)
+        ]
+    );
 }
 
 /// Copies each of `files` (from the repository's folder) into `root`, at
