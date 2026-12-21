@@ -2591,14 +2591,9 @@ fn taken(marks: &Path) -> Vec<String> {
     found
 }
 
-#[tokio::test]
-async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
-    let tmp = TempDir::new().unwrap();
-    let marks = tmp.path().join("marks");
-    std::fs::create_dir(&marks).unwrap();
-    let (repo, copy, record) = repo_with_copy(tmp.path());
-    plain_git(&repo, &["config", "user.name", "Flow Tester"]);
-    plain_git(&repo, &["config", "user.email", "flows@example.invalid"]);
+/// The merge's hooks planted in `repo`, each writing its mark in `marks`: in its
+/// hooks folder, and the same events as hooks its configuration names. The folder.
+fn plant_merge_hooks(tmp: &Path, repo: &Path, marks: &Path) -> PathBuf {
     let mark = |name: &str| format!("touch '{}'", marks.join(name).display());
     let hooks = repo.join(".git").join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
@@ -2609,14 +2604,14 @@ async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
         "reference-transaction",
     ] {
         script(&hooks.join(hook), &mark(hook));
-        let configured = tmp.path().join(format!("configured-{hook}"));
+        let configured = tmp.join(format!("configured-{hook}"));
         script(&configured, &mark(&format!("configured-{hook}")));
         plain_git(
-            &repo,
+            repo,
             &["config", &format!("hook.planted-{hook}.event"), hook],
         );
         plain_git(
-            &repo,
+            repo,
             &[
                 "config",
                 &format!("hook.planted-{hook}.command"),
@@ -2624,6 +2619,19 @@ async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
             ],
         );
     }
+    hooks
+}
+
+#[tokio::test]
+async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    plain_git(&repo, &["config", "user.name", "Flow Tester"]);
+    plain_git(&repo, &["config", "user.email", "flows@example.invalid"]);
+    let mark = |name: &str| format!("touch '{}'", marks.join(name).display());
+    let hooks = plant_merge_hooks(tmp.path(), &repo, &marks);
     let filter = tmp.path().join("filter");
     script(&filter, &format!("{}\ncat", mark("filter")));
     let driver = tmp.path().join("driver");
@@ -2638,13 +2646,22 @@ async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
     );
     let driver_line = format!("{} %O %A %B", driver.display());
     plain_git(&repo, &["config", "merge.planted.driver", &driver_line]);
-    // Both sides change one file, under attributes that choose the plants.
+    // Both sides change one file, on different lines, under attributes that choose
+    // the plants: git's own merge takes both, so a merge commit is made.
     let attributes = "* filter=planted merge=planted\n";
     commit_on(&repo, "base-attrs", "main", ".gitattributes", attributes);
+    let lines = "one\ntwo\nthree\nfour\nfive\n";
+    commit_on(&repo, "base-attrs", "main", "a.txt", lines);
     plain_git(&copy, &["merge", "-q", "--ff-only", "base-attrs"]);
-    std::fs::write(copy.join("a.txt"), "ours\n").unwrap();
+    std::fs::write(copy.join("a.txt"), lines.replace("one", "ONE")).unwrap();
     plain_git(&copy, &["commit", "-q", "-am", "ours"]);
-    let theirs = commit_on(&repo, "base-attrs", "main", "a.txt", "theirs\n");
+    let theirs = commit_on(
+        &repo,
+        "base-attrs",
+        "main",
+        "a.txt",
+        &lines.replace("five", "FIVE"),
+    );
     clear(&marks);
     // The positive control: the same merge by the test's own git in a scratch clone.
     let clone = tmp.path().join("clone");
@@ -2669,7 +2686,14 @@ async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
     plain_git(&clone, &["switch", "-q", "intent/x"]);
     plain_git(&clone, &["merge", "--no-edit", "-q", &theirs]);
     let fired = taken(&marks);
-    for plant in ["driver", "filter", "post-merge"] {
+    for plant in [
+        "driver",
+        "filter",
+        "pre-merge-commit",
+        "commit-msg",
+        "post-merge",
+        "reference-transaction",
+    ] {
         assert!(
             fired.contains(&plant.to_owned()),
             "{plant} did not fire: {fired:?}"
@@ -2678,11 +2702,13 @@ async fn a_merge_runs_no_hook_no_filter_and_no_merge_driver() {
     let merged = merge_into_copy(&record, &theirs, "flow demo: merge step a")
         .await
         .unwrap();
-    assert!(
-        matches!(merged, MergeOutcome::Merged { .. } | MergeOutcome::Conflict),
-        "{merged:?}"
-    );
+    assert!(matches!(merged, MergeOutcome::Merged { .. }), "{merged:?}");
     assert_eq!(taken(&marks), Vec::<String>::new());
+    let text = std::fs::read_to_string(copy.join("a.txt")).unwrap();
+    assert_eq!(
+        text, "ONE\ntwo\nthree\nfour\nFIVE\n",
+        "git's own merge took both"
+    );
 }
 
 #[tokio::test]
@@ -2803,7 +2829,7 @@ async fn a_conflict_is_aborted_and_leaves_the_copy_as_it_was() {
     plain_git(&copy, &["commit", "-q", "-am", "ours"]);
     let theirs = commit_on(&repo, "step", "main", "a.txt", "theirs\n");
     let head = plain_git(&copy, &["rev-parse", "HEAD"]);
-    let index = std::fs::read(repo.join(".git/worktrees/copy/index")).unwrap();
+    let staged = plain_git(&copy, &["ls-files", "-s"]);
     assert_eq!(
         merge_into_copy(&record, &theirs, "m").await.unwrap(),
         MergeOutcome::Conflict
@@ -2811,12 +2837,7 @@ async fn a_conflict_is_aborted_and_leaves_the_copy_as_it_was() {
     assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), head);
     assert_eq!(plain_git(&copy, &["status", "--porcelain"]), "");
     assert!(!repo.join(".git/worktrees/copy/MERGE_HEAD").exists());
-    let after = std::fs::read(repo.join(".git/worktrees/copy/index")).unwrap();
-    assert_eq!(
-        plain_git(&copy, &["ls-files", "-s"]),
-        plain_git(&copy, &["ls-files", "-s"]),
-    );
-    assert_eq!(after.len(), index.len());
+    assert_eq!(plain_git(&copy, &["ls-files", "-s"]), staged);
 }
 
 #[tokio::test]

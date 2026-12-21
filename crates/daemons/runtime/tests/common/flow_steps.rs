@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-//! The step intents' world: plan 3's [`StartWorld`] (the sets' world with the flows and
+//! The step intents' world: [`StartWorld`] (the sets' world with the flows and
 //! their runs), whose agents run on the fake harness alone (`s.fx.harness`), with a stub
 //! of the flows' seam that answers a fixed brief and records what it was told.
 
@@ -304,6 +304,27 @@ impl StepWorld {
     pub fn stop_daemon(&self) {
         self.fx.agents.set_turn_watch(None);
         self.fx.intents.set_flow_steps(None);
+    }
+
+    /// `name`'s repository given an `origin` (a bare repository in the test's folder)
+    /// that has its `main`, fetched: its base commits are published.
+    pub fn origin(&self, name: &str) {
+        let repo = if name == "shop-api" {
+            &self.api
+        } else {
+            &self.web
+        };
+        let bare = self.fx.tmp.path().join(format!("{name}-origin.git"));
+        scratch_git(
+            self.fx.tmp.path(),
+            &["init", "-q", "--bare", bare.to_str().must()],
+        );
+        scratch_git(
+            &repo.path,
+            &["remote", "add", "origin", bare.to_str().must()],
+        );
+        scratch_git(&repo.path, &["push", "-q", "origin", "main"]);
+        scratch_git(&repo.path, &["fetch", "-q", "origin"]);
     }
 
     /// `name`'s repository given the identity merges are made with.

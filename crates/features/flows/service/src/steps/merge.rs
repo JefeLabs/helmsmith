@@ -335,10 +335,7 @@ impl FlowStepRunner {
             };
             let own = self.own_branches(run, run_intent, pair).await;
             let own: Vec<&str> = own.iter().map(String::as_str).collect();
-            // What the run's copy was cut from is the person's base, not what
-            // their merge brought in.
-            let since = pair.run.start_commit.as_deref();
-            if git::unpublished_not_own(root, &run_tip, since, &own)
+            if git::unpublished_not_own(root, &run_tip, None, &own)
                 .await
                 .unwrap_or(true)
             {

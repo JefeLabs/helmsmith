@@ -336,10 +336,9 @@ async fn a_closed_agent_is_let_go_and_the_step_intent_sent_again() {
     assert_ne!(second, first);
     assert_eq!(again.state, IntentState::Sent);
     assert!(folder.is_dir(), "the copy is the one the first agent had");
-    assert_eq!(
-        scratch_git(&s.web.path, &["worktree", "list", "--porcelain"]),
-        worktrees,
-        "no new worktree was made"
+    assert!(
+        scratch_git(&s.web.path, &["worktree", "list", "--porcelain"]) == worktrees,
+        "a new worktree was made"
     );
     let rows = s.fx.store.copies_of_unit(UnitKey::Intent(id)).await.must();
     assert_eq!(rows.len(), 2);

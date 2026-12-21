@@ -45,10 +45,12 @@ fn a_then_b() -> Value {
     )
 }
 
-/// A world whose `shop-web` has an identity to merge with.
+/// A world whose `shop-web` has an identity to merge with, and an `origin` that has
+/// its `main`.
 async fn world() -> StepWorld {
     let s = StepWorld::with_steps().await;
     s.identity("shop-web");
+    s.origin("shop-web");
     s
 }
 

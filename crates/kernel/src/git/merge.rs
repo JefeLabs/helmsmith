@@ -310,9 +310,13 @@ pub async fn merge_into_copy(
         };
         return Ok(MergeOutcome::Merged { commit: made });
     }
-    // A conflict, or any other failure of the merge: nothing of it is kept.
-    abort_merge(record, &tip, commit).await?;
-    Ok(MergeOutcome::Conflict)
+    // A conflict: nothing of it is kept. A merge that failed and left nothing
+    // to abort (it never began) is not a conflict.
+    if abort_merge(record, &tip, commit).await? {
+        Ok(MergeOutcome::Conflict)
+    } else {
+        Ok(MergeOutcome::NotGuarded)
+    }
 }
 
 /// `merge --abort` in the copy, under the same guard and merge tree, only
