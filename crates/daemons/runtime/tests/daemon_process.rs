@@ -6472,6 +6472,13 @@ async fn after_the_move_an_own_folder_sign_in_keeps_its_old_folder() {
     let mut p = Proof::start(dir, "moved", &old, None, &settings).await;
     let agent = p.new_agent().await;
     assert_eq!(p.turn(agent).await.state, AgentState::Done);
+    let folder_of = |p: &Proof| {
+        p.lines_of("values")
+            .iter()
+            .find_map(|line| line.strip_prefix("CLAUDE_CONFIG_DIR=").map(str::to_owned))
+            .unwrap_or_else(|| panic!("the turn had no folder"))
+    };
+    let before = folder_of(&p);
     p.stop().await;
     let session: Option<String> = {
         use sqlx::Connection as _;
@@ -6510,14 +6517,16 @@ async fn after_the_move_an_own_folder_sign_in_keeps_its_old_folder() {
         !checks.is_empty() && checks.iter().all(|folder| *folder == kept),
         "a check ran under another folder"
     );
-    let given = p
-        .lines_of("values")
-        .iter()
-        .find_map(|line| line.strip_prefix("CLAUDE_CONFIG_DIR=").map(str::to_owned))
-        .unwrap_or_else(|| panic!("the turn had no folder"));
+    let given = folder_of(&p);
     assert!(
         canonical(Path::new(&given)) == kept,
         "the turn ran under another folder"
+    );
+    // Claude Code keys its Keychain entry to the variable's text: the same
+    // text, byte for byte, not only the same folder.
+    assert!(
+        given == before,
+        "the folder's text differs from the one before the move"
     );
     assert!(
         value_after(&args, "--resume").as_deref() == Some(session.as_str()),
