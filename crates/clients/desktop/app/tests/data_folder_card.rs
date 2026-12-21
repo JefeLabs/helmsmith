@@ -1,6 +1,7 @@
 //! Headless checks of the data folder's card as Settings draws it, on a
-//! moved data folder until Done: its buttons stay inside the card, and its
-//! Quit quits the app as ⌘Q does. The data folder is a
+//! moved data folder until Done: its buttons stay inside the card and each
+//! is drawn as a button, its Quit quits the app as ⌘Q does, and the section
+//! says its title once. The data folder is a
 //! temporary one, and no daemon runs: the daemon's program named here does
 //! not exist, and no press here runs it.
 //!
@@ -12,17 +13,19 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::ui::open_shell_options;
-use gpui_kit::base::Root;
+use common::ui::{open_shell_options, quad_at};
+use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Bounds, ElementId, Pixels, TestAppContext, WindowHandle};
+use gpui_kit::{point, px, AppContext as _, Bounds, ElementId, Pixels, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::data_folder::DataFolderMove;
 use helmsmith_desktop_app::app::views::workspaces::move_card::{
     CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, QUIT_ID, SHOW_ID,
 };
+use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::settings::section_header_id;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_desktop_model::atomic_file::release_home;
-use helmsmith_desktop_model::data_folder::DataFolder;
+use helmsmith_desktop_model::data_folder::{DataFolder, TITLE};
 use helmsmith_protocol::daemon::{HomeKind, MovedFrom, MOVED_FROM};
 
 /// A user's home whose data folder was moved and Done not pressed: the old
@@ -146,6 +149,46 @@ fn each_button_of_a_moved_folder_is_inside_the_card(cx: &mut TestAppContext) {
             "{id} is not inside the card: {button:?} in {card:?}"
         );
     }
+}
+
+/// Show in Finder is drawn as Check again is, a button with its border,
+/// never as plain text beside them.
+#[gpui_kit::test]
+fn show_in_finder_is_drawn_as_a_button(cx: &mut TestAppContext) {
+    let home = MovedHome::new();
+    let window = open(cx, &home, 7150.);
+    for id in [CHECK_AGAIN_ID, SHOW_ID] {
+        let button = bounds_of(cx, window, id);
+        let edge = point(button.left() + px(0.5), button.center().y);
+        let quad = with_window(cx, window, |window, _| quad_at(window, edge));
+        assert!(
+            quad.border_widths.left > gpui_kit::ScaledPixels(0.)
+                && !quad.border_color.is_transparent(),
+            "{id} has no border"
+        );
+    }
+}
+
+/// Settings' Data folder section says "Data folder" once, in its header:
+/// the card under it does not say it again.
+#[gpui_kit::test]
+fn the_section_says_its_title_once(cx: &mut TestAppContext) {
+    let home = MovedHome::new();
+    let window = open(cx, &home, 7150.);
+    let header = section_header_id(SettingsSection::DataFolder);
+    let label = with_window(cx, window, |window, _| {
+        window.try_find(header).and_then(|found| found.label().map(str::to_owned))
+    });
+    assert_eq!(label.as_deref(), Some(TITLE), "the section's header");
+    let card = bounds_of(cx, window, DATA_FOLDER_ID);
+    let in_card: Vec<Bounds<Pixels>> = with_window(cx, window, |window, _| {
+        test_support::texts(window)
+            .into_iter()
+            .filter(|text| text.text() == TITLE && inside(text.bounds(), card))
+            .map(|text| text.bounds())
+            .collect()
+    });
+    assert!(in_card.is_empty(), "the card says its title: {in_card:?}");
 }
 
 /// Once the app let go of its data folder, the card offers only Quit, and

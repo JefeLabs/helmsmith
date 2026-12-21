@@ -9,6 +9,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -79,6 +80,9 @@ pub struct DataFolderCard {
     /// The open shell's sign-ins (Settings' section only): while one signs
     /// in from a folder kept in the old folder, Done's sentence stays.
     sign_ins: Option<Entity<SignInsState>>,
+    /// Whether the card says its title: on the Workspaces page, never in
+    /// Settings, whose section header already says it.
+    titled: bool,
 }
 
 /// What the card says while it reads the data folder.
@@ -89,7 +93,7 @@ const READING_TEXT: &str = "Reading the data folder…";
 pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
     cx.try_global::<DataFolderMove>()?
         .offers()
-        .then(|| cx.new(|cx| DataFolderCard::new(None, None, cx)))
+        .then(|| cx.new(|cx| DataFolderCard::new(None, None, true, cx)))
 }
 
 /// Settings' Data folder section: the card, or, with nothing to offer,
@@ -102,7 +106,7 @@ pub fn data_folder_section(
 ) -> Entity<DataFolderCard> {
     cx.new(|cx| {
         cx.observe(&sign_ins, |_, _, cx| cx.notify()).detach();
-        DataFolderCard::new(Some(appearance), Some(sign_ins), cx)
+        DataFolderCard::new(Some(appearance), Some(sign_ins), false, cx)
     })
 }
 
@@ -113,12 +117,14 @@ impl DataFolderCard {
     fn new(
         appearance: Option<WeakEntity<AppearanceState>>,
         sign_ins: Option<Entity<SignInsState>>,
+        titled: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut card = Self {
             stage: Stage::Running(READING_TEXT),
             appearance,
             sign_ins,
+            titled,
         };
         card.read_state(cx);
         card
@@ -349,7 +355,7 @@ struct Paint {
 fn show_button() -> Button {
     Button::new(SHOW_ID)
         .label(SHOW_LABEL)
-        .ghost()
+        .outline()
         .small()
         .on_click(|_, _, cx| DataFolderCard::show_old(cx))
 }
@@ -521,7 +527,9 @@ impl Render for DataFolderCard {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(Label::new(TITLE).text_color(paint.foreground))
+                    .when(self.titled, |card| {
+                        card.child(Label::new(TITLE).text_color(paint.foreground))
+                    })
                     .child(body)
                     .child(buttons),
             )
