@@ -84,15 +84,17 @@ impl FlowStepRunner {
         }
     }
 
-    /// The run's own branches in `repo`: its branch, and each of its step
-    /// intents' branches there.
+    /// The run's own branches in `repo` (its branch, and each of its step
+    /// intents' branches there), and the git entries of its own copies there
+    /// (the run's copy and its step intents' copies), as recorded.
     async fn own_branches(
         &self,
         run: FlowRunId,
         run_intent: helmsmith_protocol::ids::IntentId,
         pair: &Pair,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Vec<String>) {
         let mut own = vec![pair.run.branch.clone()];
+        let mut copies: Vec<String> = pair.run.git_entry.iter().cloned().collect();
         let steps = self
             .parts
             .intents
@@ -103,19 +105,25 @@ impl FlowStepRunner {
             if step.flow_step_origin().is_none_or(|o| o.run_id != run) {
                 continue;
             }
-            let copies = self
+            let found = self
                 .parts
                 .store
                 .copies_of_unit(UnitKey::Intent(step.id))
                 .await
                 .unwrap_or_default();
-            for copy in copies {
-                if copy.repo_id == pair.step.repo_id && !own.contains(&copy.branch) {
+            for copy in found {
+                if copy.repo_id != pair.step.repo_id {
+                    continue;
+                }
+                if let Some(entry) = copy.git_entry {
+                    copies.push(entry);
+                }
+                if !own.contains(&copy.branch) {
                     own.push(copy.branch);
                 }
             }
         }
-        own
+        (own, copies)
     }
 
     /// The merge owed of `step`'s `attempt`, made on the run's queue under the
@@ -165,7 +173,7 @@ impl FlowStepRunner {
                 Ok(false) => {}
                 Err(_) => return merge_refused(Unread::Git.merge_sentence(step, name)),
             }
-            let own = self.own_branches(run, read.row.intent_id, &pair).await;
+            let (own, own_copies) = self.own_branches(run, read.row.intent_id, &pair).await;
             let answer = self
                 .parts
                 .agents
@@ -175,6 +183,7 @@ impl FlowStepRunner {
                     &from,
                     &message,
                     &own,
+                    &own_copies,
                 )
                 .await;
             let (name, branch) = (pair.run.name.as_str(), pair.run.branch.as_str());
@@ -363,9 +372,10 @@ impl FlowStepRunner {
             let Ok(Some(run_tip)) = git::branch_tip(root, branch).await else {
                 return not_merged();
             };
-            let own = self.own_branches(run, run_intent, pair).await;
+            let (own, own_copies) = self.own_branches(run, run_intent, pair).await;
             let own: Vec<&str> = own.iter().map(String::as_str).collect();
-            if git::unpublished_not_own(root, &run_tip, None, &own)
+            let own_copies: Vec<&str> = own_copies.iter().map(String::as_str).collect();
+            if git::unpublished_not_own(root, &run_tip, None, &own, &own_copies)
                 .await
                 .unwrap_or(true)
             {

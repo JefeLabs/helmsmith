@@ -38,7 +38,8 @@ impl AgentService {
     /// Merges `from` (a full commit id: the step branch's tip, read with
     /// `branch_tip`) into the live copy of `into`'s unit in `repo`, under
     /// `repo`'s git lock: first `unpublished_not_own(root, from, <the copy's
-    /// branch tip>, own)` (`NotOwn`), then `merge_into_copy`. A merge left
+    /// branch tip>, own, own_copies)` (`NotOwn`; `own_copies` the git entries
+    /// of the run's own copies), then `merge_into_copy`. A merge left
     /// unfinished is aborted, and the merge made again, only when it is a
     /// merge of this very commit on the run's tip read under the lock (a
     /// merge cut short); any other is left as it is (`Unfinished`).
@@ -53,6 +54,7 @@ impl AgentService {
         from: &str,
         message: &str,
         own: &[String],
+        own_copies: &[String],
     ) -> Result<MergeAnswer, ServiceError> {
         let store = &self.inner.store;
         let Some(copy) = store
@@ -87,7 +89,8 @@ impl AgentService {
             return Ok(MergeAnswer::NotGuarded);
         };
         let own: Vec<&str> = own.iter().map(String::as_str).collect();
-        if git::unpublished_not_own(root, from, Some(&run_tip), &own).await? {
+        let own_copies: Vec<&str> = own_copies.iter().map(String::as_str).collect();
+        if git::unpublished_not_own(root, from, Some(&run_tip), &own, &own_copies).await? {
             return Ok(MergeAnswer::NotOwn);
         }
         let mut outcome = git::merge_into_copy(&record, from, message).await?;

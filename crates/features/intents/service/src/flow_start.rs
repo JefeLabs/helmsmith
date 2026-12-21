@@ -44,6 +44,9 @@ pub struct UnitCopy {
     pub start_commit: Option<String>,
     /// When its row was made.
     pub created_at: DateTime<Utc>,
+    /// Its entry under the repository's `worktrees/`, as recorded when it was
+    /// made.
+    pub git_entry: Option<String>,
 }
 
 /// Why a resolve may not go on now.
@@ -140,6 +143,7 @@ impl IntentService {
                 kept: row.kept,
                 start_commit: row.start_commit,
                 created_at: row.created_at,
+                git_entry: row.git_entry,
             })
             .collect())
     }

@@ -214,7 +214,7 @@ async fn to_deliver(
     copy: &UnitCopy,
     starts: Option<&[String]>,
     sentences: &DeliverySentences,
-    own: &[String],
+    own: &OwnRefs,
 ) -> Result<(String, String), FlowRunError> {
     let nothing = || FlowRunError::NothingToDeliver {
         name: copy.name.clone(),
@@ -251,8 +251,9 @@ async fn to_deliver(
     }
     // Nor does the push take another ref's work along: another local branch,
     // a tag, the stash, another remote's branch, or a reflog's entry.
-    let own: Vec<&str> = own.iter().map(String::as_str).collect();
-    let shared = git::unpublished_not_own(git.root(), &tip, None, &own)
+    let branches: Vec<&str> = own.branches.iter().map(String::as_str).collect();
+    let copies: Vec<&str> = own.copies.iter().map(String::as_str).collect();
+    let shared = git::unpublished_not_own(git.root(), &tip, None, &branches, &copies)
         .await
         .map_err(|_| FlowsError::git(READ_REPOSITORY, None))?;
     if shared {
@@ -261,15 +262,24 @@ async fn to_deliver(
     Ok((tip, base))
 }
 
-/// The run's own branches in `copy`'s repository: the run's branch, and the
-/// branch of each copy of the run's step intents there.
+/// What is the run's own in `copy`'s repository.
+pub(crate) struct OwnRefs {
+    /// The run's branch, and the branch of each copy of the run's step
+    /// intents there.
+    pub(crate) branches: Vec<String>,
+    /// The git entries of those copies and of `copy`, as recorded.
+    pub(crate) copies: Vec<String>,
+}
+
+/// The run's own branches and copies in `copy`'s repository ([`OwnRefs`]).
 pub(crate) async fn own_branches(
     intents: &helmsmith_intents_service::IntentService,
     run: FlowRunId,
     intent: helmsmith_protocol::ids::IntentId,
     copy: &UnitCopy,
-) -> Result<Vec<String>, FlowRunError> {
+) -> Result<OwnRefs, FlowRunError> {
     let mut own = vec![copy.branch.clone()];
+    let mut copies: Vec<String> = copy.git_entry.iter().cloned().collect();
     for step in intents.step_intents(intent).await? {
         if step
             .flow_step_origin()
@@ -278,12 +288,21 @@ pub(crate) async fn own_branches(
             continue;
         }
         for row in intents.unit_copies(step.id).await? {
-            if row.repo_id == copy.repo_id && !own.contains(&row.branch) {
+            if row.repo_id != copy.repo_id {
+                continue;
+            }
+            if let Some(entry) = row.git_entry {
+                copies.push(entry);
+            }
+            if !own.contains(&row.branch) {
                 own.push(row.branch);
             }
         }
     }
-    Ok(own)
+    Ok(OwnRefs {
+        branches: own,
+        copies,
+    })
 }
 
 /// `unpushed_commits` for a branch that holds another local branch's

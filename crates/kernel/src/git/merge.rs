@@ -424,8 +424,9 @@ pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>
 /// `refs/heads/`, `refs/tags/` and `refs/remotes/`; or from any entry of the
 /// reflog of such a local branch, of `refs/stash` or of such a ref; or from
 /// an entry of the `HEAD` reflog of `repo_root`, or of any linked worktree
-/// but the run's own copies, that is not a commit the run made on an own
-/// branch ([`head_entries`]). The refs are
+/// but the run's own copies (`own_copies`, the names of their entries under
+/// the common folder's `worktrees/`, as recorded when each was made), that
+/// is not a commit the run made on an own branch ([`head_entries`]). The refs are
 /// listed as `--exclude=<each own> --branches --tags --exclude='origin/*'
 /// --remotes --glob=refs/stas[h]`: an `--exclude` applies to the next
 /// `--branches` or `--remotes` only, and the bracket names `refs/stash`
@@ -437,18 +438,26 @@ pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>
 /// # Errors
 ///
 /// `UnsafeArgument` (`tip` or `since` not a full id; an `own` empty,
-/// starting with `-` or holding a glob character); `TimedOut`,
-/// `NotInstalled`, `Failed`.
+/// starting with `-` or holding a glob character; an `own_copies` that is
+/// not a plain name); `TimedOut`, `NotInstalled`, `Failed`.
 pub async fn unpublished_not_own(
     repo_root: &Path,
     tip: &str,
     since: Option<&str>,
     own: &[&str],
+    own_copies: &[&str],
 ) -> Result<bool, GitError> {
     let bad_own = own.iter().any(|name| {
         name.is_empty() || name.starts_with('-') || name.contains(['*', '?', '[', '\\'])
     });
-    if !is_commit_id(tip) || since.is_some_and(|s| !is_commit_id(s)) || bad_own {
+    let bad_copy = own_copies.iter().any(|name| {
+        let mut parts = Path::new(name).components();
+        !matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        )
+    });
+    if !is_commit_id(tip) || since.is_some_and(|s| !is_commit_id(s)) || bad_own || bad_copy {
         return Err(GitError::UnsafeArgument);
     }
     let mut of_tip = vec!["rev-list", tip, "--not"];
@@ -482,7 +491,7 @@ pub async fn unpublished_not_own(
     if lines(&reached).any(|line| unpublished.contains(line)) {
         return Ok(true);
     }
-    match reflog_reach(repo_root, own).await? {
+    match reflog_reach(repo_root, own, own_copies).await? {
         None => Ok(true),
         Some(reach) => Ok(lines(&reach).any(|line| unpublished.contains(line))),
     }
@@ -497,7 +506,11 @@ pub async fn unpublished_not_own(
 /// repository with many refs of that kind (`refs/pull/*`, `refs/prefetch/*`) is read
 /// whole; only a ref whose reflog git keeps (a file under `logs/`) has its reflog read.
 /// `None` past [`MAX_REFLOGS`] reflogs or [`OUTPUT_MAX`] of output.
-async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
+async fn reflog_reach(
+    repo_root: &Path,
+    own: &[&str],
+    own_copies: &[&str],
+) -> Result<Option<Vec<u8>>, GitError> {
     let (git_dir, common_dir) = git_folders(repo_root).await?;
     let refs = ["for-each-ref", "--format=%(refname)"];
     let Some(listed) = run_capped(repo_root, &refs, "", OUTPUT_MAX).await? else {
@@ -533,7 +546,8 @@ async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>,
         };
         entries.push_str(&logged);
     }
-    let Some(head) = head_entries(repo_root, &git_dir, &common_dir, &owned).await? else {
+    let Some(head) = head_entries(repo_root, &git_dir, &common_dir, &owned, own_copies).await?
+    else {
         return Ok(None);
     };
     entries.push_str(&head);
@@ -558,8 +572,10 @@ const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 /// The new commit of every entry of a `HEAD` reflog that is not the run's
 /// own, one a line: the reflog of `HEAD` in `repo_root`, of the main
 /// checkout's when `repo_root` is a linked worktree, and of every linked
-/// worktree's `HEAD` but the run's own copies (a worktree whose `HEAD` names
-/// an own branch). An entry is the run's own only when an own branch's
+/// worktree's `HEAD` but the run's own copies (`own_copies`, the names of
+/// their entries under `worktrees/`, as the caller recorded them; never what
+/// a worktree's `HEAD` names now). Every line of every other reflog is
+/// judged on its own. An entry is the run's own only when an own branch's
 /// reflog (`owned`, full ref names) holds the very same update: the same line
 /// (old id, new id, who, time and message), its action one that makes a
 /// commit ([`OWN_ACTIONS`]). So a commit made with `HEAD` detached, here or
@@ -576,6 +592,7 @@ async fn head_entries(
     git_dir: &Path,
     common_dir: &Path,
     owned: &[String],
+    own_copies: &[&str],
 ) -> Result<Option<String>, GitError> {
     let mut own_lines = std::collections::HashSet::new();
     for name in owned {
@@ -620,15 +637,11 @@ async fn head_entries(
             break;
         };
         let place = worktree.path();
-        if place == *git_dir {
-            continue;
-        }
-        let head = log_file(&place.join("HEAD")).await?.unwrap_or_default();
-        let on_own = head
-            .trim()
-            .strip_prefix("ref: ")
-            .is_some_and(|name| owned.iter().any(|own| own == name));
-        if on_own {
+        let own_copy = worktree
+            .file_name()
+            .to_str()
+            .is_some_and(|name| own_copies.contains(&name));
+        if place == *git_dir || own_copy {
             continue;
         }
         read = read.saturating_add(1);
