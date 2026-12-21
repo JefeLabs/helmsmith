@@ -274,6 +274,7 @@ A `push-and-open-pr` step delivers the run's work as [a run's pull request](#a-r
 - **`title`, `body`, `base`** replace the run's own; **`draft: false`** opens a pull request that is not a draft.
 - **A public repository** waits on you: approve publishes it, reject ends the step `PushRejected` ("You chose not to publish {repository}."). The question takes no guidance ("This question takes no guidance.").
 - **The run's own branches** are its branch and its step agents' branches: a commit only they hold is pushed; one another ref holds refuses the push (`PushRejected`).
+- **An approval on a publish step** is asked after the step has run, as for any step: when you are asked, the branch is pushed and the draft pull request is open. Approve lets the run go on; Reject, or the deadline, routes the step's reject exit and leaves both as they are. It is not a way to approve before anything is pushed.
 
 ## The run's end
 
