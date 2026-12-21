@@ -44,8 +44,8 @@ pub struct PageSpec {
     pub root: PathBuf,
     /// Its address.
     pub url: &'static str,
-    /// The page's own background, shown where the page has not caught up
-    /// with its panel.
+    /// The page's own background, shown until the page paints and where it
+    /// has not caught up with its panel.
     pub background: Hsla,
     pub place: Place,
     /// What runs before the page's own scripts, for a page that has any.
@@ -199,7 +199,7 @@ impl PagePanel {
         }
         self.theme = Some(script);
         if let Shown::Beneath(page) = &self.shown {
-            page.view().set_background(background, cx);
+            page.set_background(background, cx);
         }
     }
 
@@ -274,11 +274,10 @@ fn build(
         let page = builder.with_visible(false).build_as_child(&*window)?;
         return Ok(Shown::Above(Rc::new(page)));
     }
-    let page = embed(builder, window, cx)?;
+    let page = embed(builder, spec.background, window, cx)?;
     let view = page.view();
     view.reserve_action::<Quit>();
     view.reserve_action::<CloseWindow>();
-    view.set_background(spec.background, cx);
     Ok(Shown::Beneath(page))
 }
 

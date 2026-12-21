@@ -7,9 +7,9 @@ use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
-use gpui_kit::{App, NativeView, Window};
+use gpui_kit::{App, Hsla, NativeView, Rgba, Window};
 use wry::http::Response;
-use wry::{WebView, WebViewBuilder, WebViewExtMacOS as _};
+use wry::{WebView, WebViewBuilder, WebViewExtMacOS as _, RGBA};
 
 use crate::scheme::{serve, Served, SCHEME};
 
@@ -52,7 +52,9 @@ pub struct EmbeddedPage {
     webview: WebView,
 }
 
-/// Builds `builder`'s page in `window`, as a native view of it.
+/// Builds `builder`'s page in `window`, as a native view of it. `background`
+/// is the page's own: it shows until the page first paints, and wherever the
+/// page has not caught up with its place, instead of the system's white.
 ///
 /// # Errors
 ///
@@ -60,10 +62,13 @@ pub struct EmbeddedPage {
 #[allow(unsafe_code)]
 pub fn embed(
     builder: WebViewBuilder<'_>,
+    background: Hsla,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui_kit::Result<EmbeddedPage> {
-    let webview = builder.build_as_child(&*window)?;
+    let webview = builder
+        .with_background_color(bytes(background))
+        .build_as_child(&*window)?;
     let page = webview.webview();
     page.removeFromSuperview();
     // SAFETY: the pointer is a live `WryWebView`, which is an `NSView`, and
@@ -74,7 +79,15 @@ pub fn embed(
     // the view; wry's own drop takes it out of its superview once more,
     // which is harmless.
     let view = unsafe { NativeView::new(NonNull::from(&*page).cast(), window, cx) }?;
+    view.set_background(background, cx);
     Ok(EmbeddedPage { view, webview })
+}
+
+/// A color as wry takes it.
+fn bytes(color: Hsla) -> RGBA {
+    let color = Rgba::from(color);
+    let byte = |part: f32| (part * 255.0).round() as u8;
+    (byte(color.r), byte(color.g), byte(color.b), byte(color.a))
 }
 
 impl EmbeddedPage {
@@ -83,6 +96,18 @@ impl EmbeddedPage {
     /// nothing, since wry takes the page out of it as this value drops.
     pub fn view(&self) -> NativeView {
         self.view.clone()
+    }
+
+    /// Changes the color behind the page, as its theme changes.
+    pub fn set_background(&self, background: Hsla, cx: &mut App) {
+        self.view.set_background(background, cx);
+        if self
+            .webview
+            .set_background_color(bytes(background))
+            .is_err()
+        {
+            tracing::warn!("a page did not take a background");
+        }
     }
 
     /// Runs `js` in the page. A failure is logged, without the script.
