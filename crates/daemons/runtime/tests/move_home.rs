@@ -2,7 +2,7 @@
 //!
 //! Every home here is made by the built daemon, with a scratch `--home`
 //! inside the test's own temporary folder: a scratch user's `.smithagents`,
-//! and Workspace homes under its `app-workspaces/`. Every path of a plan is
+//! and nested homes under it (`nested/<id>`). Every path of a plan is
 //! inside that folder ([`plan_in`] asserts it). The subcommand's own tests
 //! run the built daemon with its environment cleared and `HOME` a scratch
 //! folder. No assertion message names a path: paths are compared.
@@ -82,14 +82,15 @@ impl User {
         self.home().join(".helmsmith").join("runtime")
     }
 
-    /// The plan of the user's old home and `workspaces` under it, at `when`.
-    fn plan(&self, workspaces: &[&str], when: i64) -> MovePlan {
-        let pairs = workspaces
+    /// The plan of the user's old home and the nested homes `inner` under it
+    /// (`nested/<id>`), at `when`.
+    fn plan(&self, inner: &[&str], when: i64) -> MovePlan {
+        let pairs = inner
             .iter()
             .map(|id| {
                 (
-                    self.old().join("app-workspaces").join(id),
-                    self.new_home().join("app-workspaces").join(id),
+                    self.old().join("nested").join(id),
+                    self.new_home().join("nested").join(id),
                 )
             })
             .collect();
@@ -274,10 +275,10 @@ async fn a_daemon_on_an_old_home_blocks_the_move_before_anything_is_written() {
     use helmsmith_runtime::lifecycle::acquire_instance_lock;
     use helmsmith_runtime::paths::Paths;
     let user = User::new();
-    let workspace = user.old().join("app-workspaces").join("w1");
-    make_home(user.tmp.path(), &workspace);
+    let nested = user.old().join("nested").join("w1");
+    make_home(user.tmp.path(), &nested);
     let running = acquire_instance_lock(&Paths {
-        home: workspace.clone(),
+        home: nested.clone(),
     })
     .unwrap_or_else(|e| panic!("{e}"));
     let plan = user.plan(&["w1"], 0);
@@ -294,7 +295,7 @@ async fn a_daemon_on_an_old_home_blocks_the_move_before_anything_is_written() {
     move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// A Workspace home an older build last opened has an older `agents`
+/// A nested home an older build last opened has an older `agents`
 /// table: its columns are read as their migrations' defaults.
 #[tokio::test]
 async fn an_older_database_is_read_for_blockers() {
@@ -380,14 +381,9 @@ async fn a_row_still_in_the_wal_is_carried() {
 async fn the_move_copies_verifies_and_marks_each_home() {
     let user = User::new();
     for id in ["w1", "w2"] {
-        make_home(user.tmp.path(), &user.old().join("app-workspaces").join(id));
-        fs::create_dir_all(
-            user.old()
-                .join("app-workspaces")
-                .join(id)
-                .join("claude-config"),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+        make_home(user.tmp.path(), &user.old().join("nested").join(id));
+        fs::create_dir_all(user.old().join("nested").join(id).join("claude-config"))
+            .unwrap_or_else(|e| panic!("{e}"));
     }
     fs::create_dir_all(user.old().join("claude-config")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(user.old().join("claude-config").join("stand-in"), b"x")
@@ -443,7 +439,7 @@ async fn the_move_copies_verifies_and_marks_each_home() {
     }
     assert_ne!(
         labels[1], labels[2],
-        "the two Workspace homes have their own labels"
+        "the two nested homes have their own labels"
     );
     assert!(user.old().join("claude-config").join("stand-in").is_file());
     #[cfg(unix)]
@@ -470,32 +466,31 @@ async fn the_move_copies_verifies_and_marks_each_home() {
     }
 }
 
-/// Every Workspace home under the old home goes through the move's own
-/// path, or the move refuses: one the plan does not name (a removed
-/// Workspace whose folder was kept) is a blocker, and `--run` refuses; one it
-/// names is moved like the top home: its open agents block, its sign-in
-/// folders stay, its pointers to them are left, and its database is
-/// verified.
+/// Every nested home under the old home goes through the move's own
+/// path, or the move refuses. A nested home is known by what it holds (a
+/// state database and a run folder), at any depth and under any name. One
+/// the plan does not name is a blocker, and `--run` refuses; one it names
+/// is moved like the top home: its open agents block, its sign-in folders
+/// stay, its pointers to them are left, and its database is verified.
 #[tokio::test]
-async fn a_workspace_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the_top() {
+async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the_top() {
     let user = User::new();
-    let workspaces = user.old().join("app-workspaces");
-    for id in ["w1", "w2"] {
-        make_home(user.tmp.path(), &workspaces.join(id));
-    }
-    // A folder there that is no home (no database) is not one.
-    fs::create_dir_all(workspaces.join("notes")).unwrap_or_else(|e| panic!("{e}"));
-    let orphan = open_agent(
-        &workspaces.join("w2"),
-        &user.home().join("shop-web"),
-        "worktree",
-    )
-    .await;
-    let plan = user.plan(&["w1"], 0);
+    make_home(user.tmp.path(), &user.old().join("nested").join("n1"));
+    let w2 = user.old().join("stash").join("deep").join("n2");
+    make_home(user.tmp.path(), &w2);
+    // Not homes: a folder with nothing in it, and a database with no run
+    // folder beside it.
+    fs::create_dir_all(user.old().join("nested").join("notes")).unwrap_or_else(|e| panic!("{e}"));
+    let copies = user.old().join("copies");
+    fs::create_dir_all(&copies).unwrap_or_else(|e| panic!("{e}"));
+    fs::copy(w2.join("smithagents.db"), copies.join("smithagents.db"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let orphan = open_agent(&w2, &user.home().join("shop-web"), "worktree").await;
+    let plan = user.plan(&["n1"], 0);
     let found = blockers(&plan).await.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(found.len(), 1, "the unpaired home is not the one blocker");
     assert!(
-        matches!(&found[0], Blocker::HomeNotInPlan { home } if *home == workspaces.join("w2")),
+        matches!(&found[0], Blocker::HomeNotInPlan { home } if *home == w2),
         "the unpaired home is not named"
     );
     assert!(!found.contains(&Blocker::OpenWorkingCopy { agent: orphan }));
@@ -508,8 +503,16 @@ async fn a_workspace_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_
     assert!(snapshot(&user.old()) == before, "the old home changed");
 
     // Paired, the same home is moved like the top one.
-    let w2 = workspaces.join("w2");
-    let paired = user.plan(&["w1", "w2"], 1);
+    let new_w2 = user.new_home().join("stash").join("deep").join("n2");
+    let mut pairs: Vec<(PathBuf, PathBuf)> = vec![(
+        user.old().join("nested").join("n1"),
+        user.new_home().join("nested").join("n1"),
+    )];
+    pairs.push((w2.clone(), new_w2.clone()));
+    let paired = plan_in(
+        user.tmp.path(),
+        MovePlan::new(user.old(), user.new_home(), pairs, at(1)).unwrap_or_else(|e| panic!("{e}")),
+    );
     assert_eq!(
         blockers(&paired).await.unwrap_or_else(|e| panic!("{e}")),
         [Blocker::OpenWorkingCopy { agent: orphan }],
@@ -531,9 +534,8 @@ async fn a_workspace_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let report = move_homes(&paired).await.unwrap_or_else(|e| panic!("{e}"));
-    let new_w2 = user.new_home().join("app-workspaces").join("w2");
     for kept in ["claude-config", "agy-home"] {
-        assert!(w2.join(kept).is_dir(), "{kept} left the old Workspace home");
+        assert!(w2.join(kept).is_dir(), "{kept} left the old nested home");
         assert!(!new_w2.join(kept).exists(), "{kept} was copied");
         assert!(
             report.kept_in_place.contains(&w2.join(kept)),
@@ -551,13 +553,13 @@ async fn a_workspace_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_
             .databases
             .iter()
             .any(|check| check.home == new_w2 && check.file == "smithagents.db"),
-        "the Workspace home's database was not verified"
+        "the nested home's database was not verified"
     );
     let from: MovedFrom = serde_json::from_slice(
         &fs::read(new_w2.join("moved-from")).unwrap_or_else(|e| panic!("{e}")),
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    assert!(from.from == w2, "the Workspace home's moved-from");
+    assert!(from.from == w2, "the nested home's moved-from");
     assert!(w2.join("moved-to").is_file());
 }
 
@@ -735,10 +737,7 @@ async fn start_on(new: &Path) {
 #[tokio::test]
 async fn a_failure_at_each_step_before_the_switch_leaves_the_old_home_in_use() {
     let user = User::new();
-    make_home(
-        user.tmp.path(),
-        &user.old().join("app-workspaces").join("w1"),
-    );
+    make_home(user.tmp.path(), &user.old().join("nested").join("w1"));
     let mut when = 0;
     for step in [
         Step::BackUp,
@@ -779,10 +778,7 @@ async fn a_failure_at_each_step_before_the_switch_leaves_the_old_home_in_use() {
 async fn a_failure_after_the_switch_gives_the_new_home_and_the_next_start_finishes_the_markers() {
     for failed in [0, 1] {
         let user = User::new();
-        make_home(
-            user.tmp.path(),
-            &user.old().join("app-workspaces").join("w1"),
-        );
+        make_home(user.tmp.path(), &user.old().join("nested").join("w1"));
         let plan = user.plan(&["w1"], 0);
         let report = move_homes_with(&plan, Fault::Before(Step::MovedTo(failed)))
             .await
@@ -791,11 +787,11 @@ async fn a_failure_after_the_switch_gives_the_new_home_and_the_next_start_finish
         let (home, kind) = user.resolved();
         assert!(home == user.new_home(), "marker {failed}: not the new home");
         assert_eq!(kind, HomeKind::New);
-        // The Workspace home's marker is written first, `--from`'s last.
-        let workspace_old = &plan.homes[1].0;
+        // The nested home's marker is written first, `--from`'s last.
+        let nested_old = &plan.homes[1].0;
         assert_eq!(
             (
-                workspace_old.join("moved-to").exists(),
+                nested_old.join("moved-to").exists(),
                 user.old().join("moved-to").exists()
             ),
             (failed == 1, false),
@@ -1001,7 +997,7 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 
 /// A move whose old home is not there (removed, or never made) is refused
 /// in every mode before any lock or backup, and makes nothing anywhere: no
-/// mode ever makes `--from`, an old Workspace home, or anything above them.
+/// mode ever makes `--from`, an old nested home, or anything above them.
 #[tokio::test]
 async fn a_missing_old_home_is_refused_and_nothing_is_made() {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
@@ -1010,7 +1006,7 @@ async fn a_missing_old_home_is_refused_and_nothing_is_made() {
     fs::create_dir_all(&new).unwrap_or_else(|e| panic!("{e}"));
     fs::write(new.join("moved-from"), "{}").unwrap_or_else(|e| panic!("{e}"));
     let gone = user.join(".smithagents");
-    // `--from` there, a Workspace home of the plan not.
+    // `--from` there, a nested home of the plan not.
     let other = tmp.path().join("other");
     make_home(tmp.path(), &other.join(".smithagents"));
     let plans = [
@@ -1019,11 +1015,11 @@ async fn a_missing_old_home_is_refused_and_nothing_is_made() {
             other.join(".smithagents"),
             other.join(".helmsmith").join("runtime"),
             vec![(
-                other.join(".smithagents").join("app-workspaces").join("w9"),
+                other.join(".smithagents").join("nested").join("w9"),
                 other
                     .join(".helmsmith")
                     .join("runtime")
-                    .join("app-workspaces")
+                    .join("nested")
                     .join("w9"),
             )],
             at(0),
@@ -1134,7 +1130,7 @@ fn move_home_never_resolves_a_default_home() {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let scratch_home = tmp.path().join("user");
     let planted = scratch_home.join(".smithagents");
-    fs::create_dir_all(planted.join("app-workspaces")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(planted.join("nested")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(planted.join("secrets.toml"), "# planted\n").unwrap_or_else(|e| panic!("{e}"));
     let before = snapshot(&planted);
     for mode in ["--check", "--run", "--go-back", "--forget-old"] {

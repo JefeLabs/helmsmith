@@ -161,7 +161,7 @@ mod tests {
             "--to",
             "/b/new",
             "--home-pair",
-            "/a/old/app-workspaces/w=/b/new/app-workspaces/w",
+            "/a/old/nested/w=/b/new/nested/w",
         ]))
         .unwrap();
         assert_eq!(mode, Mode::Run);

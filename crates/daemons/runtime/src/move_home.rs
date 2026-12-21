@@ -5,7 +5,7 @@
 //! resolves a default home. A move:
 //! 1. is refused while a home has an open agent whose work is in the home (a
 //!    working copy, a container or a sandbox) or a daemon running, or a
-//!    Workspace home under `--from` is not in the plan ([`blockers`]); it
+//!    nested home under `--from` is not in the plan ([`blockers`]); it
 //!    takes each old home's instance lock first, reads the rest under them,
 //!    and holds them while it runs;
 //! 2. backs each home's databases up with `VACUUM INTO`, and its `app-*.json`
@@ -24,7 +24,7 @@
 //! 7. renames the copy to `<new>`: the switch, one rename, and the move's
 //!    one point of no return. From then on the resolver takes the new home,
 //!    since its `moved-from` names the old one;
-//! 8. writes `moved-to` in each old home, the Workspace homes' first and
+//! 8. writes `moved-to` in each old home, the nested homes' first and
 //!    `--from`'s last. A failure here is a move done with steps left
 //!    ([`MoveReport::steps_left`]); the next start on a new home finishes
 //!    its old home's marker ([`settle_moved_home`]).
@@ -69,8 +69,6 @@ pub const KEPT_FOLDERS: [&str; 2] = ["claude-config", "agy-home"];
 const LEFT_OUT: [&str; 6] = ["run", "tmp", "backups", "mise", "claude-config", "agy-home"];
 /// A home's databases, copied with `VACUUM INTO`, never as files.
 const DATABASES: [&str; 2] = ["smithagents.db", "smithagents-cache.db"];
-/// The folder of a home that holds its Workspaces' homes.
-const WORKSPACES: &str = "app-workspaces";
 /// What SQLite keeps beside a database.
 const DATABASE_SIDE_FILES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
@@ -100,7 +98,7 @@ pub enum Blocker {
     OpenSandbox { agent: AgentId },
     /// A daemon holds the home.
     DaemonRunning { home: PathBuf },
-    /// A Workspace home under the old home that the plan does not name.
+    /// A nested home under the old home that the plan does not name.
     HomeNotInPlan { home: PathBuf },
 }
 
@@ -157,7 +155,7 @@ pub enum Step {
     /// The one rename of the copy to the new home: the point of no return.
     Switch,
     /// The `n`th old home's `moved-to`, in the order they are written (the
-    /// Workspace homes', then `--from`'s).
+    /// nested homes', then `--from`'s).
     MovedTo(usize),
 }
 
@@ -201,8 +199,8 @@ impl MovePlan {
     /// The plan of `move-home --from <from> --to <to> [--home-pair <old>=<new>]…`
     /// at `now`. Every path must be absolute and is taken by its parts
     /// (`..` is refused). Each pair's old home is inside
-    /// `from`, and its new home at the same place inside `to` (a Workspace's
-    /// home under `app-workspaces/`), so the whole move is one copy and one
+    /// `from`, and its new home at the same place inside `to` (a nested
+    /// home, which the caller names), so the whole move is one copy and one
     /// rename; no new home may be inside an old one or hold one.
     ///
     /// # Errors
@@ -294,7 +292,7 @@ fn beside(path: &Path, what: &str, stamp: &str) -> Result<PathBuf, MoveError> {
 }
 
 /// What holds the plan's homes: open agents whose work is in a home, by
-/// agent, a daemon running on a home, and a Workspace home under `--from`
+/// agent, a daemon running on a home, and a nested home under `--from`
 /// that the plan does not name. Each state database is opened
 /// read-only; a home without one holds nothing.
 ///
@@ -320,7 +318,7 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
 }
 
 /// What holds the plan's homes but a daemon: each home's open agents whose
-/// work is in it, and the Workspace homes the plan does not name. A move
+/// work is in it, and the nested homes the plan does not name. A move
 /// reads it with every lock held, so nothing starts or opens meanwhile.
 async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     let mut found = Vec::new();
@@ -355,25 +353,30 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     Ok(found)
 }
 
-/// The Workspace homes under `--from` (each folder of `app-workspaces/`
-/// holding a state database) that the plan does not name: a move copies
-/// such a home as plain files, with no lock, no check and no kept folders,
-/// so it is refused.
+/// The nested homes under `--from` that the plan does not name: a move
+/// copies such a home as plain files, with no lock, no check and no kept
+/// folders, so it is refused. A nested home is known by what it holds (a
+/// state database and a run folder), never by its folder's name; links are
+/// never followed, and what a home leaves out of its copy is not searched.
 fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     let (from, _) = plan.top();
-    let workspaces = from.join(WORKSPACES);
-    let entries = match fs::read_dir(&workspaces) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
     let mut found: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let home = entry?.path();
-        let is_home = fs::symlink_metadata(&home).is_ok_and(|kind| kind.is_dir())
-            && home.join(DATABASES[0]).is_file();
-        if is_home && !plan.homes.iter().any(|(old, _)| *old == home) {
-            found.push(home);
+    let mut folders = vec![from.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let is_home = folder == from || is_a_home(&folder);
+        if is_home && folder != from && !plan.homes.iter().any(|(old, _)| *old == folder) {
+            found.push(folder.clone());
+        }
+        let is_root = is_home || plan.homes.iter().any(|(old, _)| *old == folder);
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if is_root && LEFT_OUT.contains(&name.to_string_lossy().as_ref()) {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
         }
     }
     found.sort();
@@ -381,6 +384,17 @@ fn homes_not_in_plan(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
         .into_iter()
         .map(|home| Blocker::HomeNotInPlan { home })
         .collect())
+}
+
+/// Whether `folder` is a home: it holds a state database and a run folder.
+fn is_a_home(folder: &Path) -> bool {
+    let kind = |path: PathBuf| {
+        fs::symlink_metadata(path)
+            .ok()
+            .map(|found| found.file_type())
+    };
+    kind(folder.join(DATABASES[0])).is_some_and(|found| found.is_file())
+        && kind(folder.join("run")).is_some_and(|found| found.is_dir())
 }
 
 /// [`MoveError::Plan`] unless every old home of `plan` is a folder: no mode
@@ -537,7 +551,7 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
     Ok(report)
 }
 
-/// Each old home's `moved-to`, the Workspace homes' first and `--from`'s
+/// Each old home's `moved-to`, the nested homes' first and `--from`'s
 /// last; [`MoveError::Stopped`] where `fault` says.
 fn mark_old_homes(plan: &MovePlan, fault: Fault) -> Result<(), MoveError> {
     let order = plan.homes.iter().skip(1).chain(plan.homes.first());
@@ -1265,8 +1279,8 @@ mod tests {
             "/u/.smithagents".into(),
             "/u/.helmsmith/runtime".into(),
             vec![(
-                "/u/.smithagents/app-workspaces/w1".into(),
-                "/u/.helmsmith/runtime/app-workspaces/w1".into(),
+                "/u/.smithagents/nested/w1".into(),
+                "/u/.helmsmith/runtime/nested/w1".into(),
             )],
             DateTime::parse_from_rfc3339("2026-12-18T00:00:00Z")
                 .unwrap()
@@ -1304,7 +1318,7 @@ mod tests {
         assert!(bad(
             "/u/old",
             "/u/new",
-            vec![("/u/old/app-workspaces/w".into(), "/u/elsewhere".into())]
+            vec![("/u/old/nested/w".into(), "/u/elsewhere".into())]
         ));
     }
 
@@ -1317,8 +1331,8 @@ mod tests {
             "/u/./.smithagents/".into(),
             "/u/.helmsmith/runtime/".into(),
             vec![(
-                "/u/.smithagents/app-workspaces/w1/".into(),
-                "/u/.helmsmith/runtime/app-workspaces/w1".into(),
+                "/u/.smithagents/nested/w1/".into(),
+                "/u/.helmsmith/runtime/nested/w1".into(),
             )],
             now,
         )
@@ -1333,8 +1347,8 @@ mod tests {
             [
                 ("/u/.smithagents", "/u/.helmsmith/runtime"),
                 (
-                    "/u/.smithagents/app-workspaces/w1",
-                    "/u/.helmsmith/runtime/app-workspaces/w1"
+                    "/u/.smithagents/nested/w1",
+                    "/u/.helmsmith/runtime/nested/w1"
                 )
             ]
         );
@@ -1372,19 +1386,12 @@ mod tests {
         // A longer old home is matched first.
         let nested = Rewriter {
             homes: vec![
-                (
-                    "/o/home/app-workspaces/w".into(),
-                    "/n/home/app-workspaces/w".into(),
-                ),
+                ("/o/home/nested/w".into(), "/n/home/nested/w".into()),
                 ("/o/home".into(), "/n/home".into()),
             ],
         };
-        let (text, _) =
-            nested.apply("/o/home/app-workspaces/w/claude-config /o/home/app-workspaces/w/x");
-        assert_eq!(
-            text,
-            "/o/home/app-workspaces/w/claude-config /n/home/app-workspaces/w/x"
-        );
+        let (text, _) = nested.apply("/o/home/nested/w/claude-config /o/home/nested/w/x");
+        assert_eq!(text, "/o/home/nested/w/claude-config /n/home/nested/w/x");
     }
 
     #[test]
