@@ -306,6 +306,18 @@ impl WorkspacesPage {
         }
     }
 
+    /// The open shell's appearance, for the data folder's card, which paints
+    /// as Settings does.
+    pub fn set_appearance(
+        &mut self,
+        appearance: gpui_kit::WeakEntity<crate::shell_state::AppearanceState>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(card) = &self.data_folder {
+            card.update(cx, |card, cx| card.set_appearance(appearance, cx));
+        }
+    }
+
     /// The New form: an empty name, focused. It takes the place of a Rename
     /// or an Edit form; a New form already open stays, with what was typed
     /// in it, and takes the focus (the card's "New Workspace…" while it is

@@ -1031,8 +1031,14 @@ fn register_settings(
     ));
     // Only in an app that found its data folder by default: never a test's.
     if cx.has_global::<helmsmith_desktop::data_folder::DataFolderMove>() {
-        registry.settings_section(settings_entry(SettingsSection::DataFolder, |_, cx| {
-            SectionView::new(crate::app::views::workspaces::move_card::data_folder_section(cx))
+        let s = services.clone();
+        registry.settings_section(settings_entry(SettingsSection::DataFolder, move |_, cx| {
+            SectionView::new(
+                crate::app::views::workspaces::move_card::data_folder_section(
+                    s.appearance.downgrade(),
+                    cx,
+                ),
+            )
         }));
     }
 }

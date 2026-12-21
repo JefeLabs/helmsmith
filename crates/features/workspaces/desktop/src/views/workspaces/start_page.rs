@@ -17,7 +17,7 @@ use crate::app_root::start_page::{Busy, PageEvent, StartPage, StartPageHandle, S
 use crate::app_root::{AppRoot, CloseWorkspaces};
 use crate::check_vm::{CheckState, CheckTarget};
 use crate::install_vm::{QuestionContext, StepsVm};
-use crate::shell_state::ShellServices;
+use crate::shell_state::{AppearanceState, ShellServices};
 use crate::workspace_vm::{FormField, WorkspaceRowVm};
 use crate::workspaces::{RuntimeId, Workspace, WorkspaceId};
 
@@ -76,6 +76,10 @@ impl Deref for PageHandle {
 }
 
 impl StartPageView for PageHandle {
+    fn set_appearance(&self, appearance: WeakEntity<AppearanceState>, cx: &mut App) {
+        let _ = self.update(cx, |page, cx| page.set_appearance(appearance, cx));
+    }
+
     fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
         self.upgrade().map(|page| page.focus_handle(cx))
     }

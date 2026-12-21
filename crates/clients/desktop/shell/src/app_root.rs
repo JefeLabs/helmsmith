@@ -732,6 +732,9 @@ impl AppRoot {
         let open_name = self.open_name();
         self.page
             .update(cx, |page, cx| page.set_list(rows, open_name, cx));
+        let appearance = self.shell.read(cx).services().appearance.downgrade();
+        self.page
+            .update(cx, |page, cx| page.set_appearance(appearance, cx));
         // What a run holds is of the list as it is now.
         let busy = self.busy();
         self.page.update(cx, |page, cx| page.set_busy(busy, cx));

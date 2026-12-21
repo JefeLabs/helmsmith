@@ -15,7 +15,7 @@ use helmsmith_runtime_ssh::{Asked, DaemonLog, InstallKind};
 use super::AppRoot;
 use crate::check_vm::{CheckState, CheckTarget};
 use crate::install_vm::{QuestionContext, StepsVm};
-use crate::shell_state::ShellServices;
+use crate::shell_state::{AppearanceState, ShellServices};
 use crate::workspace_vm::{FormField, WorkspaceRowVm};
 use crate::workspaces::{Place, RuntimeId, RuntimeRef, Workspace, WorkspaceId};
 
@@ -221,6 +221,9 @@ pub trait StartPageView {
     fn set_busy(&self, busy: Busy, cx: &mut App);
     /// The list's cards, and the open Workspace's name.
     fn set_list(&self, rows: Vec<WorkspaceRowVm>, open_name: String, cx: &mut App);
+    /// The open shell's appearance, which the page's parts that paint as
+    /// Settings does read their colors from. None by default.
+    fn set_appearance(&self, _appearance: WeakEntity<AppearanceState>, _cx: &mut App) {}
     /// What loading the list said, above the rows.
     fn set_notice(&self, notice: Option<String>, cx: &mut App);
     /// Closes the open form unless its change is being saved.

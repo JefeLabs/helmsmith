@@ -8,11 +8,11 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::{
     div, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    TestSupportExt as _, WeakEntity, Window,
 };
 
 use crate::data_folder::MoveSteps as _;
@@ -22,6 +22,8 @@ use crate::data_folder::{
     MOVED_INTRO, MOVE_LABEL, NOTHING_TEXT, QUIT_LABEL, RELEASED_QUIT, SHOW_LABEL, TITLE,
 };
 use crate::shell::Quit;
+use crate::shell_state::AppearanceState;
+use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use helmsmith_desktop::data_folder::{DaemonSteps, DataFolderMove};
 
 /// Element id of the card.
@@ -62,9 +64,12 @@ enum Stage {
     Nothing,
 }
 
-/// The data folder's card.
+/// The data folder's card. It paints as Settings does
+/// ([`Region::Settings`]), on the Workspaces page too.
 pub struct DataFolderCard {
     stage: Stage,
+    /// The open shell's appearance, whose native theme it paints with.
+    appearance: Option<WeakEntity<AppearanceState>>,
 }
 
 /// What the card says while it reads the data folder.
@@ -75,25 +80,39 @@ const READING_TEXT: &str = "Reading the data folder…";
 pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
     cx.try_global::<DataFolderMove>()?
         .offers()
-        .then(|| cx.new(DataFolderCard::new))
+        .then(|| cx.new(|cx| DataFolderCard::new(None, cx)))
 }
 
 /// Settings' Data folder section: the card, or the sentence that there is
 /// nothing to offer. Registered only in an app given a data folder.
-pub fn data_folder_section(cx: &mut App) -> Entity<DataFolderCard> {
-    cx.new(DataFolderCard::new)
+pub fn data_folder_section(
+    appearance: WeakEntity<AppearanceState>,
+    cx: &mut App,
+) -> Entity<DataFolderCard> {
+    cx.new(|cx| DataFolderCard::new(Some(appearance), cx))
 }
 
 impl DataFolderCard {
     /// The card, which reads what it offers at once: from the disk alone
     /// ([`DataFolderMove::state`]), never from the root, so it can be made
     /// inside an update of the root (a shell is built in one).
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(appearance: Option<WeakEntity<AppearanceState>>, cx: &mut Context<Self>) -> Self {
         let mut card = Self {
             stage: Stage::Running(READING_TEXT),
+            appearance,
         };
         card.read_state(cx);
         card
+    }
+
+    /// The appearance it paints with: the open shell's.
+    pub fn set_appearance(
+        &mut self,
+        appearance: WeakEntity<AppearanceState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance = Some(appearance);
+        cx.notify();
     }
 
     /// Reads what the card offers from the disk, and checks the move when
@@ -415,13 +434,18 @@ impl DataFolderCard {
 
 impl Render for DataFolderCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let appearance = self.appearance.as_ref().and_then(WeakEntity::upgrade);
+        let native = appearance
+            .as_ref()
+            .and_then(|appearance| appearance.read(cx).native_theme());
+        let (_, foreground) = region_paint(native, Region::Settings, cx);
+        let token = |name: &str| region_token_paint(native, Region::Settings, name, cx);
         let paint = Paint {
-            foreground: theme.foreground,
-            muted: theme.muted_foreground,
-            danger: theme.danger,
+            foreground,
+            muted: token("muted-foreground"),
+            danger: token("destructive"),
         };
-        let border = theme.border;
+        let border = token("border");
         let (body, buttons) = self.parts(paint, cx);
         div()
             .id(DATA_FOLDER_ID)
