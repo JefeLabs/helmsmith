@@ -40,8 +40,8 @@ use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKU
 use helmsmith_runtime::events::{DeltaHub, EventBus};
 use helmsmith_runtime::feedback::FeedbackService;
 use helmsmith_runtime::flow_programs::ServicePrograms;
-use helmsmith_runtime::flows::engine::NotBuiltYet;
 use helmsmith_runtime::flows::runs::{FlowRuns, RunParts};
+use helmsmith_runtime::flows::steps::{FlowStepRunner, StepParts};
 use helmsmith_runtime::flows::{FlowsParts, FlowsService};
 use helmsmith_runtime::git;
 use helmsmith_runtime::intents::rows::intents::repository_users;
@@ -600,15 +600,28 @@ async fn run(
     });
     // What a save a previous daemon did not finish left.
     flows.remove_leftovers().await;
-    let flow_runs = flow_runs_of(RunParts {
+    // Agent steps run as step intents of the daemon's own agents.
+    let steps = FlowStepRunner::new(StepParts {
         store: store.clone(),
-        bus: bus.clone(),
+        intents: intents.clone(),
+        agents: service.clone(),
+        flows: flows.clone(),
         tasks: tasks.clone(),
-        clock: Arc::new(SystemClock),
-        runner: Arc::new(NotBuiltYet),
-        flows: Some(flows.clone()),
-        intents: Some(intents.clone()),
-    })
+        programs: Arc::new(ServicePrograms(Some(program_service.clone()))),
+    });
+    let flow_runs = flow_runs_of(
+        RunParts {
+            store: store.clone(),
+            bus: bus.clone(),
+            tasks: tasks.clone(),
+            clock: Arc::new(SystemClock),
+            runner: steps.clone(),
+            flows: Some(flows.clone()),
+            intents: Some(intents.clone()),
+        },
+        &steps,
+        &service,
+    )
     .await;
     let state = AppState {
         service: service.clone(),
@@ -1165,11 +1178,20 @@ fn shutdown_signal() -> io::Result<impl Future<Output = &'static str> + Send + '
 /// the runner refuses every other kind before a run starts. They guard an
 /// intent's resolve, are taken up from the store before any route is
 /// served, and then their timer starts.
-async fn flow_runs_of(parts: RunParts) -> FlowRuns {
+async fn flow_runs_of(
+    parts: RunParts,
+    steps: &Arc<FlowStepRunner>,
+    agents: &AgentService,
+) -> FlowRuns {
     let intents = parts.intents.clone();
     let flow_runs = FlowRuns::new(parts);
+    // Its seams set before the runs are taken up, so what recovery starts
+    // is told and watched.
+    steps.connect(flow_runs.exits());
+    agents.set_turn_watch(Some(steps.turn_watch()));
     if let Some(intents) = intents {
         intents.set_resolve_guard(Some(flow_runs.resolve_guard()));
+        intents.set_flow_steps(Some(steps.flow_steps()));
     }
     match flow_runs.recover().await {
         Ok(recovered) => tracing::info!(

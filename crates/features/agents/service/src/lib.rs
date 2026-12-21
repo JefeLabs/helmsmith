@@ -153,6 +153,10 @@ pub(crate) struct Inner {
     /// By agent, the key source its last Agent turn read, for the
     /// key-source notice ([`key_source`]). Never held across an `.await`.
     pub(crate) key_sources: Mutex<KeySources>,
+    /// The watch every turn and close is told to.
+    pub(crate) turn_watch: std::sync::Mutex<Option<Arc<dyn turn_watch::TurnWatch>>>,
+    /// The stop of each running turn, by agent.
+    pub(crate) turn_stops: std::sync::Mutex<HashMap<AgentId, turn_watch::TurnStop>>,
 }
 
 /// The start gates, one for each program, made once with the service: no
@@ -256,13 +260,15 @@ impl QuietProgram {
 pub(crate) enum TurnEnd {
     Done,
     Dead,
+    /// Stopped through [`AgentService::stop_turn`]: the agent is `Done`.
+    Stopped,
 }
 
 impl TurnEnd {
     /// The agent's state after a turn that ended so.
     pub(crate) fn state(&self) -> AgentState {
         match self {
-            TurnEnd::Done => AgentState::Done,
+            TurnEnd::Done | TurnEnd::Stopped => AgentState::Done,
             TurnEnd::Dead => AgentState::Dead,
         }
     }
@@ -420,6 +426,8 @@ impl AgentService {
                     u64::try_from(EXIT_GRACE.as_millis()).unwrap_or(u64::MAX),
                 ),
                 key_sources: Mutex::default(),
+                turn_watch: std::sync::Mutex::default(),
+                turn_stops: std::sync::Mutex::default(),
             }),
         }
     }
@@ -552,6 +560,7 @@ mod sets;
 mod sign_in_sessions;
 mod turn;
 mod turn_parts;
+pub mod turn_watch;
 pub mod ui_stream;
 pub mod working_copies;
 
@@ -601,3 +610,4 @@ pub use sets::{kept_sentence, CopyRemoval, SetPlan, NOT_CHECKED, NOT_CLEAN};
 pub use sign_in_sessions::AgentServiceSessions;
 pub use turn::Sent;
 use turn_parts::TurnParts;
+pub use turn_watch::{TurnOver, TurnWatch, STOPPED_BY_THE_FLOW};

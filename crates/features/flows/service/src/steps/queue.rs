@@ -33,6 +33,19 @@ pub(crate) enum QueueItem {
         message: MessageId,
         sentence: String,
     },
+    /// A turn of the step's agent began.
+    TurnBegan { step: String, message: MessageId },
+    /// A turn of the step's agent ended (`dead` when it died).
+    TurnEnded {
+        step: String,
+        agent: AgentId,
+        message: MessageId,
+        dead: bool,
+    },
+    /// The step's agent was closed.
+    Closed { step: String, agent: AgentId },
+    /// The finisher of an attempt a restart found idle.
+    Finish { step: String, attempt: u32 },
     /// A report made ready by the runner itself.
     Report {
         step: String,

@@ -14,6 +14,7 @@ mod briefs;
 mod needs_you;
 mod queue;
 mod texts;
+mod turns;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -73,6 +74,8 @@ pub struct FlowStepRunner {
     /// Each start asked for, by run, step and attempt: what its brief says
     /// why it starts.
     starts: Mutex<HashMap<(FlowRunId, String, u32), StepStart>>,
+    /// Each attempt's current turn, once a person's turn resumed it.
+    current: Mutex<HashMap<(FlowRunId, String, u32), MessageId>>,
     /// Itself, for the queues' workers.
     me: Weak<FlowStepRunner>,
 }
@@ -112,6 +115,7 @@ impl FlowStepRunner {
             queues: RunQueues::default(),
             locks: Mutex::default(),
             starts: Mutex::default(),
+            current: Mutex::default(),
             me: me.clone(),
         })
     }
@@ -132,6 +136,12 @@ impl FlowStepRunner {
     #[cfg(feature = "test-util")]
     pub async fn hold_turn_ends(&self, run: FlowRunId) -> tokio::sync::OwnedMutexGuard<()> {
         self.queues.hold_of(run).lock_owned().await
+    }
+
+    /// The start this daemon was asked for the attempt, as it was asked.
+    #[cfg(feature = "test-util")]
+    pub fn last_start(&self, run: FlowRunId, step: &str, attempt: u32) -> Option<StepStart> {
+        self.kept_start(run, step, attempt)
     }
 
     /// How many runs have a report queue now.
@@ -169,6 +179,17 @@ impl FlowStepRunner {
                 attempt,
                 event,
             } => self.report(run, &step, attempt, event).await,
+            QueueItem::TurnBegan { step, message } => {
+                self.turn_began(run, &step, message).await;
+            }
+            QueueItem::TurnEnded {
+                step,
+                agent,
+                message,
+                dead,
+            } => self.turn_ended(run, &step, (agent, message, dead)).await,
+            QueueItem::Closed { step, agent } => self.agent_closed(run, &step, agent).await,
+            QueueItem::Finish { step, attempt } => self.finish(run, &step, attempt).await,
             QueueItem::Started {
                 step,
                 intent,
@@ -442,20 +463,25 @@ impl StepRunner for FlowStepRunner {
         }
     }
 
-    async fn stop(&self, _run: FlowRunId, _step: &str, _attempt: u32) {}
+    async fn stop(&self, run: FlowRunId, step: &str, _attempt: u32) {
+        self.stop_step(run, step).await;
+    }
 
-    async fn status(&self, _run: FlowRunId, _step: &str, _attempt: u32) -> AttemptStatus {
-        AttemptStatus::NotStarted
+    async fn status(&self, run: FlowRunId, step: &str, attempt: u32) -> AttemptStatus {
+        self.agent_status(run, step, attempt).await
     }
 
     async fn act(
         &self,
-        _run: FlowRunId,
-        _step: &str,
-        _attempt: u32,
-        _action: StepAction,
+        run: FlowRunId,
+        step: &str,
+        attempt: u32,
+        action: StepAction,
     ) -> Result<(), Refused> {
-        refused(RUNS_NOTHING)
+        match action {
+            StepAction::Done => self.step_done(run, step, attempt).await,
+            StepAction::Again | StepAction::Merge(_) => refused(RUNS_NOTHING),
+        }
     }
 }
 

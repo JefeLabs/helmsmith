@@ -13,14 +13,21 @@ mod flows_support;
 
 use std::time::Duration;
 
+use chrono::TimeDelta;
 use flow_runs::*;
 use flow_steps::StepWorld;
 use flows_support::Must;
+use helmsmith_contracts::agent::HarnessEvent;
 use helmsmith_flows_service::engine::{StepEvent, StepExit};
+use helmsmith_flows_service::rows::runs::FlowRunRows;
+use helmsmith_kernel::clock::WallClock;
 use helmsmith_protocol::agent::Effort;
+use helmsmith_protocol::agent::{AgentState, Role};
 use helmsmith_protocol::flow_run::{FlowRun, RunState, StepState};
+use helmsmith_protocol::flow_run::{NeedsYouItem, NeedsYouReason};
 use helmsmith_protocol::intent::{AgentDefaults, IntentState};
 use helmsmith_runtime::agents::rows::agents::AgentRows;
+use helmsmith_runtime::agents::rows::messages::MessageRows;
 use serde_json::{json, Value};
 
 use common::scratch_git;
@@ -356,4 +363,766 @@ async fn a_run_whose_copies_are_unreadable_refuses_its_step() {
         )
     );
     assert_eq!(s.fx.harness.requests().len(), 1, "b's turn only");
+}
+
+// ---- a step's end
+
+/// `t → a → b`.
+fn a_then_b() -> Value {
+    flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("a", "b")],
+    )
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_with_a_needs_you_line_waits_on_the_person() {
+    let s = StepWorld::with_steps().await;
+    s.turn("Half done.\n\nNEEDS YOU: Red or blue?");
+    let run = s.start_flow(a_then_b()).await;
+    let waiting = s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    assert_eq!(
+        waiting.needs_you,
+        [NeedsYouItem {
+            step: "a".into(),
+            reason: NeedsYouReason::Agent,
+            message: "Red or blue?".into()
+        }]
+    );
+    assert_eq!(waiting.steps[2].state, StepState::Waiting);
+    s.turn("Blue it is. Done.");
+    s.say_in_chat(&run, "a", "Blue.").await; // the person's own message
+    let after = s
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        after.steps[1].output_preview.as_deref(),
+        Some("Blue it is. Done.")
+    );
+    assert_eq!(after.steps[1].attempt, 1);
+    assert_eq!(s.requests(2).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_turn_without_the_line_ends_the_step_with_its_last_reply() {
+    let s = StepWorld::with_steps().await;
+    s.fx.harness.push_turn(vec![
+        HarnessEvent::ToolUse {
+            name: "Read".into(),
+            summary: "a.txt".into(),
+        },
+        HarnessEvent::AssistantText {
+            text: "Made it.".into(),
+        },
+        HarnessEvent::TurnCompleted {
+            session_id: "s".into(),
+            is_error: false,
+            result_text: None,
+        },
+    ]);
+    s.turn_pending(); // b's turn
+    let run = s.start_flow(a_then_b()).await;
+    let after = s
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        (
+            after.steps[1].state,
+            after.steps[1].output_preview.as_deref()
+        ),
+        (StepState::Done, Some("Made it."))
+    );
+    let b = s.requests(2).await[1].prompt.clone();
+    assert_eq!(b, "Your part: Builder.\n\nMade it.");
+}
+
+#[tokio::test]
+async fn a_dead_turn_ends_the_step_agent_stopped() {
+    let s = StepWorld::with_steps().await;
+    s.turn_fails("the program broke");
+    let run = s.start_flow(a_then_b()).await;
+    let failed = s.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(
+        (
+            failed.steps[1].error_name.as_deref(),
+            failed.steps[1].error_message.as_deref()
+        ),
+        (
+            Some("AgentStopped"),
+            Some("a's agent stopped before its part was done.")
+        )
+    );
+    assert_eq!(s.requests(1).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_closed_step_agent_ends_the_step_agent_stopped() {
+    let s = StepWorld::with_steps().await;
+    s.turn("Half.\nNEEDS YOU: Which?");
+    let run = s.start_flow(a_then_b()).await;
+    s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.until_idle(agent).await;
+    s.fx.agents.close_agent(agent).await.must();
+    let failed = s.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(
+        failed.steps[1].error_message.as_deref(),
+        Some("a's agent was closed before its part was done.")
+    );
+}
+
+#[tokio::test]
+async fn a_person_s_answer_in_the_chat_is_judged_as_the_next_end() {
+    let s = StepWorld::with_steps().await;
+    s.turn("Half done.\n\nNEEDS YOU: Red or blue?");
+    let run = s.start_flow(a_then_b()).await;
+    s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    // The person's answer is judged by the same rule: another question waits.
+    s.turn("Blue, then.\nNEEDS YOU: Light or dark blue?");
+    s.say_in_chat(&run, "a", "Blue.").await;
+    let again = s
+        .until_run(&run, |r| {
+            r.needs_you
+                .first()
+                .is_some_and(|n| n.message == "Light or dark blue?")
+        })
+        .await;
+    assert_eq!(again.steps[1].state, StepState::NeedsYou);
+    s.turn("Dark blue. Done.");
+    s.say_in_chat(&run, "a", "Dark.").await;
+    let after = s
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        after.steps[1].output_preview.as_deref(),
+        Some("Dark blue. Done.")
+    );
+}
+
+#[tokio::test]
+async fn step_done_while_the_turn_runs_is_refused() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(a_then_b()).await;
+    s.agent_of(&run, "a").await;
+    match s.runs.step_done(run.id, "a").await {
+        Err(e) => assert_eq!(
+            (e.code(), e.to_string()),
+            (
+                "action_refused",
+                "a's agent is still working. Wait for its turn to end, or run the step again."
+                    .to_owned()
+            )
+        ),
+        Ok(_) => panic!("Step done was not refused while the turn runs"),
+    }
+    s.turn_now("Nearly.\nNEEDS YOU: Ship it?").await;
+    s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    s.until_idle(s.agent_of(&run, "a").await).await;
+    s.turn_pending(); // b's turn
+    s.runs.step_done(run.id, "a").await.must();
+    let done = s
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        done.steps[1].output_preview.as_deref(),
+        Some("Nearly.\nNEEDS YOU: Ship it?")
+    );
+}
+
+#[tokio::test]
+async fn a_long_reply_is_kept_to_its_cap_with_the_marker() {
+    let s = StepWorld::with_steps().await;
+    s.turn(&"é".repeat(256_001));
+    let run = s
+        .start_flow(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    s.until_run(&run, |r| r.state == RunState::Done).await;
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    let row = stored.steps.iter().find(|r| r.step_id == "a").must();
+    assert_eq!(
+        row.output_text.as_deref(),
+        Some(format!("{}…[truncated 1 chars]", "é".repeat(256_000)).as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_json_reply_over_1_mb_is_output_too_large() {
+    let s = StepWorld::with_steps().await;
+    let reply = format!("\"{}\"", "x".repeat(1_048_575));
+    assert_eq!(reply.len(), 1_048_577);
+    s.turn(&reply);
+    let a = with(agent("a"), "output", json!({"kind": "json"}));
+    let run = s
+        .start_flow(flow(vec![trigger("t"), a], vec![seq("t", "a")]))
+        .await;
+    let failed = s.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(
+        (
+            failed.steps[1].error_name.as_deref(),
+            failed.steps[1].error_message.as_deref()
+        ),
+        (
+            Some("OutputTooLarge"),
+            Some("a's output is 1048577 bytes; a JSON output may be at most 1 MB.")
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_json_step_whose_reply_is_not_json_is_an_output_parse_error() {
+    let s = StepWorld::with_steps().await;
+    s.turn("Here it is: {ok: true}");
+    let a = with(agent("a"), "output", json!({"kind": "json"}));
+    let run = s
+        .start_flow(flow(vec![trigger("t"), a], vec![seq("t", "a")]))
+        .await;
+    let failed = s.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(
+        failed.steps[1].error_name.as_deref(),
+        Some("OutputParseError")
+    );
+}
+
+#[tokio::test]
+async fn a_reply_holding_a_secret_is_masked_in_the_output_and_its_preview() {
+    let s = StepWorld::with_steps_and_secret("SHOP_TOKEN", "planted-secret-value-0001").await;
+    s.turn("Made it with planted-secret-value-0001.");
+    let run = s
+        .start_flow(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let done = s.until_run(&run, |r| r.state == RunState::Done).await;
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    let row = stored.steps.iter().find(|r| r.step_id == "a").must();
+    let agent = row.agent_id.must();
+    let replies: Vec<String> =
+        s.fx.store
+            .list_messages(agent, 0, 100)
+            .await
+            .must()
+            .into_iter()
+            .map(|m| m.text)
+            .collect();
+    let output = row.output_text.clone().must();
+    let preview = done.steps[1].output_preview.clone().must();
+    for text in replies.iter().chain([&output, &preview]) {
+        assert!(
+            !text.contains("planted-secret-value-0001"),
+            "a secret is kept"
+        );
+    }
+    assert!(output.starts_with("Made it with "), "{output}");
+    assert_ne!(output, "Made it with planted-secret-value-0001.");
+}
+
+#[tokio::test]
+async fn a_short_chat_turn_s_end_is_never_applied_before_its_start() {
+    let s = StepWorld::with_steps().await;
+    s.turn("Half.\nNEEDS YOU: Which?");
+    let run = s.start_flow(a_then_b()).await;
+    s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    let runner = s.steps.clone().must();
+    let held = runner.hold_turn_ends(run.id).await;
+    s.turn("Done.");
+    s.turn_pending(); // b's turn
+    s.say_in_chat(&run, "a", "This one.").await;
+    let agent = s.agent_of(&run, "a").await;
+    s.until_idle(agent).await;
+    assert_eq!(
+        s.run(&run).await.steps[1].state,
+        StepState::NeedsYou,
+        "nothing applied while the worker is held"
+    );
+    drop(held);
+    let after = s
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        (
+            after.steps[1].state,
+            after.steps[1].output_preview.as_deref()
+        ),
+        (StepState::Done, Some("Done."))
+    );
+}
+
+#[tokio::test]
+async fn stop_takes_a_queued_step_intent_out_of_the_queue() {
+    let s = StepWorld::with_steps().await;
+    let other = one_slot_taken(&s).await;
+    let run = s
+        .start_flow(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let step = s.wait_step_intent(run.intent_id, "a").await;
+    assert_eq!(
+        s.fx.intents.get(step).await.must().state,
+        IntentState::Queued
+    );
+    let stopped = s.runs.stop(run.id).await.must();
+    assert_eq!(stopped.state, RunState::Stopped);
+    assert_eq!(
+        s.fx.intents.get(step).await.must().state,
+        IntentState::Complete
+    );
+    slot_freed(&s, other).await;
+    assert_eq!(
+        s.fx.intents.get(step).await.must().state,
+        IntentState::Complete
+    );
+    assert_eq!(s.fx.harness.requests().len(), 1, "only the other turn ran");
+}
+
+#[tokio::test]
+async fn stop_stops_a_running_turn_once() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s
+        .start_flow(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let agent = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    let stopped = s.runs.stop(run.id).await.must();
+    assert_eq!(stopped.state, RunState::Stopped);
+    let read = s.run(&run).await;
+    assert_eq!(
+        (
+            read.steps[1].note.as_deref(),
+            read.steps[1].error_name.as_deref()
+        ),
+        (Some("Stopped with the run."), None)
+    );
+    let stored = s.fx.store.get_agent(agent).await.must().must();
+    assert_eq!(stored.state, AgentState::Done);
+    let last = s.fx.store.list_messages(agent, 0, 100).await.must();
+    assert!(last
+        .last()
+        .is_some_and(|m| m.text.ends_with("Stopped by the flow.")));
+    // The person can still write to it.
+    s.turn("Still here.");
+    s.fx.agents.send_message(agent, "hello".into()).await.must();
+    assert_eq!(s.requests(2).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_turn_of_an_earlier_attempt_is_never_applied_to_the_next() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s
+        .start_flow(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let agent = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    // Attempt 2 committed by the test while attempt 1's turn still runs.
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    let mut second = stored
+        .steps
+        .iter()
+        .find(|r| r.step_id == "a")
+        .cloned()
+        .must();
+    second.attempt = 2;
+    second.agent_id = None;
+    let mut first = stored
+        .steps
+        .iter()
+        .find(|r| r.step_id == "a")
+        .cloned()
+        .must();
+    first.state = StepState::Failed;
+    let mut row = stored.run.clone();
+    row.version += 1;
+    first.version = row.version;
+    second.version = row.version;
+    s.fx.store
+        .save_run(helmsmith_flows_service::rows::runs::RunWrite {
+            run: &row,
+            steps: &[first, second],
+            state_json: &stored.state_json,
+        })
+        .await
+        .must();
+    s.turn_now("Done.").await;
+    s.until_idle(agent).await;
+    s.queues_drained().await;
+    let read = s.run(&run).await;
+    assert_eq!(
+        (read.steps[1].state, read.steps[1].attempt),
+        (StepState::Running, 2)
+    );
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    assert!(stored
+        .steps
+        .iter()
+        .filter(|r| r.step_id == "a")
+        .all(|r| r.output_text.is_none() && r.output_json.is_none()));
+}
+
+// ---- the time limit, counted while the agent's turn runs
+
+/// `t → a`, `a` with a time limit of 60 s.
+fn timed() -> Value {
+    flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"timeout": 60000})),
+        ],
+        vec![seq("t", "a")],
+    )
+}
+
+/// `a`'s attempt row as stored.
+async fn row_a(s: &StepWorld, run: &FlowRun) -> helmsmith_flows_service::rows::runs::StepRow {
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    stored
+        .steps
+        .into_iter()
+        .filter(|r| r.step_id == "a")
+        .max_by_key(|r| r.attempt)
+        .must()
+}
+
+#[tokio::test]
+async fn the_time_limit_stops_the_turn() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(timed()).await;
+    let agent = s.agent_of(&run, "a").await;
+    tokio::time::timeout(WITHIN, async {
+        while row_a(&s, &run).await.deadline_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the limit was not armed within 10 s"));
+    s.clock.advance(TimeDelta::seconds(60));
+    s.runs.fire_due().await;
+    let failed = s.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(failed.steps[1].error_name.as_deref(), Some("Timeout"));
+    let stored = s.fx.store.get_agent(agent).await.must().must();
+    assert_eq!(stored.state, AgentState::Done);
+    let messages = s.fx.store.list_messages(agent, 0, 100).await.must();
+    assert!(messages
+        .last()
+        .is_some_and(|m| m.text.ends_with("Stopped by the flow.")));
+}
+
+#[tokio::test]
+async fn a_step_held_in_the_queue_past_its_time_limit_still_runs() {
+    let s = StepWorld::with_steps().await;
+    let other = one_slot_taken(&s).await;
+    let run = s.start_flow(timed()).await;
+    s.wait_step_intent(run.intent_id, "a").await;
+    s.clock.advance(TimeDelta::hours(2));
+    s.runs.fire_due().await;
+    let waiting = s.run(&run).await;
+    assert_eq!(waiting.steps[1].state, StepState::Running);
+    assert_eq!(row_a(&s, &run).await.deadline_at, None);
+    s.turn_pending(); // a's turn
+    slot_freed(&s, other).await;
+    let begun = s.clock.now();
+    tokio::time::timeout(WITHIN, async {
+        while row_a(&s, &run).await.deadline_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the limit was not armed within 10 s"));
+    assert_eq!(
+        row_a(&s, &run).await.deadline_at,
+        Some(begun + TimeDelta::seconds(60))
+    );
+    s.clock.advance(TimeDelta::seconds(30));
+    s.turn_now("Done.").await;
+    s.until_run(&run, |r| r.state == RunState::Done).await;
+}
+
+#[tokio::test]
+async fn the_time_limit_pauses_while_the_step_waits_on_the_person() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(timed()).await;
+    let agent = s.agent_of(&run, "a").await;
+    tokio::time::timeout(WITHIN, async {
+        while row_a(&s, &run).await.deadline_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the limit was not armed within 10 s"));
+    s.clock.advance(TimeDelta::seconds(20));
+    s.turn_now("Half.\nNEEDS YOU: Which?").await;
+    s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    assert_eq!(row_a(&s, &run).await.deadline_at, None);
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    let state: Value = serde_json::from_str(&stored.state_json).must();
+    assert_eq!(state["book"]["time_left"]["a"], json!(40000));
+    s.clock.advance(TimeDelta::hours(1));
+    s.until_idle(agent).await;
+    s.turn_pending(); // the person's turn
+    s.fx.agents
+        .send_message(agent, "This one.".into())
+        .await
+        .must();
+    let resumed = s.clock.now();
+    tokio::time::timeout(WITHIN, async {
+        while row_a(&s, &run).await.deadline_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the limit was not armed again within 10 s"));
+    assert_eq!(
+        row_a(&s, &run).await.deadline_at,
+        Some(resumed + TimeDelta::seconds(40))
+    );
+    s.clock.advance(TimeDelta::seconds(40));
+    s.runs.fire_due().await;
+    let failed = s.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(failed.steps[1].error_name.as_deref(), Some("Timeout"));
+}
+
+// ---- restarts
+
+#[tokio::test]
+async fn a_restart_keeps_a_question_waiting() {
+    let s = StepWorld::with_steps().await;
+    s.turn("Half.\nNEEDS YOU: Which?");
+    let run = s.start_flow(a_then_b()).await;
+    s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.until_idle(agent).await;
+    s.queues_drained().await;
+    let before = row_a(&s, &run).await;
+    s.stop_daemon();
+    let again = s.restart(false).await;
+    again.queues_drained().await;
+    let read = again.run(&run).await;
+    assert_eq!(read.needs_you.len(), 1);
+    assert_eq!(read.needs_you[0].message, "Which?");
+    let after = row_a(&s, &run).await;
+    assert_eq!(
+        (after.state, after.needs_you),
+        (before.state, before.needs_you)
+    );
+    assert_eq!(s.fx.harness.requests().len(), 1, "no turn was sent");
+    // A reply the person sent while the daemon was down is judged once.
+    let s = StepWorld::with_steps().await;
+    s.turn("Half.\nNEEDS YOU: Which?");
+    let run = s.start_flow(a_then_b()).await;
+    s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.until_idle(agent).await;
+    s.queues_drained().await;
+    s.stop_daemon();
+    s.turn("Blue. Done.");
+    s.fx.agents.send_message(agent, "Blue.".into()).await.must();
+    s.until_idle(agent).await;
+    s.turn_pending(); // b's turn
+    let again = s.restart(false).await;
+    let after = again
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        after.steps[1].output_preview.as_deref(),
+        Some("Blue. Done.")
+    );
+    assert_eq!(s.requests(3).await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_turn_that_ended_while_the_daemon_was_down_is_judged_once() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(a_then_b()).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    s.queues_drained().await;
+    s.stop_daemon();
+    s.turn_now("Made it.").await;
+    s.until_idle(agent).await;
+    s.turn_pending(); // b's turn
+    let again = s.restart(false).await;
+    let after = again
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(after.steps[1].output_preview.as_deref(), Some("Made it."));
+    assert_eq!(s.requests(2).await.len(), 2, "b started once");
+    again.queues_drained().await;
+    assert_eq!(s.fx.harness.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_turn_killed_by_a_restart_ends_the_step_agent_stopped() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(a_then_b()).await;
+    s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    s.queues_drained().await;
+    s.stop_daemon();
+    let again = s.restart(true).await;
+    let failed = again.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(
+        (
+            failed.steps[1].error_name.as_deref(),
+            failed.steps[1].error_message.as_deref()
+        ),
+        (
+            Some("AgentStopped"),
+            Some("a's agent stopped before its part was done.")
+        )
+    );
+    // With a retry, attempt 2's turn goes to the same agent.
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let retried = flow(
+        vec![
+            trigger("t"),
+            with_policy(agent("a"), json!({"retry": {"maxAttempts": 2}})),
+        ],
+        vec![seq("t", "a")],
+    );
+    let run = s.start_flow(retried).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    s.queues_drained().await;
+    s.stop_daemon();
+    s.turn("Done again.");
+    let again = s.restart(true).await;
+    let done = again.until_run(&run, |r| r.state == RunState::Done).await;
+    assert_eq!(done.steps[1].attempt, 2);
+    let second = s.requests(2).await[1].clone();
+    assert_eq!(
+        second.prompt,
+        "Your last attempt at this step ended with AgentStopped. Try again."
+    );
+    assert_eq!(done.steps[1].agent_id, Some(agent));
+}
+
+#[tokio::test]
+async fn a_message_whose_turn_never_ran_is_never_a_success() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(a_then_b()).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    // The first turn ends, then the attempt is made attempt 2 by the test, whose turn
+    // message is stored with no turn run.
+    s.queues_drained().await;
+    s.stop_daemon();
+    s.turn_now("An earlier answer.").await;
+    s.until_idle(agent).await;
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    let mut first = stored
+        .steps
+        .iter()
+        .find(|r| r.step_id == "a")
+        .cloned()
+        .must();
+    let mut second = first.clone();
+    first.state = StepState::Failed;
+    first.error_name = Some("Flaky".into());
+    second.attempt = 2;
+    let mut row = stored.run.clone();
+    row.version += 1;
+    first.version = row.version;
+    second.version = row.version;
+    s.fx.store
+        .save_run(helmsmith_flows_service::rows::runs::RunWrite {
+            run: &row,
+            steps: &[first, second],
+            state_json: &stored.state_json,
+        })
+        .await
+        .must();
+    let message = helmsmith_flows_service::steps::turn_message_id(run.id, "a", 2);
+    s.fx.store
+        .append_message_with_id(agent, message, Role::User, "Try again.", None)
+        .await
+        .must();
+    let again = s.restart(false).await;
+    let failed = again.until_run(&run, |r| r.state == RunState::Failed).await;
+    assert_eq!(
+        (
+            failed.steps[1].attempt,
+            failed.steps[1].error_name.as_deref()
+        ),
+        (2, Some("AgentStopped"))
+    );
+    assert_eq!(failed.steps[2].state, StepState::NotReached);
+    assert_eq!(s.fx.harness.requests().len(), 1, "no turn was sent");
+}
+
+#[tokio::test]
+async fn an_attempt_whose_turn_never_went_out_starts_once() {
+    // Attempt 2 committed running by the test, as a retry whose turn never went out.
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(a_then_b()).await;
+    let agent = s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    s.queues_drained().await;
+    s.stop_daemon();
+    s.turn_now("An earlier answer.").await;
+    s.until_idle(agent).await;
+    let stored = s.fx.store.stored_run(run.id).await.must().must();
+    let mut first = stored
+        .steps
+        .iter()
+        .find(|r| r.step_id == "a")
+        .cloned()
+        .must();
+    let mut second = first.clone();
+    first.state = StepState::Failed;
+    first.error_name = Some("Flaky".into());
+    second.attempt = 2;
+    let mut row = stored.run.clone();
+    row.version += 1;
+    first.version = row.version;
+    second.version = row.version;
+    s.fx.store
+        .save_run(helmsmith_flows_service::rows::runs::RunWrite {
+            run: &row,
+            steps: &[first, second],
+            state_json: &stored.state_json,
+        })
+        .await
+        .must();
+    s.turn("Second.");
+    s.turn_pending(); // b's turn
+    let again = s.restart(false).await;
+    let after = again
+        .until_run(&run, |r| r.steps[2].state == StepState::Running)
+        .await;
+    assert_eq!(
+        (
+            after.steps[1].attempt,
+            after.steps[1].output_preview.as_deref()
+        ),
+        (2, Some("Second."))
+    );
+    let requests = s.requests(3).await;
+    assert_eq!(
+        requests[1].prompt,
+        "Your last attempt at this step ended with Flaky. Try again."
+    );
+    assert_eq!(requests.len(), 3);
+}
+
+#[tokio::test]
+async fn a_start_sent_again_sends_no_second_turn() {
+    let s = StepWorld::with_steps().await;
+    s.turn_pending();
+    let run = s.start_flow(a_then_b()).await;
+    s.agent_of(&run, "a").await;
+    s.requests(1).await;
+    let runner = s.steps.clone().must();
+    let start = runner.last_start(run.id, "a", 1).must();
+    use helmsmith_flows_service::engine::StepRunner;
+    assert!(
+        runner.start(start).await.is_ok(),
+        "the start sent again was refused"
+    );
+    s.queues_drained().await;
+    assert_eq!(s.fx.harness.requests().len(), 1);
 }

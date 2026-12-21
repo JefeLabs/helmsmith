@@ -173,6 +173,22 @@ impl RunWorld {
         .must();
     }
 
+    /// The runner reports `event` of `step`'s `attempt`, within 10 seconds.
+    pub async fn report(&self, run: &FlowRun, step: &str, attempt: u32, event: StepEvent) {
+        within(
+            "the report",
+            self.runs.exits().report(run.id, step, attempt, event),
+        )
+        .await
+        .must();
+    }
+
+    /// The runner reports that `step`'s `attempt` began its turn: an agent
+    /// step's time limit is armed then.
+    pub async fn turn_began(&self, run: &FlowRun, step: &str, attempt: u32) {
+        self.report(run, step, attempt, StepEvent::TurnBegan).await;
+    }
+
     /// The run read again, with its nodes.
     pub async fn run(&self, run: &FlowRun) -> FlowRun {
         self.runs.get(run.id, true).await.must()

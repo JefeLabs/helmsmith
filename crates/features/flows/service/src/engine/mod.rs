@@ -90,6 +90,11 @@ pub enum StepEvent {
     },
     /// The attempt runs again after waiting on the person.
     Resumed,
+    /// A held attempt goes on: its held output, checked when it was held,
+    /// is its success.
+    Release,
+    /// The attempt's own turn began: an agent step's time limit is armed.
+    TurnBegan,
     /// The attempt's step intent, and its agent once made: written on its
     /// row whatever its state (a short first turn can end before the agent
     /// is told made), with nothing else changed and the row's version kept.

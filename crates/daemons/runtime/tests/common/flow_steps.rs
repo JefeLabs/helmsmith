@@ -11,6 +11,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use helmsmith_contracts::agent::HarnessEvent;
 use helmsmith_flow_spec::run_table::{Program, Programs};
+use helmsmith_flows_service::runs::{FlowRuns, RunParts};
+use helmsmith_flows_service::steps::{FlowStepRunner, StepParts};
 use helmsmith_flows_service::ProgramsHere;
 use helmsmith_protocol::agent::{AgentProgram, Effort};
 use helmsmith_protocol::flow_run::FlowRun;
@@ -90,6 +92,53 @@ impl FlowSteps for StubSteps {
     }
 }
 
+/// The daemon made again by [`StepWorld::restart`].
+pub struct Restarted {
+    pub agents: AgentService,
+    pub intents: IntentService,
+    pub runner: Arc<FlowStepRunner>,
+    pub runs: FlowRuns,
+}
+
+impl Restarted {
+    /// Waits, within 10 s, until the new runner's report queues are worked through.
+    pub async fn queues_drained(&self) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.runner.report_queues() > 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the report queues were not worked through within 10 s"));
+    }
+
+    /// The run as the new daemon reads it.
+    pub async fn run(&self, run: &FlowRun) -> FlowRun {
+        self.runs.get(run.id, false).await.must()
+    }
+
+    /// The run once `holds` holds of it, within 10 s.
+    pub async fn until_run(&self, run: &FlowRun, holds: impl Fn(&FlowRun) -> bool) -> FlowRun {
+        let read = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let now = self.run(run).await;
+                if holds(&now) {
+                    return now;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        match read {
+            Ok(now) => now,
+            Err(_) => panic!(
+                "the run did not come to what the test waits for within 10 s: {:?}",
+                self.run(run).await.steps
+            ),
+        }
+    }
+}
+
 /// [`StartWorld`] with the stub seam.
 pub struct StepWorld {
     pub start: StartWorld,
@@ -138,6 +187,123 @@ impl StepWorld {
             stub: Arc::new(StubSteps::new()),
             models,
         }
+    }
+
+    /// [`Self::with_steps`], the agents' turns given the variable `name` = `value`.
+    pub async fn with_steps_and_secret(name: &str, value: &str) -> StepWorld {
+        isolate_git_config();
+        crate::common::sets::daemon_git();
+        let models = Arc::new(ModelsHere::default());
+        let env = helmsmith_runtime::secrets::AgentEnv::new(vec![(
+            name.to_owned(),
+            helmsmith_plugin_host::Secret::new(value),
+        )]);
+        StepWorld {
+            start: StartWorld::with_steps_and_env(models.clone(), env).await,
+            stub: Arc::new(StubSteps::new()),
+            models,
+        }
+    }
+
+    /// The agent of `step`'s live attempt, once its row names it, within 10 s.
+    pub async fn agent_of(&self, run: &FlowRun, step: &str) -> AgentId {
+        let read = self
+            .until_run(run, |r| {
+                r.steps
+                    .iter()
+                    .any(|row| row.id == step && row.agent_id.is_some())
+            })
+            .await;
+        read.steps
+            .iter()
+            .find(|row| row.id == step)
+            .and_then(|row| row.agent_id)
+            .must()
+    }
+
+    /// The person's message `text` to `step`'s agent, as the app sends one.
+    pub async fn say_in_chat(&self, run: &FlowRun, step: &str, text: &str) {
+        let agent = self.agent_of(run, step).await;
+        self.until_idle(agent).await;
+        self.fx.agents.send_message(agent, text.into()).await.must();
+    }
+
+    /// Waits, within 10 s, until every run's report queue has been worked through.
+    pub async fn queues_drained(&self) {
+        let runner = self.steps.clone().must();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while runner.report_queues() > 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the report queues were not worked through within 10 s"));
+    }
+
+    /// Waits, within 10 s, until no turn of `agent` runs.
+    pub async fn until_idle(&self, agent: AgentId) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.fx.agents.turn_in_flight(agent) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the agent's turn did not end within 10 s"));
+    }
+
+    /// A failed turn next: the program's run fails with `message`.
+    pub fn turn_fails(&self, message: &str) {
+        self.fx.harness.push_turn(vec![HarnessEvent::Failed {
+            message: message.into(),
+        }]);
+    }
+
+    /// The daemon made again over the world's store, folders and harness: new agents,
+    /// intents, step runner and runs, their seams set, and the runs taken up. With
+    /// `stale`, the agents left working are marked `Dead` first, as the daemon's start
+    /// does.
+    pub async fn restart(&self, stale: bool) -> Restarted {
+        use helmsmith_runtime::agents::rows::agents::AgentRows;
+        if stale {
+            self.fx.store.mark_stale_running_agents_dead().await.must();
+        }
+        let (agents, intents) = self.services_again_with_agents();
+        let tasks = TaskScope::new();
+        let runner = FlowStepRunner::new(StepParts {
+            store: self.fx.store.clone(),
+            intents: intents.clone(),
+            agents: agents.clone(),
+            flows: self.flows.clone(),
+            tasks: tasks.clone(),
+            programs: self.models.clone(),
+        });
+        let runs = FlowRuns::new(RunParts {
+            store: self.fx.store.clone(),
+            bus: self.fx.bus.clone(),
+            tasks,
+            clock: self.clock.clone(),
+            runner: runner.clone(),
+            flows: Some(self.flows.clone()),
+            intents: Some(intents.clone()),
+        });
+        runner.connect(runs.exits());
+        intents.set_flow_steps(Some(runner.flow_steps()));
+        intents.set_resolve_guard(Some(runs.resolve_guard()));
+        agents.set_turn_watch(Some(runner.turn_watch()));
+        runs.recover().await.must();
+        Restarted {
+            agents,
+            intents,
+            runner,
+            runs,
+        }
+    }
+
+    /// The first world's seams taken away, as a daemon that stopped: no turn of its
+    /// agents is told to its runner from now on.
+    pub fn stop_daemon(&self) {
+        self.fx.agents.set_turn_watch(None);
+        self.fx.intents.set_flow_steps(None);
     }
 
     /// The models Claude Code offers here from now on.
@@ -340,6 +506,11 @@ impl StepWorld {
     /// The agents and the intents made again over the world's store, folders and harness,
     /// as a daemon that stopped and started again: no lock or task of the first is shared.
     pub fn services_again(&self) -> IntentService {
+        self.services_again_with_agents().1
+    }
+
+    /// [`Self::services_again`], with the agents made again.
+    pub fn services_again_with_agents(&self) -> (AgentService, IntentService) {
         let fx = &self.fx;
         let tasks = TaskScope::new();
         let agents = AgentService::new(AgentServiceConfig {
@@ -359,16 +530,17 @@ impl StepWorld {
             programs: None,
             agent_env: None,
         });
-        IntentService::new(IntentServiceConfig {
+        let intents = IntentService::new(IntentServiceConfig {
             store: fx.store.clone(),
             bus: fx.bus.clone(),
             harness: fx.harness.clone(),
-            agents,
+            agents: agents.clone(),
             paths: fx.paths.clone(),
             kicker: None,
             tasks,
         })
-        .with_polish_runner(Arc::new(Recorder::default()))
+        .with_polish_runner(Arc::new(Recorder::default()));
+        (agents, intents)
     }
 
     /// The next turn: `text`, then its end.

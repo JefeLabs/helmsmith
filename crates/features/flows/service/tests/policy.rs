@@ -58,6 +58,8 @@ async fn an_exit_after_the_time_limit_is_dropped() {
             vec![seq("t", "a"), error_edge("a", "b", &["Timeout"])],
         ))
         .await;
+    // The agent's own turn begins: its time limit is armed.
+    w.turn_began(&run, "a", 1).await;
     w.clock.advance(TimeDelta::seconds(60));
     w.runs.fire_due().await;
     let after = w.run(&run).await;
@@ -89,6 +91,8 @@ async fn a_time_limit_the_store_could_not_apply_is_kept_for_later() {
             vec![seq("t", "a")],
         ))
         .await;
+    // The agent's own turn begins: its time limit is armed.
+    w.turn_began(&_run, "a", 1).await;
     w.clock.advance(TimeDelta::seconds(60));
     // No run row can be written while the trigger stands.
     sqlx::query(
@@ -371,6 +375,8 @@ async fn a_step_that_needs_you_has_no_deadline_until_it_runs_again() {
             vec![seq("t", "a")],
         ))
         .await;
+    // The agent's own turn begins: its time limit is armed.
+    w.turn_began(&run, "a", 1).await;
     let deadline = |w: &RunWorld| {
         let store = w.store.clone();
         let id = run.id;
@@ -675,6 +681,8 @@ async fn the_timer_fires_what_is_due_without_a_sleep_in_the_test() {
             vec![seq("t", "a")],
         ))
         .await;
+    // The agent's own turn begins: its time limit is armed.
+    w.turn_began(&_run, "a", 1).await;
     // Time is paused once the store's connection is open and the run
     // written: the store's pool waits for a connection under a time limit,
     // which paused time would end at once.
@@ -723,4 +731,74 @@ async fn a_waiting_timer_keeps_no_task_of_the_scope_busy() {
     // must not keep it up.
     assert_eq!(w.tasks.active_count(), 0);
     w.tasks.cancel();
+}
+
+#[tokio::test]
+async fn an_agent_step_s_time_limit_waits_for_its_turn() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![
+                trigger("t"),
+                with_policy(agent("a"), json!({"timeout": 60000})),
+            ],
+            vec![seq("t", "a")],
+        ))
+        .await;
+    let row = |w: &RunWorld| {
+        let store = w.store.clone();
+        let id = run.id;
+        async move {
+            store
+                .stored_run(id)
+                .await
+                .must()
+                .must()
+                .steps
+                .into_iter()
+                .find(|r| r.step_id == "a")
+                .must()
+        }
+    };
+    let time_left = |w: &RunWorld| {
+        let store = w.store.clone();
+        let id = run.id;
+        async move {
+            let stored = store.stored_run(id).await.must().must();
+            let state: Value = serde_json::from_str(&stored.state_json).must();
+            state["book"]["time_left"]["a"].clone()
+        }
+    };
+    assert_eq!(
+        row(&w).await.deadline_at,
+        None,
+        "no limit while it waits for its turn"
+    );
+    w.clock.advance(TimeDelta::seconds(5));
+    w.turn_began(&run, "a", 1).await;
+    assert_eq!(row(&w).await.deadline_at, Some(t("2026-12-29T10:01:05Z")));
+    w.clock.advance(TimeDelta::seconds(10));
+    w.report(
+        &run,
+        "a",
+        1,
+        StepEvent::NeedsYou {
+            reason: NeedsYouReason::Agent,
+            message: "Red or blue?".into(),
+        },
+    )
+    .await;
+    assert_eq!(row(&w).await.deadline_at, None);
+    assert_eq!(time_left(&w).await, json!(50000));
+    w.clock.advance(TimeDelta::hours(1));
+    w.report(&run, "a", 1, StepEvent::Resumed).await;
+    assert_eq!(
+        row(&w).await.deadline_at,
+        Some(t("2026-12-29T11:00:15Z") + TimeDelta::seconds(50))
+    );
+    assert_eq!(time_left(&w).await, Value::Null, "taken back once armed");
+    // A state stored without `time_left` reads.
+    let stored = w.store.stored_run(run.id).await.must().must();
+    assert!(!stored.state_json.contains("time_left"));
+    assert!(w.runs.get(run.id, false).await.is_ok());
 }

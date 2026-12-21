@@ -46,3 +46,57 @@ fn a_long_question_is_cut_to_2000_characters() {
     assert_eq!(read.chars().count(), 2000);
     assert!(read.chars().all(|c| c == 'é'));
 }
+
+/// Each fixture of a program's last message, by its file's name.
+fn fixtures() -> Vec<(String, String)> {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/needs_you");
+    let mut found: Vec<(String, String)> = std::fs::read_dir(&folder)
+        .unwrap_or_else(|e| panic!("the fixtures' folder did not read: {e}"))
+        .map(|entry| {
+            let path = entry
+                .unwrap_or_else(|e| panic!("a fixture did not list: {e}"))
+                .path();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{name} did not read: {e}"));
+            (name, text)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn the_recordings_read_as_their_names_say() {
+    let found = fixtures();
+    let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "agy-asks.txt",
+            "agy-done.txt",
+            "claude-code-asks.txt",
+            "claude-code-done.txt"
+        ]
+    );
+    for (name, text) in &found {
+        let read = needs_you_line(text);
+        if name.ends_with("-asks.txt") {
+            assert!(read.is_some_and(|q| !q.is_empty()), "{name} asks nothing");
+        } else {
+            assert_eq!(read, None, "{name} reads as a question");
+        }
+    }
+}
+
+/// The fixtures are the programs' own messages, not the hand-written stand-ins.
+#[test]
+#[ignore = "until the recording replaces the stand-ins"]
+fn the_fixtures_are_the_recordings() {
+    for (name, text) in fixtures() {
+        assert!(!text.starts_with("STAND-IN:"), "{name} is a stand-in");
+    }
+}

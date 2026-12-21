@@ -111,6 +111,8 @@ async fn a_step_that_needs_you_keeps_its_question() {
             vec![seq("t", "a")],
         ))
         .await;
+    // The agent's own turn begins: its time limit is armed.
+    w.turn_began(&run, "a", 1).await;
     assert_eq!(w.runs.next_wake(), Some(t("2026-12-29T10:01:00Z")));
     let after = w.restart();
     after.runner.set_status(
@@ -239,6 +241,8 @@ async fn a_deadline_that_passed_while_down_fires_at_once() {
             ],
         ))
         .await;
+    // The agent's own turn begins: its time limit is armed.
+    w.turn_began(&run, "a", 1).await;
     w.exit(&run, "b", 1, err("Flaky")).await;
     let after = w.restart();
     after.clock.advance(TimeDelta::minutes(10));

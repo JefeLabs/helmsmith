@@ -10,6 +10,7 @@ use crate::copy_settings::{gather_deny, Gathered, OtherCopy};
 use crate::rows::agents::AgentRows;
 use crate::rows::messages::{MessageRows, NewMessage};
 use crate::rows::working_copies::{unit_of, WorkingCopyRows};
+use crate::turn_watch::{TurnOver, TurnStopping, STOPPED_BY_THE_FLOW};
 use crate::working_copies::turn_folders;
 use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPlace};
 use helmsmith_isolation_service::sandbox::{inside_clone, SandboxTurnEnd};
@@ -18,6 +19,7 @@ use helmsmith_kernel::paths::write_turn_settings;
 use helmsmith_programs_service::{ProgramService, Unusable};
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::RepoRows;
+use tokio_util::sync::CancellationToken;
 
 /// The line the turn's start carries for each copy in `Gathered::unread`.
 pub const DENY_RULES_UNREAD: &str =
@@ -386,9 +388,19 @@ impl AgentService {
         // cannot leave a recorded message without a turn. The task sets `Working`.
         let svc = self.clone();
         let message_id = message.id;
+        let stopping = self.register_turn_stop(id);
         self.inner.tasks.spawn(async move {
-            svc.run_turn(id, program, message_id, text, mode, env, place, reservation)
-                .await
+            svc.run_turn(
+                id,
+                program,
+                message_id,
+                text,
+                mode,
+                env,
+                place,
+                (reservation, stopping),
+            )
+            .await
         });
         Ok(message)
     }
@@ -565,7 +577,7 @@ impl AgentService {
         mode: TurnMode,
         env: AgentEnv,
         place: TurnPlace,
-        reservation: Reservation,
+        (reservation, stopping): (Reservation, TurnStopping),
     ) {
         let masker = Arc::new(Masker::new(&env));
         let key_turn = self.key_turn(program, mode, &env, &place);
@@ -585,8 +597,17 @@ impl AgentService {
             _ => None,
         };
         let mut parts = TurnParts::new();
+        let stop = stopping.token.clone();
         let outcome = AssertUnwindSafe(self.drive_turn(
-            id, message_id, prompt, mode, env, place, &masker, &mut watch, &mut parts,
+            id,
+            message_id,
+            prompt,
+            mode,
+            env,
+            place,
+            &masker,
+            &mut watch,
+            (&mut parts, &stop),
         ))
         .catch_unwind()
         .await;
@@ -632,8 +653,16 @@ impl AgentService {
             self.note_turn(program, signal).await;
         }
         self.touch_unit_copies(id).await;
+        let over = match end {
+            TurnEnd::Done => TurnOver::Done,
+            TurnEnd::Dead => TurnOver::Dead,
+            TurnEnd::Stopped => TurnOver::Stopped,
+        };
         match self.persist_state(id, end.state()).await {
-            Ok(agent) => reservation.release_with(EventKind::AgentUpdated(agent)),
+            Ok(agent) => {
+                reservation.release_with(EventKind::AgentUpdated(agent.clone()));
+                self.tell_ended(&agent, message_id, over).await;
+            }
             Err(e) => {
                 tracing::error!(
                     agent_id = %id,
@@ -644,6 +673,8 @@ impl AgentService {
             }
         }
         self.inner.deltas.prune(id);
+        // Its end is kept: a stop waiting on it returns.
+        drop(stopping);
         if let Some(again) = again {
             self.clean_again_later(again);
         }
@@ -722,9 +753,10 @@ impl AgentService {
     /// answered; one that died is read from what its events said, unless the
     /// daemon was stopping (a stop is not the program's fault), or it is a
     /// refusal that [`signed_in_apart`] sets aside.
-    fn run_end_of(&self, end: &TurnEnd, watch: &RunWatch, mode: TurnMode) -> RunEnd {
+    pub(crate) fn run_end_of(&self, end: &TurnEnd, watch: &RunWatch, mode: TurnMode) -> RunEnd {
         match end {
             TurnEnd::Done => watch.completed(),
+            TurnEnd::Stopped => RunEnd::NotCounted,
             TurnEnd::Dead if self.inner.tasks.token().is_cancelled() => RunEnd::NotCounted,
             TurnEnd::Dead => match watch.failed() {
                 RunEnd::Refused if signed_in_apart(mode, watch) => RunEnd::NotCounted,
@@ -736,9 +768,15 @@ impl AgentService {
     /// What a turn's end tells the agents' source: what its stream read, unless
     /// the daemon was stopping (a stop is not the program's fault), the
     /// stream never started, or [`signed_in_apart`] sets the turn aside.
-    fn signal_of(&self, end: &TurnEnd, watch: &RunWatch, mode: TurnMode) -> Option<TurnSignal> {
+    pub(crate) fn signal_of(
+        &self,
+        end: &TurnEnd,
+        watch: &RunWatch,
+        mode: TurnMode,
+    ) -> Option<TurnSignal> {
         match end {
             TurnEnd::Dead if self.inner.tasks.token().is_cancelled() => None,
+            TurnEnd::Stopped => None,
             _ if signed_in_apart(mode, watch) => None,
             TurnEnd::Done | TurnEnd::Dead => watch.signal(),
         }
@@ -1024,7 +1062,7 @@ impl AgentService {
         place: TurnPlace,
         masker: &Arc<Masker>,
         watch: &mut RunWatch,
-        parts: &mut TurnParts,
+        (parts, stop): (&mut TurnParts, &CancellationToken),
     ) -> Result<TurnEnd, ServiceError> {
         if matches!(place, TurnPlace::Container(_)) {
             // The engine's and the image's failures are not the program's.
@@ -1042,6 +1080,8 @@ impl AgentService {
             .get_agent(id)
             .await?
             .ok_or(ServiceError::AgentNotFound)?;
+        // Its message kept and the agent `Working`: told before the turn runs.
+        self.tell_began(&agent, message_id).await;
         let mut session = agent.harness_session_id.clone();
         parts.set_session(session.clone());
         let mut recorder = TurnRecorder {
@@ -1092,6 +1132,12 @@ impl AgentService {
             _ = self.inner.tasks.cancelled() => {
                 return self.record_failure(id, message_id, None, "daemon shutting down").await;
             }
+            () = stop.cancelled() => {
+                return self
+                    .record_failure(id, message_id, None, STOPPED_BY_THE_FLOW)
+                    .await
+                    .map(|_| TurnEnd::Stopped);
+            }
             res = self.inner.harness.run_turn(request) => res,
         };
         let mut stream = match started {
@@ -1112,8 +1158,18 @@ impl AgentService {
         let fence = message_id;
         loop {
             let due = parts.next_due();
-            let next = match self.next_event(&mut stream, quiet, cancel, due).await {
+            let next = match self
+                .next_event(&mut stream, quiet, (cancel, stop), due)
+                .await
+            {
                 Next::Event(next) => next,
+                Next::Stopped => {
+                    drop(stream);
+                    return self
+                        .fail_turn(id, fence, parts, reply.take(), STOPPED_BY_THE_FLOW)
+                        .await
+                        .map(|_| TurnEnd::Stopped);
+                }
                 Next::WriteDue => {
                     self.flush_due(id, fence, parts).await?;
                     continue;
@@ -1233,7 +1289,7 @@ impl AgentService {
         &self,
         stream: &mut BoxStream<'static, HarnessEvent>,
         quiet: bool,
-        cancel: &tokio_util::sync::CancellationToken,
+        (cancel, stop): (&CancellationToken, &CancellationToken),
         due: Option<tokio::time::Instant>,
     ) -> Next {
         let read = async {
@@ -1248,6 +1304,7 @@ impl AgentService {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Next::ShuttingDown,
+            () = stop.cancelled() => Next::Stopped,
             () = sleep_until_due(due), if due.is_some() => Next::WriteDue,
             read = read => match read {
                 Some(next) => Next::Event(next),
@@ -1382,6 +1439,8 @@ enum Next {
     Event(Option<HarnessEvent>),
     /// The daemon is stopping.
     ShuttingDown,
+    /// The turn was stopped from outside ([`AgentService::stop_turn`]).
+    Stopped,
     /// Nothing came for `quiet_after`.
     WentQuiet,
     /// A part's held change is due ([`AgentService::flush_due`]).

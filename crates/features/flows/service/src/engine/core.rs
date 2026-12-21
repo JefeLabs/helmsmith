@@ -13,7 +13,7 @@ use helmsmith_flow_spec::run::{ExitKind, FlowRunState, NodeExit};
 use helmsmith_flow_spec::{
     Edge, Effect, Expression, JoinStrategy, StepConfig, StepKind, TaskStep, Terminal,
 };
-use helmsmith_protocol::flow_run::{RunState, StepState};
+use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepState};
 use helmsmith_protocol::ids::FlowRunId;
 use serde_json::Value;
 
@@ -86,6 +86,12 @@ fn row_delta(old: Option<&StepRow>, new: &StepRow) -> Delta {
         add: row_texts(new),
         remove: old.map_or(0, row_texts),
     }
+}
+
+/// Whether `row` holds an output while it is not done: a merge owed, or a
+/// hold on the person with the output kept.
+fn holds(row: &StepRow) -> bool {
+    row.output_text.is_some() || row.output_json.is_some()
 }
 
 /// The state's JSON, as `flow_run_state.state_json` holds it.
@@ -397,6 +403,12 @@ impl<'a> Engine<'a> {
                 let Some(old) = self.row(step, attempt).cloned() else {
                     return Ok(());
                 };
+                // An agent's time limit pauses while the person answers.
+                if let Some(at) = old.deadline_at.filter(|_| self.run.is_agent(step)) {
+                    let left = (at - self.now).num_milliseconds().max(0);
+                    self.force_grow(member(json_len(step), json_len(&left), 0));
+                    self.run.book.time_left.insert(step.to_owned(), left);
+                }
                 let mut row = old.clone();
                 row.state = StepState::NeedsYou;
                 row.deadline_at = None;
@@ -422,10 +434,50 @@ impl<'a> Engine<'a> {
                 let mut row = old;
                 row.state = StepState::Running;
                 row.needs_you = None;
-                row.deadline_at = self.deadline(&node)?;
+                row.deadline_at = self.limit_left(&node)?;
                 self.put_row(row);
                 Ok(())
             }
+            StepEvent::TurnBegan => {
+                let Some(old) = self.row(step, attempt).cloned() else {
+                    return Ok(());
+                };
+                if old.state != StepState::Running || old.deadline_at.is_some() || holds(&old) {
+                    return Ok(());
+                }
+                let node = self.node(step)?;
+                let mut row = old;
+                row.deadline_at = self.limit_left(&node)?;
+                self.put_row(row);
+                Ok(())
+            }
+            StepEvent::Release => {
+                let Some(old) = self.row(step, attempt).cloned() else {
+                    return Ok(());
+                };
+                let Some(text) = old.output_json.clone().or(old.output_text.clone()) else {
+                    return Ok(());
+                };
+                self.on_exit(step, attempt, StepExit::Success { output: text })
+            }
+        }
+    }
+
+    /// The time limit of an attempt of `node` that runs again now: what was
+    /// left of an agent's paused limit, else the whole limit.
+    fn limit_left(&mut self, node: &TaskStep) -> Result<Option<DateTime<Utc>>, Halt> {
+        match self.run.book.time_left.remove(&node.id) {
+            Some(left) => {
+                self.force_grow(Delta {
+                    add: 0,
+                    remove: json_len(&node.id).saturating_add(json_len(&left)),
+                });
+                self.now
+                    .checked_add_signed(TimeDelta::milliseconds(left))
+                    .map(Some)
+                    .ok_or(Halt::Engine(EngineError::TimeOverflow))
+            }
+            None => self.deadline(node),
         }
     }
 
@@ -589,6 +641,16 @@ impl<'a> Engine<'a> {
     fn recover(&mut self, step: &str, attempt: u32, status: AttemptStatus) -> Done {
         match status {
             AttemptStatus::NotStarted => self.start_again(step, attempt),
+            // A row held on anything but its agent's question keeps its hold:
+            // only what the runner says of it changes it.
+            AttemptStatus::Running
+                if self
+                    .row(step, attempt)
+                    .and_then(|r| r.needs_you.as_ref())
+                    .is_some_and(|n| n.reason != NeedsYouReason::Agent) =>
+            {
+                Ok(())
+            }
             // A step that needed the person and runs again is as if resumed.
             AttemptStatus::Running => self.on_event(step, attempt, StepEvent::Resumed),
             AttemptStatus::NeedsYou { reason, message } => {
@@ -1301,7 +1363,16 @@ impl<'a> Engine<'a> {
         row.started_at = Some(self.now);
         row.retry_at = None;
         row.note = None;
-        row.deadline_at = self.deadline(node)?;
+        // An agent's limit is armed when its own turn begins (`TurnBegan`), never
+        // while it waits in the daemon's queue; each attempt has the whole limit.
+        if self.run.book.time_left.remove(id).is_some() {
+            self.dirty = true;
+        }
+        row.deadline_at = if node.kind() == StepKind::Agent {
+            None
+        } else {
+            self.deadline(node)?
+        };
         row.input_text = Some(input.clone());
         self.grow(row_delta(old.as_ref(), &row))?;
         self.put_row(row);

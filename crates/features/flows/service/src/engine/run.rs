@@ -86,6 +86,9 @@ pub(crate) struct Book {
     /// The step whose failure failed the run, for the held steps' note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_step: Option<String>,
+    /// The milliseconds left of a paused agent attempt's time limit, by step.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub time_left: BTreeMap<String, i64>,
 }
 
 /// Why a stored run cannot be taken up by this build.

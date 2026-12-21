@@ -62,6 +62,8 @@ struct Options {
     commands: Option<CommandFinder>,
     /// Steps run by the daemon's step runner over the world's agents.
     steps: bool,
+    /// The agents' environment, when they have one.
+    env: Option<helmsmith_runtime::secrets::AgentEnv>,
 }
 
 impl StartWorld {
@@ -72,6 +74,7 @@ impl StartWorld {
             meta: false,
             commands: None,
             steps: false,
+            env: None,
         })
         .await
     }
@@ -84,6 +87,7 @@ impl StartWorld {
             meta: false,
             commands: None,
             steps: false,
+            env: None,
         })
         .await
     }
@@ -96,6 +100,7 @@ impl StartWorld {
             meta: false,
             commands: None,
             steps: false,
+            env: None,
         })
         .await
     }
@@ -108,6 +113,7 @@ impl StartWorld {
             meta: true,
             commands: None,
             steps: false,
+            env: None,
         })
         .await
     }
@@ -121,6 +127,7 @@ impl StartWorld {
             meta: false,
             commands: Some(commands),
             steps: false,
+            env: None,
         })
         .await
     }
@@ -134,6 +141,23 @@ impl StartWorld {
             meta: false,
             commands: None,
             steps: true,
+            env: None,
+        })
+        .await
+    }
+
+    /// [`Self::with_steps`], the agents' turns given `env`.
+    pub async fn with_steps_and_env(
+        programs: Arc<dyn ProgramsHere>,
+        env: helmsmith_runtime::secrets::AgentEnv,
+    ) -> StartWorld {
+        Self::build(Options {
+            runner: None,
+            programs,
+            meta: false,
+            commands: None,
+            steps: true,
+            env: Some(env),
         })
         .await
     }
@@ -149,12 +173,16 @@ impl StartWorld {
             meta: false,
             commands: Some(commands),
             steps: true,
+            env: None,
         })
         .await
     }
 
     async fn build(options: Options) -> StartWorld {
-        let fx = SetFx::new().await;
+        let fx = match options.env.clone() {
+            Some(env) => SetFx::with_env(env).await,
+            None => SetFx::new().await,
+        };
         let web = fx.repo("shop-web").await;
         let api = fx.repo("shop-api").await;
         let meta = if options.meta {
@@ -218,6 +246,7 @@ impl StartWorld {
         if let Some(steps) = &steps {
             steps.connect(runs.exits());
             fx.intents.set_flow_steps(Some(steps.flow_steps()));
+            fx.agents.set_turn_watch(Some(steps.turn_watch()));
         }
         StartWorld {
             fx,
