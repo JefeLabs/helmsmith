@@ -620,3 +620,39 @@ async fn a_mention_in_the_intent_s_title_notifies_no_one_in_the_run_s_pull_reque
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn an_answer_to_a_question_never_asked_publishes_nothing() {
+    use helmsmith_flows_service::engine::{StepAction, StepRunner};
+    let p = Pub::new(private_repo_gh()).await;
+    let held = with(
+        ship(json!({})),
+        "tags",
+        json!({"approval": {"assigneeRole": "tech-lead", "slaMs": 86_400_000,
+            "concurrency": "pessimistic"}}),
+    );
+    let run = p.run(held).await;
+    let waiting = p.s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    assert_eq!(waiting.needs_you[0].reason, NeedsYouReason::Approval);
+    let calls = p.gh_calls();
+    let pushed = p.origin_branch_tip("shop-web", BRANCH);
+    // An answer to the public question, for an attempt that waits on its approval.
+    let runner = p.s.steps.clone().must();
+    runner
+        .act(
+            run.id,
+            "ship",
+            waiting.steps[2].attempt,
+            StepAction::Decide(StepDecision::Approve),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("refused: {}", e.message));
+    p.s.queues_drained().await;
+    assert_eq!(p.gh_calls().len(), calls.len(), "gh was asked again");
+    assert_eq!(p.origin_branch_tip("shop-web", BRANCH), pushed);
+    let after = p.s.run(&run).await;
+    assert_eq!(
+        (after.steps[2].state, after.needs_you[0].reason),
+        (StepState::NeedsYou, NeedsYouReason::Approval)
+    );
+}
