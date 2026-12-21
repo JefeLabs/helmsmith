@@ -1,0 +1,100 @@
+//! The system's web view in GPUI's native view: built by wry, then handed to
+//! GPUI, which from then on decides its frame, whether it shows and when it
+//! has the keyboard, and draws its own content above it.
+
+use std::borrow::Cow;
+use std::path::Path;
+use std::ptr::NonNull;
+use std::sync::Arc;
+
+use gpui_kit::{App, NativeView, Window};
+use wry::http::Response;
+use wry::{WebView, WebViewBuilder, WebViewExtMacOS as _};
+
+use crate::scheme::{serve, Served, SCHEME};
+
+/// A builder for a page of `web_root`, loaded from `helmsmith://app`. Web
+/// Inspector is there in a debug build only.
+///
+/// The caller adds the page's address and its handlers.
+pub fn page_builder(web_root: Arc<Path>) -> WebViewBuilder<'static> {
+    WebViewBuilder::new()
+        .with_custom_protocol(SCHEME.to_owned(), move |_, request| {
+            answer(serve(&web_root, &request.uri().to_string()))
+        })
+        .with_devtools(cfg!(debug_assertions))
+}
+
+/// `served` as the web view takes it, with every one of its headers.
+fn answer(served: Served) -> Response<Cow<'static, [u8]>> {
+    let mut response = Response::builder().status(served.status);
+    for (name, value) in served.headers {
+        response = response.header(name, value);
+    }
+    response.body(Cow::Owned(served.body)).unwrap_or_else(|_| {
+        // The headers are constants, so this cannot happen; an answer
+        // without the policy is never given in its place.
+        tracing::warn!("an answer to a page could not be made");
+        let mut refused = Response::new(Cow::Borrowed(&b""[..]));
+        *refused.status_mut() = wry::http::StatusCode::INTERNAL_SERVER_ERROR;
+        refused
+    })
+}
+
+/// One page, shown where its [`view`](Self::view) is painted.
+pub struct EmbeddedPage {
+    // Dropped first, in this order: GPUI lets go of the view, then wry ends
+    // the page.
+    view: NativeView,
+    webview: WebView,
+}
+
+/// Builds `builder`'s page in `window`, as a native view of it.
+///
+/// wry brings the app to the front as it builds a page.
+///
+/// # Errors
+///
+/// If the web view cannot be built, or the platform shows no native view.
+#[allow(unsafe_code)]
+pub fn embed(
+    builder: WebViewBuilder<'_>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Result<EmbeddedPage> {
+    let webview = builder.build_as_child(&*window)?;
+    let page = webview.webview();
+    page.removeFromSuperview();
+    // SAFETY: the pointer is a live `WryWebView`, which is an `NSView`, and
+    // the line above took it out of the only view it was in. GPUI retains
+    // it, so it lives as long as any `NativeView` of it does: that retain is
+    // what this rests on, not the order in which the fields drop. From here
+    // on nothing calls wry's functions that move, hide, focus or reparent
+    // the view; wry's own drop takes it out of its superview once more,
+    // which is harmless.
+    let view = unsafe { NativeView::new(NonNull::from(&*page).cast(), window, cx) }?;
+    Ok(EmbeddedPage { view, webview })
+}
+
+impl EmbeddedPage {
+    /// The page as an element, for one frame. It is made again for each
+    /// frame and never stored: one that outlived the page would show an
+    /// empty view, since the page ends with this value.
+    pub fn view(&self) -> NativeView {
+        self.view.clone()
+    }
+
+    /// Runs `js` in the page. A failure is logged, without the script.
+    pub fn eval(&self, js: &str) {
+        if self.webview.evaluate_script(js).is_err() {
+            tracing::warn!("a page did not take a script");
+        }
+    }
+
+    /// Loads the page again.
+    pub fn reload(&self) {
+        if self.webview.reload().is_err() {
+            tracing::warn!("a page could not be loaded again");
+        }
+    }
+}

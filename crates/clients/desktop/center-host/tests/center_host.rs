@@ -1,4 +1,5 @@
 use helmsmith_center_host::*;
+use helmsmith_test_support::node::node_program;
 use helmsmith_theme::state::ThemeState;
 use helmsmith_theme::tokens::Appearance;
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
@@ -120,12 +121,12 @@ const keys = Object.keys(window);
 const host = window.__SMITH_HOST__;
 const deleted = delete window.__SMITH_HOST__;
 process.stdout.write(JSON.stringify({host,theme:window.__SMITH_THEME__,enumerableHost:keys.includes("__SMITH_HOST__"),deleted,afterDelete:window.__SMITH_HOST__}));"#;
-    let out = Command::new("node")
+    let out = Command::new(node_program())
         .arg("-e")
         .arg(runner)
         .arg(&path)
         .output()
-        .expect("node must be installed to run this test");
+        .expect("node could not be run");
     assert!(
         out.status.success(),
         "node failed: {}",
@@ -427,12 +428,12 @@ fn theme_update_script_evaluates_with_and_without_hook() {
 const a={};new Function("window",code)(a);
 const b={__helmsmithApplyTheme(x){b.got=x;}};new Function("window",code)(b);
 process.stdout.write(JSON.stringify({a:a.__SMITH_THEME__,got:b.got}));"#;
-    let out = Command::new("node")
+    let out = Command::new(node_program())
         .arg("-e")
         .arg(runner)
         .arg(&path)
         .output()
-        .expect("node must be installed to run this test");
+        .expect("node could not be run");
     assert!(
         out.status.success(),
         "{}",
@@ -487,12 +488,12 @@ fn event_push_script_evaluates_with_and_without_hook() {
 const a={};new Function("window",code)(a);
 const b={__helmsmithOnEvent(x){b.got=x;}};new Function("window",code)(b);
 process.stdout.write(JSON.stringify({got:b.got}));"#;
-    let out = Command::new("node")
+    let out = Command::new(node_program())
         .arg("-e")
         .arg(runner)
         .arg(&path)
         .output()
-        .expect("node must be installed to run this test");
+        .expect("node could not be run");
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["got"]["type"], "agent_closed");

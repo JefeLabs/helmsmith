@@ -14,13 +14,15 @@
 //! [`no_program_looked_up`], [`no_mise_installed`], [`no_provider_named_in`],
 //! [`FakeDocker`], [`FakeBox`] and [`FakeSbx`] alone;
 //! the daemon's process tests (`crates/daemons/runtime/tests`) use
-//! [`FakeDocker`] and [`repo_root`] too.
+//! [`FakeDocker`] and [`repo_root`] too. Tests that run node find it through
+//! [`node::node_program`].
 
 mod daemon;
 mod docker;
 mod fake_box;
 mod fake_sbx;
 mod logs;
+pub mod node;
 mod provider_names;
 mod remote;
 

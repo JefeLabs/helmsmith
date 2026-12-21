@@ -18,4 +18,6 @@ url.workspace = true
 helmsmith-theme.workspace = true
 
 [dev-dependencies]
+# Where a test finds node.
+helmsmith-test-support.workspace = true
 tempfile.workspace = true
