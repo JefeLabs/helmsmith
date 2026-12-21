@@ -62,6 +62,7 @@ export function SubflowPreview({
               edges={graph.edges}
               nodeTypes={nodeTypes}
               fitView
+              forceColorMode="light"
               minZoom={0.2}
               nodesDraggable={false}
               nodesConnectable={false}
