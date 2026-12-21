@@ -962,6 +962,47 @@ async fn a_missing_old_home_is_refused_and_nothing_is_made() {
     }
 }
 
+/// The sign-ins record's stored text in `home`'s database.
+async fn sign_ins_text(home: &Path) -> Option<String> {
+    let mut conn = db(home).await;
+    let text = sqlx::query_scalar("SELECT value_json FROM settings WHERE key = 'sign_ins'")
+        .fetch_optional(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    conn.close().await.unwrap_or_else(|e| panic!("{e}"));
+    text
+}
+
+/// A sign-ins record that cannot be read is left for the person: the first
+/// start on the moved home skips the settle step and writes nothing over it
+/// (an assignment the build cannot read is not lost).
+#[tokio::test]
+async fn an_unreadable_sign_ins_record_is_byte_identical_after_a_first_start() {
+    let user = User::new();
+    fs::create_dir(user.old().join("agy-home")).unwrap_or_else(|e| panic!("{e}"));
+    let mut conn = db(&user.old()).await;
+    sqlx::query(
+        "INSERT INTO settings (key, value_json) VALUES ('sign_ins', ?1) \
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+    )
+    .bind(r#"{"version": "x", "agents": {"claude_code": {"choice": "secrets"}}}"#)
+    .execute(&mut conn)
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    conn.close().await.unwrap_or_else(|e| panic!("{e}"));
+    move_homes(&user.plan(&[], 0))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let new = user.new_home();
+    let before = sign_ins_text(&new).await;
+    assert!(before.is_some(), "the record was not carried");
+    make_home(user.tmp.path(), &new);
+    assert!(
+        sign_ins_text(&new).await == before,
+        "the unreadable record was written over"
+    );
+}
+
 /// `helmsmithd` run as the app runs it, its environment cleared: `HOME` a
 /// scratch folder, the real-home guard off, every other guard on.
 fn move_home_command(scratch_home: &Path, args: &[&OsStr]) -> std::process::Output {

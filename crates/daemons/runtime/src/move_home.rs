@@ -1086,7 +1086,8 @@ pub fn forget_old(plan: &MovePlan) -> Result<(), MoveError> {
 /// stored when it signs in from its own folder, agy's when its folder is
 /// there; an entry already stored is kept. The record is written through
 /// the same write that forgets sessions, forgetting none: the folder an
-/// agent runs with does not change. Answers what `moved-from` holds, for
+/// agent runs with does not change. A record that cannot be read is never
+/// written over: the step is skipped. Answers what `moved-from` holds, for
 /// the sweep of the old home's label.
 ///
 /// # Errors
@@ -1102,7 +1103,16 @@ pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<Move
     if finish_old_marker(home, &moved).is_err() {
         tracing::warn!("a moved home's old marker could not be written");
     }
-    let mut record = record::load(store).await;
+    // A record this build cannot read is left for the person: written back,
+    // what it holds would be lost.
+    let Ok(found) = record::try_load(store).await else {
+        tracing::warn!(
+            key = SIGN_INS_KEY,
+            "sign-in settings cannot be read; a moved home's sign-in folders were not settled"
+        );
+        return Ok(Some(moved));
+    };
+    let mut record = found.unwrap_or_default();
     if record.moved_from_settled.as_deref() == Some(moved.from.as_path()) {
         return Ok(Some(moved));
     }

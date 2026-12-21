@@ -197,10 +197,19 @@ pub fn upgrade(mut record: SignInsRecord) -> Upgraded {
     }
 }
 
+/// The record; `None` when there is none.
+///
+/// # Errors
+/// The store's, when the record cannot be read: a caller that would write
+/// it back leaves it as it is.
+pub async fn try_load(store: &Store) -> Result<Option<SignInsRecord>, StoreError> {
+    store.get_setting::<SignInsRecord>(SIGN_INS_KEY).await
+}
+
 /// The record, or the default when there is none or it cannot be read (said
 /// once at `warn`, by key: nothing of what is stored).
 pub async fn load(store: &Store) -> SignInsRecord {
-    match store.get_setting::<SignInsRecord>(SIGN_INS_KEY).await {
+    match try_load(store).await {
         Ok(record) => record.unwrap_or_default(),
         Err(_) => {
             tracing::warn!(
