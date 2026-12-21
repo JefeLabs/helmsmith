@@ -420,8 +420,11 @@ pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>
 /// Whether a commit of `tip`'s history that `origin` has not got, and that
 /// is not in `since`'s history, is also reachable from another ref: a local
 /// branch outside `own` (branch names, without `refs/heads/`), a tag,
-/// `refs/stash`, a branch of a remote other than `origin`; or from any entry
-/// of the reflog of such a local branch or of `refs/stash`. The refs are
+/// `refs/stash`, a branch of a remote other than `origin`, any ref outside
+/// `refs/heads/`, `refs/tags/` and `refs/remotes/`; or from any entry of the
+/// reflog of such a local branch, of `refs/stash` or of such a ref; or from
+/// an entry of `HEAD`'s reflog in `repo_root` that no own branch's reflog
+/// holds ([`reflog_reach`]). The refs are
 /// listed as `--exclude=<each own> --branches --tags --exclude='origin/*'
 /// --remotes --glob=refs/stas[h]`: an `--exclude` applies to the next
 /// `--branches` or `--remotes` only, and the bracket names `refs/stash`
@@ -484,50 +487,84 @@ pub async fn unpublished_not_own(
     }
 }
 
-/// The commits not on `origin` that any entry of the reflog of a local
-/// branch outside `own`, or of `refs/stash`, reaches; `None` past
+/// The commits not on `origin` reachable from a place [`unpublished_not_own`]'s ref
+/// listing does not read: any entry of the reflog of a local branch outside `own`, of
+/// `refs/stash`, and of any ref outside `refs/heads/`, `refs/tags/` and `refs/remotes/`
+/// (`refs/keep/*`, `refs/original/*`, a worktree's own refs), and the tip of each such
+/// ref; and every entry of the reflog of `HEAD` in `repo_root` that no reflog of an own
+/// branch also holds (a commit made with `HEAD` detached, and left). `None` past
 /// [`MAX_REFLOGS`] refs or [`OUTPUT_MAX`] of output.
 async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
-    let refs = [
-        "for-each-ref",
-        "--format=%(refname)",
-        "refs/heads/",
-        "refs/stash",
-    ];
+    let refs = ["for-each-ref", "--format=%(refname)"];
     let Some(listed) = run_capped(repo_root, &refs, "", OUTPUT_MAX).await? else {
         return Ok(None);
     };
-    let names: Vec<String> = lines(&listed)
-        .map(|line| String::from_utf8_lossy(line).into_owned())
-        .filter(|name| {
-            name.strip_prefix("refs/heads/")
-                .is_none_or(|branch| !own.contains(&branch))
-        })
-        .collect();
-    if names.len() > MAX_REFLOGS {
+    let mut others: Vec<String> = Vec::new();
+    let mut tips: Vec<String> = Vec::new();
+    let mut owned: Vec<String> = Vec::new();
+    for line in lines(&listed) {
+        let name = String::from_utf8_lossy(line).into_owned();
+        if let Some(branch) = name.strip_prefix("refs/heads/") {
+            if own.contains(&branch) {
+                owned.push(name);
+            } else {
+                others.push(name);
+            }
+        } else if !name.starts_with("refs/tags/") && !name.starts_with("refs/remotes/") {
+            if name != "refs/stash" {
+                tips.push(format!("{name}^{{commit}}"));
+            }
+            others.push(name);
+        }
+    }
+    if others.len().saturating_add(owned.len()) > MAX_REFLOGS {
         return Ok(None);
     }
     let mut entries = String::new();
-    for name in &names {
-        // A ref with no reflog (reflogs turned off) has no entry to read.
-        let kept = isolated(repo_root, &["reflog", "exists", name.as_str()]).await?;
-        if !kept.status.success() {
-            continue;
-        }
-        let walk = ["log", "-g", "--format=%H", name.as_str(), "--"];
-        let Some(logged) = run_capped(repo_root, &walk, "", OUTPUT_MAX).await? else {
+    for name in &others {
+        let Some(logged) = reflog_of(repo_root, name).await? else {
             return Ok(None);
         };
-        entries.push_str(&String::from_utf8_lossy(&logged));
-        if entries.len() as u64 > OUTPUT_MAX {
+        entries.push_str(&logged);
+    }
+    let mut own_entries = std::collections::HashSet::new();
+    for name in &owned {
+        let Some(logged) = reflog_of(repo_root, name).await? else {
             return Ok(None);
-        }
+        };
+        own_entries.extend(logged.lines().map(str::to_owned));
+    }
+    let Some(head) = reflog_of(repo_root, "HEAD").await? else {
+        return Ok(None);
+    };
+    for entry in head.lines().filter(|e| !own_entries.contains(*e)) {
+        entries.push_str(entry);
+        entries.push('\n');
+    }
+    for tip in &tips {
+        entries.push_str(tip);
+        entries.push('\n');
+    }
+    if entries.len() as u64 > OUTPUT_MAX {
+        return Ok(None);
     }
     if entries.trim().is_empty() {
         return Ok(Some(Vec::new()));
     }
     let reach = ["rev-list", "--stdin", "--not", "--remotes=origin", "--"];
     run_capped(repo_root, &reach, &entries, OUTPUT_MAX).await
+}
+
+/// The commits of `name`'s reflog, one a line; empty for a ref with no
+/// reflog (reflogs turned off); `None` past [`OUTPUT_MAX`].
+async fn reflog_of(repo_root: &Path, name: &str) -> Result<Option<String>, GitError> {
+    let kept = isolated(repo_root, &["reflog", "exists", name]).await?;
+    if !kept.status.success() {
+        return Ok(Some(String::new()));
+    }
+    let walk = ["log", "-g", "--format=%H", name, "--"];
+    let logged = run_capped(repo_root, &walk, "", OUTPUT_MAX).await?;
+    Ok(logged.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// The non-empty lines of git's output.
