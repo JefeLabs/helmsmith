@@ -186,12 +186,7 @@ export type ProposalStatus = 'proposed' | 'approved' | 'rejected';
  *  'failed' for transport / 5xx errors. Null = never submitted (e.g.,
  *  approved before skillzkit was wired). */
 export type RemoteStatus =
-  | 'pending'
-  | 'reviewing'
-  | 'accepted'
-  | 'rejected'
-  | 'promoted'
-  | 'failed';
+  'pending' | 'reviewing' | 'accepted' | 'rejected' | 'promoted' | 'failed';
 
 export interface SkillProposal {
   id: string;

@@ -138,13 +138,7 @@ export interface BorderTokens {
 }
 
 export type TypographyPreset =
-  | 'title'
-  | 'heading'
-  | 'subheading'
-  | 'body'
-  | 'caption'
-  | 'code'
-  | 'label';
+  'title' | 'heading' | 'subheading' | 'body' | 'caption' | 'code' | 'label';
 
 export interface TypographyStyle {
   bold?: boolean;

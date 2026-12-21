@@ -5,14 +5,7 @@ import { extname } from 'node:path';
  * Supported languages for tree-sitter source analysis.
  */
 export type SupportedLanguage =
-  | 'typescript'
-  | 'tsx'
-  | 'javascript'
-  | 'go'
-  | 'rust'
-  | 'java'
-  | 'csharp'
-  | 'bash';
+  'typescript' | 'tsx' | 'javascript' | 'go' | 'rust' | 'java' | 'csharp' | 'bash';
 
 const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   '.ts': 'typescript',

@@ -34,10 +34,7 @@ import { resolveActor } from './audit.ts';
 import type { MemoryEntry, MemoryScope, MemoryStore } from './store.ts';
 
 export type ConsolidateStrategy =
-  | 'feedback-required'
-  | 'feedback-by-topic'
-  | 'feedback-summarize'
-  | 'include-all';
+  'feedback-required' | 'feedback-by-topic' | 'feedback-summarize' | 'include-all';
 
 export interface ConsolidateInput {
   from: { scope: MemoryScope };

@@ -43,9 +43,7 @@ const QUEUE_BACKPRESSURE_MULTIPLIER = 2;
  * so the helper stays testable.
  */
 export type DispatchDecision =
-  | { kind: 'fire-immediate' }
-  | { kind: 'enqueue' }
-  | { kind: 'reject'; reason: string };
+  { kind: 'fire-immediate' } | { kind: 'enqueue' } | { kind: 'reject'; reason: string };
 
 /**
  * Decide whether a new submission can be accepted. Doesn't mutate

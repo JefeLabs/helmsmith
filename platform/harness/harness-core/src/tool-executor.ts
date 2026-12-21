@@ -76,8 +76,7 @@ export interface ToolExecutorDeps {
 }
 
 export type McpResult =
-  | { ok: true; content: string }
-  | { ok: false; errorName: string; errorMessage: string };
+  { ok: true; content: string } | { ok: false; errorName: string; errorMessage: string };
 
 /**
  * Build the per-node executor for a `kind: 'tool'` TaskStep. Returns

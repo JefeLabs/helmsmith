@@ -15,11 +15,7 @@
 import type { ISODate, UserId } from '../domain/types.js';
 
 export type FigmaEventType =
-  | 'file_update'
-  | 'version'
-  | 'comment'
-  | 'library_publish'
-  | 'file_delete';
+  'file_update' | 'version' | 'comment' | 'library_publish' | 'file_delete';
 
 export type FigmaEventSource = 'webhook' | 'poll';
 

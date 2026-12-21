@@ -328,11 +328,7 @@ export function copilotSse(plan: Plan): string {
 // ---------------------------------------------------------------------------
 
 export type CliType =
-  | 'claude-code-cli'
-  | 'opencode-cli'
-  | 'gemini-cli'
-  | 'codex-cli'
-  | 'copilot-cli';
+  'claude-code-cli' | 'opencode-cli' | 'gemini-cli' | 'codex-cli' | 'copilot-cli';
 
 const FIX_DIR = dirname(fileURLToPath(import.meta.url));
 

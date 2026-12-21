@@ -156,9 +156,7 @@ interface SDKResultErrorLike {
 type SDKResultMessageLike = SDKResultSuccessLike | SDKResultErrorLike;
 
 type SDKMessageLike =
-  | SDKAssistantMessageLike
-  | SDKResultMessageLike
-  | { type: string; [key: string]: unknown };
+  SDKAssistantMessageLike | SDKResultMessageLike | { type: string; [key: string]: unknown };
 
 /** The query function shape */
 type QueryFn = (params: {

@@ -249,9 +249,7 @@ function deletableIn(dir: string): void {
 
 /** What the `.git` in a folder names: nothing (not initialized), a git folder, or nothing readable. */
 type GitAt =
-  | { kind: 'none' }
-  | { kind: 'repo'; gitDir: string }
-  | { kind: 'unreadable'; why: string };
+  { kind: 'none' } | { kind: 'repo'; gitDir: string } | { kind: 'unreadable'; why: string };
 
 function gitDirAt(folder: string): GitAt {
   const dot = join(folder, '.git');

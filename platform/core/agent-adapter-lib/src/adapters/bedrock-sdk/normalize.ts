@@ -52,9 +52,7 @@ export interface BedrockTool {
 
 /** A Bedrock Converse tool-choice directive. */
 export type BedrockToolChoice =
-  | { auto: Record<string, never> }
-  | { any: Record<string, never> }
-  | { tool: { name: string } };
+  { auto: Record<string, never> } | { any: Record<string, never> } | { tool: { name: string } };
 
 /** A Bedrock Converse tool configuration. */
 export interface BedrockToolConfig {

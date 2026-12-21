@@ -116,8 +116,7 @@ export type MemoryQuery =
   | { kind: 'graph'; from: string; depth?: number };
 
 export type MemoryQueryResult =
-  | { kind: 'ok'; entries: MemoryEntry[] }
-  | { kind: 'unsupported'; reason: string };
+  { kind: 'ok'; entries: MemoryEntry[] } | { kind: 'unsupported'; reason: string };
 
 /**
  * Predicate for `forget`. AND-combined: an entry must match every set
