@@ -16,13 +16,13 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, Utc};
+use common::state::{app_state, Services};
 use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_client::{ensure_daemon_with, Client, EnsureError, PluginItemsParams, SpawnOptions};
 use helmsmith_plugin_github::GitHub;
@@ -975,7 +975,7 @@ async fn github_on(store: Store) -> Github {
         paths,
         tasks.clone(),
     );
-    let state = AppState {
+    let state = app_state(Services {
         service,
         intents,
         feedback,
@@ -984,18 +984,9 @@ async fn github_on(store: Store) -> Github {
         store,
         plugins: manager,
         secrets,
-        limits: None,
-        programs: None,
-        sign_ins: None,
-        monitors: None,
-        flows: None,
-        flow_runs: None,
         tasks,
-        token: Arc::from(DAEMON_TOKEN),
-        instance_id: Arc::from("0123456789abcdef"),
-        ws_clients: Arc::new(AtomicUsize::new(0)),
-        started_at: Instant::now(),
-    };
+        token: DAEMON_TOKEN,
+    });
     Github {
         _tmp: tmp,
         fake,

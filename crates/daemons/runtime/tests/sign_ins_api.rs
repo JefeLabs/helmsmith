@@ -1,6 +1,8 @@
 //! The sign-in routes over a service whose sources are a fake: no process
 //! runs, no store is read. What the routes answer, refuse and announce.
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,6 +11,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
+use common::state::{app_state, Services};
 use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::HarnessEvent;
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
@@ -438,7 +441,7 @@ impl Fx {
             paths,
             tasks.clone(),
         );
-        let state = AppState {
+        let mut state = app_state(Services {
             service,
             intents,
             feedback,
@@ -447,18 +450,10 @@ impl Fx {
             store,
             plugins,
             secrets,
-            limits: None,
-            programs: None,
-            sign_ins: Some(sign_ins),
-            monitors: None,
-            flows: None,
-            flow_runs: None,
             tasks,
-            token: Arc::from(TOKEN),
-            instance_id: Arc::from("0123456789abcdef"),
-            ws_clients: Arc::new(AtomicUsize::new(0)),
-            started_at: Instant::now(),
-        };
+            token: TOKEN,
+        });
+        state.sign_ins = Some(sign_ins);
         let home = fake.home.clone();
         Fx {
             _tmp: tmp,

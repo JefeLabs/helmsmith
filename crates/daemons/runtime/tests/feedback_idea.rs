@@ -18,7 +18,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,7 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
 use common::feedback::{multipart, png, request_json, FakeCommands};
+use common::state::{app_state, Services};
 use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::{HarnessError, HarnessEvent};
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
@@ -227,7 +228,7 @@ async fn fixture_with(opts: Opts) -> Fx {
     if let Some(timeout) = opts.gh_timeout {
         feedback = feedback.with_gh_timeout_for_test(timeout);
     }
-    let state = AppState {
+    let state = app_state(Services {
         service,
         intents,
         feedback,
@@ -236,18 +237,9 @@ async fn fixture_with(opts: Opts) -> Fx {
         store,
         plugins,
         secrets,
-        limits: None,
-        programs: None,
-        sign_ins: None,
-        monitors: None,
-        flows: None,
-        flow_runs: None,
         tasks,
-        token: Arc::from(TOKEN),
-        instance_id: Arc::from("0123456789abcdef"),
-        ws_clients: Arc::new(AtomicUsize::new(0)),
-        started_at: Instant::now(),
-    };
+        token: TOKEN,
+    });
     Fx {
         tmp,
         state,
