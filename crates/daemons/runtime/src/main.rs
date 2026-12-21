@@ -31,7 +31,7 @@ use helmsmith_isolation_strands_box::StrandsBox;
 use helmsmith_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
 use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::AgentProgram;
-use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
+use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE, MOVED_TO};
 use helmsmith_protocol::env::read_guard;
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_runtime::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
@@ -251,6 +251,18 @@ fn resolve_paths(home: Option<PathBuf>) -> Result<Paths, HomeError> {
     Ok(Paths { home })
 }
 
+/// Why a daemon does not open a home that holds `moved-to`. It names no
+/// path.
+const MOVED_HOME_REFUSED: &str =
+    "This data folder was moved to Helmsmith's new folder, so it is not opened here.";
+
+/// Whether the home holds `moved-to`, readable or not: its data was moved,
+/// and a daemon opening it would fork the work. Go back removes the marker
+/// before anything starts again.
+fn was_moved(paths: &Paths) -> bool {
+    std::fs::symlink_metadata(paths.home.join(MOVED_TO)).is_ok()
+}
+
 /// Why [`resolve_paths`] gave no home.
 #[derive(Debug)]
 enum HomeError {
@@ -306,6 +318,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before the lock, so a moved home is left as it is.
+    if was_moved(&paths) {
+        eprintln!("helmsmithd: {MOVED_HOME_REFUSED}");
+        return ExitCode::FAILURE;
+    }
     // Held until main returns; the lockfile is removed before that.
     let _instance = match acquire_instance_lock(&paths) {
         Ok(lock) => lock,
@@ -321,6 +338,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Again under the lock: a move that held it while this daemon waited
+    // for it marks the home before letting go.
+    if was_moved(&paths) {
+        eprintln!("helmsmithd: {MOVED_HOME_REFUSED}");
+        return ExitCode::FAILURE;
+    }
     // Only the daemon holding the lock clears them, before any turn starts.
     clear_turn_settings(&paths);
     // After the lock, so a second daemon for the home still exits 3; before

@@ -150,25 +150,7 @@ fn plan_in(tmp: &Path, plan: MovePlan) -> MovePlan {
 /// Makes `home` with the built daemon: started with `--home`, the fake
 /// Claude Code and no agy or Codex, until it serves, then stopped.
 fn make_home(scratch: &Path, home: &Path) {
-    static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let log = scratch.join(format!("daemon-{n}.log"));
-    let out = File::create(&log).unwrap_or_else(|e| panic!("the log: {e}"));
-    let err = out.try_clone().unwrap_or_else(|e| panic!("the log: {e}"));
-    let mut cmd = Command::new(daemon_bin());
-    drop_shell_keys(&mut cmd)
-        .arg("--home")
-        .arg(home)
-        .arg("--claude-bin")
-        .arg(fake_claude())
-        .args(no_agy_or_codex(scratch))
-        .args(["--idle-timeout-secs", "30"])
-        .env_remove("HELMSMITH_RUNTIME_HOME")
-        .env_remove("SMITHAGENTS_HOME")
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err);
-    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("the daemon: {e}"));
+    let (mut child, _) = spawn_daemon(scratch, home);
     let deadline = Instant::now() + PATIENCE;
     loop {
         if read_lockfile(home)
@@ -190,6 +172,59 @@ fn make_home(scratch: &Path, home: &Path) {
     stop_daemon(home);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Starts the built daemon on `home` with `--home`, the fake Claude Code
+/// and no agy or Codex, its output in a log in `scratch`: the child and
+/// its log.
+fn spawn_daemon(scratch: &Path, home: &Path) -> (std::process::Child, PathBuf) {
+    static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let log = scratch.join(format!("daemon-{n}.log"));
+    let out = File::create(&log).unwrap_or_else(|e| panic!("the log: {e}"));
+    let err = out.try_clone().unwrap_or_else(|e| panic!("the log: {e}"));
+    let mut cmd = Command::new(daemon_bin());
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
+        .arg(home)
+        .arg("--claude-bin")
+        .arg(fake_claude())
+        .args(no_agy_or_codex(scratch))
+        .args(["--idle-timeout-secs", "30"])
+        .env_remove("HELMSMITH_RUNTIME_HOME")
+        .env_remove("SMITHAGENTS_HOME")
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err);
+    let child = cmd.spawn().unwrap_or_else(|e| panic!("the daemon: {e}"));
+    (child, log)
+}
+
+/// Starts the built daemon on `home`, which it must refuse: what it said,
+/// once it ended unsuccessfully. A daemon that serves instead is stopped,
+/// and the test fails.
+fn start_refused(scratch: &Path, home: &Path) -> String {
+    let (mut child, log) = spawn_daemon(scratch, home);
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            assert!(!status.success(), "the daemon ended successfully");
+            return fs::read_to_string(&log).unwrap_or_else(|e| panic!("the log: {e}"));
+        }
+        let serving = read_lockfile(home)
+            .ok()
+            .flatten()
+            .is_some_and(|info| info.pid == child.id());
+        if serving || Instant::now() >= deadline {
+            if serving {
+                stop_daemon(home);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the daemon opened the home it should refuse");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
 }
 
 /// Opens `home`'s state database.
@@ -1061,6 +1096,36 @@ async fn go_back_and_forget_old_follow_the_markers() {
         user.old().join("smithagents.db").is_file(),
         "the old home was removed"
     );
+}
+
+/// A daemon never opens a home that holds `moved-to`: started on it by
+/// `--home`, it says why, naming no path, and writes nothing there. Go back
+/// removes the marker first, and the home opens again.
+#[tokio::test]
+async fn a_daemon_refuses_a_moved_home_and_opens_it_after_go_back() {
+    let user = User::new();
+    let nested = user.old().join("nested").join("w1");
+    make_home(user.tmp.path(), &nested);
+    let plan = user.plan(&["w1"], 0);
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    for old in [user.old(), nested.clone()] {
+        let before = snapshot(&old);
+        let said = start_refused(user.tmp.path(), &old);
+        assert!(
+            said.contains(
+                "This data folder was moved to Helmsmith's new folder, so it is not opened here."
+            ),
+            "the daemon did not say why it refused"
+        );
+        assert!(
+            !said.contains(old.to_string_lossy().as_ref()),
+            "the refusal names the home"
+        );
+        assert!(snapshot(&old) == before, "the refused home changed");
+    }
+    go_back(&plan).unwrap_or_else(|e| panic!("{e}"));
+    make_home(user.tmp.path(), &user.old());
+    make_home(user.tmp.path(), &nested);
 }
 
 /// Going back is no longer offered once the person said Done: it is
