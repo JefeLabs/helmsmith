@@ -18,8 +18,9 @@ use std::time::Duration;
 
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::agent_files::{
-    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
-    FileText, FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FILE_TEXT, MAX_FOLDER_ENTRIES,
+    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, DiffSide,
+    EntryKind, FileDiff, FileText, FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FILE_TEXT,
+    MAX_FOLDER_ENTRIES,
 };
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
@@ -522,10 +523,31 @@ fn open_and_probe(
     folders: &[String],
     name: &str,
 ) -> Result<Result<OpenedFile, ServiceError>, Errno> {
-    let folder = walk_from(root, folders)?;
+    let root = rustix::fs::open(root, folder_flags(), Mode::empty())?;
+    open_and_probe_at(&root, folders, name)
+}
+
+/// The file `name` in the folder `folders` names from `from`, opened and probed as
+/// [`open_text`] says: each folder on the way, and the file itself, never through a link.
+fn open_and_probe_at(
+    from: &OwnedFd,
+    folders: &[String],
+    name: &str,
+) -> Result<Result<OpenedFile, ServiceError>, Errno> {
+    let mut walked: Option<OwnedFd> = None;
+    for folder in folders {
+        let at = walked.as_ref().unwrap_or(from);
+        walked = Some(rustix::fs::openat(
+            at,
+            folder.as_str(),
+            folder_flags(),
+            Mode::empty(),
+        )?);
+    }
+    let folder = walked.as_ref().unwrap_or(from);
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let file = rustix::fs::openat(&folder, name, flags, Mode::empty())?;
+    let file = rustix::fs::openat(folder, name, flags, Mode::empty())?;
     let stat = rustix::fs::fstat(&file)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Ok(Err(invalid_path()));
@@ -561,6 +583,168 @@ impl OpenText {
                 .map_err(|e| ServiceError::Git(GitError::Io(e)))
         })
         .await?
+    }
+}
+
+/// The read of one side of a changed file: [`MAX_FILE_TEXT`] and `masker`'s margin, and one
+/// byte more to tell whether the side ends there.
+fn side_limits(masker: &Masker) -> (usize, u64) {
+    let limit = MAX_FILE_TEXT.saturating_add(masker.longest());
+    (
+        limit,
+        u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX),
+    )
+}
+
+/// `read`, at most one byte past `limit`, through [`text_of`].
+fn text_within(read: &[u8], limit: usize, masker: &Masker) -> FileText {
+    let whole = read.len() <= limit;
+    text_of(read.get(..limit).unwrap_or(read), whole, masker)
+}
+
+/// One side of a changed file, checked and probed, its text not read yet.
+enum Side {
+    Absent,
+    Binary {
+        size: u64,
+    },
+    /// A file of the copy's repository at the point its changes are counted from: its
+    /// blob's id.
+    Blob(String),
+    /// The file in the copy's folder, opened.
+    File(OpenText),
+}
+
+impl Side {
+    fn is_text(&self) -> bool {
+        matches!(self, Self::Blob(_) | Self::File(_))
+    }
+
+    /// A side that holds no text, as answered.
+    fn without_text(self) -> DiffSide {
+        match self {
+            Self::Binary { size } => DiffSide::Binary { size },
+            Self::Absent | Self::Blob(_) | Self::File(_) => DiffSide::Absent,
+        }
+    }
+}
+
+/// Both sides of one changed file of a working copy, checked and probed; nothing of the
+/// agent's environment resolved yet.
+pub(crate) struct DiffSides {
+    base: Option<String>,
+    folder: PathBuf,
+    content: ContentGit,
+    original: Side,
+    modified: Side,
+}
+
+/// Both sides of `path` (`from` before a rename) in `copy`, which is under source control: its
+/// folder opened as its changes open it, `original` read from the point they are counted from
+/// (`base`, or `HEAD` when that names nothing), `modified` the file as it is now. A side that
+/// is not there is absent. At the base, a link, a submodule or a folder is refused as the
+/// path, as a link, a folder or anything not a file is in the copy: neither is a file's text.
+pub(crate) async fn diff_sides(
+    copy: CopyToRead,
+    path: &str,
+    from: Option<&str>,
+) -> Result<DiffSides, ServiceError> {
+    let now = segments(path)?;
+    let before = segments(from.unwrap_or(path))?;
+    let Some((name, folders)) = now.split_last() else {
+        return Err(invalid_path());
+    };
+    if !copy.git || before.is_empty() {
+        return Err(invalid_path());
+    }
+    let (root, walk) = copy.opened_as();
+    let folder = open_folder(root, &walk).await?;
+    let base = copy.base.clone();
+    let start = git::start_of(
+        &folder.path,
+        base.as_deref().unwrap_or_default(),
+        &copy.content,
+    )
+    .await
+    .map_err(git_refused)?;
+    let original = match git::entry_at(&folder.path, &start, &before.join("/"), &copy.content)
+        .await
+        .map_err(git_refused)?
+    {
+        None => Side::Absent,
+        Some(entry) if entry.kind == git::TreeEntryKind::File => {
+            let probed = git::blob_at(&folder.path, &entry.id, BINARY_PROBE, &copy.content)
+                .await
+                .map_err(git_refused)?;
+            if probed.contains(&0) {
+                Side::Binary { size: entry.size }
+            } else {
+                Side::Blob(entry.id)
+            }
+        }
+        Some(_) => return Err(invalid_path()),
+    };
+    let (handle, folders, name) = (
+        Arc::clone(&folder.handle),
+        folders
+            .iter()
+            .map(|folder| (*folder).to_owned())
+            .collect::<Vec<_>>(),
+        (*name).to_owned(),
+    );
+    let modified = match blocking(move || open_and_probe_at(&handle, &folders, &name)).await? {
+        Err(Errno::NOENT) => Side::Absent,
+        Err(e) => return Err(refused(e)),
+        Ok(Err(e)) => return Err(e),
+        Ok(Ok(OpenedFile::Binary { size })) => Side::Binary { size },
+        Ok(Ok(OpenedFile::Text(open))) => Side::File(open),
+    };
+    Ok(DiffSides {
+        base,
+        folder: folder.path,
+        content: copy.content,
+        original,
+        modified,
+    })
+}
+
+impl DiffSides {
+    /// Whether a side is text, so the read needs the agent's masker.
+    pub(crate) fn needs_masker(&self) -> bool {
+        self.original.is_text() || self.modified.is_text()
+    }
+
+    /// Each text side read as a file is ([`text_of`]): with `masker`'s margin, masked whole,
+    /// then cut.
+    pub(crate) async fn read(self, masker: &Masker) -> Result<FileDiff, ServiceError> {
+        let Self {
+            base,
+            folder,
+            content,
+            original,
+            modified,
+        } = self;
+        let (limit, asked) = side_limits(masker);
+        let original = match original {
+            Side::Blob(id) => {
+                let read = git::blob_at(&folder, &id, asked, &content)
+                    .await
+                    .map_err(git_refused)?;
+                DiffSide::from(text_within(&read, limit, masker))
+            }
+            other => other.without_text(),
+        };
+        let modified = match modified {
+            Side::File(open) => {
+                DiffSide::from(text_within(&open.read(asked).await?, limit, masker))
+            }
+            other => other.without_text(),
+        };
+        Ok(FileDiff {
+            base,
+            original,
+            modified,
+        })
     }
 }
 

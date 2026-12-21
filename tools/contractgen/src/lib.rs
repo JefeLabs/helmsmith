@@ -14,8 +14,8 @@ use helmsmith_protocol::agent::{
     SetSourceControlRequest, TurnMode,
 };
 use helmsmith_protocol::agent_files::{
-    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FileText,
-    FolderEntry, FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, DiffSide, EntryKind, FileDiff,
+    FileText, FolderEntry, FolderListing,
 };
 use helmsmith_protocol::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
@@ -233,6 +233,7 @@ macro_rules! wire_types {
             DeleteFlowRequest,
             DeliverAnswer,
             Delivery,
+            DiffSide,
             EditItemRequest,
             Effort,
             EngineState,
@@ -246,6 +247,7 @@ macro_rules! wire_types {
             FeedbackRequest,
             FeedbackSettings,
             FeedbackTargets,
+            FileDiff,
             FileText,
             FlowErrorBody,
             FlowList,

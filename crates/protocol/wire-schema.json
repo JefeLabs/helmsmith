@@ -59,6 +59,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/agents/{id}/diff"
+    },
+    {
+      "method": "GET",
       "path": "/v1/agents/{id}/file"
     },
     {
@@ -5921,6 +5925,63 @@
       ],
       "title": "Delivery",
       "type": "object"
+    },
+    "DiffSide": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One side of a changed file, as `GET /v1/agents/{id}/diff` answers it: its text, masked and\ncut as [`FileText`]'s, a binary file's size, or `absent` (the side of an added file before\nit, or of a deleted file after it).",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "text",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "binary",
+              "type": "string"
+            },
+            "size": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "absent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "DiffSide"
     },
     "EditItemRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -15628,6 +15689,87 @@
         "agent_browser"
       ],
       "title": "FeedbackTargets",
+      "type": "object"
+    },
+    "FileDiff": {
+      "$defs": {
+        "DiffSide": {
+          "description": "One side of a changed file, as `GET /v1/agents/{id}/diff` answers it: its text, masked and\ncut as [`FileText`]'s, a binary file's size, or `absent` (the side of an added file before\nit, or of a deleted file after it).",
+          "oneOf": [
+            {
+              "properties": {
+                "kind": {
+                  "const": "text",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "truncated"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "binary",
+                  "type": "string"
+                },
+                "size": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "absent",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Both sides of one changed file of a working copy: `original` as the copy's changes count\nit from (its `base`), `modified` the file as it is now.",
+      "properties": {
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modified": {
+          "$ref": "#/$defs/DiffSide"
+        },
+        "original": {
+          "$ref": "#/$defs/DiffSide"
+        }
+      },
+      "required": [
+        "original",
+        "modified"
+      ],
+      "title": "FileDiff",
       "type": "object"
     },
     "FileText": {

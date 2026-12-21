@@ -7,7 +7,7 @@ use helmsmith_protocol::agent::{
     CloseAgentRequest, CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
     SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
-use helmsmith_protocol::agent_files::{AgentChanges, FileText, FolderListing};
+use helmsmith_protocol::agent_files::{AgentChanges, FileDiff, FileText, FolderListing};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::sandbox::{SandboxRecord, SandboxRecordRow};
 
@@ -265,6 +265,27 @@ impl Client {
     /// `agent_env_unresolved`, `program_held`), or the transport's.
     pub async fn agent_file(&self, id: AgentId, path: &str) -> Result<FileText, ClientError> {
         let url = self.segments_url(&format!("/v1/agents/{id}/file"), &[], &[("path", path)])?;
+        self.fetch_read(self.http.get(url)).await
+    }
+
+    /// Both sides of one changed file of the agent's working copy `copy`: `path` from the
+    /// copy's folder, `from` a renamed file's path before. Each side masked and cut as
+    /// [`Client::agent_file`]'s text, or a binary file's size, or absent.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::agent_file`]; `invalid_path` also for a copy that is not one of the
+    /// agent's, or has no source control.
+    pub async fn agent_diff(
+        &self,
+        id: AgentId,
+        copy: &str,
+        path: &str,
+        from: Option<&str>,
+    ) -> Result<FileDiff, ClientError> {
+        let mut params = vec![("copy", copy), ("path", path)];
+        params.extend(from.map(|from| ("from", from)));
+        let url = self.segments_url(&format!("/v1/agents/{id}/diff"), &[], &params)?;
         self.fetch_read(self.http.get(url)).await
     }
 

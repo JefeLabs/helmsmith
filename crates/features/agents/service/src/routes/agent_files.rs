@@ -5,15 +5,20 @@ use axum::extract::State;
 use axum::http::Uri;
 use axum::routing::get;
 use axum::{Json, Router};
+use helmsmith_contracts::secret::agent_env::AgentEnv;
+use helmsmith_kernel::mask::Masker;
 use helmsmith_protocol::agent::{Agent, Repo};
-use helmsmith_protocol::agent_files::{AgentChanges, FileText, FolderListing, MAX_FILE_TEXT};
+use helmsmith_protocol::agent_files::{
+    AgentChanges, FileDiff, FileText, FolderListing, MAX_FILE_TEXT,
+};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::Intent;
+use std::sync::Arc;
 
 use super::agents::AgentRoutes;
 use crate::agent_files::{
-    changes_of, invalid_path, list_folder_of, open_text, text_of, CopyToRead, FilesRefusal,
-    OpenedFile,
+    changes_of, diff_sides, invalid_path, list_folder_of, open_text, text_of, CopyToRead,
+    FilesRefusal, OpenedFile,
 };
 use crate::ServiceError;
 use helmsmith_kernel::git;
@@ -46,6 +51,7 @@ pub fn routes(state: AgentRoutes) -> Router {
     Router::new()
         .route("/v1/agents/{id}/files", get(agent_files))
         .route("/v1/agents/{id}/file", get(agent_file))
+        .route("/v1/agents/{id}/diff", get(agent_diff))
         .route("/v1/agents/{id}/changes", get(agent_changes))
         .with_state(state)
 }
@@ -105,6 +111,64 @@ pub(super) async fn agent_file(
     let whole = read.len() <= limit;
     let read = read.get(..limit).unwrap_or(&read);
     Ok(Json(text_of(read, whole, &masker)))
+}
+
+/// `GET /v1/agents/{id}/diff?copy=<name>&path=<rel>[&from=<rel>]`: both sides of one changed
+/// file of one working copy, each key given once. `copy` names one of the copies the changes
+/// route reads, under source control; `path` (and `from`, a renamed file's path before) is
+/// relative to it. Both sides are checked and probed first; the agent's masker
+/// ([`AgentService::masker_of`]) is asked only when a side is text, outside the read's time.
+/// Each text side is masked whole, then cut. No log line holds a path or a copy's name.
+///
+/// [`AgentService::masker_of`]: crate::AgentService::masker_of
+pub(super) async fn agent_diff(
+    State(s): State<AgentRoutes>,
+    ApiPath(id): ApiPath<String>,
+    uri: Uri,
+) -> Result<Json<FileDiff>, ApiError> {
+    let (agent, repo) = readable_agent(&s, &id).await?;
+    let asked = diff_query(&uri)?;
+    let copies = if agent.has_set {
+        set_copies(&s, &agent).await?
+    } else {
+        vec![own_copy(&s, &agent, &repo).await?]
+    };
+    let copy = copies
+        .into_iter()
+        .find(|copy| copy.name == asked.copy)
+        .ok_or_else(invalid_path)?;
+    let sides = in_time(diff_sides(copy, &asked.path, asked.from.as_deref())).await?;
+    let masker = if sides.needs_masker() {
+        s.service.masker_of(&agent).await?
+    } else {
+        Arc::new(Masker::new(&AgentEnv::default()))
+    };
+    in_time(sides.read(&masker)).await.map(Json)
+}
+
+/// The diff route's query: each key at most once, `copy` and `path` empty when absent (and so
+/// refused), and a key it does not know passed over.
+struct DiffQuery {
+    copy: String,
+    path: String,
+    from: Option<String>,
+}
+
+fn diff_query(uri: &Uri) -> Result<DiffQuery, ApiError> {
+    let (mut copy, mut path, mut from) = (None, None, None);
+    for (key, value) in query_pairs(uri, "")? {
+        match key.as_str() {
+            "copy" => once(&mut copy, value)?,
+            "path" => once(&mut path, value)?,
+            "from" => once(&mut from, value)?,
+            _ => {}
+        }
+    }
+    Ok(DiffQuery {
+        copy: copy.unwrap_or_default(),
+        path: path.unwrap_or_default(),
+        from,
+    })
 }
 
 /// `GET /v1/agents/{id}/changes`: what each of the agent's working copies changes since it

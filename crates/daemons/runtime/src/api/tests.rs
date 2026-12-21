@@ -1044,6 +1044,7 @@ mod every_route {
         ("GET", "/v1/agents/x/sandbox-records/x"),
         ("GET", "/v1/agents/x/files"),
         ("GET", "/v1/agents/x/file"),
+        ("GET", "/v1/agents/x/diff"),
         ("GET", "/v1/agents/x/changes"),
         ("GET", "/v1/agents/x/pull-request"),
         ("POST", "/v1/agents/x/pull-request"),

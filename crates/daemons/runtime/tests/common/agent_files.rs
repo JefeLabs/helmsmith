@@ -247,6 +247,12 @@ pub fn file(id: AgentId, path: &str) -> String {
     format!("/v1/agents/{id}/file?path={path}")
 }
 
+/// The diff route of agent `id`: `path` in copy `copy`, read from `from` before a rename.
+pub fn diff(id: AgentId, copy: &str, path: &str, from: Option<&str>) -> String {
+    let from = from.map(|from| format!("&from={from}")).unwrap_or_default();
+    format!("/v1/agents/{id}/diff?copy={copy}&path={path}{from}")
+}
+
 /// The changes route of agent `id`.
 pub fn changes(id: AgentId) -> String {
     format!("/v1/agents/{id}/changes")

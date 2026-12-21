@@ -1,6 +1,7 @@
 //! One folder of an agent's folder, as `GET /v1/agents/{id}/files` answers it, one file of it,
-//! as `GET /v1/agents/{id}/file` answers it, and what the agent's branch changes, as
-//! `GET /v1/agents/{id}/changes` answers it.
+//! as `GET /v1/agents/{id}/file` answers it, what the agent's branch changes, as
+//! `GET /v1/agents/{id}/changes` answers it, and both sides of one changed file, as
+//! `GET /v1/agents/{id}/diff` answers them.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,37 @@ pub const MAX_FILE_TEXT: usize = 1_048_576;
 pub enum FileText {
     Text { text: String, truncated: bool },
     Binary { size: u64 },
+}
+
+/// One side of a changed file, as `GET /v1/agents/{id}/diff` answers it: its text, masked and
+/// cut as [`FileText`]'s, a binary file's size, or `absent` (the side of an added file before
+/// it, or of a deleted file after it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DiffSide {
+    Text { text: String, truncated: bool },
+    Binary { size: u64 },
+    Absent,
+}
+
+impl From<FileText> for DiffSide {
+    fn from(text: FileText) -> Self {
+        match text {
+            FileText::Text { text, truncated } => Self::Text { text, truncated },
+            FileText::Binary { size } => Self::Binary { size },
+        }
+    }
+}
+
+/// Both sides of one changed file of a working copy: `original` as the copy's changes count
+/// it from (its `base`), `modified` the file as it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FileDiff {
+    pub base: Option<String>,
+    pub original: DiffSide,
+    pub modified: DiffSide,
 }
 
 /// What an entry of a folder is. A link is never followed: it is listed as a link, whatever
@@ -185,6 +217,33 @@ mod tests {
             );
             assert_eq!(serde_json::to_value(&text).unwrap(), wire);
         }
+    }
+
+    #[test]
+    fn a_diff_s_sides_round_trip() {
+        let diff = FileDiff {
+            base: Some("main".into()),
+            original: DiffSide::Absent,
+            modified: DiffSide::from(FileText::Binary { size: 3 }),
+        };
+        let wire = json!({
+            "base": "main",
+            "original": {"kind": "absent"},
+            "modified": {"kind": "binary", "size": 3},
+        });
+        assert_eq!(serde_json::to_value(&diff).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<FileDiff>(wire).unwrap(), diff);
+        let text = FileText::Text {
+            text: "a".into(),
+            truncated: true,
+        };
+        assert_eq!(
+            DiffSide::from(text),
+            DiffSide::Text {
+                text: "a".into(),
+                truncated: true
+            }
+        );
     }
 
     #[test]
