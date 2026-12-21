@@ -21,6 +21,9 @@ use crate::desktop_model::data_folder::{
 };
 use crate::workspaces::WorkspaceList;
 
+/// What the card says when a daemon could not be stopped, for a reason
+/// other than that it did not stop.
+const STOP_FAILED: &str = "A daemon could not be stopped.";
 /// The longest the app waits for a daemon to stop before a move.
 const STOP_WITHIN: Duration = Duration::from_secs(30);
 
@@ -152,20 +155,22 @@ impl MoveSteps for DaemonSteps {
                 let stopped = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| {
+                        tracing::warn!(kind = ?e.kind(), "a daemon could not be stopped");
+                        STOP_FAILED.to_owned()
+                    })
                     .and_then(|runtime| {
                         runtime
                             .block_on(helmsmith_client::stop_daemon(&home, STOP_WITHIN))
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| stop_failure(&e))
                     });
                 let _ = tx.send(stopped);
             });
         async move {
             if started.is_err() {
-                return Err("A daemon could not be stopped.".to_owned());
+                return Err(STOP_FAILED.to_owned());
             }
-            rx.await
-                .unwrap_or_else(|_| Err("A daemon could not be stopped.".to_owned()))
+            rx.await.unwrap_or_else(|_| Err(STOP_FAILED.to_owned()))
         }
         .boxed_local()
     }
@@ -201,5 +206,58 @@ impl MoveSteps for DaemonSteps {
                 .unwrap_or_else(|_| Err("The daemon's program could not be run.".to_owned()))
         }
         .boxed_local()
+    }
+}
+
+/// What the card says when a daemon could not be stopped: the client's
+/// sentence that it did not stop, which names no path, or else a fixed one,
+/// with only the error's kind logged (the client's other errors name a
+/// path).
+fn stop_failure(e: &helmsmith_client::EnsureError) -> String {
+    use helmsmith_client::EnsureError;
+    match e {
+        EnsureError::DaemonDidNotStop => e.to_string(),
+        EnsureError::Io { what, source, .. } => {
+            tracing::warn!(what, kind = ?source.kind(), "a daemon could not be stopped");
+            STOP_FAILED.to_owned()
+        }
+        _ => {
+            tracing::warn!("a daemon could not be stopped");
+            STOP_FAILED.to_owned()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use helmsmith_client::EnsureError;
+
+    use super::stop_failure;
+
+    /// The card says why a daemon did not stop in a sentence that names no
+    /// path, whatever the client's error held.
+    #[test]
+    fn a_daemon_that_could_not_be_stopped_is_said_with_no_path() {
+        let place = "/path/to/home/run/daemon.lock";
+        for e in [
+            EnsureError::Io {
+                what: "could not probe",
+                path: PathBuf::from(place),
+                source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            },
+            EnsureError::StartTimeout {
+                log: PathBuf::from(place),
+            },
+        ] {
+            let said = stop_failure(&e);
+            assert!(!said.contains("/path/to"), "a sentence names a path");
+            assert_eq!(said, "A daemon could not be stopped.");
+        }
+        assert_eq!(
+            stop_failure(&EnsureError::DaemonDidNotStop),
+            EnsureError::DaemonDidNotStop.to_string()
+        );
     }
 }
