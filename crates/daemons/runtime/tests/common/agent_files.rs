@@ -5,18 +5,22 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use chrono::Utc;
+use helmsmith_plugin_host::Secret;
 use helmsmith_protocol::agent::{Agent, Repo, SourceControl};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_runtime::events::EventBus;
 use helmsmith_runtime::git::{programs_to_test, with_git_program};
 use helmsmith_runtime::repositories::rows::repos::RepoRows;
+use helmsmith_runtime::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use helmsmith_runtime::store::Store;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::hosts::{agent_with, api, manager, Api};
+use super::hosts::{agent_with, api_with_env, manager, Api};
 
 /// The daemon's git in these tests. The daemon takes `GIT_CONFIG_*` out of what git is given,
 /// so the stand-in keeps git from the system's and the user's configuration itself. It notes
@@ -42,8 +46,59 @@ pub struct World {
     pub api: Api,
 }
 
+/// An environment that answers one fixed set of variables, and counts how many times it was
+/// asked.
+pub struct FixedEnv {
+    vars: Vec<(&'static str, String)>,
+    pub reads: Arc<AtomicUsize>,
+}
+
+impl FixedEnv {
+    pub fn new(vars: Vec<(&'static str, String)>) -> Arc<FixedEnv> {
+        Arc::new(FixedEnv {
+            vars,
+            reads: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    /// How many times the environment was asked.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentEnvSource for FixedEnv {
+    async fn container_git(&self) -> Result<Option<GitCredential>, String> {
+        Ok(None)
+    }
+
+    async fn container_git_host(&self) -> Option<String> {
+        None
+    }
+
+    async fn agent_env(&self) -> Result<AgentEnv, String> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        Ok(AgentEnv::new(
+            self.vars
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), Secret::new(value.clone())))
+                .collect(),
+        ))
+    }
+}
+
 impl World {
     pub async fn new() -> World {
+        Self::with(None).await
+    }
+
+    /// The world, with `env` as the agents' environment.
+    pub async fn with_env(env: Arc<dyn AgentEnvSource>) -> World {
+        Self::with(Some(env)).await
+    }
+
+    async fn with(env: Option<Arc<dyn AgentEnvSource>>) -> World {
         let tmp = TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
         let root = tmp
             .path()
@@ -67,7 +122,7 @@ impl World {
             .unwrap_or_else(|e| panic!("no store: {e:?}"));
         let bus = EventBus::new(64);
         let manager = manager(&store, &bus, &root.join("finder"), Vec::new()).await;
-        let api = api(&store, &bus, &manager);
+        let api = api_with_env(&store, &bus, &manager, env);
         World {
             _tmp: tmp,
             root,
@@ -187,6 +242,11 @@ pub fn files(id: AgentId, path: &str) -> String {
     }
 }
 
+/// The file route of agent `id`, with `?path=<path>` (already encoded).
+pub fn file(id: AgentId, path: &str) -> String {
+    format!("/v1/agents/{id}/file?path={path}")
+}
+
 /// The changes route of agent `id`.
 pub fn changes(id: AgentId) -> String {
     format!("/v1/agents/{id}/changes")
@@ -204,6 +264,15 @@ pub fn first_copy(answer: (u16, Value)) -> (u16, Value) {
 /// Writes `text` to `<dir>/<name>`.
 pub fn write(dir: &Path, name: &str, text: impl AsRef<[u8]>) {
     std::fs::write(dir.join(name), text).unwrap_or_else(|e| panic!("no file: {e}"));
+}
+
+/// Writes `bytes` to `<dir>/<name>`, making its folders.
+pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) {
+    let path = dir.join(name);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("no folder: {e}"));
+    }
+    std::fs::write(path, bytes).unwrap_or_else(|e| panic!("no file: {e}"));
 }
 
 /// The folder `<dir>/<name>`, made.

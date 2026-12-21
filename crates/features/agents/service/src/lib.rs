@@ -159,6 +159,41 @@ pub(crate) struct Inner {
     pub(crate) turn_stops: std::sync::Mutex<HashMap<AgentId, turn_watch::TurnStop>>,
     /// How many step merges found their repository's git lock held.
     pub(crate) git_lock_waits: std::sync::atomic::AtomicUsize,
+    /// By agent, the masker its file reads use ([`AgentService::masker_of`]).
+    pub(crate) maskers: KeptMaskers,
+}
+
+/// By agent, the masker of its latest turn, or the one a file read resolved before any turn:
+/// kept only while the agent is open. It holds the environment's values, so it has no
+/// `Debug` and is never written anywhere; a daemon that stops drops them all.
+#[derive(Default)]
+pub(crate) struct KeptMaskers(std::sync::Mutex<HashMap<AgentId, Arc<Masker>>>);
+
+impl KeptMaskers {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Arc<Masker>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn get(&self, agent: AgentId) -> Option<Arc<Masker>> {
+        self.map().get(&agent).cloned()
+    }
+
+    /// Keeps `masker` as `agent`'s, in place of any other: a turn's start.
+    pub(crate) fn keep(&self, agent: AgentId, masker: Arc<Masker>) {
+        self.map().insert(agent, masker);
+    }
+
+    /// Keeps `masker` as `agent`'s unless it has one already, and answers the one kept: a
+    /// turn that began meanwhile keeps its newer one.
+    fn keep_unless_kept(&self, agent: AgentId, masker: Arc<Masker>) -> Arc<Masker> {
+        Arc::clone(self.map().entry(agent).or_insert(masker))
+    }
+
+    pub(crate) fn forget(&self, agent: AgentId) {
+        self.map().remove(&agent);
+    }
 }
 
 /// The start gates, one for each program, made once with the service: no
@@ -431,6 +466,7 @@ impl AgentService {
                 turn_watch: std::sync::Mutex::default(),
                 turn_stops: std::sync::Mutex::default(),
                 git_lock_waits: std::sync::atomic::AtomicUsize::new(0),
+                maskers: KeptMaskers::default(),
             }),
         }
     }
@@ -509,7 +545,8 @@ impl AgentService {
     /// sign-in that is gone).
     ///
     /// The source is asked each time: nothing of an environment is kept from
-    /// one call to the next. Without a source, no variables.
+    /// one call to the next. Without a source, no variables. [`Self::masker_of`]
+    /// keeps a masker made from it while its agent is open.
     ///
     /// Resolved for `program`'s agents: a variable the sign-in rules give to
     /// ANOTHER program is not resolved at all (its command or reference
@@ -541,6 +578,47 @@ impl AgentService {
             // and not kept, an intent stays queued).
             Err(EnvRefusal::Held(sentence)) => Err(ServiceError::ProgramHeld(sentence)),
         }
+    }
+
+    /// The masker `agent`'s file reads use: its latest turn's; with none, the environment
+    /// resolved once, as a turn's start resolves it, and kept while the agent is open. A read
+    /// that resolves while its agent closes keeps nothing.
+    ///
+    /// # Errors
+    ///
+    /// `ProgramHeld` or `AgentEnvUnresolved`, as a turn's start; the store's error when the
+    /// agent's row cannot be read again.
+    pub async fn masker_of(&self, agent: &Agent) -> Result<Arc<Masker>, ServiceError> {
+        if let Some(kept) = self.inner.maskers.get(agent.id) {
+            return Ok(kept);
+        }
+        if let Some(programs) = self.programs() {
+            // A message's use: a probing program lets it through, and no claim is taken.
+            if let Err(held) = programs.admit(agent.program, Use::Message) {
+                return Err(ServiceError::ProgramHeld(refusal_sentence(
+                    agent.program,
+                    held,
+                )));
+            }
+        }
+        let env = self.agent_env(agent.program).await?;
+        let kept = self
+            .inner
+            .maskers
+            .keep_unless_kept(agent.id, Arc::new(Masker::new(&env)));
+        let open = crate::rows::agents::AgentRows::get_agent(&self.inner.store, agent.id)
+            .await?
+            .is_some_and(|row| row.closed_at.is_none());
+        if !open {
+            self.inner.maskers.forget(agent.id);
+        }
+        Ok(kept)
+    }
+
+    /// How many agents have a kept masker.
+    #[cfg(test)]
+    pub(crate) fn kept_maskers(&self) -> usize {
+        self.inner.maskers.map().len()
     }
 }
 

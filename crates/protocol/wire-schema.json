@@ -1,5 +1,5 @@
 {
-  "protocol": 26,
+  "protocol": 27,
   "routes": [
     {
       "method": "POST",
@@ -56,6 +56,10 @@
     {
       "method": "POST",
       "path": "/v1/agents/{id}/deliver"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/{id}/file"
     },
     {
       "method": "GET",
@@ -15625,6 +15629,51 @@
       ],
       "title": "FeedbackTargets",
       "type": "object"
+    },
+    "FileText": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One file of an agent's folder, as `GET /v1/agents/{id}/file` answers it: its text, each\nvalue of the agent's environment in it masked, then cut at [`MAX_FILE_TEXT`] on a\ncharacter's boundary (`truncated`); or, for a file whose first bytes hold a NUL, its size\nin bytes alone.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "text",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "binary",
+              "type": "string"
+            },
+            "size": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "size"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "FileText"
     },
     "FlowErrorBody": {
       "$defs": {

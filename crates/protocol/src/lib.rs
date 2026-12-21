@@ -92,7 +92,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// origin flow_step, and the event flow_run_updated; a working copy's note in
 /// GET /v1/agents/{id}/changes, and GET /v1/agents/{id}/files' refusal
 /// agent_files_conditional_settings.
-pub const PROTOCOL: u32 = 26;
+/// 27: GET /v1/agents/{id}/file and its answer FileText.
+pub const PROTOCOL: u32 = 27;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

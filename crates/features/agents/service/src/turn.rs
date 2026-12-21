@@ -580,6 +580,8 @@ impl AgentService {
         (reservation, stopping): (Reservation, TurnStopping),
     ) {
         let masker = Arc::new(Masker::new(&env));
+        // Kept for the agent's file reads, in place of the one before.
+        self.inner.maskers.keep(id, Arc::clone(&masker));
         let key_turn = self.key_turn(program, mode, &env, &place);
         let mut watch = RunWatch::default();
         // Read before `place` moves into the turn: a container's or a

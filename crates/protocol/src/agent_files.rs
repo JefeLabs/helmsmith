@@ -1,5 +1,6 @@
-//! One folder of an agent's folder, as `GET /v1/agents/{id}/files` answers it, and what the
-//! agent's branch changes, as `GET /v1/agents/{id}/changes` answers it.
+//! One folder of an agent's folder, as `GET /v1/agents/{id}/files` answers it, one file of it,
+//! as `GET /v1/agents/{id}/file` answers it, and what the agent's branch changes, as
+//! `GET /v1/agents/{id}/changes` answers it.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,22 @@ pub const MAX_FOLDER_ENTRIES: usize = 2_000;
 
 /// The most changed files one answer holds; the rest are cut, with `truncated`.
 pub const MAX_CHANGED_FILES: usize = 1_000;
+
+/// The most bytes of one file's text, or of one side of a diff, answered: the rest is cut,
+/// with `truncated`.
+pub const MAX_FILE_TEXT: usize = 1_048_576;
+
+/// One file of an agent's folder, as `GET /v1/agents/{id}/file` answers it: its text, each
+/// value of the agent's environment in it masked, then cut at [`MAX_FILE_TEXT`] on a
+/// character's boundary (`truncated`); or, for a file whose first bytes hold a NUL, its size
+/// in bytes alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileText {
+    Text { text: String, truncated: bool },
+    Binary { size: u64 },
+}
 
 /// What an entry of a folder is. A link is never followed: it is listed as a link, whatever
 /// it points at.
@@ -146,6 +163,29 @@ pub struct AgentChanges {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_file_s_text_and_a_binary_file_round_trip() {
+        for (wire, text) in [
+            (
+                json!({"kind": "text", "text": "a", "truncated": false}),
+                FileText::Text {
+                    text: "a".into(),
+                    truncated: false,
+                },
+            ),
+            (
+                json!({"kind": "binary", "size": 3}),
+                FileText::Binary { size: 3 },
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<FileText>(wire.clone()).unwrap(),
+                text
+            );
+            assert_eq!(serde_json::to_value(&text).unwrap(), wire);
+        }
+    }
 
     #[test]
     fn a_folder_entry_without_a_size_has_no_size_key() {

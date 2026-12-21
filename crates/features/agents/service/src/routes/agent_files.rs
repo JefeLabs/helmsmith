@@ -6,12 +6,15 @@ use axum::http::Uri;
 use axum::routing::get;
 use axum::{Json, Router};
 use helmsmith_protocol::agent::{Agent, Repo};
-use helmsmith_protocol::agent_files::{AgentChanges, FolderListing};
+use helmsmith_protocol::agent_files::{AgentChanges, FileText, FolderListing, MAX_FILE_TEXT};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::Intent;
 
 use super::agents::AgentRoutes;
-use crate::agent_files::{changes_of, list_folder_of, CopyToRead, FilesRefusal};
+use crate::agent_files::{
+    changes_of, invalid_path, list_folder_of, open_text, text_of, CopyToRead, FilesRefusal,
+    OpenedFile,
+};
 use crate::ServiceError;
 use helmsmith_kernel::git;
 use helmsmith_kernel::http::{agent_id, once, query_pairs, ApiError, ApiPath};
@@ -42,6 +45,7 @@ pub trait AgentIntents: Send + Sync {
 pub fn routes(state: AgentRoutes) -> Router {
     Router::new()
         .route("/v1/agents/{id}/files", get(agent_files))
+        .route("/v1/agents/{id}/file", get(agent_file))
         .route("/v1/agents/{id}/changes", get(agent_changes))
         .with_state(state)
 }
@@ -69,6 +73,38 @@ pub(super) async fn agent_files(
     in_time(list_folder_of(&agent, &repo, &path, &content))
         .await
         .map(Json)
+}
+
+/// `GET /v1/agents/{id}/file?path=<rel>`: one file of the agent's folder, `path` given once
+/// and not empty. Opened first, never through a link and only a regular file; a file whose
+/// first bytes hold a NUL answers its size alone, and nothing of the agent's environment is
+/// read for it, nor for a path refused. Then the agent's masker ([`AgentService::masker_of`],
+/// outside the read's time, as a turn's start resolves it), and the file's start read with
+/// room for a value cut by [`MAX_FILE_TEXT`]: masked whole, then cut. No log line holds the
+/// path.
+///
+/// [`AgentService::masker_of`]: crate::AgentService::masker_of
+pub(super) async fn agent_file(
+    State(s): State<AgentRoutes>,
+    ApiPath(id): ApiPath<String>,
+    uri: Uri,
+) -> Result<Json<FileText>, ApiError> {
+    let (agent, _) = readable_agent(&s, &id).await?;
+    let path = folder_path(&uri)?;
+    if path.is_empty() {
+        return Err(invalid_path().into());
+    }
+    let open = match in_time(open_text(&agent, &path)).await? {
+        OpenedFile::Binary { size } => return Ok(Json(FileText::Binary { size })),
+        OpenedFile::Text(open) => open,
+    };
+    let masker = s.service.masker_of(&agent).await?;
+    let limit = MAX_FILE_TEXT.saturating_add(masker.longest());
+    let asked = u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX);
+    let read = in_time(open.read(asked)).await?;
+    let whole = read.len() <= limit;
+    let read = read.get(..limit).unwrap_or(&read);
+    Ok(Json(text_of(read, whole, &masker)))
 }
 
 /// `GET /v1/agents/{id}/changes`: what each of the agent's working copies changes since it

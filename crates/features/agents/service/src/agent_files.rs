@@ -1,5 +1,6 @@
-//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what each of
-//! its working copies changes, for `GET /v1/agents/{id}/changes`. A path is relative to the
+//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, one file of it, for
+//! `GET /v1/agents/{id}/file`, and what each of its working copies changes, for
+//! `GET /v1/agents/{id}/changes`. A path is relative to the
 //! agent's folder (or a copy's) and never leaves it; a link is listed and never followed.
 //! The folder itself is found by its path, so a folder that is itself a link is followed to
 //! its target (git runs there too); below it, nothing is followed. It is opened once, and
@@ -18,7 +19,7 @@ use std::time::Duration;
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
-    FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
+    FileText, FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FILE_TEXT, MAX_FOLDER_ENTRIES,
 };
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
@@ -27,6 +28,7 @@ use tokio::io::AsyncReadExt;
 
 use crate::ServiceError;
 use helmsmith_kernel::git::{self, ContentGit, GitError};
+use helmsmith_kernel::mask::Masker;
 
 /// Why the agent's folder is not read: answered with its code, and logged by it alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -475,6 +477,129 @@ fn open_untracked(root: &OwnedFd, path: &str) -> Found {
     }
 }
 
+/// One file of the agent's folder, opened ([`open_text`]).
+pub(crate) enum OpenedFile {
+    /// Its first [`BINARY_PROBE`] bytes hold a NUL: its size in bytes.
+    Binary {
+        size: u64,
+    },
+    Text(OpenText),
+}
+
+/// A text file of the agent's folder, opened, with its first bytes already read.
+pub(crate) struct OpenText {
+    file: std::fs::File,
+    probed: Vec<u8>,
+}
+
+/// The file `path` names in the agent's folder, opened as [`open_untracked`] opens one: each
+/// folder on the way from the one before it and never through a link, the file itself not
+/// through one either, and checked to be a file; then its first [`BINARY_PROBE`] bytes read.
+/// Anything else is refused as the path. Nothing of the agent's environment is read here.
+pub(crate) async fn open_text(agent: &Agent, path: &str) -> Result<OpenedFile, ServiceError> {
+    let segments = segments(path)?;
+    let Some((name, folders)) = segments.split_last() else {
+        return Err(invalid_path());
+    };
+    let root = tokio::fs::canonicalize(&agent.worktree_path)
+        .await
+        .map_err(not_a_folder)?;
+    let (folders, name): (Vec<String>, String) = (
+        folders
+            .iter()
+            .map(|segment| (*segment).to_owned())
+            .collect(),
+        (*name).to_owned(),
+    );
+    blocking(move || open_and_probe(&root, &folders, &name))
+        .await?
+        .map_err(refused)?
+}
+
+/// [`open_text`]'s work, on the blocking pool.
+fn open_and_probe(
+    root: &Path,
+    folders: &[String],
+    name: &str,
+) -> Result<Result<OpenedFile, ServiceError>, Errno> {
+    let folder = walk_from(root, folders)?;
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = rustix::fs::openat(&folder, name, flags, Mode::empty())?;
+    let stat = rustix::fs::fstat(&file)?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Ok(Err(invalid_path()));
+    }
+    let size = u64::try_from(stat.st_size).unwrap_or(0);
+    let mut file = std::fs::File::from(file);
+    let mut probed = Vec::new();
+    let mut start = std::io::Read::take(std::io::Read::by_ref(&mut file), BINARY_PROBE);
+    if let Err(e) = std::io::Read::read_to_end(&mut start, &mut probed) {
+        return Ok(Err(ServiceError::Git(GitError::Io(e))));
+    }
+    if probed.contains(&0) {
+        return Ok(Ok(OpenedFile::Binary { size }));
+    }
+    Ok(Ok(OpenedFile::Text(OpenText { file, probed })))
+}
+
+impl OpenText {
+    /// At most `max` bytes from the file's start, the probed bytes first.
+    pub(crate) async fn read(self, max: u64) -> Result<Vec<u8>, ServiceError> {
+        let Self { file, mut probed } = self;
+        let max_len = usize::try_from(max).unwrap_or(usize::MAX);
+        if probed.len() >= max_len {
+            probed.truncate(max_len);
+            return Ok(probed);
+        }
+        let more = max.saturating_sub(u64::try_from(probed.len()).unwrap_or(u64::MAX));
+        blocking(move || {
+            let mut read = probed;
+            let mut rest = std::io::Read::take(file, more);
+            std::io::Read::read_to_end(&mut rest, &mut read)
+                .map(|_| read)
+                .map_err(|e| ServiceError::Git(GitError::Io(e)))
+        })
+        .await?
+    }
+}
+
+/// The text of `read`, a file's start (all of it when `whole`): each value of `masker`
+/// masked in the whole read first, then cut at [`MAX_FILE_TEXT`] on a character's boundary.
+/// A read that stopped before the file's end may end inside a value, which no mask covers:
+/// its last [`Masker::longest`] bytes are never kept. Bytes that are not UTF-8 are read as
+/// the replacement character; a character the read's end cut is left out.
+pub(crate) fn text_of(read: &[u8], whole: bool, masker: &Masker) -> FileText {
+    let read = if whole {
+        read
+    } else {
+        match std::str::from_utf8(read) {
+            Err(e) if e.error_len().is_none() => &read[..e.valid_up_to()],
+            _ => read,
+        }
+    };
+    let masked = masker.mask(&String::from_utf8_lossy(read));
+    if whole && masked.len() <= MAX_FILE_TEXT {
+        return FileText::Text {
+            text: masked,
+            truncated: false,
+        };
+    }
+    let keep = if whole {
+        MAX_FILE_TEXT
+    } else {
+        MAX_FILE_TEXT.min(masked.len().saturating_sub(masker.longest()))
+    };
+    let at = (0..=keep.min(masked.len()))
+        .rev()
+        .find(|at| masked.is_char_boundary(*at))
+        .unwrap_or(0);
+    FileText::Text {
+        text: masked[..at].to_owned(),
+        truncated: true,
+    }
+}
+
 /// An added file: `lines` added and none removed, or no counts.
 fn added(path: String, lines: Option<u64>) -> ChangedFile {
     ChangedFile {
@@ -538,7 +663,7 @@ async fn lines_of(file: tokio::fs::File, size: u64, limit: u64) -> (Adds, u64) {
     (Adds::Lines(lines), seen)
 }
 
-fn invalid_path() -> ServiceError {
+pub(crate) fn invalid_path() -> ServiceError {
     ServiceError::AgentFiles(FilesRefusal::InvalidPath)
 }
 
