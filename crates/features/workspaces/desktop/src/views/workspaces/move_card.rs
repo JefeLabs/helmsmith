@@ -17,13 +17,13 @@ use gpui_kit::{
 
 use crate::data_folder::MoveSteps as _;
 use crate::data_folder::{
-    after_go_back, after_move, check, forget_old, go_back, move_my_data, offer_intro, warnings,
-    Checked, MoveState, Moved, CHECK_LABEL, DONE_LABEL, FORGOTTEN_TEXT, GO_BACK_LABEL,
+    after_go_back, after_move, check, forget_old, go_back, move_my_data, offer_intro, settled_text,
+    warnings, Checked, MoveState, Moved, CHECK_LABEL, DONE_LABEL, FORGOTTEN_TEXT, GO_BACK_LABEL,
     GO_BACK_WARNING, MOVED_INTRO, MOVE_LABEL, NOTHING_TEXT, QUIT_LABEL, RELEASED_QUIT, SHOW_LABEL,
     TITLE,
 };
 use crate::shell::{Quit, ShowSignIns};
-use crate::shell_state::AppearanceState;
+use crate::shell_state::{AppearanceState, SignInsState};
 use crate::sign_ins_vm::MOVE_SIGN_IN_LABEL;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use helmsmith_desktop::data_folder::{DaemonSteps, DataFolderMove};
@@ -75,6 +75,9 @@ pub struct DataFolderCard {
     stage: Stage,
     /// The open shell's appearance, whose native theme it paints with.
     appearance: Option<WeakEntity<AppearanceState>>,
+    /// The open shell's sign-ins (Settings' section only): while one signs
+    /// in from a folder kept in the old folder, Done's sentence stays.
+    sign_ins: Option<Entity<SignInsState>>,
 }
 
 /// What the card says while it reads the data folder.
@@ -85,29 +88,55 @@ const READING_TEXT: &str = "Reading the data folder…";
 pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
     cx.try_global::<DataFolderMove>()?
         .offers()
-        .then(|| cx.new(|cx| DataFolderCard::new(None, cx)))
+        .then(|| cx.new(|cx| DataFolderCard::new(None, None, cx)))
 }
 
-/// Settings' Data folder section: the card, or the sentence that there is
-/// nothing to offer. Registered only in an app given a data folder.
+/// Settings' Data folder section: the card, or, with nothing to offer,
+/// what the shell's `sign_ins` say of a sign-in folder kept in the old
+/// folder ([`settled_text`]). Registered only in an app given a data folder.
 pub fn data_folder_section(
     appearance: WeakEntity<AppearanceState>,
+    sign_ins: Entity<SignInsState>,
     cx: &mut App,
 ) -> Entity<DataFolderCard> {
-    cx.new(|cx| DataFolderCard::new(Some(appearance), cx))
+    cx.new(|cx| {
+        cx.observe(&sign_ins, |_, _, cx| cx.notify()).detach();
+        DataFolderCard::new(Some(appearance), Some(sign_ins), cx)
+    })
 }
 
 impl DataFolderCard {
     /// The card, which reads what it offers at once: from the disk alone
     /// ([`DataFolderMove::state`]), never from the root, so it can be made
     /// inside an update of the root (a shell is built in one).
-    fn new(appearance: Option<WeakEntity<AppearanceState>>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        appearance: Option<WeakEntity<AppearanceState>>,
+        sign_ins: Option<Entity<SignInsState>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut card = Self {
             stage: Stage::Running(READING_TEXT),
             appearance,
+            sign_ins,
         };
         card.read_state(cx);
         card
+    }
+
+    /// What the card says with nothing to offer: Done's sentence while a
+    /// sign-in still signs in from a folder kept in the old folder, else
+    /// that the data is in Helmsmith's folder.
+    pub fn settled(&self, cx: &App) -> &'static str {
+        let overview = self
+            .sign_ins
+            .as_ref()
+            .and_then(|sign_ins| sign_ins.read(cx).sign_ins().cloned());
+        settled_text(
+            overview
+                .iter()
+                .flat_map(|overview| &overview.sign_ins)
+                .map(|row| row.agents.as_ref().and_then(|agents| agents.kept)),
+        )
     }
 
     /// The appearance it paints with: the open shell's.
@@ -313,6 +342,25 @@ fn show_button() -> Button {
 }
 
 impl DataFolderCard {
+    /// Done's sentence, with Move this sign-in and Show in Finder.
+    fn forgotten_parts(paint: Paint) -> (Div, Div) {
+        (
+            v_flex()
+                .gap_2()
+                .child(line(FORGOTTEN_TEXT, paint.foreground)),
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new(MOVE_SIGN_IN_ID)
+                        .label(MOVE_SIGN_IN_LABEL)
+                        .outline()
+                        .small()
+                        .on_click(|_, _, cx| cx.dispatch_action(&ShowSignIns)),
+                )
+                .child(show_button()),
+        )
+    }
+
     /// The offer: what macOS asks again, what holds the move, Move my data
     /// and Check again.
     fn offer_parts(
@@ -426,18 +474,8 @@ impl DataFolderCard {
                 ),
             ),
             Stage::Moved { moved, failed } => Self::moved_parts(moved, failed.as_ref(), paint, cx),
-            Stage::Forgotten => (
-                body.child(line(FORGOTTEN_TEXT, paint.foreground)),
-                buttons
-                    .child(
-                        Button::new(MOVE_SIGN_IN_ID)
-                            .label(MOVE_SIGN_IN_LABEL)
-                            .outline()
-                            .small()
-                            .on_click(|_, _, cx| cx.dispatch_action(&ShowSignIns)),
-                    )
-                    .child(show_button()),
-            ),
+            Stage::Forgotten => Self::forgotten_parts(paint),
+            Stage::Nothing if self.settled(cx) == FORGOTTEN_TEXT => Self::forgotten_parts(paint),
             Stage::Nothing => (body.child(line(NOTHING_TEXT, paint.muted)), buttons),
         }
     }

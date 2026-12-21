@@ -125,3 +125,56 @@ fn a_shell_made_with_no_features_is_a_mistake(cx: &mut TestAppContext) {
         });
     });
 }
+
+/// Settings' Data folder section, with nothing to offer after a restart:
+/// Done's sentence while a sign-in still signs in from a folder kept in the
+/// old folder, and only that the data is in Helmsmith's folder before the
+/// sign-ins are known.
+#[gpui_kit::test]
+fn the_data_folder_section_keeps_done_s_sentence_while_a_kept_folder_is_stored(
+    cx: &mut TestAppContext,
+) {
+    use common::sign_ins::{claude_row, overview};
+    use helmsmith_desktop_app::accessors::SignInsOf as _;
+    use helmsmith_desktop_app::app::data_folder::DataFolderMove;
+    use helmsmith_desktop_app::app::model::Action;
+    use helmsmith_desktop_app::app::views::workspaces::move_card::data_folder_section;
+    use helmsmith_desktop_model::data_folder::{DataFolder, FORGOTTEN_TEXT, NOTHING_TEXT};
+    use helmsmith_protocol::daemon::HomeKind;
+    use helmsmith_protocol::sign_ins::{KeptFolder, SignInChoice, SignInsOverview};
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let (window, shell) = open_shell(cx, ShellModel::default());
+    let (services, state) = shell.read_with(cx, |shell, _| {
+        (shell.services().clone(), shell.state().clone())
+    });
+    let section = window
+        .update(cx, |_, _, cx| {
+            cx.set_global(DataFolderMove {
+                folder: DataFolder {
+                    user_home: tmp.path().join("user"),
+                    kind: HomeKind::New,
+                },
+                app_home: tmp.path().join("user").join(".helmsmith").join("runtime"),
+                daemon_bin: tmp.path().join("no-helmsmithd"),
+                root: None,
+            });
+            data_folder_section(services.appearance.downgrade(), services.sign_ins(), cx)
+        })
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    cx.run_until_parked();
+    let settled = |cx: &mut TestAppContext| section.read_with(cx, |card, cx| card.settled(cx));
+    assert_eq!(settled(cx), NOTHING_TEXT);
+    let mut row = claude_row(SignInChoice::OwnFolder, &[]);
+    if let Some(agents) = row.agents.as_mut() {
+        agents.kept = Some(KeptFolder::There);
+    }
+    let kept = SignInsOverview {
+        sign_ins: vec![row],
+        ..overview(15)
+    };
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::SignInsLoaded(kept), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(settled(cx), FORGOTTEN_TEXT);
+}

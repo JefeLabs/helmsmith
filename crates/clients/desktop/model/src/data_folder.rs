@@ -19,6 +19,7 @@ use helmsmith_protocol::daemon::{
     HomeKind, MovedFrom, AGENT_WRITABLE_FOLDERS, HELMSMITH_FOLDER, INSTANCE_LOCK_FILE, MOVED_FROM,
     MOVED_TO, OLD_HOME_FOLDER, RUNTIME_FOLDER,
 };
+use helmsmith_protocol::sign_ins::KeptFolder;
 use serde::Deserialize;
 
 use crate::workspaces::{workspace_folder, workspace_ids_on_disk, WorkspaceId, WorkspaceList};
@@ -84,6 +85,17 @@ pub const LEFT_BEHIND: &str = "A removed Workspace's folder had open agents, so 
      old folder.";
 /// What Settings' section says when there is nothing to offer.
 pub const NOTHING_TEXT: &str = "Your data is in Helmsmith's folder.";
+/// What Settings says when there is nothing to offer, from what each
+/// sign-in says of a folder kept in the old folder: Done's sentence while
+/// one is still there, since the old folder then still holds it; else
+/// [`NOTHING_TEXT`].
+pub fn settled_text(kept: impl IntoIterator<Item = Option<KeptFolder>>) -> &'static str {
+    if kept.into_iter().any(|kept| kept == Some(KeptFolder::There)) {
+        FORGOTTEN_TEXT
+    } else {
+        NOTHING_TEXT
+    }
+}
 /// The buttons.
 pub const MOVE_LABEL: &str = "Move my data";
 pub const CHECK_LABEL: &str = "Check again";

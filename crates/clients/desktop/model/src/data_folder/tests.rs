@@ -877,3 +877,18 @@ fn the_moved_intro_agrees_with_done() {
          your kept sign-in folders and the move's backups."
     );
 }
+
+/// With nothing to offer, Settings still says Done's sentence while a
+/// sign-in folder kept in the old folder is still there; once none is (each
+/// moved, or never kept), only that the data is in Helmsmith's folder.
+#[test]
+fn settled_says_done_s_sentence_while_a_kept_sign_in_folder_is_there() {
+    use helmsmith_protocol::sign_ins::KeptFolder;
+    assert_eq!(
+        settled_text([None, Some(KeptFolder::There)]),
+        FORGOTTEN_TEXT
+    );
+    assert_eq!(settled_text([None, None]), NOTHING_TEXT);
+    assert_eq!(settled_text([Some(KeptFolder::Gone)]), NOTHING_TEXT);
+    assert_eq!(settled_text([]), NOTHING_TEXT);
+}
