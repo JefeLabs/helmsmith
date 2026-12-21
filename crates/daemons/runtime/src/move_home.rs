@@ -12,7 +12,10 @@
 //!    it is, and the report lists it;
 //! 2. backs each home's databases up with `VACUUM INTO`, and its `app-*.json`
 //!    files and `secrets.toml` by copy, into the plan's backups folder;
-//! 3. copies each home into `<new>.moving-<time>`, leaving out `run/`,
+//! 3. copies each home's own entries ([`home_entry`]: the old home's folder
+//!    is shared with other tools) into `<new>.moving-<time>`; another
+//!    tool's entry is neither copied nor searched, stays as it is, and the
+//!    report lists it. It leaves out `run/`,
 //!    `tmp/`, `backups/`, `mise/` and the sign-in folders `claude-config/`
 //!    and `agy-home/`, which stay where they are; modes are kept and links
 //!    are copied as links, never followed (one whose target is an absolute
@@ -57,7 +60,9 @@ use crate::sign_ins::record::{self, RECORD_VERSION, SIGN_INS_KEY};
 use crate::store::{Store, StoreError};
 use helmsmith_protocol::agent::AgentProgram;
 pub use helmsmith_protocol::daemon::MovedFrom;
-use helmsmith_protocol::daemon::{NestedMove, INSTANCE_LOCK_FILE, MOVED_FROM, MOVED_TO};
+use helmsmith_protocol::daemon::{
+    home_entry, HomeEntry, NestedMove, INSTANCE_LOCK_FILE, MOVED_FROM, MOVED_TO,
+};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sign_ins::SignInChoice;
 
@@ -171,6 +176,10 @@ pub struct MoveReport {
     /// The folders the plan left behind ([`MovePlan::left`]), still in the
     /// old home.
     pub left_behind: Vec<PathBuf>,
+    /// Other tools' files, left as they are: each entry of an old home
+    /// that is not the home's own, and each folder only part of which is
+    /// ([`helmsmith_protocol::daemon::home_entry`]).
+    pub other_tools: Vec<PathBuf>,
     /// The switch was made, but a step after it (an old home's `moved-to`)
     /// failed: the move is done, and the next start on the new home
     /// finishes it.
@@ -535,10 +544,10 @@ struct NestedHomes {
 /// The homes nested under `top` (never `top` itself), sorted, each known by
 /// what it holds ([`is_a_home`]), never by its folder's name. Links are
 /// never followed. In `top`, in each of `roots` and in each home found,
-/// neither what a home leaves out of its copy nor a folder an agent can
-/// write in ([`Paths::agent_writable_dirs`]) is searched: a home planted
-/// there by an agent is never found. A folder of `skip` is not searched at
-/// all.
+/// neither what a home leaves out of its copy, nor a folder an agent can
+/// write in ([`Paths::agent_writable_dirs`]), nor another tool's entry
+/// ([`own_entry`]) is searched: a home planted there by an agent is never
+/// found. A folder of `skip` is not searched at all.
 fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<NestedHomes> {
     let mut found: Vec<PathBuf> = Vec::new();
     let mut incomplete: Vec<PathBuf> = Vec::new();
@@ -562,7 +571,8 @@ fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<N
             let entry = entry?;
             let name = entry.file_name();
             let not_searched = LEFT_OUT.contains(&name.to_string_lossy().as_ref())
-                || agents.contains(&entry.path());
+                || agents.contains(&entry.path())
+                || own_entry(&folder, &name, roots).is_none();
             if is_root && not_searched {
                 continue;
             }
@@ -577,6 +587,25 @@ fn nested_homes(top: &Path, roots: &[PathBuf], skip: &[PathBuf]) -> io::Result<N
         homes: found,
         incomplete,
     })
+}
+
+/// How much of the entry `name` of the home `root` is the home's own
+/// ([`home_entry`]): the whole of one that holds another of `homes` (a home
+/// the plan names), since that home is moved through it; `None` for
+/// another tool's.
+fn own_entry<'a>(
+    root: &Path,
+    name: &std::ffi::OsStr,
+    homes: impl IntoIterator<Item = &'a PathBuf>,
+) -> Option<HomeEntry> {
+    let entry = root.join(name);
+    if homes
+        .into_iter()
+        .any(|home| home != root && home.starts_with(&entry))
+    {
+        return Some(HomeEntry::Whole);
+    }
+    home_entry(&name.to_string_lossy())
 }
 
 /// Whether `folder` looks like a home: it holds something named as a state
@@ -1001,30 +1030,78 @@ impl Copy<'_> {
                 self.report.left_behind.push(source);
                 continue;
             }
-            let kind = fs::symlink_metadata(&source)?.file_type();
-            if kind.is_symlink() {
-                let points_to = fs::read_link(&source)?;
-                if points_to.is_absolute()
-                    && self.old_forms.iter().any(|old| points_to.starts_with(old))
-                {
-                    let (from, to) = self.tops;
-                    self.report.listed.push(PathFound {
-                        home: to.to_path_buf(),
-                        place: source
-                            .strip_prefix(from)
-                            .unwrap_or(&source)
-                            .to_string_lossy()
-                            .into_owned(),
-                    });
+            if is_root {
+                match own_entry(from, &name, self.roots) {
+                    None => {
+                        self.report.other_tools.push(source);
+                        continue;
+                    }
+                    Some(HomeEntry::Only(parts)) => {
+                        self.part(&source, &target, parts)?;
+                        continue;
+                    }
+                    Some(HomeEntry::Whole) => {}
                 }
-                link(&points_to, &target)?;
-                self.counted()?;
-            } else if kind.is_dir() {
-                self.tree(&source, &target)?;
-            } else if kind.is_file() {
-                fs::copy(&source, &target)?;
-                self.counted()?;
             }
+            self.entry(&source, &target)?;
+        }
+        Ok(())
+    }
+
+    /// Copies of the folder `from` only its entries named in `parts`, to
+    /// the new folder `to`; the folder is listed with the other tools'
+    /// files when it holds anything else. One that is not a folder is
+    /// another tool's.
+    fn part(&mut self, from: &Path, to: &Path, parts: &[&str]) -> Result<(), MoveError> {
+        if !fs::symlink_metadata(from)?.is_dir() {
+            self.report.other_tools.push(from.to_path_buf());
+            return Ok(());
+        }
+        fs::create_dir(to)?;
+        fs::set_permissions(to, fs::metadata(from)?.permissions())?;
+        let mut entries: Vec<_> = fs::read_dir(from)?.collect::<Result<_, _>>()?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        let mut others = false;
+        for entry in entries {
+            let name = entry.file_name();
+            if parts.contains(&name.to_string_lossy().as_ref()) {
+                self.entry(&entry.path(), &to.join(&name))?;
+            } else {
+                others = true;
+            }
+        }
+        if others {
+            self.report.other_tools.push(from.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// Copies the entry `source` to `target`: a link as it is (listed when
+    /// it points into an old home), a folder with [`Copy::tree`], a file.
+    fn entry(&mut self, source: &Path, target: &Path) -> Result<(), MoveError> {
+        let kind = fs::symlink_metadata(source)?.file_type();
+        if kind.is_symlink() {
+            let points_to = fs::read_link(source)?;
+            if points_to.is_absolute()
+                && self.old_forms.iter().any(|old| points_to.starts_with(old))
+            {
+                let (from, to) = self.tops;
+                self.report.listed.push(PathFound {
+                    home: to.to_path_buf(),
+                    place: source
+                        .strip_prefix(from)
+                        .unwrap_or(source)
+                        .to_string_lossy()
+                        .into_owned(),
+                });
+            }
+            link(&points_to, target)?;
+            self.counted()?;
+        } else if kind.is_dir() {
+            self.tree(source, target)?;
+        } else if kind.is_file() {
+            fs::copy(source, target)?;
+            self.counted()?;
         }
         Ok(())
     }

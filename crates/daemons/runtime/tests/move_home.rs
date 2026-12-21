@@ -65,7 +65,7 @@ impl User {
         )
         .unwrap_or_else(|e| panic!("{e}"));
         #[cfg(unix)]
-        std::os::unix::fs::symlink("plugins/shop", old.join("shop-link"))
+        std::os::unix::fs::symlink("shop", old.join("plugins").join("shop-link"))
             .unwrap_or_else(|e| panic!("{e}"));
         user
     }
@@ -728,12 +728,12 @@ async fn the_move_copies_verifies_and_marks_each_home() {
     assert!(user.old().join("claude-config").join("stand-in").is_file());
     #[cfg(unix)]
     {
-        let link = fs::symlink_metadata(user.new_home().join("shop-link"))
+        let link = fs::symlink_metadata(user.new_home().join("plugins").join("shop-link"))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(link.file_type().is_symlink(), "a link was followed");
         assert_eq!(
-            fs::read_link(user.new_home().join("shop-link")).ok(),
-            Some(PathBuf::from("plugins/shop"))
+            fs::read_link(user.new_home().join("plugins").join("shop-link")).ok(),
+            Some(PathBuf::from("shop"))
         );
     }
     let (home, kind) = user.resolved();
@@ -750,9 +750,121 @@ async fn the_move_copies_verifies_and_marks_each_home() {
     }
 }
 
+/// Every file under each of `paths` (a folder or a file) and its bytes.
+fn snapshot_of(paths: &[PathBuf]) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    for path in paths {
+        if path.is_dir() {
+            all.extend(snapshot(path));
+        } else {
+            all.insert(path.clone(), fs::read(path).unwrap_or_default());
+        }
+    }
+    all
+}
+
+/// Each of `paths` from `dir`, as text.
+fn names_in(dir: &Path, paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|path| path.strip_prefix(dir).unwrap_or(path).display().to_string())
+        .collect()
+}
+
+/// The old home's folder is shared with other tools: an entry that is
+/// not a home's own is neither copied nor searched, stays byte for byte,
+/// and is listed. In `logs/`, only agy's logs are the home's.
+#[tokio::test]
+async fn only_a_home_s_own_entries_are_moved_and_other_tools_files_are_listed() {
+    let user = User::new();
+    let old = user.old();
+    let naming_the_home = format!("{{\"root\": \"{}\"}}\n", old.display());
+    let folders = [
+        "agents",
+        "avatars",
+        "config",
+        "queue",
+        "sessions",
+        "squads",
+        "users",
+        "work",
+        "workspaces",
+    ];
+    let files = [
+        "cli-tools.json",
+        "containers.json",
+        "state-version.json",
+        "workspaces.json",
+    ];
+    for folder in folders {
+        fs::create_dir_all(old.join(folder).join("deep")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(
+            old.join(folder).join("deep").join("notes.json"),
+            &naming_the_home,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    for file in files {
+        fs::write(old.join(file), &naming_the_home).unwrap_or_else(|e| panic!("{e}"));
+    }
+    // What looks like an incomplete home, in another tool's folder.
+    let fake = old.join("work").join("fake");
+    fs::create_dir_all(fake.join("run")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(fake.join("smithagents.db"), b"not a database").unwrap_or_else(|e| panic!("{e}"));
+    let logs = old.join("logs");
+    for folder in ["agy", "task-1"] {
+        fs::create_dir_all(logs.join(folder)).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(logs.join(folder).join("run.log"), folder).unwrap_or_else(|e| panic!("{e}"));
+    }
+    fs::write(logs.join("resets.jsonl"), b"{}\n").unwrap_or_else(|e| panic!("{e}"));
+    let others: Vec<PathBuf> = folders
+        .iter()
+        .chain(&files)
+        .map(|name| old.join(name))
+        .chain([logs.join("task-1"), logs.join("resets.jsonl")])
+        .collect();
+    let before = snapshot_of(&others);
+    let plan = user.plan(&[], 0);
+    assert!(
+        blockers(&plan)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty(),
+        "another tool's folder blocks the move"
+    );
+    let report = move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        snapshot_of(&others) == before,
+        "another tool's files changed"
+    );
+    let new = user.new_home();
+    for name in folders.iter().chain(&files) {
+        assert!(!new.join(name).exists(), "{name} was copied");
+    }
+    assert!(new.join("logs").join("agy").join("run.log").is_file());
+    assert!(!new.join("logs").join("task-1").exists());
+    assert!(!new.join("logs").join("resets.jsonl").exists());
+    assert!(new.join("app-settings.json").is_file());
+    let mut listed = report.other_tools.clone();
+    listed.sort();
+    let mut wanted: Vec<PathBuf> = folders
+        .iter()
+        .chain(&files)
+        .map(|name| old.join(name))
+        .chain([logs])
+        .collect();
+    wanted.sort();
+    assert_eq!(
+        names_in(&old, &listed),
+        names_in(&old, &wanted),
+        "the report does not list the other tools' entries"
+    );
+}
+
 /// Every nested home under the old home goes through the move's own
 /// path, or the move refuses. A nested home is known by what it holds (a
-/// state database and a run folder), at any depth and under any name. One
+/// state database and a run folder), at any depth and under any name in
+/// the home's own folders. One
 /// the plan does not name is a blocker, and `--run` refuses; one it names
 /// is moved like the top home: its open agents block, its sign-in folders
 /// stay, its pointers to them are left, and its database is verified.
@@ -760,7 +872,7 @@ async fn the_move_copies_verifies_and_marks_each_home() {
 async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the_top() {
     let user = User::new();
     make_home(user.tmp.path(), &user.old().join("nested").join("n1"));
-    let w2 = user.old().join("stash").join("deep").join("n2");
+    let w2 = user.old().join("app-workspaces").join("deep").join("n2");
     make_home(user.tmp.path(), &w2);
     // Not homes: a folder with nothing in it, and a database with no run
     // folder beside it.
@@ -787,7 +899,11 @@ async fn a_nested_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_the
     assert!(snapshot(&user.old()) == before, "the old home changed");
 
     // Paired, the same home is moved like the top one.
-    let new_w2 = user.new_home().join("stash").join("deep").join("n2");
+    let new_w2 = user
+        .new_home()
+        .join("app-workspaces")
+        .join("deep")
+        .join("n2");
     let mut pairs: Vec<(PathBuf, PathBuf)> = vec![(
         user.old().join("nested").join("n1"),
         user.new_home().join("nested").join("n1"),
@@ -860,8 +976,11 @@ async fn a_folder_left_behind_is_not_moved_does_not_block_and_is_listed() {
     make_home(user.tmp.path(), &left);
     open_agent(&left, &user.home().join("shop-web"), "worktree").await;
     let pointer = format!("{}/notes", left.display());
-    fs::write(user.old().join("notes.txt"), format!("{pointer}\n"))
-        .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        user.old().join("plugins").join("notes.txt"),
+        format!("{pointer}\n"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let blocked = user.plan(&["w1", "gone"], 0);
     assert_eq!(
         blockers(&blocked)
@@ -899,8 +1018,8 @@ async fn a_folder_left_behind_is_not_moved_does_not_block_and_is_listed() {
         .join("moved-from")
         .is_file());
     assert!(snapshot(&left) == before, "the folder left behind changed");
-    let notes =
-        fs::read_to_string(user.new_home().join("notes.txt")).unwrap_or_else(|e| panic!("{e}"));
+    let notes = fs::read_to_string(user.new_home().join("plugins").join("notes.txt"))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         notes.contains(&pointer),
         "a path into the folder left behind changed"
@@ -931,8 +1050,8 @@ async fn a_folder_left_behind_is_not_moved_does_not_block_and_is_listed() {
 #[tokio::test]
 async fn an_incomplete_home_blocks_the_check_and_the_move() {
     let user = User::new();
-    let missing = user.old().join("stash").join("half");
-    let linked = user.old().join("stash").join("linked");
+    let missing = user.old().join("app-workspaces").join("half");
+    let linked = user.old().join("app-workspaces").join("linked");
     for folder in [&missing, &linked] {
         fs::create_dir_all(folder.join("run")).unwrap_or_else(|e| panic!("{e}"));
         fs::write(folder.join("smithagents.db"), b"db").unwrap_or_else(|e| panic!("{e}"));
@@ -969,13 +1088,14 @@ async fn an_absolute_link_into_the_old_home_is_listed() {
     let user = User::new();
     let old = user.old();
     let target = old.join("plugins").join("shop");
-    std::os::unix::fs::symlink(&target, old.join("abs-link")).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(&target, old.join("plugins").join("abs-link"))
+        .unwrap_or_else(|e| panic!("{e}"));
     let report = move_homes(&user.plan(&[], 0))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let new = user.new_home();
     assert!(
-        fs::read_link(new.join("abs-link")).ok() == Some(target),
+        fs::read_link(new.join("plugins").join("abs-link")).ok() == Some(target),
         "the link was changed"
     );
     let listed: Vec<&str> = report
@@ -984,7 +1104,11 @@ async fn an_absolute_link_into_the_old_home_is_listed() {
         .filter(|found| found.home == new)
         .map(|found| found.place.as_str())
         .collect();
-    assert_eq!(listed, ["abs-link"], "only the absolute link is listed");
+    assert_eq!(
+        listed,
+        ["plugins/abs-link"],
+        "only the absolute link is listed"
+    );
 }
 
 #[tokio::test]
@@ -1476,7 +1600,7 @@ async fn a_home_planted_where_an_agent_writes_is_never_listed_or_locked() {
             acquire_instance_lock(&Paths { home: planted }).unwrap_or_else(|e| panic!("{e}")),
         );
     }
-    let linked = new.join("stash").join("n3");
+    let linked = new.join("app-workspaces").join("n3");
     fs::create_dir_all(linked.join("run")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(linked.join("smithagents.db"), b"db").unwrap_or_else(|e| panic!("{e}"));
     let outside = user.tmp.path().join("outside.lock");
