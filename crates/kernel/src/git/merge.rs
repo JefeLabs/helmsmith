@@ -504,7 +504,8 @@ pub async fn unpublished_not_own(
 /// ref; and every entry of a `HEAD` reflog that is not the run's own ([`head_entries`]).
 /// The tips are read with no count cap, all in the one `rev-list --stdin`, so a
 /// repository with many refs of that kind (`refs/pull/*`, `refs/prefetch/*`) is read
-/// whole; only a ref whose reflog git keeps (a file under `logs/`) has its reflog read.
+/// whole; only a ref whose reflog git keeps (a file under `logs/`) has its reflog read,
+/// and in another ref store (reftable) git is asked for every such ref's reflog.
 /// `None` past [`MAX_REFLOGS`] reflogs or [`OUTPUT_MAX`] of output.
 async fn reflog_reach(
     repo_root: &Path,
@@ -512,6 +513,7 @@ async fn reflog_reach(
     own_copies: &[&str],
 ) -> Result<Option<Vec<u8>>, GitError> {
     let (git_dir, common_dir) = git_folders(repo_root).await?;
+    let files_store = ref_store(repo_root).await? == "files";
     let refs = ["for-each-ref", "--format=%(refname)"];
     let Some(listed) = run_capped(repo_root, &refs, "", OUTPUT_MAX).await? else {
         return Ok(None);
@@ -531,7 +533,8 @@ async fn reflog_reach(
             others.push(name);
         } else if !name.starts_with("refs/tags/") && !name.starts_with("refs/remotes/") {
             tips.push(format!("{name}^{{commit}}"));
-            if has_log_file(&git_dir, &common_dir, &name).await {
+            // In another ref store no reflog is a file: git is asked for each.
+            if !files_store || has_log_file(&git_dir, &common_dir, &name).await? {
                 others.push(name);
             }
         }
@@ -546,7 +549,8 @@ async fn reflog_reach(
         };
         entries.push_str(&logged);
     }
-    let Some(head) = head_entries(repo_root, &git_dir, &common_dir, &owned, own_copies).await?
+    let folders = (git_dir.as_path(), common_dir.as_path());
+    let Some(head) = head_entries(repo_root, folders, files_store, &owned, own_copies).await?
     else {
         return Ok(None);
     };
@@ -591,8 +595,8 @@ const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 /// [`OUTPUT_MAX`].
 async fn head_entries(
     repo_root: &Path,
-    git_dir: &Path,
-    common_dir: &Path,
+    (git_dir, common_dir): (&Path, &Path),
+    files_store: bool,
     owned: &[String],
     own_copies: &[&str],
 ) -> Result<Option<String>, GitError> {
@@ -633,7 +637,6 @@ async fn head_entries(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(GitError::Io(e)),
     };
-    let files_store = ref_store(repo_root).await? == "files";
     let mut read = 0_usize;
     while let Some(listed) = listed.as_mut() {
         let Some(worktree) = listed.next_entry().await.map_err(GitError::Io)? else {
@@ -711,15 +714,23 @@ async fn git_folders(
 }
 
 /// Whether git keeps a reflog of the ref `name` as a file: under `logs/` in
-/// the common folder, or in the git folder for a worktree's own ref.
-async fn has_log_file(git_dir: &Path, common_dir: &Path, name: &str) -> bool {
+/// the common folder, or in the git folder for a worktree's own ref. Only a
+/// path that is not there (`NotFound`, or a part of it that is no folder) or
+/// is a folder means none; any other error is `Io`, so nothing is passed over.
+async fn has_log_file(git_dir: &Path, common_dir: &Path, name: &str) -> Result<bool, GitError> {
     for folder in [common_dir, git_dir] {
-        let kept = tokio::fs::symlink_metadata(folder.join("logs").join(name)).await;
-        if kept.is_ok_and(|meta| !meta.is_dir()) {
-            return true;
+        match tokio::fs::symlink_metadata(folder.join("logs").join(name)).await {
+            Ok(meta) if !meta.is_dir() => return Ok(true),
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(e) => return Err(GitError::Io(e)),
         }
     }
-    false
+    Ok(false)
 }
 
 /// Adds to `entries` the new commit of every line of the reflog `logged`

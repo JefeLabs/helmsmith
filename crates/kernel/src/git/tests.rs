@@ -3749,3 +3749,23 @@ async fn a_worktree_with_no_reflog_file_in_another_ref_store_refuses() {
     let answer = unpublished_not_own(&repo, &left, None, &own, &OWN_COPIES).await;
     assert!(answer.is_err(), "{answer:?}");
 }
+
+#[tokio::test]
+async fn a_custom_ref_s_reflog_is_read_through_git_in_another_ref_store() {
+    let own = ["intent/x"];
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy) = reftable_world(tmp.path());
+    // A commit no `HEAD` ever held, kept by `refs/keep/x` and then left in its reflog.
+    let tree = plain_git(&repo, &["rev-parse", "main^{tree}"]);
+    let kept = plain_git(&repo, &["commit-tree", &tree, "-p", "main", "-m", "kept"]);
+    plain_git(
+        &repo,
+        &["update-ref", "--create-reflog", "refs/keep/x", &kept],
+    );
+    plain_git(&repo, &["update-ref", "refs/keep/x", "main"]);
+    plain_git(&copy, &["merge", "-q", "--no-edit", &kept]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
+    assert!(unpublished_not_own(&repo, &tip, None, &own, &OWN_COPIES)
+        .await
+        .unwrap());
+}
