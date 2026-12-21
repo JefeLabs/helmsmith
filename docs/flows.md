@@ -276,6 +276,8 @@ A `push-and-open-pr` step delivers the run's work as [a run's pull request](#a-r
 - **The run's own branches** are its branch and its step agents' branches: a commit only they hold is pushed; one another ref holds refuses the push (`PushRejected`).
 - **An approval on a publish step** is asked after the step has run, as for any step: when you are asked, the branch is pushed and the draft pull request is open. Approve lets the run go on; Reject, or the deadline, routes the step's reject exit and leaves both as they are. It is not a way to approve before anything is pushed.
 
+**What the check of the run's own work guards against.** Before a publish step or **Open pull request** pushes, and before a step's work is merged, Helmsmith checks that the branch holds no commit `origin` has not got that is not the run's own. That stops a run from publishing your local work by accident: a step agent that merges, fast-forwards or resets onto another branch's commits, a base that moved, a tag or the stash. Anything the check cannot read refuses. It is not a guard against a step agent that edits git's own files on purpose (reflogs, a worktree's `HEAD`, git's settings) to hide where a commit came from: an agent working in a copy of your repository can write those files. The boundary against such an agent is isolation: run it in a container or a sandbox, whose copy is not in your repository.
+
 ## The run's end
 
 - **`done`:** each step agent whose work is merged into the run's branch is closed, its chat ending with "Closed when the flow ended: its work is on {branch}.", and its clean copies removed (branches kept). An agent with work that is not merged stays open. Every step intent is resolved.
