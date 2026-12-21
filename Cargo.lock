@@ -5778,7 +5778,9 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui-kit",
+ "helmsmith-center-host",
  "helmsmith-desktop",
+ "helmsmith-protocol",
  "helmsmith-test-support",
  "helmsmith-theme",
  "serde",
