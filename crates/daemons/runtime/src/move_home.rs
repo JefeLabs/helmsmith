@@ -1198,18 +1198,25 @@ pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<Move
     if finish_old_marker(home, &moved).is_err() {
         tracing::warn!("a moved home's old marker could not be written");
     }
-    // A record this build cannot read is left for the person: written back,
-    // what it holds would be lost.
+    store_kept_folders(store, &moved).await?;
+    Ok(Some(moved))
+}
+
+/// Once for the old home `moved` names, its kept sign-in folders stored as
+/// the programs' own, as [`settle_moved_home`] says. A record this build
+/// cannot read is left for the person: written back, what it holds would be
+/// lost.
+async fn store_kept_folders(store: &Store, moved: &MovedFrom) -> Result<(), MoveError> {
     let Ok(found) = record::try_load(store).await else {
         tracing::warn!(
             key = SIGN_INS_KEY,
             "sign-in settings cannot be read; a moved home's sign-in folders were not settled"
         );
-        return Ok(Some(moved));
+        return Ok(());
     };
     let mut record = found.unwrap_or_default();
     if record.moved_from_settled.as_deref() == Some(moved.from.as_path()) {
-        return Ok(Some(moved));
+        return Ok(());
     }
     let claude = AgentProgram::ClaudeCode;
     if record.assignment(claude).choice == SignInChoice::OwnFolder
@@ -1226,7 +1233,7 @@ pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<Move
     crate::agents::rows::agents::set_setting_forgetting_sessions(store, SIGN_INS_KEY, &record, &[])
         .await?;
     tracing::info!("a moved home's sign-in folders were settled");
-    Ok(Some(moved))
+    Ok(())
 }
 
 /// The old home's `moved-to`, when the move's step after its switch did not
