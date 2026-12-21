@@ -233,14 +233,14 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "docs/MONOREPO-MIGRATION.md",
         &[
             "~/.smithagents",
-            "SmithAgents",
+            "was SmithAgents before",
             "smithagents.db",
             "smithagents-cache.db",
             "smithagents:plugin@1.0.0",
             "SMITHAGENTS_*",
         ],
     ),
-    ("docs/feedback.md", &["~/.smithagents", "SmithAgents"]),
+    ("docs/feedback.md", &["~/.smithagents", "entry, SmithAgents, stays"]),
     (
         "docs/isolation.md",
         &[
@@ -254,12 +254,14 @@ const ALLOWED: &[(&str, &[&str])] = &[
     (
         "docs/plugins.md",
         &[
-            "SMITHAGENTS_",
+            "SMITHAGENTS_*",
+            "`SMITHAGENTS_`",
+            "`SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`",
             "smithagents.db",
             "smithagents-cache.db",
             "~/.smithagents",
             "smithagents:plugin@1.0.0",
-            "SmithAgents",
+            "entry, SmithAgents, stays",
         ],
     ),
     (
@@ -267,8 +269,13 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &[
             "~/.smithagents",
             "smithagentsd",
-            "SmithAgents",
-            "SMITHAGENTS_",
+            "called SmithAgents before",
+            "for SmithAgents still",
+            "SmithAgents.app",
+            "`SMITHAGENTS_…`",
+            "`SMITHAGENTS_HOME`",
+            "`SMITHAGENTS_LOG`",
+            "`SMITHAGENTS_SECRET_<PLUGIN>__<KEY>`",
             "smithagents.db",
         ],
     ),
