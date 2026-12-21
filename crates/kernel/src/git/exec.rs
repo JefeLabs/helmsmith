@@ -777,11 +777,7 @@ impl HooksOff {
 
     /// The names `cmd`, a hook-key read, lists, every one an argument can hold.
     pub(super) async fn strict(cmd: Command) -> Result<HooksOff, GitError> {
-        let names = hook_names(cmd).await.map_err(|_| GitError::NotSafe)?;
-        if !names.iter().all(|name| is_hook_name(name)) {
-            return Err(GitError::NotSafe);
-        }
-        Ok(HooksOff(switched_off(&names)))
+        Ok(HooksOff(hooks_switched_off(cmd).await?))
     }
 }
 

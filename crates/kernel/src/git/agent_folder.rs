@@ -296,8 +296,11 @@ pub enum CleanRemoval {
 /// branch kept. Its folders come from the record, never from the copy's
 /// `.git` file or its entry's `commondir`, and it is read under the guarded
 /// read in full ([`ContentGit::Guarded`]):
-/// - the hooks the repository's configuration names are read first, each to
-///   be switched off by name; a name that cannot be is `NotChecked`;
+/// - the guard is made first: a repository whose configuration holds a
+///   conditional include is `NotChecked` ([`has_conditional_includes`]);
+/// - the hooks the copy's configuration names are read in the copy
+///   ([`copy_hooks`]), each to be switched off by name; a name that cannot be
+///   is `NotChecked`;
 /// - the copy's index is listed (`git ls-files -s -z`): a gitlink (a
 ///   repository nested in the copy, whose own configuration and attributes
 ///   are the agent's) is `NotChecked`;
@@ -313,8 +316,9 @@ pub enum CleanRemoval {
 ///   through the entry.
 ///
 /// A copy the guard refuses (no entry, a `.git` file that names another, a
-/// non-empty `info/attributes`, `extensions.worktreeConfig` on, a git older
-/// than 2.40) is `NotChecked` and stays, as is one git fails to remove.
+/// non-empty `info/attributes`, `extensions.worktreeConfig` on, a conditional
+/// include, a git older than 2.40) is `NotChecked` and stays, as is one git
+/// fails to remove.
 ///
 /// # Errors
 ///
@@ -329,18 +333,20 @@ pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemova
     let Some(repository) = record.repository.clone() else {
         return Ok(CleanRemoval::NotChecked);
     };
-    // The hooks the repository's configuration names, switched off by name
-    // too: a git that runs hooks from its configuration ignores the switch
-    // by event. A name that cannot be switched off leaves the copy as it is.
-    let Ok(hooks) = HooksOff::read_strictly(&repository).await else {
-        return Ok(CleanRemoval::NotChecked);
-    };
     let content = ContentGit::Guarded(record.clone());
     let guard = match content.guard(&record.work_tree, &record.work_tree).await {
         Ok(Some(guard)) => guard,
         Ok(None) => return Ok(CleanRemoval::NotChecked),
         Err(e @ (GitError::TimedOut | GitError::NotInstalled)) => return Err(e),
         Err(_) => return Ok(CleanRemoval::NotChecked),
+    };
+    // The hooks the copy's configuration names, read in the copy, switched
+    // off by name too: a git that runs hooks from its configuration ignores
+    // the switch by event. The guard refused any conditional include, so the
+    // repository's folder, where the removal runs, reads the same names. A
+    // name that cannot be switched off leaves the copy as it is.
+    let Ok(hooks) = copy_hooks(&guard.folders).await else {
+        return Ok(CleanRemoval::NotChecked);
     };
     if !without_gitlinks(record, &guard).await? {
         return Ok(CleanRemoval::NotChecked);
@@ -487,7 +493,8 @@ pub(super) async fn has_conditional_includes(folders: &GitFolders) -> Result<boo
 /// The hooks the copy's configuration defines by name, each to be switched off by name
 /// ([`HooksOff`]), read where the copy's own git reads them: in the copy, with its folders
 /// from the record ([`GitFolders::apply`]), so an include git applies there is applied to
-/// the read too.
+/// the read too. The names are taken as the untrusted checkout takes its own
+/// ([`hooks_switched_off`]).
 ///
 /// # Errors
 ///

@@ -2977,6 +2977,36 @@ async fn the_hooks_switched_off_by_name_are_read_where_the_copy_s_git_runs() {
 }
 
 #[tokio::test]
+async fn a_conditional_include_keeps_the_copy_and_runs_none_of_its_hooks() {
+    for how in ["onbranch", "gitdir", "nested"] {
+        let tmp = TempDir::new().unwrap();
+        let marks = tmp.path().join("marks");
+        std::fs::create_dir(&marks).unwrap();
+        let (repo, copy, record) = repo_with_copy(tmp.path());
+        plant_included_hooks(tmp.path(), &repo, &marks, how);
+        // The control: the copy's git sees the hooks, the repository's folder does not.
+        let seen = |dir: &Path| {
+            control_git(
+                Path::new("git"),
+                dir,
+                &["config", "--get-regexp", "^hook\\."],
+            )
+        };
+        assert!(seen(&copy).success(), "{how}");
+        assert_eq!(seen(&repo).code(), Some(1), "{how}");
+        clear(&marks);
+        assert_eq!(
+            remove_worktree_if_clean(&record).await.unwrap(),
+            CleanRemoval::NotChecked,
+            "{how}"
+        );
+        assert!(copy.join("a.txt").is_file(), "{how}");
+        assert_eq!(taken(&marks), Vec::<String>::new(), "{how}");
+        assert!(!copy_settled(&record).await.unwrap(), "{how}");
+    }
+}
+
+#[tokio::test]
 async fn a_conflict_is_aborted_and_leaves_the_copy_as_it_was() {
     let tmp = TempDir::new().unwrap();
     let (repo, copy, record) = repo_with_copy(tmp.path());
