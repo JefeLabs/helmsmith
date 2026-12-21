@@ -326,6 +326,12 @@ fn line(text: impl Into<SharedString>, color: Hsla) -> Label {
     Label::new(text).text_sm().text_color(color)
 }
 
+/// A row of the card's buttons: it wraps within the card's width, so a
+/// button never runs out of a narrow pane.
+fn button_row() -> Div {
+    h_flex().gap_2().flex_wrap()
+}
+
 /// The card's colors.
 #[derive(Clone, Copy)]
 struct Paint {
@@ -355,8 +361,7 @@ impl DataFolderCard {
             v_flex()
                 .gap_2()
                 .child(line(FORGOTTEN_TEXT, paint.foreground)),
-            h_flex()
-                .gap_2()
+            button_row()
                 .child(
                     Button::new(MOVE_SIGN_IN_ID)
                         .label(MOVE_SIGN_IN_LABEL)
@@ -397,8 +402,7 @@ impl DataFolderCard {
             }
             None => true,
         };
-        let buttons = h_flex()
-            .gap_2()
+        let buttons = button_row()
             .child(
                 Button::new(MOVE_ID)
                     .label(MOVE_LABEL)
@@ -431,8 +435,7 @@ impl DataFolderCard {
             .child(line(GO_BACK_WARNING, paint.muted))
             .children(moved.done_waits().map(|waits| line(waits, paint.muted)))
             .children(failed.map(|why| line(why.clone(), paint.danger)));
-        let buttons = h_flex()
-            .gap_2()
+        let buttons = button_row()
             .child(
                 Button::new(DONE_ID)
                     .label(DONE_LABEL)
@@ -461,7 +464,7 @@ impl DataFolderCard {
 
     /// What the card holds now, and its buttons.
     fn parts(&self, paint: Paint, cx: &Context<Self>) -> (Div, Div) {
-        let (body, buttons) = (v_flex().gap_2(), h_flex().gap_2());
+        let (body, buttons) = (v_flex().gap_2(), button_row());
         match &self.stage {
             Stage::Offer { checked, checking } => {
                 Self::offer_parts(checked.as_ref(), *checking, paint, cx)

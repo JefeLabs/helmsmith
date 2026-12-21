@@ -1,5 +1,6 @@
 //! Headless checks of the data folder's card as Settings draws it, on a
-//! moved data folder until Done: its Quit quits the app as ⌘Q does. The data folder is a
+//! moved data folder until Done: its buttons stay inside the card, and its
+//! Quit quits the app as ⌘Q does. The data folder is a
 //! temporary one, and no daemon runs: the daemon's program named here does
 //! not exist, and no press here runs it.
 //!
@@ -14,10 +15,10 @@ use std::path::PathBuf;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{px, AppContext as _, ElementId, TestAppContext, WindowHandle};
+use gpui_kit::{AppContext as _, Bounds, ElementId, Pixels, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::data_folder::DataFolderMove;
 use helmsmith_desktop_app::app::views::workspaces::move_card::{
-    GO_BACK_ID, QUIT_ID,
+    CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, QUIT_ID, SHOW_ID,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_desktop_model::atomic_file::release_home;
@@ -105,9 +106,46 @@ fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<Elem
     with_window(cx, window, |window, cx| window.click(id, cx));
 }
 
+fn bounds_of(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Bounds<Pixels> {
+    let id = id.into();
+    let bounds = with_window(cx, window, |window, _| {
+        window.try_find(id).map(|found| found.bounds())
+    });
+    bounds.unwrap_or_else(|| panic!("a part the test reads is not drawn"))
+}
+
+/// Whether `inner` lies within `outer`.
+fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.right() <= outer.right()
+        && inner.top() >= outer.top()
+        && inner.bottom() <= outer.bottom()
+}
+
 /// The app's windows.
 fn windows(cx: &mut TestAppContext) -> usize {
     cx.update(|cx| cx.windows().len())
+}
+
+/// Until Done, the card offers Done, Go back, Check again and Show in
+/// Finder: in the Settings pane's width, the row wraps, so each button is
+/// inside the card.
+#[gpui_kit::test]
+fn each_button_of_a_moved_folder_is_inside_the_card(cx: &mut TestAppContext) {
+    let home = MovedHome::new();
+    let window = open(cx, &home, 7150.);
+    let card = bounds_of(cx, window, DATA_FOLDER_ID);
+    for id in [DONE_ID, GO_BACK_ID, CHECK_AGAIN_ID, SHOW_ID] {
+        let button = bounds_of(cx, window, id);
+        assert!(
+            inside(button, card),
+            "{id} is not inside the card: {button:?} in {card:?}"
+        );
+    }
 }
 
 /// Once the app let go of its data folder, the card offers only Quit, and
@@ -122,11 +160,7 @@ fn quit_on_the_card_quits_the_app(cx: &mut TestAppContext) {
     // The app's window is the active one, as when a person clicks in it.
     with_window(cx, window, |window, _| window.activate_window());
     release_home(&home.app_home());
-    // Near Go back's left edge: before the row wrapped, the button ran out
-    // of the pane, and its centre was not on screen.
-    with_window(cx, window, |window, cx| {
-        window.click_at(GO_BACK_ID, gpui_kit::point(px(4.), px(4.)), cx)
-    });
+    click(cx, window, GO_BACK_ID);
     frame(cx, window);
     assert!(
         with_window(cx, window, |window, _| window.try_find(QUIT_ID).is_some()),
