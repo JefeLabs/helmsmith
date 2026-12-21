@@ -31,6 +31,7 @@ extra-edges = [
     ["affected", "affected"],
     ["contractgen", "contractgen"],
     ["fake-ssh", "helmsmith-client"],
+    ["helmsmith-flow-spec", "helmsmith-flow-spec"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-plugin-host"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-plugins-tool"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-runtime"],
@@ -63,6 +64,7 @@ extra-edges = [
 "design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
 "docs/*.md" = ["helmsmith-desktop-app"]
 "docs/plugins.md" = ["helmsmith-plugin-protocol", "helmsmith-plugins-model"]
+"platform/harness/flow-spec/schema/**" = ["helmsmith-flow-spec"]
 "plugins/**/*.rs" = ["contractgen"]
 "plugins/**/*.svg" = ["helmsmith-plugin-host"]
 "plugins/**/Cargo.toml" = ["contractgen"]
@@ -77,6 +79,7 @@ extra-edges = [
 "crates/daemons/runtime/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude", "helmsmith-agents-service", "helmsmith-client", "helmsmith-limits-service", "helmsmith-protocol", "helmsmith-test-support"]
 "crates/features/agents/service/src/routes/**" = ["contractgen"]
 "crates/features/feedback/service/src/routes/**" = ["contractgen"]
+"crates/features/flows/service/src/routes/**" = ["contractgen"]
 "crates/features/intents/service/src/routes/**" = ["contractgen"]
 "crates/features/isolation/service/src/routes/**" = ["contractgen"]
 "crates/features/monitors/service/src/routes/**" = ["contractgen"]

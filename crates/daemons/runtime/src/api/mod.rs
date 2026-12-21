@@ -33,6 +33,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::agents::rows::agents::isolation_agents;
 use crate::events::{BusError, DeltaHub, EventBus, Subscription};
 use crate::feedback::FeedbackService;
+use crate::flows::FlowsService;
 use crate::git;
 use crate::intents::rows::intents::agent_intents;
 use crate::intents::IntentService;
@@ -67,6 +68,11 @@ pub struct AppState {
     /// The monitors; routes answer `503 monitors_unavailable` where it is
     /// `None`.
     pub monitors: Option<MonitorService>,
+    /// The flows; routes answer `503 flows_unavailable` where it is `None`.
+    pub flows: Option<FlowsService>,
+    /// The flows' runs; routes answer `503 flow_runs_unavailable` where it is
+    /// `None`.
+    pub flow_runs: Option<FlowRuns>,
     pub tasks: TaskScope,
     pub token: Arc<str>,
     /// Identifies this daemon process; see `lifecycle::generate_instance_id`.
@@ -118,6 +124,8 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router {
         .merge(secrets::routes(SecretRoutes::from_ref(state)))
         .merge(sign_ins::routes(SignInRoutes::from_ref(state)))
         .merge(monitors::routes(MonitorRoutes::from_ref(state)))
+        .merge(flows::routes(FlowRoutes::from_ref(state)))
+        .merge(flow_runs::routes(FlowRunRoutes::from_ref(state)))
         .merge(operations::routes(OperationRoutes::from_ref(state)))
         .fallback(not_found)
         .layer(middleware::from_fn(map_method_not_allowed))
@@ -188,6 +196,24 @@ impl FromRef<AppState> for SignInRoutes {
         Self {
             sign_ins: s.sign_ins.clone(),
             sessions: Arc::new(AgentServiceSessions(s.service.clone())),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for FlowRunRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            runs: s.flow_runs.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for FlowRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            flows: s.flows.clone(),
             tasks: s.tasks.clone(),
         }
     }
@@ -405,6 +431,9 @@ mod events;
 mod gathered;
 use helmsmith_agents_service::routes::{agent_files, agents};
 use helmsmith_feedback_service::routes::feedback;
+use helmsmith_flows_service::routes::flows::{self, FlowRoutes};
+use helmsmith_flows_service::routes::runs::{self as flow_runs, FlowRunRoutes};
+use helmsmith_flows_service::runs::FlowRuns;
 use helmsmith_intents_service::routes::intents;
 use helmsmith_isolation_service::routes::{container_image, sandbox_records};
 pub(crate) use helmsmith_kernel::http;

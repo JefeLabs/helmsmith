@@ -29,6 +29,7 @@ use helmsmith_runtime::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use helmsmith_runtime::paths::{Paths, UnitKey};
 use helmsmith_runtime::repo_coord::RepoCoordinator;
+use helmsmith_runtime::secrets::{AgentEnv, AgentEnvSource};
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
 use helmsmith_runtime::store::Store;
 use helmsmith_runtime::tasks::TaskScope;
@@ -79,6 +80,26 @@ pub fn daemon_git_wrapper() -> &'static Path {
     })
 }
 
+/// An agent environment that is always the same.
+struct FixedEnv(AgentEnv);
+
+#[async_trait::async_trait]
+impl AgentEnvSource for FixedEnv {
+    async fn container_git(
+        &self,
+    ) -> Result<Option<helmsmith_runtime::secrets::GitCredential>, String> {
+        Ok(None)
+    }
+
+    async fn container_git_host(&self) -> Option<String> {
+        None
+    }
+
+    async fn agent_env(&self) -> Result<AgentEnv, String> {
+        Ok(self.0.clone())
+    }
+}
+
 /// A polish runner that only records the passes it is asked to start.
 #[derive(Default)]
 pub struct Recorder(pub Mutex<Vec<(IntentId, u8)>>);
@@ -124,7 +145,16 @@ impl SetFx {
         tmp.path().join("smithagents.db")
     }
 
+    /// As [`Self::new`], its agents given `env` as the agent environment of every turn.
+    pub async fn with_env(env: AgentEnv) -> SetFx {
+        Self::build_with(false, Some(Arc::new(FixedEnv(env)))).await
+    }
+
     async fn build(on_disk: bool) -> SetFx {
+        Self::build_with(on_disk, None).await
+    }
+
+    async fn build_with(on_disk: bool, agent_env: Option<Arc<dyn AgentEnvSource>>) -> SetFx {
         daemon_git();
         let tmp = TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
         let store = if on_disk {
@@ -157,7 +187,7 @@ impl SetFx {
             ),
             limits: None,
             programs: None,
-            agent_env: None,
+            agent_env,
         });
         let intents = IntentService::new(IntentServiceConfig {
             store: store.clone(),

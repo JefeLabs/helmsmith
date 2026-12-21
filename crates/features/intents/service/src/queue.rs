@@ -570,6 +570,8 @@ mod tests {
             base_branch: None,
             origin: None,
             program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
         }
     }
 
@@ -680,6 +682,8 @@ mod tests {
     fn of(program: AgentProgram, secs: i64) -> Intent {
         Intent {
             program: Some(program),
+            flow_run_id: None,
+            parent_intent_id: None,
             ..queued(secs, vec![])
         }
     }

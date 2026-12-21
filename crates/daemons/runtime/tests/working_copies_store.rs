@@ -77,6 +77,8 @@ fn intent_of(repo_id: RepoId) -> Intent {
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 
@@ -145,6 +147,8 @@ fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
         git_entry: copy.git_entry.clone(),
         ord: copy.ord,
         removed_at: None,
+        kept: None,
+        start_commit: None,
     }
 }
 

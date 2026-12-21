@@ -406,6 +406,8 @@ impl ShellCore {
             | EventKind::AlertRaised(_)
             | EventKind::AlertRecovered(_)
             | EventKind::MonitorUpdated(_) => false,
+            // The flows' events are the Flows pane's own.
+            EventKind::FlowsChanged {} | EventKind::FlowRunUpdated { .. } => false,
         }
     }
 

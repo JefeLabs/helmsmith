@@ -24,6 +24,14 @@ use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::feedback::{
     FeedbackAttachment, FeedbackOutcome, FeedbackRequest, FeedbackSettings, FeedbackTargets,
 };
+use helmsmith_protocol::flow::{
+    DeleteFlowRequest, FlowErrorBody, FlowList, FlowPullRequest, FlowPullRequestAnswer, FlowRecord,
+    SaveFlowRequest,
+};
+use helmsmith_protocol::flow_run::{
+    FlowRun, FlowRunList, FlowRunSettings, RetryFlowRunRequest, RunPullRequest,
+    RunPullRequestAnswer, StartFlowRunRequest, StepDecisionRequest, StepMergeRequest,
+};
 use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
@@ -75,10 +83,11 @@ const WIRE_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/wire_golden
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
-const ROUTE_PLACES: [&str; 11] = [
+const ROUTE_PLACES: [&str; 12] = [
     "crates/daemons/runtime/src/api",
     "crates/features/agents/service/src/routes",
     "crates/features/feedback/service/src/routes",
+    "crates/features/flows/service/src/routes",
     "crates/features/intents/service/src/routes",
     "crates/features/isolation/service/src/routes",
     "crates/features/monitors/service/src/routes",
@@ -221,6 +230,7 @@ macro_rules! wire_types {
             CreateAgentRequest,
             CreateIntentRequest,
             DaemonInfo,
+            DeleteFlowRequest,
             DeliverAnswer,
             Delivery,
             EditItemRequest,
@@ -236,6 +246,14 @@ macro_rules! wire_types {
             FeedbackRequest,
             FeedbackSettings,
             FeedbackTargets,
+            FlowErrorBody,
+            FlowList,
+            FlowPullRequest,
+            FlowPullRequestAnswer,
+            FlowRecord,
+            FlowRun,
+            FlowRunList,
+            FlowRunSettings,
             FolderEntry,
             FolderListing,
             Health,
@@ -296,11 +314,14 @@ macro_rules! wire_types {
             RepoMatch,
             RepoMatchQuery,
             ResourceItem,
+            RetryFlowRunRequest,
             ReviewAction,
             Role,
             RouteHeader,
             RouteKind,
             RunFilter,
+            RunPullRequest,
+            RunPullRequestAnswer,
             SandboxChoice,
             SandboxKind,
             SandboxRecord,
@@ -308,6 +329,7 @@ macro_rules! wire_types {
             SandboxSettings,
             SandboxState,
             SandboxStatus,
+            SaveFlowRequest,
             SecretRoute,
             SecretStatus,
             SecretsOverview,
@@ -319,7 +341,10 @@ macro_rules! wire_types {
             SignInCheckRequest,
             SignInSettingsRequest,
             SignInsOverview,
+            StartFlowRunRequest,
             StartRunsRequest,
+            StepDecisionRequest,
+            StepMergeRequest,
             ToolInfo,
             Unplaced,
             UnplacedRoute,
@@ -1007,10 +1032,11 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 12] = [
+    const ROUTE_CODE: [&str; 13] = [
         "crates/daemons/runtime/src/api",
         "crates/features/agents/service/src/routes",
         "crates/features/feedback/service/src/routes",
+        "crates/features/flows/service/src/routes",
         "crates/features/intents/service/src/routes",
         "crates/features/isolation/service/src/routes",
         "crates/features/monitors/service/src/routes",

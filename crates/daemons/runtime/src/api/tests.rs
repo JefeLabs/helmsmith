@@ -36,13 +36,18 @@ fn variant(e: &IntentError) -> &'static str {
         IntentError::NeedsSourceControl => "NeedsSourceControl",
         IntentError::ProgramUnavailable(_) => "ProgramUnavailable",
         IntentError::ProgramHeld(_) => "ProgramHeld",
+        IntentError::DependenciesUnresolved => "DependenciesUnresolved",
+        IntentError::FlowNeedsSourceControl(_) => "FlowNeedsSourceControl",
+        IntentError::FlowIsolation(_) => "FlowIsolation",
+        IntentError::FlowRunning(_) => "FlowRunning",
+        IntentError::MadeByFlow { .. } => "MadeByFlow",
         IntentError::Service(_) => "Service",
         IntentError::Store(_) => "Store",
         IntentError::Panicked => "Panicked",
     }
 }
 
-const VARIANTS: [&str; 23] = [
+const VARIANTS: [&str; 28] = [
     "NotFound",
     "RepoNotFound",
     "AgentNotFound",
@@ -63,6 +68,11 @@ const VARIANTS: [&str; 23] = [
     "NeedsSourceControl",
     "ProgramUnavailable",
     "ProgramHeld",
+    "DependenciesUnresolved",
+    "FlowNeedsSourceControl",
+    "FlowIsolation",
+    "FlowRunning",
+    "MadeByFlow",
     "Service",
     "Store",
     "Panicked",
@@ -221,9 +231,43 @@ fn refusal_cases_apart() -> Vec<(IntentError, StatusCode, &'static str)> {
         ),
         (IntentError::ProgramHeld(held), S::CONFLICT, "program_held"),
         (
+            IntentError::DependenciesUnresolved,
+            S::CONFLICT,
+            "dependencies_unresolved",
+        ),
+        (
+            IntentError::FlowNeedsSourceControl("shop-docs".into()),
+            S::CONFLICT,
+            "needs_source_control",
+        ),
+        (
+            IntentError::FlowIsolation("Strands Box"),
+            S::CONFLICT,
+            "flow_isolation",
+        ),
+        (
+            IntentError::FlowRunning(
+                "This intent's flow is still running. Stop the run first.".into(),
+            ),
+            S::CONFLICT,
+            "flow_running",
+        ),
+        (
             IntentError::InvalidRepositories,
             S::BAD_REQUEST,
             "invalid_repositories",
+        ),
+        (
+            IntentError::MadeByFlow {
+                flow: Some("demo".into()),
+            },
+            S::CONFLICT,
+            "made_by_flow",
+        ),
+        (
+            IntentError::MadeByFlow { flow: None },
+            S::CONFLICT,
+            "made_by_flow",
         ),
     ]
 }
@@ -1172,6 +1216,8 @@ mod every_route {
             programs: None,
             sign_ins: None,
             monitors: None,
+            flows: None,
+            flow_runs: None,
             tasks,
             token: Arc::from(TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

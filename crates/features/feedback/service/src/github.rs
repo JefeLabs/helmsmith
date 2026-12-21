@@ -422,9 +422,11 @@ pub struct DraftPullRequest<'a> {
     pub head: &'a str,
     pub title: &'a str,
     pub body_file: &'a Path,
+    /// Opened as a draft (`--draft`).
+    pub draft: bool,
 }
 
-/// `gh pr create --draft --base=<base> --head=<head> --title=<title>
+/// `gh pr create [--draft] --base=<base> --head=<head> --title=<title>
 /// --body-file=<body_file> --repo=…` within `gh.timeout`. Its first line
 /// must be the address of a pull request on github.com, of `repo` or
 /// (renamed or moved) of the name it has now
@@ -438,7 +440,10 @@ pub async fn create_pull_request(
         failure: body_failure_at(FeedbackStep::OpenPullRequest),
         unconfirmed: false,
     })?;
-    let mut create = args(["pr", "create", "--draft"]);
+    let mut create = args(["pr", "create"]);
+    if pr.draft {
+        create.push("--draft".to_owned());
+    }
     create.push(format!("--base={}", pr.base));
     create.push(format!("--head={}", pr.head));
     create.push(format!("--title={}", pr.title));

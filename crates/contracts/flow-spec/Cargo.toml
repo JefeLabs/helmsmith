@@ -1,0 +1,19 @@
+[package]
+name = "helmsmith-flow-spec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jsonschema.workspace = true
+regress.workspace = true
+serde.workspace = true
+# `preserve_order`: objects keep their keys in the order written, as
+# JavaScript does, in every build. Named here rather than left to another
+# crate's feature, so a build of this crate alone answers the same.
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror.workspace = true

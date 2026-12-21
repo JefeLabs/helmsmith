@@ -1,5 +1,11 @@
 # @helmsmith/flow-spec
 
+## 0.3.1
+
+### Patch Changes
+
+- New generated `schema/conformance.json` (subpath export `@helmsmith/flow-spec/conformance`): the four conformance fixture sets as plain JSON, so an implementation in another language replays them without running TypeScript. `pnpm conformance` regenerates it; a test fails when it drifts from `fixtures.ts`.
+
 ## 0.3.0
 
 ### Minor Changes

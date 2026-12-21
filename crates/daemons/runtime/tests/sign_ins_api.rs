@@ -451,6 +451,8 @@ impl Fx {
             programs: None,
             sign_ins: Some(sign_ins),
             monitors: None,
+            flows: None,
+            flow_runs: None,
             tasks,
             token: Arc::from(TOKEN),
             instance_id: Arc::from("0123456789abcdef"),
@@ -1297,6 +1299,8 @@ fn a_complete_intent(repo: RepoId, slug: &str) -> helmsmith_protocol::intent::In
         base_branch: None,
         origin: None,
         program: None,
+        flow_run_id: None,
+        parent_intent_id: None,
     }
 }
 

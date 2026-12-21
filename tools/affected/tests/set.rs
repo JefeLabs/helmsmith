@@ -930,6 +930,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "crates/providers/context/host/src/commands.rs",
             "crates/providers/context/host/src/commands.rs",
         ),
+        (
+            "platform/harness/flow-spec/schema/**",
+            "platform/harness/flow-spec/schema/flow-spec.schema.json",
+        ),
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
@@ -968,6 +972,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         (
             "crates/features/feedback/service/src/routes/**",
             "crates/features/feedback/service/src/routes/feedback.rs",
+        ),
+        (
+            "crates/features/flows/service/src/routes/**",
+            "crates/features/flows/service/src/routes/flows.rs",
         ),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
         ("crates/**/*.rs", "crates/daemons/runtime/src/lib.rs"),

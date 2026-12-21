@@ -41,6 +41,11 @@ pub enum ServiceError {
     /// flight: one agent works in a folder at a time.
     #[error("Another agent is working in this folder.")]
     FolderBusy,
+    /// A message sent once under an id its caller chose
+    /// ([`AgentService::send_message_once`]), whose id another agent's
+    /// message has (a message's id is the table's one key).
+    #[error("That message id belongs to another agent.")]
+    MessageIdTaken,
     /// Source control cannot be switched while the repository is in use: an
     /// agent of it is not closed, an agent that is not closed works in a
     /// copy of it, or an intent that is not resolved names it among its
@@ -212,6 +217,7 @@ impl ServiceError {
             | Self::SandboxCleaning
             | Self::NeedsSourceControl
             | Self::FolderBusy
+            | Self::MessageIdTaken
             | Self::RepoInUse
             | Self::RepoOverlaps
             | Self::FeedbackIntentsOpen
@@ -236,6 +242,7 @@ impl ServiceError {
             }
             Self::NeedsSourceControl => (S::CONFLICT, "needs_source_control"),
             Self::FolderBusy => (S::CONFLICT, "folder_busy"),
+            Self::MessageIdTaken => (S::CONFLICT, "message_id_taken"),
             Self::RepoInUse => (S::CONFLICT, "repo_in_use"),
             Self::RepoOverlaps => (S::CONFLICT, "repo_overlaps"),
             Self::FeedbackIntentsOpen => (S::CONFLICT, "repo_has_feedback_intents"),

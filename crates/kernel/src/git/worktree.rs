@@ -146,6 +146,24 @@ pub(super) fn is_hook_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// The switches (`-c hook.<name>.enabled=false`) for every hook named in the configuration
+/// that `cmd` reads ([`HOOK_KEYS`] with [`HOOK_KEYS_PATTERN`]). `cmd` is run where the
+/// guarded git will run, with the same folders, so git applies the same includes to the read
+/// as to the command. The one reading of hook names for a checkout or a copy the daemon
+/// guards: the untrusted checkout's, a merge's and its abort's, the clean removal's.
+///
+/// # Errors
+///
+/// `NotSafe` when the read fails or a name is not one an argument can hold
+/// ([`is_hook_name`]).
+pub(super) async fn hooks_switched_off(cmd: Command) -> Result<Vec<String>, GitError> {
+    let names = hook_names(cmd).await.map_err(|_| GitError::NotSafe)?;
+    if !names.iter().all(|name| is_hook_name(name)) {
+        return Err(GitError::NotSafe);
+    }
+    Ok(switched_off(&names))
+}
+
 /// `-c hook.<name>.enabled=false` for each of `names`, which pass
 /// [`is_hook_name`]: git 2.54 and later then run none of those hooks.
 pub(super) fn switched_off<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
@@ -423,13 +441,7 @@ async fn fill(dir: &Path, version: Version, checkout: Checkout) -> Result<(), Gi
     if version >= HOOKS_FROM_CONFIGURATION {
         let mut read = HOOK_KEYS.to_vec();
         read.push(HOOK_KEYS_PATTERN);
-        let names = hook_names(untrusted_command(dir, &[], &read))
-            .await
-            .map_err(|_| GitError::NotSafe)?;
-        if !names.iter().all(|name| is_hook_name(name)) {
-            return Err(GitError::NotSafe);
-        }
-        switches.extend(switched_off(&names));
+        switches.extend(hooks_switched_off(untrusted_command(dir, &[], &read)).await?);
         for event in FILL_EVENTS {
             if !no_hook_would_run(dir, &switches, event).await {
                 return Err(GitError::NotSafe);

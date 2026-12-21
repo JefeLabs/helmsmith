@@ -636,6 +636,8 @@ impl Sx {
             base_branch: None,
             origin: None,
             program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
         };
         let first = IntentVersion {
             intent_id: intent.id,
@@ -3128,6 +3130,8 @@ fn app_state(sx: &Sx) -> AppState {
         programs: Some(sx.programs.clone()),
         sign_ins: None,
         monitors: None,
+        flows: None,
+        flow_runs: None,
         tasks,
         token: Arc::from("test-token-123"),
         instance_id: Arc::from("0123456789abcdef"),
