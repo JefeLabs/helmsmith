@@ -431,7 +431,7 @@ impl Render for Live {
             .children(
                 self.web
                     .as_ref()
-                    .map(|web| side("Web page", web.page.view().into_any_element())),
+                    .map(|web| side("Web page", web.page.element())),
             )
             .children(
                 self.native

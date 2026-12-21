@@ -5,16 +5,22 @@
 use std::borrow::Cow;
 use std::path::Path;
 use std::ptr::NonNull;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use gpui_kit::{App, Hsla, NativeView, Rgba, Window};
+use gpui_kit::{
+    div, AnyElement, App, Hsla, IntoElement, NativeView, ParentElement as _, Rgba, Styled as _,
+    Window,
+};
 use wry::http::Response;
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS as _, RGBA};
 
+use crate::edit::{edit_script, take_edits, EDIT_SCRIPT};
 use crate::scheme::{serve, Served, SCHEME};
 
 /// A builder for a page of `web_root`, loaded from `helmsmith://app`. Web
-/// Inspector is there in a debug build only.
+/// Inspector is there in a debug build only. The page is given
+/// [`EDIT_SCRIPT`], so the Edit menu's Undo and Redo reach it.
 ///
 /// The caller adds the page's address and its handlers.
 pub fn page_builder(web_root: Arc<Path>) -> WebViewBuilder<'static> {
@@ -23,6 +29,7 @@ pub fn page_builder(web_root: Arc<Path>) -> WebViewBuilder<'static> {
             answer(serve(&web_root, &request.uri().to_string()))
         })
         .with_devtools(cfg!(debug_assertions))
+        .with_initialization_script_for_main_only(EDIT_SCRIPT, true)
         // Or wry would bring the app to the front as it builds the page,
         // which may be while GPUI draws. GPUI gives a page the keyboard.
         .with_focused(false)
@@ -49,7 +56,9 @@ pub struct EmbeddedPage {
     // Dropped first, in this order: GPUI lets go of the view, then wry ends
     // the page.
     view: NativeView,
-    webview: WebView,
+    // Shared only with the page's element for one frame, which holds a
+    // weak handle: the page still ends with this value.
+    webview: Rc<WebView>,
 }
 
 /// Builds `builder`'s page in `window`, as a native view of it. `background`
@@ -80,7 +89,10 @@ pub fn embed(
     // which is harmless.
     let view = unsafe { NativeView::new(NonNull::from(&*page).cast(), window, cx) }?;
     view.set_background(background, cx);
-    Ok(EmbeddedPage { view, webview })
+    Ok(EmbeddedPage {
+        view,
+        webview: Rc::new(webview),
+    })
 }
 
 /// A color as wry takes it.
@@ -91,11 +103,28 @@ fn bytes(color: Hsla) -> RGBA {
 }
 
 impl EmbeddedPage {
-    /// The page as an element, for one frame. It is made again for each
+    /// The page's native view, for one frame. It is made again for each
     /// frame and never stored: one that outlived this value would show
     /// nothing, since wry takes the page out of it as this value drops.
     pub fn view(&self) -> NativeView {
         self.view.clone()
+    }
+
+    /// The page as an element, for one frame, as [`Self::view`] is: its view,
+    /// in an element that gives the page the Edit menu's Undo and Redo while
+    /// the page has the keyboard.
+    pub fn element(&self) -> AnyElement {
+        let page: Weak<WebView> = Rc::downgrade(&self.webview);
+        let ask = Rc::new(move |edit| {
+            if let Some(page) = page.upgrade() {
+                if page.evaluate_script(&edit_script(edit)).is_err() {
+                    tracing::warn!("a page did not take an edit");
+                }
+            }
+        });
+        take_edits(div().size_full(), ask)
+            .child(self.view())
+            .into_any_element()
     }
 
     /// Changes the color behind the page, as its theme changes.

@@ -350,7 +350,7 @@ impl Render for PagePanel {
         // As the app builds a document's page: from the paint that needs it.
         self.build_if_waiting(window, cx);
         let (content, is_text): (AnyElement, bool) = match &self.shown {
-            Shown::Beneath(page) => (page.view().into_any_element(), false),
+            Shown::Beneath(page) => (page.element(), false),
             Shown::Above(page) => (place_above(page.clone()).into_any_element(), false),
             Shown::Text(text) => (text.clone().into_any_element(), true),
             Shown::Waiting(_) => (div().into_any_element(), false),

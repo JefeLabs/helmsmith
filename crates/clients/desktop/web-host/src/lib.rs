@@ -3,8 +3,10 @@
 //! its own menus and popovers above it; and the scheme its pages are loaded
 //! from, `helmsmith://app`, which serves the built web pages and nothing else.
 //!
-//! The engine is macOS only, as the native view is; the scheme is plain Rust.
+//! The engine is macOS only, as the native view is; the scheme and the edits
+//! a page is asked for are plain Rust.
 
+pub mod edit;
 pub mod scheme;
 
 #[cfg(target_os = "macos")]
