@@ -490,6 +490,18 @@ mod tests {
         ("STATE_DATABASE", helmsmith_protocol::daemon::STATE_DATABASE),
     ];
 
+    /// Whether `name`, joined to a home, and `part`, the name joined after
+    /// it, if any, are the home's own: the whole entry, or one of the parts
+    /// of a folder only part of which is.
+    fn is_owned(name: &str, part: Option<&str>) -> bool {
+        use helmsmith_protocol::daemon::{home_entry, HomeEntry};
+        match home_entry(name) {
+            None => false,
+            Some(HomeEntry::Whole) => true,
+            Some(HomeEntry::Only(parts)) => part.is_some_and(|part| parts.contains(&part)),
+        }
+    }
+
     /// Each argument of a `.join(…)` on `self.home` in `source` (its code
     /// before its tests) whose name is not a home's own
     /// ([`helmsmith_protocol::daemon::home_entry`]), or is neither a
@@ -505,103 +517,24 @@ mod tests {
             let Some(rest) = rest.strip_prefix(".join(") else {
                 continue;
             };
-            let argument = rest.split(')').next().unwrap_or_default().trim();
+            let (argument, after) = rest.split_once(')').unwrap_or((rest, ""));
+            let argument = argument.trim();
             let last = argument.rsplit("::").next().unwrap_or(argument);
             let name = argument
                 .strip_prefix('"')
                 .and_then(|text| text.strip_suffix('"'))
                 .or_else(|| NAMED.iter().find(|(n, _)| *n == last).map(|(_, v)| *v));
-            if name
-                .and_then(helmsmith_protocol::daemon::home_entry)
-                .is_none()
-            {
+            // The name joined after it, for a folder only part of which is
+            // the home's.
+            let part = after
+                .trim_start()
+                .strip_prefix(".join(\"")
+                .and_then(|next| next.split('"').next());
+            if !name.is_some_and(|name| is_owned(name, part)) {
                 found.push(argument.to_owned());
             }
         }
         found
-    }
-
-    /// The names joined to a home in `source`: each `<…home>.join("<name>")`
-    /// (`home`, `self.home`, `app_home`, `home()`…), the name's first part.
-    /// The person's own home (`user_home`, a name starting with `.`) and the
-    /// sandbox tool's (`box_home`) are not a home of ours.
-    fn names_joined_to_a_home(source: &str) -> Vec<String> {
-        let mut found = Vec::new();
-        for (at, _) in source.match_indices(".join(\"") {
-            let before = source[..at].trim_end();
-            let before = before.strip_suffix("()").unwrap_or(before);
-            let start = before
-                .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .map_or(0, |i| i + 1);
-            let receiver = &before[start..];
-            let ours = receiver == "home"
-                || (receiver.ends_with("_home") && !["user_home", "box_home"].contains(&receiver));
-            let rest = &source[at + ".join(\"".len()..];
-            let name = rest.split('"').next().unwrap_or_default();
-            let first = name.split('/').next().unwrap_or_default();
-            if ours && !first.starts_with('.') {
-                found.push(first.to_owned());
-            }
-        }
-        found
-    }
-
-    /// The Rust files under each `src` folder of `dir`, but test files.
-    fn source_files(dir: &Path, in_src: bool, found: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            if path.is_dir() && name != "target" {
-                source_files(&path, in_src || name == "src", found);
-            } else if in_src && path.extension().is_some_and(|ext| ext == "rs") {
-                let name = name.to_string_lossy();
-                let a_test = name == "tests.rs" || name.ends_with("_tests.rs");
-                if !a_test && !path.components().any(|part| part.as_os_str() == "tests") {
-                    found.push(path);
-                }
-            }
-        }
-    }
-
-    /// What the daemon and the app write in a home beside what `Paths`
-    /// names is the home's own too, so a move copies it: a name joined to
-    /// a home anywhere in the product's code and not in the list fails
-    /// here.
-    #[test]
-    fn every_name_joined_to_a_home_is_the_home_s_own() {
-        let crates = helmsmith_test_support::repo_root().join("crates");
-        let mut files = Vec::new();
-        source_files(&crates, false, &mut files);
-        assert!(files.len() > 100, "the product's code was not found");
-        let mut not_owned = Vec::new();
-        let mut seen = 0;
-        for file in &files {
-            let source = std::fs::read_to_string(file).unwrap();
-            let code = source
-                .split("#[cfg(test)]\nmod tests")
-                .next()
-                .unwrap_or(&source);
-            for name in names_joined_to_a_home(code) {
-                seen += 1;
-                if helmsmith_protocol::daemon::home_entry(&name).is_none() {
-                    let file = file.strip_prefix(&crates).unwrap_or(file);
-                    not_owned.push(format!("{}: {name}", file.display()));
-                }
-            }
-        }
-        assert!(seen > 20, "too few joins found: {seen}");
-        assert!(not_owned.is_empty(), "not a home's own: {not_owned:?}");
-        // The controls: what is a home's, and what is not.
-        assert_eq!(
-            names_joined_to_a_home(
-                "a.home.join(\"x\") app_home()\n .join(\"y/z\") home.join(\".local\") \
-                 box_home.join(\"w\") user_home.join(\"v\") tmp.join(\"u\")"
-            ),
-            ["x", "y"]
-        );
     }
 
     /// Every entry `Paths` places in the home is the home's own, so a move
@@ -630,6 +563,18 @@ mod tests {
             ["OTHER"]
         );
         assert!(joins_not_owned("fn x(&self) { self.home.join(daemon::MOVED_TO) }").is_empty());
+        // In a folder only part of which is the home's, the part is read too.
+        assert!(
+            joins_not_owned("fn x(&self) { self.home.join(\"logs\").join(\"agy\") }").is_empty()
+        );
+        assert_eq!(
+            joins_not_owned("fn x(&self) { self.home.join(\"logs\").join(\"codex\") }"),
+            ["\"logs\""]
+        );
+        assert_eq!(
+            joins_not_owned("fn x(&self) { self.home.join(\"logs\") }"),
+            ["\"logs\""]
+        );
     }
 
     #[test]

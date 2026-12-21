@@ -428,6 +428,7 @@ fn this_repository_runs_every_always_test() {
         vec![
             // Only the check's tests that read the repository.
             target("affected", "set", &REPOSITORY_SCANS),
+            target("helmsmith-kernel", "home_entries", &[]),
             target("helmsmith-protocol", "wire_schema", &[]),
             target("helmsmith-test-support", "no_climbs", &[]),
             // Only its colour scan, which walks the whole repository.

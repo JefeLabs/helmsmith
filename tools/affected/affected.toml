@@ -117,6 +117,11 @@ filters = [
     "every_read_from_outside_a_crate_selects_the_crate_that_reads_it",
 ]
 
+# The home's names guard reads every crate's sources.
+[[always]]
+package = "helmsmith-kernel"
+test = "home_entries"
+
 [[always]]
 package = "helmsmith-protocol"
 test = "wire_schema"
