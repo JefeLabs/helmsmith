@@ -1169,7 +1169,8 @@ fn read_moved_to(old: &Path) -> Result<Option<MovedTo>, MoveError> {
 
 /// The person is done with the old homes: each one's `moved-to` says so,
 /// and is kept, so the old home is never a home again and is never offered
-/// to go back to. Nothing is deleted.
+/// to go back to. Nothing is deleted. Every home's marker is read before
+/// any is written: one missing (a step left) refuses with none marked.
 ///
 /// # Errors
 /// [`MoveError::Plan`] when an old home is not there or was not moved;
@@ -1177,12 +1178,15 @@ fn read_moved_to(old: &Path) -> Result<Option<MovedTo>, MoveError> {
 /// when a marker cannot be read or written.
 pub fn forget_old(plan: &MovePlan) -> Result<(), MoveError> {
     old_homes_are_there(plan)?;
-    for (old, _) in &plan.homes {
-        let marker = old.join(MOVED_TO);
-        let mut moved = read_moved_to(old)?.ok_or(MoveError::Plan("a home was not moved"))?;
+    let markers = plan
+        .homes
+        .iter()
+        .map(|(old, _)| read_moved_to(old)?.ok_or(MoveError::Plan("a home was not moved")))
+        .collect::<Result<Vec<MovedTo>, MoveError>>()?;
+    for ((old, _), mut moved) in plan.homes.iter().zip(markers) {
         moved.done = true;
         write_private(
-            &marker,
+            &old.join(MOVED_TO),
             &serde_json::to_vec(&moved).map_err(io::Error::other)?,
         )?;
     }

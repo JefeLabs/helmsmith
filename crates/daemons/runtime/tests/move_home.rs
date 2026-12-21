@@ -811,6 +811,26 @@ async fn a_failure_after_the_switch_gives_the_new_home_and_the_next_start_finish
     }
 }
 
+/// Forget-old reads every home's marker before it writes any Done: with a
+/// nested home's marker missing (a step left), it refuses and marks
+/// nothing.
+#[tokio::test]
+async fn a_missing_nested_marker_means_forget_old_marks_nothing() {
+    let user = User::new();
+    make_home(user.tmp.path(), &user.old().join("nested").join("n1"));
+    let plan = user.plan(&["n1"], 0);
+    let report = move_homes_with(&plan, Fault::Before(Step::MovedTo(0)))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.steps_left);
+    // The nested home's marker is the one left; write `--from`'s as the
+    // next start on the new home would.
+    start_on(&user.new_home()).await;
+    assert!(!plan.homes[1].0.join("moved-to").exists());
+    assert!(matches!(forget_old(&plan), Err(MoveError::Plan(_))));
+    assert!(!moved_to(&user.old()).done, "--from was marked Done");
+}
+
 /// After a move, an old home removed and made again, empty (no
 /// `moved-to`), is not taken for the home: the new home's `moved-from`
 /// names it. A start on the new home never makes it.
