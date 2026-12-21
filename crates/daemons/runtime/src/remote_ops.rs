@@ -1752,6 +1752,9 @@ fn settle_unconfirmed_bin(home: &Path, mount_table: &Path) -> Result<(), String>
         fs::remove_dir_all(&aside).map_err(|e| e.to_string())?;
     }
     if fs::symlink_metadata(&bin).is_ok() {
+        if check_ours(&bin, mount_table) != OursCheck::Ours {
+            return Err("bin holds something that is not Helmsmith's own".to_owned());
+        }
         fs::rename(&bin, &aside).map_err(|e| e.to_string())?;
     }
     if let Err(e) = fs::rename(&old, &bin) {
@@ -1908,6 +1911,28 @@ fn count_entries(dir: &Path) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settling a `bin.old` never sets aside, nor removes, a `bin` that is
+    /// not Helmsmith's own: it is refused, and both folders stay as they
+    /// are.
+    #[test]
+    fn settling_never_sets_aside_a_bin_that_is_not_ours() {
+        let home = tempfile::tempdir().unwrap();
+        let (bin, old) = (home.path().join("bin"), home.path().join("bin.old"));
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join(DAEMON_PROGRAM), "#!/bin/sh\n").unwrap();
+        fs::create_dir(&bin).unwrap();
+        fs::write(bin.join("notes.txt"), "a person's file\n").unwrap();
+        let no_mounts = home.path().join("no-mount-table");
+        assert!(settle_unconfirmed_bin(home.path(), &no_mounts).is_err());
+        assert_eq!(
+            fs::read_to_string(bin.join("notes.txt")).ok().as_deref(),
+            Some("a person's file\n"),
+            "the folder that is not ours was moved or removed"
+        );
+        assert!(old.join(DAEMON_PROGRAM).is_file());
+        assert!(!home.path().join("bin.unconfirmed").exists());
+    }
 
     #[test]
     fn empty_home_refuses_tilde_expansion() {
