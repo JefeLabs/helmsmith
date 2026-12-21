@@ -38,7 +38,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr as _;
 
 use chrono::{DateTime, Utc};
@@ -197,7 +197,8 @@ pub enum MoveError {
 
 impl MovePlan {
     /// The plan of `move-home --from <from> --to <to> [--home-pair <old>=<new>]…`
-    /// at `now`. Every path must be absolute. Each pair's old home is inside
+    /// at `now`. Every path must be absolute and is taken by its parts
+    /// (`..` is refused). Each pair's old home is inside
     /// `from`, and its new home at the same place inside `to` (a Workspace's
     /// home under `app-workspaces/`), so the whole move is one copy and one
     /// rename; no new home may be inside an old one or hold one.
@@ -210,6 +211,11 @@ impl MovePlan {
         pairs: Vec<(PathBuf, PathBuf)>,
         now: DateTime<Utc>,
     ) -> Result<MovePlan, MoveError> {
+        let (from, to) = (by_parts(&from)?, by_parts(&to)?);
+        let pairs = pairs
+            .iter()
+            .map(|(old, new)| Ok((by_parts(old)?, by_parts(new)?)))
+            .collect::<Result<Vec<_>, MoveError>>()?;
         let old_user_home = from
             .parent()
             .ok_or(MoveError::Plan("--from has no parent folder"))?
@@ -259,6 +265,20 @@ impl MovePlan {
         let (from, to) = &self.homes[0];
         (from, to)
     }
+}
+
+/// `path` made again from its parts, so its text is the one the rewrite
+/// looks for (no trailing slash, no `.`); [`MoveError::Plan`] on `..`.
+fn by_parts(path: &Path) -> Result<PathBuf, MoveError> {
+    let mut made = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => return Err(MoveError::Plan("a path holds ..")),
+            Component::CurDir => {}
+            other => made.push(other),
+        }
+    }
+    Ok(made)
 }
 
 /// `<name>.<what>-<stamp>` beside `path`.
@@ -1230,6 +1250,54 @@ mod tests {
             "/u/new",
             vec![("/u/old/app-workspaces/w".into(), "/u/elsewhere".into())]
         ));
+    }
+
+    /// Each path is taken by its parts: a trailing slash or a `.` does not
+    /// change the text the rewrite looks for, and `..` is refused.
+    #[test]
+    fn a_plan_s_paths_are_taken_by_their_parts() {
+        let now = Utc::now();
+        let plan = MovePlan::new(
+            "/u/./.smithagents/".into(),
+            "/u/.helmsmith/runtime/".into(),
+            vec![(
+                "/u/.smithagents/app-workspaces/w1/".into(),
+                "/u/.helmsmith/runtime/app-workspaces/w1".into(),
+            )],
+            now,
+        )
+        .unwrap();
+        let texts: Vec<(&str, &str)> = plan
+            .homes
+            .iter()
+            .map(|(old, new)| (old.to_str().unwrap(), new.to_str().unwrap()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                ("/u/.smithagents", "/u/.helmsmith/runtime"),
+                (
+                    "/u/.smithagents/app-workspaces/w1",
+                    "/u/.helmsmith/runtime/app-workspaces/w1"
+                )
+            ]
+        );
+        assert_eq!(
+            Rewriter::of(&plan).apply("x = \"/u/.smithagents/other\"").0,
+            "x = \"/u/.helmsmith/runtime/other\""
+        );
+        for (from, to) in [
+            ("/u/x/../.smithagents", "/u/.helmsmith/runtime"),
+            ("/u/.smithagents", "/u/.helmsmith/../runtime"),
+        ] {
+            assert!(
+                matches!(
+                    MovePlan::new(from.into(), to.into(), vec![], now),
+                    Err(MoveError::Plan(_))
+                ),
+                "a path with .. was taken"
+            );
+        }
     }
 
     #[test]
