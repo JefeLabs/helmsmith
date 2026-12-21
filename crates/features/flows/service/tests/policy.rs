@@ -505,20 +505,22 @@ const MIB: usize = 1024 * 1024;
 async fn a_run_whose_data_grows_past_8_mb_stops() {
     let w = RunWorld::new().await;
     let grow = json!({"kind": "object", "fields": {"a": path("$.nodes"), "b": path("$.nodes")}});
-    let run = w
-        .begin(flow(
-            vec![
-                trigger("t"),
-                with_output(transform("x", grow), json!({"kind": "json"})),
-                gate("g", &[(lit(json!(false)), "no")]),
-            ],
-            vec![
-                seq("t", "x"),
-                seq("x", "g"),
-                reject("g", "x", Some(150), None),
-            ],
-        ))
-        .await;
+    // Begun without the world's 10-second limit: the engine's own steps
+    // grow the run to 8 MB inside the begin, which takes seconds under
+    // load, and no runner call is made that could hang on the lock.
+    let new = w.new_run(flow(
+        vec![
+            trigger("t"),
+            with_output(transform("x", grow), json!({"kind": "json"})),
+            gate("g", &[(lit(json!(false)), "no")]),
+        ],
+        vec![
+            seq("t", "x"),
+            seq("x", "g"),
+            reject("g", "x", Some(150), None),
+        ],
+    ));
+    let run = w.runs.begin_unchecked(new).await.must();
     let after = w.run(&run).await;
     assert_eq!(
         (after.state, after.failure.as_deref()),
