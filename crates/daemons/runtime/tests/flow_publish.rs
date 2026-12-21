@@ -23,6 +23,7 @@ use helmsmith_flows_service::runs::FlowRunError;
 use helmsmith_protocol::flow_run::{
     FlowRun, NeedsYouReason, RunState, StepDecision, StepDecisionRequest, StepState,
 };
+use helmsmith_runtime::intents::rows::intents::IntentRows;
 use serde_json::{json, Value};
 
 const WEB_URL: &str = "https://github.com/shop-test-invalid/shop-web.git";
@@ -554,4 +555,68 @@ async fn a_publish_answered_then_stopped_pushes_nothing() {
     assert_eq!(p.s.run(&run).await.state, RunState::Stopped);
     assert_eq!(p.origin_branch_tip("shop-web", BRANCH), None);
     assert!(p.creates().is_empty());
+}
+
+/// The `--title=` argument of the one `pr create` `p`'s fake `gh` was asked for, and the
+/// body it was given.
+fn created_title_and_body(p: &Pub) -> (String, String) {
+    let creates = p.creates();
+    assert_eq!(creates.len(), 1, "{creates:?}");
+    let title = creates[0]
+        .split(" --")
+        .find_map(|arg| arg.strip_prefix("title="))
+        .must()
+        .to_owned();
+    (title, p.fake.read("pr-body.md").unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_mention_in_a_publish_step_s_title_or_body_notifies_no_one() {
+    let p = Pub::new(private_repo_gh()).await;
+    let run = p
+        .run(ship(
+            json!({"title": "Ask @octocat", "body": "cc @octocat"}),
+        ))
+        .await;
+    p.s.until_run(&run, |r| r.state == RunState::Done).await;
+    let (title, body) = created_title_and_body(&p);
+    assert_eq!(
+        (title.as_str(), body.as_str()),
+        ("Ask @\u{200b}octocat", "cc @\u{200b}octocat")
+    );
+}
+
+#[tokio::test]
+async fn a_mention_in_the_intent_s_title_notifies_no_one_in_the_run_s_pull_request() {
+    let p = Pub::new(private_repo_gh()).await;
+    p.s.turn_pending();
+    let run =
+        p.s.start_flow_in(
+            flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]),
+            &[],
+        )
+        .await;
+    p.s.commit_in_step(&run, "a", "shop-web", "a.txt", "from a\n")
+        .await;
+    p.s.turn_now("Done.").await;
+    p.s.until_run(&run, |r| r.state == RunState::Done).await;
+    let mut intent = p.s.fx.store.get_intent(run.intent_id).await.must().must();
+    intent.content.title = "Ask @octocat".into();
+    p.s.fx.store.save_intent(&intent).await.must();
+    p.s.runs
+        .open_pull_request(
+            run.id,
+            helmsmith_protocol::flow_run::RunPullRequest {
+                repository: "shop-web".to_owned(),
+                public_acknowledged: false,
+            },
+        )
+        .await
+        .must();
+    let (title, body) = created_title_and_body(&p);
+    assert_eq!(title, "Ask @\u{200b}octocat");
+    assert!(
+        body.contains("\"Ask @\u{200b}octocat\"") && !body.contains("@octocat"),
+        "{body}"
+    );
 }
