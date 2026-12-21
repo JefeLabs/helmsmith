@@ -914,7 +914,7 @@ async fn the_run_s_pull_request_refuses_what_it_should() {
         (status, body),
         (
             409,
-            json!({"error": "unpushed_commits", "message": format!("shop-web's branch {} holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work.", pr.branch)})
+            json!({"error": "unpushed_commits", "message": format!("shop-web's branch {} holds commits that are not on origin and are not this run's own (on another branch, a tag, the stash or a reflog). Publish them first, so they are not published with the run's work.", pr.branch)})
         )
     );
     assert_eq!(pr.origin_tip(&pr.branch), None);
@@ -1089,7 +1089,7 @@ async fn refused_as_another_branch_s(pr: &PrRun) {
         (status, body),
         (
             409,
-            json!({"error": "unpushed_commits", "message": format!("shop-web's branch {} holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work.", pr.branch)})
+            json!({"error": "unpushed_commits", "message": format!("shop-web's branch {} holds commits that are not on origin and are not this run's own (on another branch, a tag, the stash or a reflog). Publish them first, so they are not published with the run's work.", pr.branch)})
         )
     );
     assert_eq!(pr.origin_tip(&pr.branch), None);

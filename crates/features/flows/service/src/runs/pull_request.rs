@@ -348,11 +348,12 @@ pub(crate) async fn own_branches(
     Ok(own)
 }
 
-/// `unpushed_commits` for a branch that holds another local branch's
-/// commits `origin` has not got.
+/// `unpushed_commits` for a branch that holds commits `origin` has not got
+/// that are not the run's own (another branch's, a tag's, the stash's, a
+/// reflog's).
 fn another_branch_s(name: &str, branch: &str) -> String {
     format!(
-        "{name}'s branch {branch} holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work."
+        "{name}'s branch {branch} holds commits that are not on origin and are not this run's own (on another branch, a tag, the stash or a reflog). Publish them first, so they are not published with the run's work."
     )
 }
 

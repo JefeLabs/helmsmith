@@ -31,7 +31,7 @@ const API_URL: &str = "https://github.com/shop-test-invalid/shop-api.git";
 const PR_URL: &str = "https://github.com/shop-test-invalid/shop-web/pull/7";
 const BRANCH: &str = "intent/show-hometowns";
 const PUBLIC: &str = "This repository is public. The run's work will be visible to anyone. Confirm that before opening the pull request.";
-const ANOTHER_BRANCH_S: &str = "shop-web's branch intent/show-hometowns holds commits of another local branch that are not on origin. Push that branch first, so they are not published with the run's work.";
+const ANOTHER_BRANCH_S: &str = "shop-web's branch intent/show-hometowns holds commits that are not on origin and are not this run's own (on another branch, a tag, the stash or a reflog). Publish them first, so they are not published with the run's work.";
 
 /// A world over the fake `gh`, whose `shop-web` and `shop-api` each have an
 /// identity and a github.com `origin` holding their `main`.
