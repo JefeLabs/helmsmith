@@ -5783,6 +5783,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-test-support",
  "helmsmith-theme",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tempfile",

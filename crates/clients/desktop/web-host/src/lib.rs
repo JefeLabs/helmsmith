@@ -11,6 +11,9 @@ pub mod bridge;
 pub mod edit;
 pub mod menu;
 pub mod scheme;
+pub mod tabs;
 
 #[cfg(target_os = "macos")]
 pub mod embed;
+#[cfg(target_os = "macos")]
+pub mod host;

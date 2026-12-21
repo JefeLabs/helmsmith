@@ -71,3 +71,36 @@ fn only_a_well_formed_request_opens_the_menu() {
     );
     assert_eq!(menu_asked(&long), None);
 }
+
+#[test]
+fn a_page_with_its_own_menu_is_left_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("edit.js");
+    fs::write(&script, EDIT_SCRIPT).unwrap();
+    let page = r#"
+const fs = require("fs");
+globalThis.window = new EventTarget();
+globalThis.document = { execCommand: () => true };
+const said = [];
+window.ipc = { postMessage: (message) => said.push(message) };
+new Function(fs.readFileSync(process.argv[1], "utf8"))();
+// The page says so as it starts, after the engine's script ran.
+window.__helmsmithOwnMenu = true;
+const opened = new Event("contextmenu", { cancelable: true });
+window.dispatchEvent(opened);
+process.stdout.write(JSON.stringify({ prevented: opened.defaultPrevented, said }));
+"#;
+    let out = Command::new(node_program())
+        .arg("-e")
+        .arg(page)
+        .arg(&script)
+        .output()
+        .unwrap_or_else(|e| panic!("node could not be run: {e}"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let seen: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(seen, serde_json::json!({"prevented": false, "said": []}));
+}
