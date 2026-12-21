@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use axum::body::Bytes;
 use helmsmith_kernel::child_env::{leader_has_ended, GroupKiller};
 use helmsmith_protocol::ids::TerminalId;
 use helmsmith_protocol::terminal::{TerminalSize, MAX_TERMINAL_SIDE};
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -32,6 +32,13 @@ const INPUT_FRAMES: usize = 64;
 const CONTROL_QUEUE: usize = 8;
 /// How often the pump looks whether the shell has ended.
 const LEADER_POLL: Duration = Duration::from_millis(250);
+/// The messages waiting for the socket that is attached.
+const SOCKET_MESSAGES: usize = 16;
+/// How long the last output of a shell that has ended is still given to a socket that takes
+/// it slowly, or read from a job that keeps the terminal open and prints on.
+const LAST_OUTPUT_FOR: Duration = Duration::from_secs(5);
+/// How long a full socket is given to make room for the terminal's end.
+const ENDED_WITHIN: Duration = Duration::from_secs(1);
 
 /// How many terminals take a place, and how many of their threads run.
 #[derive(Default)]
@@ -90,8 +97,35 @@ impl Drop for Running {
 pub(crate) enum Control {
     /// End the terminal; answered once it has ended.
     Close(oneshot::Sender<()>),
+    /// Take the terminal for a new socket.
+    Attach(oneshot::Sender<Attachment>),
     #[cfg(test)]
     Snapshot(oneshot::Sender<(Vec<u8>, bool)>),
+}
+
+/// A terminal as the one socket attached to it has it. Dropping it detaches the terminal.
+pub struct Attachment {
+    /// Every byte kept from before the first one `output` gives; the socket names their
+    /// length.
+    pub replay: Vec<u8>,
+    /// Older output was no longer kept.
+    pub cut: bool,
+    pub output: mpsc::Receiver<Output>,
+    pub input: TerminalInput,
+    /// Told when another attach takes the terminal. An error says only that the terminal
+    /// ended first.
+    pub taken_over: oneshot::Receiver<()>,
+}
+
+/// What a terminal gives the socket attached to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Output {
+    Bytes(Bytes),
+    /// The last one. `code`: the shell's exit code, when it ended by itself and no signal
+    /// ended it.
+    Ended {
+        code: Option<i32>,
+    },
 }
 
 /// Both ends of a terminal its holders write to and size, until it ends.
@@ -101,6 +135,8 @@ struct Shared {
     writer: Mutex<Option<mpsc::Sender<Bytes>>>,
     queued: AtomicUsize,
     screen: Mutex<Screen>,
+    /// Whether a socket is attached, as the pump last had it.
+    attached: AtomicBool,
 }
 
 struct Screen {
@@ -127,6 +163,7 @@ impl TerminalInput {
                 master: Some(master),
                 size,
             }),
+            attached: AtomicBool::new(false),
         }))
     }
 
@@ -175,6 +212,10 @@ impl TerminalInput {
 
     pub(crate) fn size(&self) -> TerminalSize {
         lock(&self.0.screen).size
+    }
+
+    pub(crate) fn attached(&self) -> bool {
+        self.0.attached.load(Ordering::SeqCst)
     }
 
     /// Lets the PTY go: nothing more is written, and the writer's thread ends once it has
@@ -256,6 +297,9 @@ pub(crate) fn spawn(
         asked,
         output,
         ring: Ring::new(limits.replay_bytes),
+        attached: None,
+        pending: None,
+        detached_for: limits.detached_for,
         detached_until: Instant::now() + limits.detached_for,
         slot: Arc::downgrade(slot),
     };
@@ -329,6 +373,12 @@ enum End {
     Closed(Option<oneshot::Sender<()>>),
 }
 
+/// The socket attached to a terminal.
+struct Attached {
+    to: mpsc::Sender<Output>,
+    taken_over: oneshot::Sender<()>,
+}
+
 /// What a terminal's one task owns.
 struct Pump {
     id: TerminalId,
@@ -341,6 +391,12 @@ struct Pump {
     asked: mpsc::Receiver<Control>,
     output: mpsc::Receiver<Bytes>,
     ring: Ring,
+    attached: Option<Attached>,
+    /// A chunk the ring has and the attached socket has no room for yet. No more is read
+    /// until it has, so a slow socket makes the shell wait, as a real terminal does.
+    pending: Option<Bytes>,
+    detached_for: Duration,
+    /// When a terminal with nothing attached ends; says nothing while a socket is.
     detached_until: Instant,
     slot: Weak<Slot>,
 }
@@ -351,17 +407,21 @@ impl Pump {
         self.end(end, on_end).await;
     }
 
-    /// Keeps the terminal's output until something ends it.
+    /// Keeps the terminal's output and gives it to the attached socket, until something ends
+    /// the terminal. It waits for a socket only as one of the things it waits for, so a
+    /// close, a new attach and the looks are served whatever the socket does.
     async fn pump(&mut self) -> End {
         let mut looks = tokio::time::interval(LEADER_POLL);
         looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut ending = LastOutput::default();
         loop {
             tokio::select! {
                 // In this order: a shell that prints without end is always ready, and must
-                // hold up neither a close nor the looks.
+                // hold up neither a question nor the looks.
                 biased;
                 asked = self.asked.recv() => match asked {
                     Some(Control::Close(reply)) => return End::Closed(Some(reply)),
+                    Some(Control::Attach(reply)) => self.attach(reply),
                     #[cfg(test)]
                     Some(Control::Snapshot(reply)) => {
                         let _ = reply.send(self.ring.snapshot());
@@ -369,23 +429,88 @@ impl Pump {
                     // The service is gone.
                     None => return End::Closed(None),
                 },
+                // A socket that goes while the shell is quiet is let go at once.
+                () = gone(self.attached.as_ref()) => self.detach(),
                 _ = looks.tick() => {
-                    // A look never reaps: the ending's wait is the only one that does. A job
-                    // that keeps the PTY open keeps the output open past the shell's end.
-                    if self.leader.is_none_or(leader_has_ended) {
+                    // A look never reaps: the ending's wait is the only one that does.
+                    let waits = self.pending.is_some();
+                    if self.leader.is_none_or(leader_has_ended) && ending.is_over(waits) {
                         return End::ByItself;
                     }
                 }
-                () = tokio::time::sleep_until(self.detached_until) => return End::Closed(None),
-                chunk = self.output.recv() => match chunk {
-                    Some(chunk) => self.ring.push(&chunk),
+                () = tokio::time::sleep_until(self.detached_until), if self.attached.is_none() => {
+                    return End::Closed(None);
+                }
+                () = room(self.attached.as_ref()), if self.pending.is_some() => {
+                    if let Some(pending) = self.pending.take() {
+                        self.give(pending);
+                        ending.moved();
+                    }
+                }
+                chunk = self.output.recv(), if self.pending.is_none() => match chunk {
+                    Some(chunk) => {
+                        self.ring.push(&chunk);
+                        self.give(chunk);
+                        ending.moved();
+                    }
                     None => return End::ByItself,
                 },
             }
         }
     }
 
-    /// Ends the shell's group and reaps the shell, then lets the PTY and the place go.
+    /// Takes the terminal for a new socket: the ring has everything the old one was not
+    /// given yet.
+    fn attach(&mut self, reply: oneshot::Sender<Attachment>) {
+        self.detach();
+        let (to, output) = mpsc::channel(SOCKET_MESSAGES);
+        let (tell, taken_over) = oneshot::channel();
+        let (replay, cut) = self.ring.snapshot();
+        let attachment = Attachment {
+            replay,
+            cut,
+            output,
+            input: self.input.clone(),
+            taken_over,
+        };
+        // Whoever asked may have gone meanwhile.
+        if reply.send(attachment).is_ok() {
+            self.attached = Some(Attached {
+                to,
+                taken_over: tell,
+            });
+            self.input.0.attached.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Lets the attached socket go, telling it so if it is still there, and begins the time
+    /// a terminal with none is kept.
+    fn detach(&mut self) {
+        self.pending = None;
+        if let Some(old) = self.attached.take() {
+            let _ = old.taken_over.send(());
+            self.input.0.attached.store(false, Ordering::SeqCst);
+        }
+        self.detached_until = Instant::now() + self.detached_for;
+    }
+
+    /// Gives `chunk`, which the ring has, to the attached socket; one it has no room for is
+    /// kept until it has.
+    fn give(&mut self, chunk: Bytes) {
+        let Some(attached) = &self.attached else {
+            return;
+        };
+        match attached.to.try_send(Output::Bytes(chunk)) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(Output::Bytes(chunk))) => {
+                self.pending = Some(chunk);
+            }
+            Err(_) => self.detach(),
+        }
+    }
+
+    /// Ends the shell's group and reaps the shell, tells the attached socket, then lets the
+    /// PTY and the place go.
     async fn end(self, end: End, on_end: impl FnOnce() + Send) {
         let Self {
             id,
@@ -393,6 +518,7 @@ impl Pump {
             mut child,
             input,
             mut output,
+            attached,
             slot,
             ..
         } = self;
@@ -406,17 +532,25 @@ impl Pump {
             reaped
         };
         tokio::pin!(ending);
-        loop {
+        let reaped = loop {
             tokio::select! {
-                _ = &mut ending => break,
+                reaped = &mut ending => break reaped,
                 // What it still prints is read on: on macOS a process cannot end while its
                 // terminal holds output nobody reads.
                 Some(_) = output.recv() => {}
             }
-        }
+        };
         // The reader sees its end at its next chunk, and the writer its own.
         drop(output);
         input.end();
+        if let Some(attached) = attached {
+            let code = match (&end, reaped) {
+                (End::ByItself, Ok(Ok(status))) => code_of(&status),
+                _ => None,
+            };
+            let told = attached.to.send(Output::Ended { code });
+            let _ = tokio::time::timeout(ENDED_WITHIN, told).await;
+        }
         on_end();
         tracing::info!(terminal_id = %id, "a terminal ended");
         tokio::spawn(tell_if_threads_linger(id, slot));
@@ -424,6 +558,63 @@ impl Pump {
             let _ = reply.send(());
         }
     }
+}
+
+/// How long the last output of a shell that has ended is still handled. It is normally over
+/// when the PTY says so, which comes after the last byte; a job that keeps the PTY open
+/// keeps that from coming.
+#[derive(Default)]
+struct LastOutput {
+    /// When the shell was first seen ended.
+    since: Option<Instant>,
+    /// Output was read or given since the last look.
+    moved: bool,
+}
+
+impl LastOutput {
+    fn moved(&mut self) {
+        self.moved = true;
+    }
+
+    /// Asked at each look once the shell has ended: whether it has gone on for
+    /// [`LAST_OUTPUT_FOR`], or nothing moved since the look before and nothing `waits` for
+    /// the socket.
+    fn is_over(&mut self, waits: bool) -> bool {
+        let moved = std::mem::take(&mut self.moved);
+        match self.since {
+            None => {
+                self.since = Some(Instant::now());
+                false
+            }
+            Some(since) => (!moved && !waits) || since.elapsed() >= LAST_OUTPUT_FOR,
+        }
+    }
+}
+
+/// Resolves once the attached socket is gone; never with none attached.
+async fn gone(attached: Option<&Attached>) {
+    match attached {
+        Some(attached) => attached.to.closed().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Resolves once the attached socket has room for a message, or is gone; never with none
+/// attached. Only the pump sends to it, so the room is still there when it does.
+async fn room(attached: Option<&Attached>) {
+    match attached {
+        Some(attached) => drop(attached.to.reserve().await),
+        None => std::future::pending().await,
+    }
+}
+
+/// The exit code of a shell that ended by itself; `None` when a signal ended it, which
+/// `portable-pty` gives the code 1 as well.
+fn code_of(status: &ExitStatus) -> Option<i32> {
+    if status.signal().is_some() {
+        return None;
+    }
+    i32::try_from(status.exit_code()).ok()
 }
 
 /// Logs a terminal whose threads still run [`LINGER_LOG_AFTER`] its ending: a job detached

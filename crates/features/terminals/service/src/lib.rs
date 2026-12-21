@@ -30,7 +30,7 @@ use helmsmith_protocol::terminal::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-pub use session::{TerminalInput, LINGER_LOG_AFTER};
+pub use session::{Attachment, Output, TerminalInput, LINGER_LOG_AFTER};
 pub use shell::{resolve_shell, ShellNotExecutable};
 
 use session::{Control, Counts, Slot};
@@ -126,7 +126,7 @@ impl Entry {
             agent_id: self.agent,
             size: self.input.size(),
             created_at: self.created_at,
-            attached: false,
+            attached: self.input.attached(),
         }
     }
 }
@@ -236,6 +236,30 @@ impl TerminalService {
             .ok_or(TerminalError::NotFound)?;
         end(control).await;
         Ok(())
+    }
+
+    /// Takes the terminal for a new socket; the one attached before is told so
+    /// ([`Attachment::taken_over`]). The replay and the change of socket are one step, so
+    /// every byte the shell printed is in the replay or comes after it, once.
+    ///
+    /// # Errors
+    ///
+    /// [`TerminalError::NotFound`] when `agent` has no such terminal, or it is ending.
+    pub async fn attach(
+        &self,
+        agent: AgentId,
+        id: TerminalId,
+    ) -> Result<Attachment, TerminalError> {
+        let control = self
+            .of(agent, id, |entry| entry.control.clone())
+            .ok_or(TerminalError::NotFound)?;
+        let (reply, attached) = oneshot::channel();
+        control
+            .send(Control::Attach(reply))
+            .await
+            .map_err(|_| TerminalError::NotFound)?;
+        // A pump that ends drops the question.
+        attached.await.map_err(|_| TerminalError::NotFound)
     }
 
     /// Ends every terminal of `agent`, at once, each as [`Self::close`] does.

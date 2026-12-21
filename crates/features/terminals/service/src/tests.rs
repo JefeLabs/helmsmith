@@ -253,8 +253,9 @@ async fn input_to_a_shell_that_does_not_read_is_dropped_not_waited_for() {
     let id = world.open(agent);
     world.ring_with(agent, id, "ready").await;
     let input = world.service.input_of(agent, id).unwrap();
+    let frame = lines_frame();
     let started = Instant::now();
-    let answers: Vec<_> = (0..200).map(|_| input.try_write(lines_frame())).collect();
+    let answers: Vec<_> = (0..200).map(|_| input.try_write(frame.clone())).collect();
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(answers.contains(&Err(TerminalError::InputFull)));
     assert!(answers.contains(&Ok(())));

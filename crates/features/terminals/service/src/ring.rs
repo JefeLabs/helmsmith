@@ -30,7 +30,6 @@ impl Ring {
     }
 
     /// The bytes kept, oldest first, and whether older ones were dropped.
-    #[cfg(test)]
     pub(crate) fn snapshot(&self) -> (Vec<u8>, bool) {
         (self.bytes.iter().copied().collect(), self.cut)
     }
