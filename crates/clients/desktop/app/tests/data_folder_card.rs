@@ -2,7 +2,9 @@
 //! moved data folder until Done, its buttons stay inside the card and each
 //! is drawn as a button, its Quit quits the app as ⌘Q does, and the section
 //! says its title once; when Move my data, Go back or Done ends, the card's
-//! new stage is brought into view. The data folder is a temporary one, and
+//! new stage is brought into view while Settings is on screen, and Settings
+//! is never brought back once the person left it. The data folder is a
+//! temporary one, and
 //! no daemon runs: the daemon's program named here does not exist, or is a
 //! stand-in written here that prints nothing.
 //!
@@ -11,21 +13,25 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use common::ui::{open_shell_options, quad_at};
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    point, px, AppContext as _, Bounds, ElementId, Pixels, ScrollDelta, TestAppContext,
+    point, px, AppContext as _, Bounds, ElementId, Entity, Pixels, ScrollDelta, TestAppContext,
     WindowHandle,
 };
 use helmsmith_desktop_app::app::data_folder::DataFolderMove;
+use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::app::views::settings::{section_header_id, SETTINGS_SCROLL_ID};
 use helmsmith_desktop_app::app::views::workspaces::move_card::{
-    CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, MOVE_ID, QUIT_ID, SHOW_ID,
+    DataFolderCard, CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, MOVE_ID, QUIT_ID, SHOW_ID,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_desktop_model::atomic_file::release_home;
@@ -131,11 +137,20 @@ impl OldHome {
 /// A shell whose Settings holds the Data folder section of `home`, in a
 /// window 1200 wide and `height` tall.
 fn open(cx: &mut TestAppContext, home: &MovedHome, height: f32) -> WindowHandle<Root> {
+    open_with_shell(cx, home, height).0
+}
+
+/// [`open`], with the shell.
+fn open_with_shell(
+    cx: &mut TestAppContext,
+    home: &MovedHome,
+    height: f32,
+) -> (WindowHandle<Root>, Entity<Shell>) {
     let global = home.global();
     cx.update(|cx| cx.set_global(global));
-    let (window, _) = open_shell_options(cx, ShellOptions::default(), (1200., height));
+    let (window, shell) = open_shell_options(cx, ShellOptions::default(), (1200., height));
     frame(cx, window);
-    window
+    (window, shell)
 }
 
 /// A shell whose Settings offers the move of `home`, in a window 1200 wide
@@ -401,4 +416,85 @@ fn the_end_of_move_my_data_brings_the_card_into_view(cx: &mut TestAppContext) {
     let home = OldHome::new();
     let window = open_offer(cx, &home, 800.);
     the_end_of(cx, window, MOVE_ID, QUIT_ID);
+}
+
+/// What the person sees of the shell's right side: the rail entry on
+/// screen (`None` with the dock closed), and where the keyboard focus is.
+fn right_side(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    shell: &Entity<Shell>,
+) -> (Option<RailEntry>, Option<gpui_kit::FocusHandle>) {
+    let shell = shell.clone();
+    with_window(cx, window, move |window, cx| {
+        (shell.read(cx).rail_active(cx), window.focused(cx))
+    })
+}
+
+/// Go back is pressed in Settings, then the person goes `away` from
+/// Settings while it runs. When it ends, the right side is as they left it:
+/// Settings is not brought back, the dock is not opened, and the keyboard
+/// focus stays where it is. Back in Settings, the card already offers
+/// Quit, so Go back ended while they were away.
+fn the_end_while_away(away: RailEntry, expected: Option<RailEntry>, cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let home = MovedHome::new();
+    let (window, shell) = open_with_shell(cx, &home, 800.);
+    with_window(cx, window, |window, cx| {
+        scroll_settings(window, -100_000., cx)
+    });
+    // No task runs between these updates: only `run_until_parked` lets Go
+    // back's work go on.
+    with_window(cx, window, |window, cx| window.click(GO_BACK_ID, cx));
+    with_window(cx, window, |_, _| ());
+    with_window(cx, window, |window, cx| window.click(away.element_id(), cx));
+    let before = right_side(cx, window, &shell);
+    assert_eq!(before.0, expected, "the person did not leave Settings");
+    let card = shell
+        .read_with(cx, |shell, cx| {
+            shell
+                .settings_pane()
+                .read(cx)
+                .section_view::<DataFolderCard>()
+        })
+        .unwrap_or_else(|| panic!("Settings has no Data folder section"));
+    // The card is drawn again only when its stage changes: here, when Go
+    // back ends.
+    let changed = Rc::new(Cell::new(false));
+    let told = changed.clone();
+    cx.update(|cx| cx.observe(&card, move |_, _| told.set(true)).detach());
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if changed.get() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(changed.get(), "Go back never ended");
+    frame(cx, window);
+    assert!(
+        right_side(cx, window, &shell) == before,
+        "the end of Go back changed the right side: {:?} then {:?}",
+        before.0,
+        right_side(cx, window, &shell).0
+    );
+    with_window(cx, window, |window, cx| {
+        window.click(RailEntry::Settings.element_id(), cx)
+    });
+    assert!(
+        drawn(cx, window, QUIT_ID),
+        "Go back had not ended while the person was away"
+    );
+}
+
+/// The person shows Feedback while Go back runs: Feedback stays.
+#[gpui_kit::test]
+fn the_end_of_go_back_leaves_another_pane_shown(cx: &mut TestAppContext) {
+    the_end_while_away(RailEntry::Feedback, Some(RailEntry::Feedback), cx);
+}
+
+/// The person closes the right dock while Go back runs: it stays closed.
+#[gpui_kit::test]
+fn the_end_of_go_back_leaves_the_dock_closed(cx: &mut TestAppContext) {
+    the_end_while_away(RailEntry::Settings, None, cx);
 }

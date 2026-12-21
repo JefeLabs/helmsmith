@@ -85,7 +85,7 @@ pub struct DataFolderCard {
     /// chrome), never in Settings, whose section header already says it.
     titled: bool,
     /// The open shell's chrome (Settings' section only): a change of stage
-    /// scrolls Settings to the section.
+    /// scrolls Settings to the section while Settings is on screen.
     chrome: Option<WeakEntity<ChromeState>>,
 }
 
@@ -102,9 +102,9 @@ pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
 
 /// Settings' Data folder section: the card, or, with nothing to offer,
 /// what the shell's `sign_ins` say of a sign-in folder kept in the old
-/// folder ([`settled_text`]). Each change of its stage brings the section
-/// into view, through the shell's `chrome`. Registered only in an app given
-/// a data folder.
+/// folder ([`settled_text`]). Each change of its stage scrolls the section
+/// into view while Settings is on screen, through the shell's `chrome`.
+/// Registered only in an app given a data folder.
 pub fn data_folder_section(
     appearance: WeakEntity<AppearanceState>,
     sign_ins: Entity<SignInsState>,
@@ -188,16 +188,18 @@ impl DataFolderCard {
         cx.notify();
     }
 
-    /// The card's stage changed after a press: it is drawn again and, in
-    /// Settings, the section is brought into view (the pane's other
-    /// sections change too once the app lets go of its folder, and the
-    /// card's new text would be out of sight). On the Workspaces page it is
-    /// only drawn again.
+    /// The card's stage changed after a press, or when its work ended: it
+    /// is drawn again and, in Settings, while Settings is the pane on
+    /// screen, the section is scrolled into view (the pane's other sections
+    /// change too once the app lets go of its folder, and the card's new
+    /// text would be out of sight). Work can take minutes and the person
+    /// may have gone elsewhere: Settings is never brought back, nor the
+    /// keyboard focus taken. On the Workspaces page it is only drawn again.
     fn stage_changed(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         if let Some(chrome) = self.chrome.as_ref().and_then(WeakEntity::upgrade) {
             chrome.update(cx, |chrome, cx| {
-                chrome.request_settings_focus(SettingsSection::DataFolder, cx);
+                chrome.keep_settings_section_in_view(SettingsSection::DataFolder, cx);
             });
         }
     }
