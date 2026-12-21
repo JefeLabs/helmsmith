@@ -3463,3 +3463,66 @@ async fn unpublished_not_own_reads_head_s_reflog_and_any_other_ref() {
         );
     }
 }
+
+#[tokio::test]
+async fn unpublished_not_own_reads_the_head_of_every_other_worktree() {
+    let own = ["intent/x"];
+    // Another agent's copy, detached at `main`, makes a commit; the run's copy takes it
+    // by a fast-forward.
+    let tmp = TempDir::new().unwrap();
+    let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
+    plain_git(&repo, &["switch", "-q", "--detach", "main"]);
+    plain_git(&repo, &["branch", "-f", "intent/x", "main"]);
+    let other = tmp.path().join("other-agent");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            other.to_str().unwrap(),
+            "main",
+        ],
+    );
+    std::fs::write(other.join("left.txt"), "left\n").unwrap();
+    plain_git(&other, &["add", "left.txt"]);
+    plain_git(&other, &["commit", "-q", "-m", "left"]);
+    let left = plain_git(&other, &["rev-parse", "HEAD"]);
+    let copy = tmp.path().join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    plain_git(&copy, &["merge", "-q", "--ff-only", &left]);
+    assert!(unpublished_not_own(&repo, &left, None, &own).await.unwrap());
+    // The run's own copy is not read for its `HEAD`: a merge made there is the run's.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip, _) = unpushed_world(tmp.path());
+    assert!(
+        !unpublished_not_own(&repo, &tip, None, &["intent/x", "keep"])
+            .await
+            .unwrap()
+    );
+    // A worktree's reflog that cannot be read refuses.
+    let other = tmp.path().join("other-agent");
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            other.to_str().unwrap(),
+            "main",
+        ],
+    );
+    let entry = repo.join(".git/worktrees/other-agent/logs/HEAD");
+    std::fs::remove_file(&entry).unwrap();
+    std::fs::create_dir(&entry).unwrap();
+    assert!(
+        unpublished_not_own(&repo, &tip, None, &["intent/x", "keep"])
+            .await
+            .is_err()
+    );
+}

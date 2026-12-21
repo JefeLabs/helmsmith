@@ -423,8 +423,9 @@ pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>
 /// `refs/stash`, a branch of a remote other than `origin`, any ref outside
 /// `refs/heads/`, `refs/tags/` and `refs/remotes/`; or from any entry of the
 /// reflog of such a local branch, of `refs/stash` or of such a ref; or from
-/// an entry of `HEAD`'s reflog in `repo_root` that is not a commit the run
-/// made on an own branch ([`head_entries`]). The refs are
+/// an entry of the `HEAD` reflog of `repo_root`, or of any linked worktree
+/// but the run's own copies, that is not a commit the run made on an own
+/// branch ([`head_entries`]). The refs are
 /// listed as `--exclude=<each own> --branches --tags --exclude='origin/*'
 /// --remotes --glob=refs/stas[h]`: an `--exclude` applies to the next
 /// `--branches` or `--remotes` only, and the bracket names `refs/stash`
@@ -548,17 +549,21 @@ async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>,
 /// run's own only when it is one of these.
 const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
 
-/// The new commit of every entry of `HEAD`'s reflog in `repo_root` that is
-/// not the run's own, one a line. An entry is the run's own only when an own
-/// branch's reflog (`owned`, full ref names) holds the very same update: the
-/// same line (old id, new id, who, time and message), its action one that
-/// makes a commit ([`OWN_ACTIONS`]). So a commit made with `HEAD` detached
-/// and then taken onto an own branch (`merge --ff-only`, `reset --hard`, a
-/// merge that is not a commit of its own) is not the run's own. The reflogs
-/// are read as git writes them (`logs/HEAD` in the git folder,
-/// `logs/<ref>` in the common one); a `HEAD` reflog git has but that is not
-/// such a file (another ref store) has no entry that is the run's own.
-/// `None` past [`OUTPUT_MAX`].
+/// The new commit of every entry of a `HEAD` reflog that is not the run's
+/// own, one a line: the reflog of `HEAD` in `repo_root`, and of every linked
+/// worktree's `HEAD` but the run's own copies (a worktree whose `HEAD` names
+/// an own branch). An entry is the run's own only when an own branch's
+/// reflog (`owned`, full ref names) holds the very same update: the same line
+/// (old id, new id, who, time and message), its action one that makes a
+/// commit ([`OWN_ACTIONS`]). So a commit made with `HEAD` detached, here or
+/// in another agent's copy, and then taken onto an own branch (`merge
+/// --ff-only`, `reset --hard`, a merge that is not a commit of its own) is
+/// not the run's own. The reflogs are read as git writes them (`logs/HEAD`
+/// in a git folder, `logs/<ref>` in the common one); `repo_root`'s `HEAD`
+/// reflog that git has but that is not such a file (another ref store) has
+/// no entry that is the run's own. A worktree's file that cannot be read
+/// fails closed (`Failed`). `None` past [`MAX_REFLOGS`] worktrees or
+/// [`OUTPUT_MAX`].
 async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<String>, GitError> {
     let dirs = [
         "rev-parse",
@@ -573,10 +578,6 @@ async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<Strin
     let (Some(git_dir), Some(common_dir)) = (folders.next(), folders.next()) else {
         return Err(GitError::Failed { status: None });
     };
-    let Some(head) = log_file(&git_dir.join("logs").join("HEAD")).await? else {
-        // No such file: git's own reading, if it has one, every entry taken.
-        return reflog_of(repo_root, "HEAD").await;
-    };
     let mut own_lines = std::collections::HashSet::new();
     for name in owned {
         let Some(logged) = log_file(&common_dir.join("logs").join(name)).await? else {
@@ -590,7 +591,62 @@ async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<Strin
         );
     }
     let mut entries = String::new();
-    for line in head.lines().filter(|line| !own_lines.contains(*line)) {
+    match log_file(&git_dir.join("logs").join("HEAD")).await? {
+        Some(head) => not_own_entries(&head, &own_lines, &mut entries),
+        // No such file: git's own reading, if it has one, every entry taken.
+        None => match reflog_of(repo_root, "HEAD").await? {
+            Some(all) => entries.push_str(&all),
+            None => return Ok(None),
+        },
+    }
+    let admin = common_dir.join("worktrees");
+    let mut listed = match tokio::fs::read_dir(&admin).await {
+        Ok(listed) => Some(listed),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(GitError::Io(e)),
+    };
+    let mut read = 0_usize;
+    while let Some(listed) = listed.as_mut() {
+        let Some(worktree) = listed.next_entry().await.map_err(GitError::Io)? else {
+            break;
+        };
+        let place = worktree.path();
+        if place == git_dir {
+            continue;
+        }
+        let head = log_file(&place.join("HEAD")).await?.unwrap_or_default();
+        let on_own = head
+            .trim()
+            .strip_prefix("ref: ")
+            .is_some_and(|name| owned.iter().any(|own| own == name));
+        if on_own {
+            continue;
+        }
+        read = read.saturating_add(1);
+        if read > MAX_REFLOGS {
+            return Ok(None);
+        }
+        if let Some(logged) = log_file(&place.join("logs").join("HEAD")).await? {
+            not_own_entries(&logged, &own_lines, &mut entries);
+        }
+        if entries.len() as u64 > OUTPUT_MAX {
+            return Ok(None);
+        }
+    }
+    if entries.len() as u64 > OUTPUT_MAX {
+        return Ok(None);
+    }
+    Ok(Some(entries))
+}
+
+/// Adds to `entries` the new commit of every line of the reflog `logged`
+/// that `own_lines` does not hold, one a line.
+fn not_own_entries(
+    logged: &str,
+    own_lines: &std::collections::HashSet<String>,
+    entries: &mut String,
+) {
+    for line in logged.lines().filter(|line| !own_lines.contains(*line)) {
         let Some(new) = line.split(' ').nth(1) else {
             continue;
         };
@@ -599,10 +655,6 @@ async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<Strin
             entries.push('\n');
         }
     }
-    if entries.len() as u64 > OUTPUT_MAX {
-        return Ok(None);
-    }
-    Ok(Some(entries))
 }
 
 /// The action of a reflog line: its message (after the tab) up to the first
