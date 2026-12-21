@@ -191,7 +191,7 @@ fn blockers_are_listed_by_agent_name_not_path() {
             Blocker::WorkingCopy("fix-login".into()),
             Blocker::Container("build-image".into()),
             Blocker::Sandbox("try-it".into()),
-            Blocker::DaemonRunning(HomeName::BuiltIn),
+            Blocker::DaemonRunning(HomeName::BuiltIn("Main".into())),
             Blocker::DaemonRunning(HomeName::Workspace("Studio".into())),
             Blocker::UnknownHome,
         ]
@@ -205,7 +205,18 @@ fn blockers_are_listed_by_agent_name_not_path() {
         );
     }
     assert!(blockers[0].sentence().starts_with("fix-login "));
-    assert!(blockers[4].sentence().contains("Studio"));
+    assert_eq!(
+        blockers[3].sentence(),
+        "The daemon of Main's runtime on this computer is running. Move my data stops it first."
+    );
+    assert_eq!(
+        blockers[4].sentence(),
+        "The daemon of Studio's runtime on this computer is running. Move my data stops it first."
+    );
+    assert_eq!(
+        Blocker::DaemonRunning(HomeName::Removed).sentence(),
+        "The daemon of a removed Workspace is running. Move my data stops it first."
+    );
     let stopping: Vec<bool> = blockers.iter().map(Blocker::stops_the_move).collect();
     assert_eq!(stopping, [true, true, true, false, false, true]);
     let incomplete = serde_json::json!({"blocker": "incomplete_home",
@@ -224,6 +235,41 @@ fn blockers_are_listed_by_agent_name_not_path() {
         read_check("", &plan).map(|checked| checked.blockers),
         Ok(vec![])
     );
+}
+
+/// The built-in Workspace is named as the list names it, as the sidebar
+/// does: "Main", or the name it was given.
+#[test]
+fn the_built_in_workspace_is_named_as_the_list_names_it() {
+    let user = User::new();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    user.home(&folder.old_home(), true);
+    let mut list = WorkspaceList::local_only();
+    let running =
+        serde_json::json!({"blocker": "daemon_running", "home": folder.old_home()}).to_string();
+    let sentence = |list: &WorkspaceList| {
+        read_check(&running, &plan_to_move(&folder, list))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .lines()
+    };
+    assert_eq!(
+        sentence(&list),
+        ["The daemon of Main's runtime on this computer is running. Move my data stops it first."]
+    );
+    assert!(list.rename(&WorkspaceId::local(), "Local".into()));
+    assert_eq!(
+        sentence(&list),
+        ["The daemon of Local's runtime on this computer is running. Move my data stops it first."]
+    );
+
+    let moved = user.folder(HomeKind::New);
+    user.moved(&moved.old_home(), &moved.new_home(), false);
+    let MoveState::Moved(moved) = move_state(&moved, &moved.new_home(), &list) else {
+        panic!("a moved home offers nothing");
+    };
+    assert_eq!(moved.not_started, [HomeName::BuiltIn("Local".into())]);
+    let waits = moved.done_waits().unwrap_or_default();
+    assert!(waits.contains("Open Local once first"), "{waits}");
 }
 
 /// A working copy of an intent not yet resolved or of a session still open
@@ -862,8 +908,7 @@ fn the_report_says_a_sign_in_kept_in_a_folder_goes_on_working() {
         report.lines(),
         [
             "Copied 3 files, and checked 1 databases against their backups.".to_owned(),
-            "The sign-in folders stay in the old folder, so a sign-in kept in one goes on \
-             working from there."
+            "Your sign-in folders stay in the old folder, so those sign-ins keep working."
                 .to_owned(),
         ]
     );

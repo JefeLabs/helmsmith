@@ -22,7 +22,9 @@ use helmsmith_protocol::daemon::{
 use helmsmith_protocol::sign_ins::KeptFolder;
 use serde::Deserialize;
 
-use crate::workspaces::{workspace_folder, workspace_ids_on_disk, WorkspaceId, WorkspaceList};
+use crate::workspaces::{
+    workspace_folder, workspace_ids_on_disk, WorkspaceId, WorkspaceList, BUILT_IN_NAME,
+};
 
 /// The app's name before the rename, which the card warns never to open.
 pub const OLD_APP_NAME: &str = "SmithAgents.app";
@@ -138,11 +140,13 @@ impl DataFolder {
     }
 }
 
-/// How the card names a home: never by its path.
+/// How the card names a home: never by its path, and a Workspace's as the
+/// list names it, as the sidebar does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HomeName {
-    /// The built-in Workspace's: the data folder itself.
-    BuiltIn,
+    /// The built-in Workspace's, the data folder itself, by its name in the
+    /// list ([`BUILT_IN_NAME`] unless it was given another).
+    BuiltIn(String),
     /// A listed Workspace's, by its name.
     Workspace(String),
     /// The folder of a Workspace no longer in the list.
@@ -156,11 +160,18 @@ impl HomeName {
         })
     }
 
+    /// The built-in Workspace's, by its name in `list`.
+    fn built_in(list: &WorkspaceList) -> HomeName {
+        HomeName::BuiltIn(
+            list.get(&WorkspaceId::local())
+                .map_or_else(|| BUILT_IN_NAME.to_owned(), |local| local.name.clone()),
+        )
+    }
+
     /// The name in a sentence.
     pub fn in_sentence(&self) -> String {
         match self {
-            HomeName::BuiltIn => "the built-in Workspace".to_owned(),
-            HomeName::Workspace(name) => name.clone(),
+            HomeName::BuiltIn(name) | HomeName::Workspace(name) => name.clone(),
             HomeName::Removed => "a removed Workspace".to_owned(),
         }
     }
@@ -193,6 +204,8 @@ pub struct MovePlan {
     /// Removed Workspaces' folders with open agents: never moved
     /// (`--leave`).
     pub left: Vec<PathBuf>,
+    /// The name of the built-in Workspace, whose home is the data folder.
+    pub built_in: HomeName,
 }
 
 impl fmt::Debug for MovePlan {
@@ -239,7 +252,7 @@ impl MovePlan {
             }
         };
         let top = if old { &self.from } else { &self.to };
-        std::iter::once((top.clone(), HomeName::BuiltIn))
+        std::iter::once((top.clone(), self.built_in.clone()))
             .chain(
                 self.nested
                     .iter()
@@ -314,6 +327,7 @@ pub fn plan_to_move(folder: &DataFolder, list: &WorkspaceList) -> MovePlan {
         to,
         nested,
         left: Vec::new(),
+        built_in: HomeName::built_in(list),
     }
 }
 
@@ -425,6 +439,7 @@ fn moved_state(folder: &DataFolder, app_home: &Path, list: &WorkspaceList) -> Mo
         to: new,
         nested,
         left: Vec::new(),
+        built_in: HomeName::built_in(list),
     };
     let not_started = plan
         .homes(false)
@@ -498,10 +513,19 @@ impl Blocker {
                 "{name} is still open with a working copy. Close the session, then press Check \
                  again."
             ),
-            Blocker::DaemonRunning(home) => format!(
-                "The daemon of {} is running. {MOVE_LABEL} stops it first.",
-                home.in_sentence()
-            ),
+            // A daemon is a runtime's, never a Workspace's: the home is that
+            // of the Workspace's runtime on this computer.
+            Blocker::DaemonRunning(HomeName::BuiltIn(name) | HomeName::Workspace(name)) => {
+                format!(
+                    "The daemon of {name}'s runtime on this computer is running. {MOVE_LABEL} \
+                     stops it first."
+                )
+            }
+            Blocker::DaemonRunning(HomeName::Removed) => {
+                format!(
+                    "The daemon of a removed Workspace is running. {MOVE_LABEL} stops it first."
+                )
+            }
             Blocker::UnknownHome => "A folder inside the old data folder holds a runtime's data \
                  that Helmsmith does not know. Move it out of the data folder, then press Check \
                  again."
@@ -686,8 +710,7 @@ impl MoveReport {
         }
         if self.kept_in_place > 0 {
             lines.push(
-                "The sign-in folders stay in the old folder, so a sign-in kept in one goes on \
-                 working from there."
+                "Your sign-in folders stay in the old folder, so those sign-ins keep working."
                     .to_owned(),
             );
         }

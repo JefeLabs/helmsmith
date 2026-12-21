@@ -9,6 +9,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -23,9 +24,10 @@ use crate::data_folder::{
     TITLE,
 };
 use crate::shell::{Quit, ShowSignIns};
-use crate::shell_state::{AppearanceState, SignInsState};
+use crate::shell_state::{AppearanceState, ChromeState, SignInsState};
 use crate::sign_ins_vm::MOVE_SIGN_IN_LABEL;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
+use crate::view_models::SettingsSection;
 use helmsmith_desktop::data_folder::{DaemonSteps, DataFolderMove};
 
 /// Element id of the card.
@@ -79,6 +81,12 @@ pub struct DataFolderCard {
     /// The open shell's sign-ins (Settings' section only): while one signs
     /// in from a folder kept in the old folder, Done's sentence stays.
     sign_ins: Option<Entity<SignInsState>>,
+    /// Whether the card says its title: on the Workspaces page (made with no
+    /// chrome), never in Settings, whose section header already says it.
+    titled: bool,
+    /// The open shell's chrome (Settings' section only): a change of stage
+    /// scrolls Settings to the section while Settings is on screen.
+    chrome: Option<WeakEntity<ChromeState>>,
 }
 
 /// What the card says while it reads the data folder.
@@ -89,20 +97,23 @@ const READING_TEXT: &str = "Reading the data folder…";
 pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
     cx.try_global::<DataFolderMove>()?
         .offers()
-        .then(|| cx.new(|cx| DataFolderCard::new(None, None, cx)))
+        .then(|| cx.new(|cx| DataFolderCard::new(None, None, None, cx)))
 }
 
 /// Settings' Data folder section: the card, or, with nothing to offer,
 /// what the shell's `sign_ins` say of a sign-in folder kept in the old
-/// folder ([`settled_text`]). Registered only in an app given a data folder.
+/// folder ([`settled_text`]). Each change of its stage scrolls the section
+/// into view while Settings is on screen, through the shell's `chrome`.
+/// Registered only in an app given a data folder.
 pub fn data_folder_section(
     appearance: WeakEntity<AppearanceState>,
     sign_ins: Entity<SignInsState>,
+    chrome: WeakEntity<ChromeState>,
     cx: &mut App,
 ) -> Entity<DataFolderCard> {
     cx.new(|cx| {
         cx.observe(&sign_ins, |_, _, cx| cx.notify()).detach();
-        DataFolderCard::new(Some(appearance), Some(sign_ins), cx)
+        DataFolderCard::new(Some(appearance), Some(sign_ins), Some(chrome), cx)
     })
 }
 
@@ -113,12 +124,15 @@ impl DataFolderCard {
     fn new(
         appearance: Option<WeakEntity<AppearanceState>>,
         sign_ins: Option<Entity<SignInsState>>,
+        chrome: Option<WeakEntity<ChromeState>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut card = Self {
             stage: Stage::Running(READING_TEXT),
             appearance,
             sign_ins,
+            titled: chrome.is_none(),
+            chrome,
         };
         card.read_state(cx);
         card
@@ -174,6 +188,22 @@ impl DataFolderCard {
         cx.notify();
     }
 
+    /// The card's stage changed after a press, or when its work ended: it
+    /// is drawn again and, in Settings, while Settings is the pane on
+    /// screen, the section is scrolled into view (the pane's other sections
+    /// change too once the app lets go of its folder, and the card's new
+    /// text would be out of sight). Work can take minutes and the person
+    /// may have gone elsewhere: Settings is never brought back, nor the
+    /// keyboard focus taken. On the Workspaces page it is only drawn again.
+    fn stage_changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(chrome) = self.chrome.as_ref().and_then(WeakEntity::upgrade) {
+            chrome.update(cx, |chrome, cx| {
+                chrome.keep_settings_section_in_view(SettingsSection::DataFolder, cx);
+            });
+        }
+    }
+
     /// Check again: what holds the move, run off the window's thread.
     fn check(&mut self, cx: &mut Context<Self>) {
         let Some(moves) = cx.try_global::<DataFolderMove>() else {
@@ -217,7 +247,7 @@ impl DataFolderCard {
         }
         tracing::info!("moving the data folder");
         self.stage = Stage::Running("Stopping the daemons and moving your data…");
-        cx.notify();
+        self.stage_changed(cx);
         cx.spawn(async move |card, cx| {
             let moved = move_my_data(&steps, &plan).await;
             if moved.is_err() {
@@ -229,7 +259,7 @@ impl DataFolderCard {
                     lines,
                     text: text.to_owned(),
                 };
-                cx.notify();
+                card.stage_changed(cx);
             });
         })
         .detach();
@@ -248,7 +278,7 @@ impl DataFolderCard {
         }
         tracing::info!("going back to the old data folder");
         self.stage = Stage::Running("Stopping the daemons and setting the new folder aside…");
-        cx.notify();
+        self.stage_changed(cx);
         cx.spawn(async move |card, cx| {
             let went = go_back(&steps, &moved).await;
             if went.is_err() {
@@ -260,7 +290,7 @@ impl DataFolderCard {
                     lines,
                     text: text.to_owned(),
                 };
-                cx.notify();
+                card.stage_changed(cx);
             });
         })
         .detach();
@@ -280,7 +310,7 @@ impl DataFolderCard {
             return;
         }
         self.stage = Stage::Running("Forgetting the old folder…");
-        cx.notify();
+        self.stage_changed(cx);
         cx.spawn(async move |card, cx| {
             let done = forget_old(&steps, &plan).await;
             let _ = card.update(cx, |card, cx| {
@@ -291,7 +321,7 @@ impl DataFolderCard {
                         failed: Some(why),
                     },
                 };
-                cx.notify();
+                card.stage_changed(cx);
             });
         })
         .detach();
@@ -308,7 +338,7 @@ impl DataFolderCard {
             lines: Vec::new(),
             text: RELEASED_QUIT.to_owned(),
         };
-        cx.notify();
+        self.stage_changed(cx);
         true
     }
 
@@ -326,6 +356,12 @@ fn line(text: impl Into<SharedString>, color: Hsla) -> Label {
     Label::new(text).text_sm().text_color(color)
 }
 
+/// A row of the card's buttons: it wraps within the card's width, so a
+/// button never runs out of a narrow pane.
+fn button_row() -> Div {
+    h_flex().gap_2().flex_wrap()
+}
+
 /// The card's colors.
 #[derive(Clone, Copy)]
 struct Paint {
@@ -334,11 +370,16 @@ struct Paint {
     danger: Hsla,
 }
 
+// A press asks its action of the window it came in
+// (`Window::dispatch_action`), never of the app: `App::dispatch_action`
+// updates the active window, which a click is already updating, so the
+// action was lost.
+
 /// Show in Finder, on the old folder.
 fn show_button() -> Button {
     Button::new(SHOW_ID)
         .label(SHOW_LABEL)
-        .ghost()
+        .outline()
         .small()
         .on_click(|_, _, cx| DataFolderCard::show_old(cx))
 }
@@ -350,14 +391,15 @@ impl DataFolderCard {
             v_flex()
                 .gap_2()
                 .child(line(FORGOTTEN_TEXT, paint.foreground)),
-            h_flex()
-                .gap_2()
+            button_row()
                 .child(
                     Button::new(MOVE_SIGN_IN_ID)
                         .label(MOVE_SIGN_IN_LABEL)
                         .outline()
                         .small()
-                        .on_click(|_, _, cx| cx.dispatch_action(&ShowSignIns)),
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(ShowSignIns), cx);
+                        }),
                 )
                 .child(show_button()),
         )
@@ -390,8 +432,7 @@ impl DataFolderCard {
             }
             None => true,
         };
-        let buttons = h_flex()
-            .gap_2()
+        let buttons = button_row()
             .child(
                 Button::new(MOVE_ID)
                     .label(MOVE_LABEL)
@@ -424,8 +465,7 @@ impl DataFolderCard {
             .child(line(GO_BACK_WARNING, paint.muted))
             .children(moved.done_waits().map(|waits| line(waits, paint.muted)))
             .children(failed.map(|why| line(why.clone(), paint.danger)));
-        let buttons = h_flex()
-            .gap_2()
+        let buttons = button_row()
             .child(
                 Button::new(DONE_ID)
                     .label(DONE_LABEL)
@@ -454,7 +494,7 @@ impl DataFolderCard {
 
     /// What the card holds now, and its buttons.
     fn parts(&self, paint: Paint, cx: &Context<Self>) -> (Div, Div) {
-        let (body, buttons) = (v_flex().gap_2(), h_flex().gap_2());
+        let (body, buttons) = (v_flex().gap_2(), button_row());
         match &self.stage {
             Stage::Offer { checked, checking } => {
                 Self::offer_parts(checked.as_ref(), *checking, paint, cx)
@@ -472,7 +512,7 @@ impl DataFolderCard {
                         .label(QUIT_LABEL)
                         .primary()
                         .small()
-                        .on_click(|_, _, cx| cx.dispatch_action(&Quit)),
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Quit), cx)),
                 ),
             ),
             Stage::Moved { moved, failed } => Self::moved_parts(moved, failed.as_ref(), paint, cx),
@@ -511,7 +551,9 @@ impl Render for DataFolderCard {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(Label::new(TITLE).text_color(paint.foreground))
+                    .when(self.titled, |card| {
+                        card.child(Label::new(TITLE).text_color(paint.foreground))
+                    })
                     .child(body)
                     .child(buttons),
             )
