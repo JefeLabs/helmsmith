@@ -175,14 +175,6 @@ impl HomeName {
             HomeName::Removed => "a removed Workspace".to_owned(),
         }
     }
-
-    /// Whose, at a sentence's start: "Main's", "A removed Workspace's".
-    fn whose(&self) -> String {
-        match self {
-            HomeName::BuiltIn(name) | HomeName::Workspace(name) => format!("{name}'s"),
-            HomeName::Removed => "A removed Workspace's".to_owned(),
-        }
-    }
 }
 
 /// A home of a move: where it is, where it goes, and its name.
@@ -521,10 +513,14 @@ impl Blocker {
                 "{name} is still open with a working copy. Close the session, then press Check \
                  again."
             ),
-            Blocker::DaemonRunning(home) => format!(
-                "{} daemon is running. {MOVE_LABEL} stops it first.",
-                home.whose()
-            ),
+            Blocker::DaemonRunning(HomeName::BuiltIn(name) | HomeName::Workspace(name)) => {
+                format!("{name}'s daemon is running. {MOVE_LABEL} stops it first.")
+            }
+            Blocker::DaemonRunning(HomeName::Removed) => {
+                format!(
+                    "The daemon of a removed Workspace is running. {MOVE_LABEL} stops it first."
+                )
+            }
             Blocker::UnknownHome => "A folder inside the old data folder holds a runtime's data \
                  that Helmsmith does not know. Move it out of the data folder, then press Check \
                  again."

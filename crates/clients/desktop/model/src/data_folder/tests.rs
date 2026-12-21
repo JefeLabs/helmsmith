@@ -215,7 +215,7 @@ fn blockers_are_listed_by_agent_name_not_path() {
     );
     assert_eq!(
         Blocker::DaemonRunning(HomeName::Removed).sentence(),
-        "A removed Workspace's daemon is running. Move my data stops it first."
+        "The daemon of a removed Workspace is running. Move my data stops it first."
     );
     let stopping: Vec<bool> = blockers.iter().map(Blocker::stops_the_move).collect();
     assert_eq!(stopping, [true, true, true, false, false, true]);
