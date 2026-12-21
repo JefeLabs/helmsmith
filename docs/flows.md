@@ -1,8 +1,8 @@
 # Flows
 
-A **flow** is a graph of steps (agents, gates, transforms, a pull request) that Helmsmith can run for an intent. Flows are written in flow-spec, the same format other flow-spec tools read, and the daemon keeps a runtime's flows: it lists, reads, checks, saves and deletes them, fetches them from your team's repository, and opens a pull request for a changed one. This guide covers how flows are kept. Running a flow and the editor come later (see [what comes next](#what-comes-next)).
+A **flow** is a graph of steps (agents, gates, transforms, a pull request) that Helmsmith can run for an intent. Flows are written in flow-spec, the same format other flow-spec tools read, and the daemon keeps a runtime's flows: it lists, reads, checks, saves and deletes them, fetches them from your team's repository, and opens a pull request for a changed one. This guide covers how flows are kept, then how a run goes. Step agents and the editor come later (see [what comes next](#what-comes-next)).
 
-Contents: [the format](#the-format), [checking](#checking), [where flows are kept](#where-flows-are-kept), [branches Helmsmith leaves alone](#branches-helmsmith-leaves-alone), [a flow this Helmsmith does not understand](#a-flow-this-helmsmith-does-not-understand), [fetch](#fetch), [the pull request](#the-pull-request), [without META](#without-meta), [limits](#limits), [what Helmsmith runs](#what-helmsmith-runs), [for people writing tools](#for-people-writing-tools), [what comes next](#what-comes-next).
+Contents: [the format](#the-format), [checking](#checking), [where flows are kept](#where-flows-are-kept), [branches Helmsmith leaves alone](#branches-helmsmith-leaves-alone), [a flow this Helmsmith does not understand](#a-flow-this-helmsmith-does-not-understand), [fetch](#fetch), [the pull request](#the-pull-request), [without META](#without-meta), [limits](#limits), [what Helmsmith runs](#what-helmsmith-runs); then a run: [starting a run](#starting-a-run), [what the engine runs itself](#what-the-engine-runs-itself), [how a step's exit is routed](#how-a-steps-exit-is-routed), [retries, time limits, onError and side effects](#retries-time-limits-onerror-and-side-effects), [the numbers a flow may use](#the-numbers-a-flow-may-use), [a run's limits](#a-runs-limits), [how a run ends](#how-a-run-ends), [restarts](#restarts), [resolving the intent](#resolving-the-intent), [a run's pull request](#a-runs-pull-request); [for people writing tools](#for-people-writing-tools), [what comes next](#what-comes-next).
 
 ## The format
 
@@ -114,6 +114,115 @@ Once META is named, the flows already kept on the runtime stay listed and are sa
 
 **`fallbackOn: []`** runs: an empty list asks for no fall-through, which is what Helmsmith does. With `fallbackOn` unset, flow-spec falls through on its default set of failures; Helmsmith does not.
 
+## Starting a run
+
+A run starts from a complete intent and a flow kept here. For now runs are reached through [the routes](#for-people-writing-tools); the app's run tab comes later, with the actions named below (Stop, Retry, Step done, Run step again, Open pull request). The checks come in this order, and the first that fails answers with its sentence; nothing is made before the last one passes.
+
+1. The intent is there and `Complete` (`invalid_state` otherwise).
+2. No goal: "A flow cannot run under a goal yet."
+3. The flow is kept here (404), still at the revision it was read at ("This flow changed since it was read."), valid (`invalid_flow`, with its problem), and runnable here (`flow_not_runnable`, with every line: the table above, then what this Helmsmith does not run yet, then [the numbers](#the-numbers-a-flow-may-use)).
+4. Every intent it depends on is resolved: "This intent depends on intents that are not resolved yet. Start its flow once they are."
+5. Each of its repositories has source control: "A flow runs on repositories with source control. {name} has none."
+6. The runtime's agents run without a sandbox: "Flow steps run as worktree agents for now, without a sandbox. This runtime's agents run in {sandbox}. Change the default, or send this intent without a flow."
+7. Its base branch is there, as for any intent.
+
+Then the intent's **integration copies** are made, one in every repository of its set, on the intent's branch: these are the run's copies, where its steps' work comes together. The intent becomes `Sent` with no agent of its own, and the run's first rows are written with it, in one transaction. The run keeps the flow as it was at the start: a later save of the flow changes no run already started. A `Sent` intent cannot start another run (`invalid_state`).
+
+## What the engine runs itself
+
+The daemon runs the trigger, gates and transforms itself, at once, in the run. Every other step (agents, publish, approvals) goes to a **step runner**, which starts it and reports how it ended.
+
+This Helmsmith has no step runner yet, so a flow with one of these steps is refused before it starts, with its line:
+
+- "Agent steps are not run by this Helmsmith yet."
+- "Publish steps are not run by this Helmsmith yet."
+- "Approvals are not run by this Helmsmith yet."
+
+So today a run can hold triggers, gates and transforms; step agents come next.
+
+## How a step's exit is routed
+
+A step ends with a success, an error (with its name, such as `Timeout`), or a reject (a gate turning the work down). Where it goes next follows flow-spec, in this order:
+
+1. **A reject with a reject edge** goes back along it while its attempts last (`maxAttempts` on the edge, 3 when unset), then escalates as the edge says, or fails the run: "{step} turned the work down {n} times, the most the flow allows."
+2. **An error** goes to the first error edge that names it, else the error edge that names none, else (with `onError: fallback`) the fallback edge; else the run fails: "{step} ended with {name}, and the flow has no path for it."
+3. **Anything else** (a success, or a reject from a step with no reject edge) takes the first conditional edge whose condition holds, else every sequence edge, else the fallback edge, else ends its branch. So a last gate that rejects with no edge out ends its branch, and the run can still end `done`.
+
+- **Joins.** A step with `joinStrategy` starts once, when `all`, `any` or `nOfM` (at most the number of sources) of the steps with an edge into it have completed. A step without one runs once for every arrival.
+- **`$.output`** is the last output of any step. Under a fan-out it is whichever branch ended last.
+- **A step's input** is made when the step is reached: its `input` mapping over the run's data then, or `$.output` then. So a step that starts later (it waits for a retry, or for [the run's agents at once](#a-runs-limits)) gets the input of its own arrival, not what `$.output` has become since.
+- **`$.input`** is the run's input: the intent (`id`, `title`, `kind`, `current_behavior`, and its accepted `criteria`, `stories` and `preconditions`) and its `repositories` (each copy's `name`, `branch` and `base`). The trigger's output, the intent's brief as an agent of it would read it, is what a first step without an `input` mapping receives.
+
+## Retries, time limits, onError and side effects
+
+- **Retries.** `policy.retry.maxAttempts` is the tries one execution of a step may make (1 when unset). After an error, the next try waits its backoff: `fixed` waits `ms`; `exponential` waits `baseMs × multiplier^(n − 1)` after the n-th try (`multiplier` 2 when unset), at most `maxMs`; never more than 30 days. While it waits, the step says "Waiting to try again." The count is per execution: a new arrival, work sent back to the step, **Run step again** and **Retry** each start a new count.
+- **Time limits.** `policy.timeout` is in milliseconds. A step past it is stopped, and ends with the error `Timeout`: "{step} ran past its time limit of {ms} ms.", routed as any error. A step that is waiting on you has no time limit while it waits.
+- **`onError: continue`** turns an error into a success with no output: the run goes on, and the step counts as completed for a join.
+- **`onError: fallback`** sends an error with no error edge along the fallback edge.
+- **Side effects.** A step marked `effect: side-effecting` that already succeeded in this run is not run again when it is reached again: its output is used again and routed.
+
+## The numbers a flow may use
+
+flow-spec does not bound these, so Helmsmith checks each before a run, and a value outside its range refuses the start with its line ("{step}'s {field} must be {range}, not {value}."):
+
+| Number | Range |
+| --- | --- |
+| `policy.timeout` | a whole number from 1 to 2,592,000,000 (30 days in ms) |
+| `retry.maxAttempts`, a reject edge's `maxAttempts`, `joinStrategy.nOfM` | a whole number from 1 to 1,000 |
+| `backoff.ms`, `backoff.baseMs`, `backoff.maxMs` | a whole number from 0 to 2,592,000,000 |
+| `backoff.multiplier` | a finite number from 1 to 100 |
+
+## A run's limits
+
+Each is this runtime's own:
+
+- **200 executions** of steps in one run: "This run stopped after 200 steps."
+- **8 MB** of everything stored for a run, its data and its steps' rows together: "The run's data grew past 8 MB, so the run stopped." The engine's own steps keep a preview of 2,000 characters of their output on their row.
+- **Agents at once**, 1 to 16, 4 when not set (`/v1/settings/flow-runs`): how many agent steps of one run work at once, counting those waiting on you. A ready agent step past it waits in its place, with "Waiting: this run already has {n} agents working.", and starts when one ends, oldest first. A change applies to live runs at their next event. Other steps never wait on it.
+
+## How a run ends
+
+A run ends when nothing runs, nothing is ready and no retry waits:
+
+- **`done`**, with the flow's output (its output contract applied);
+- **`failed`**, with its failure's sentence (above), or "The flow ended at {step}, which ends the run as failed." at a `terminal: fail` step. After a failure nothing new starts; a step that was reached then waits: "Waiting: {step} failed, so nothing new starts until it is tried again.";
+- **`stopped`**: **Stop** ends every step that runs ("Stopped with the run."), and the steps not reached stay so.
+
+**Retry** from the failed step tries it again with the input it had, and lets the waiting steps go on. It answers, when it cannot:
+
+- "Only a failed run can be tried again from a step."
+- "{step} did not fail, so the run cannot be tried again from it."
+- "{step} turned the work down {n} times, the most the flow allows, so the run cannot be tried again from it."
+- "This run's intent is resolved, so the run cannot be tried again."
+- "This run has used its 200 steps, so it cannot be tried again."
+
+Stopping a run that has ended answers "This run has ended, so there is nothing to stop."
+
+## Restarts
+
+Runs are kept in the daemon's database and survive a restart. When the daemon starts, before it answers anything:
+
+- every stop it could not send before is sent;
+- each live run is taken up: the step runner is asked about each step that ran, a step it never started is started again with the same input, and an ending it reported meanwhile is applied;
+- time limits and retries that came due while it was down fire at once.
+
+A run this Helmsmith cannot read (from a newer one, or with a row that does not read) is kept as it is and never run: "This Helmsmith cannot read this run (it may be from a newer one)." Stop still ends it.
+
+## Resolving the intent
+
+The intent stays `Sent` while its run goes, and after: resolving it is yours. It is refused while the run is live ("This intent's flow is still running. Stop the run first."). When it is resolved, each integration copy that is clean is removed, with its branch kept. A copy is kept, with its sentence, when it has changes ("{name} was kept: it has changes that are not committed.") or could not be checked without running its repository's own programs ("{name} was kept: it could not be checked without running its repository's own programs."): its repository's hooks, filters and attributes never run while it is checked.
+
+## A run's pull request
+
+Once a run is done, failed or stopped, **Open pull request** delivers the work of one of its repositories: it pushes the run's branch there to `origin`, never forced, and opens a draft pull request into the copy's base branch with `gh`, or answers the one already open for that commit. It needs what [the flow's pull request](#the-pull-request) needs. Its title is the intent's; its body says which flow made it on which branch; a mention notifies no one.
+
+It is refused, before anything is pushed:
+
+- while the run goes: "This run is still going, so its work cannot be delivered yet.";
+- for a branch with nothing past its base: "{name}'s branch {branch} has no commits to deliver.";
+- when the base has commits `origin` has not got: "{name}'s branch {base} has commits that are not on origin. Push them first, so they are not published with the run's work.";
+- for a repository that is public (or may be), until you confirm, on every press: "This repository is public. The run's work will be visible to anyone. Confirm that before opening the pull request."
+
 ## For people writing tools
 
 | Route | Answer |
@@ -127,9 +236,29 @@ Once META is named, the flows already kept on the runtime stay listed and are sa
 
 A refusal answers `{"error": <code>, "message": <sentence>}`, and for `invalid_flow` also `problem` (`path` and `message`). A flow whose id is `fetch` is read, saved and deleted at `/v1/flows/fetch` like any other.
 
+A run's routes:
+
+| Route | Answer |
+| --- | --- |
+| `POST /v1/intents/{id}/flow-run` | Starts `{"flow_id": …, "revision": <the revision read, or null>, "goal_id": null}`; answers 201 with the run. |
+| `GET /v1/flow-runs?intent={id}` | The intent's runs, newest first: `{"runs": […]}`. |
+| `GET /v1/flow-runs/{id}` | The run: its `state`, every step of its flow with its attempts, `needs_you`, `output`, `failure`, `executions`, `copies` and `branch`; with `?nodes=1`, every step's full output in `nodes`. |
+| `POST /v1/flow-runs/{id}/stop` | Stops it; answers the run. |
+| `POST /v1/flow-runs/{id}/retry` | `{"step": …}`: Retry from that step; answers the run. |
+| `POST /v1/flow-runs/{id}/steps/{step}/done`, `…/again` | **Step done** and **Run step again**; answer the run. |
+| `POST /v1/flow-runs/{id}/steps/{step}/merge` | `{"how": "ask_agent"}` or `"merged_by_me"`, for a step waiting on a merge. |
+| `POST /v1/flow-runs/{id}/steps/{step}/decision` | `{"decision": "approve"}` or `"reject"`, with `steering` (at most 4,000 characters), for an approval. |
+| `POST /v1/flow-runs/{id}/pull-request` | `{"repository": <a copy's name>, "public_acknowledged": true}` once the person confirmed; answers `{"url": …}`. |
+| `GET`, `PUT /v1/settings/flow-runs` | `{"agents_at_once": 1 to 16}`. |
+
+A run's refusal is the same body, and for `flow_not_runnable` also `not_run`, every line (`id`, `step`, `message`). The event `flow_run_updated` carries the run as `GET` answers it, without `nodes`; it is published after every change of a run, in the order the changes were made.
+
 The event `flows_changed` carries nothing: read `GET /v1/flows` again. It is published after a save or a delete, and when a read finds that what it reads from changed since the last read, whoever changed it: a pull, a fetch, a commit, a branch moved, or a runtime file edited by hand.
 
 ## What comes next
 
-- **Running a flow:** an intent sent with a flow runs its steps, with step agents, gates and approvals, on the run's own branch.
+- **Step agents:** each agent step runs as an agent of its own, on its own branch.
+- **Merges:** a step's work merged into the run's branch, with conflicts brought to you.
+- **Approvals and publish:** an approval waits on you, and a publish step opens the run's pull request.
+- **The run in the app:** the run tab, with its steps, what waits on you, and its actions.
 - **The editor:** flows made, changed and checked in the app, with the problems and the reasons a flow cannot run shown in place.
