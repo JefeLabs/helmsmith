@@ -2420,9 +2420,14 @@ async fn a_tip_holding_another_branch_s_unpushed_commit_shares_it() {
     std::fs::write(repo.join("side.txt"), "side\n").unwrap();
     plain_git(&repo, &["add", "side.txt"]);
     plain_git(&repo, &["commit", "-q", "-m", "side"]);
-    plain_git(&repo, &["switch", "-q", "intent/x"]);
-    plain_git(&repo, &["merge", "-q", "--no-edit", "side"]);
-    let tip = plain_git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    // The merge is the run's, made in its own copy as a run makes it.
+    let copy = tmp.path().join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    plain_git(&copy, &["merge", "-q", "--no-edit", "side"]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]).trim().to_owned();
     assert!(unpublished_not_own(&repo, &tip, None, &["intent/x"])
         .await
         .unwrap());
@@ -3146,10 +3151,22 @@ fn unpushed_world(tmp: &Path) -> (PathBuf, String, String) {
     plain_git(&repo, &["add", "keep.txt"]);
     plain_git(&repo, &["commit", "-q", "-m", "keep"]);
     let kept = plain_git(&repo, &["rev-parse", "HEAD"]);
-    plain_git(&repo, &["switch", "-q", "intent/x"]);
-    plain_git(&repo, &["merge", "-q", "--no-edit", "keep"]);
-    let tip = plain_git(&repo, &["rev-parse", "HEAD"]);
+    plain_git(&repo, &["switch", "-q", "--detach", "main"]);
+    // The merge is the run's, made in its own copy as a run makes it.
+    let copy = tmp.join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    plain_git(&copy, &["merge", "-q", "--no-edit", "keep"]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
     (repo, tip, kept)
+}
+
+/// Takes out every entry of `HEAD`'s reflog in `repo`, so only the refs a case plants
+/// can find a commit.
+fn forget_head_s_reflog(repo: &Path) {
+    plain_git(repo, &["reflog", "expire", "--expire=all", "HEAD"]);
 }
 
 #[tokio::test]
@@ -3197,23 +3214,20 @@ async fn unpublished_not_own_reads_tags_the_stash_and_other_remotes() {
     let (repo, tip, kept) = unpushed_world(tmp.path());
     plain_git(&repo, &["tag", "v-local", &kept]);
     plain_git(&repo, &["branch", "-D", "keep"]);
-    std::fs::remove_dir_all(repo.join(".git/logs/refs/heads")).ok();
+    forget_head_s_reflog(&repo);
     assert!(unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable only from another remote's branch.
     let tmp = TempDir::new().unwrap();
     let (repo, tip, kept) = unpushed_world(tmp.path());
     plain_git(&repo, &["update-ref", "refs/remotes/upstream/main", &kept]);
     plain_git(&repo, &["branch", "-D", "keep"]);
-    std::fs::remove_dir_all(repo.join(".git/logs/refs/heads")).ok();
+    forget_head_s_reflog(&repo);
     assert!(unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable from an `origin` branch: published.
     let tmp = TempDir::new().unwrap();
     let (repo, tip, kept) = unpushed_world(tmp.path());
     plain_git(&repo, &["update-ref", "refs/remotes/origin/feature", &kept]);
     plain_git(&repo, &["branch", "-D", "keep"]);
-    // Only `keep`'s reflog goes: the run's own branch keeps its reflog, which says the
-    // entries of `HEAD`'s reflog made on it are its own.
-    std::fs::remove_file(repo.join(".git/logs/refs/heads/keep")).ok();
     assert!(!unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable only from the stash, then only from `stash@{1}`.
     let tmp = TempDir::new().unwrap();
@@ -3223,10 +3237,12 @@ async fn unpublished_not_own_reads_tags_the_stash_and_other_remotes() {
     let stashed = plain_git(&repo, &["rev-parse", "refs/stash"]);
     plain_git(&repo, &["merge", "-q", "--no-edit", &stashed]);
     let tip = plain_git(&repo, &["rev-parse", "HEAD"]);
+    forget_head_s_reflog(&repo);
     assert!(unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
     std::fs::write(repo.join("other.txt"), "other\n").unwrap();
     plain_git(&repo, &["add", "other.txt"]);
     plain_git(&repo, &["stash", "-q"]);
+    forget_head_s_reflog(&repo);
     assert!(unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
     // The worktrees of the run's own branches are never read for their `HEAD`.
     let tmp = TempDir::new().unwrap();
@@ -3243,38 +3259,72 @@ async fn unpublished_not_own_reads_tags_the_stash_and_other_remotes() {
     assert!(!unpublished_not_own(&repo, &main, None, &own).await.unwrap());
 }
 
-#[tokio::test]
-async fn unpublished_not_own_reads_head_s_reflog_and_any_other_ref() {
-    let own = ["intent/x"];
-    // A commit made detached in the repository's own folder and left: only in `HEAD`'s
-    // reflog.
-    let tmp = TempDir::new().unwrap();
-    let (repo, _) = repo_with_origin_and_run_branch(tmp.path());
+/// A repository with `origin`, the run's branch `intent/x` at `main` in a copy of its
+/// own, and a commit made with `HEAD` detached at `main` in the repository's folder:
+/// the repository, the copy and the commit.
+fn detached_world(tmp: &Path) -> (PathBuf, PathBuf, String) {
+    let (repo, _) = repo_with_origin_and_run_branch(tmp);
     plain_git(&repo, &["switch", "-q", "--detach", "main"]);
+    plain_git(&repo, &["branch", "-f", "intent/x", "main"]);
     std::fs::write(repo.join("left.txt"), "left\n").unwrap();
     plain_git(&repo, &["add", "left.txt"]);
     plain_git(&repo, &["commit", "-q", "-m", "left"]);
     let left = plain_git(&repo, &["rev-parse", "HEAD"]);
-    plain_git(&repo, &["switch", "-q", "intent/x"]);
-    plain_git(&repo, &["merge", "-q", "--no-edit", &left]);
-    let tip = plain_git(&repo, &["rev-parse", "HEAD"]);
+    let copy = tmp.join("run-copy");
+    plain_git(
+        &repo,
+        &["worktree", "add", "-q", copy.to_str().unwrap(), "intent/x"],
+    );
+    (repo, copy, left)
+}
+
+#[tokio::test]
+async fn unpublished_not_own_reads_head_s_reflog_and_any_other_ref() {
+    let own = ["intent/x"];
+    // A commit made detached in the repository's own folder and left, then merged by the
+    // run in its copy: only `HEAD`'s reflog holds it.
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, left) = detached_world(tmp.path());
+    std::fs::write(copy.join("run.txt"), "run\n").unwrap();
+    plain_git(&copy, &["add", "run.txt"]);
+    plain_git(&copy, &["commit", "-q", "-m", "the run's work"]);
+    let made = plain_git(&copy, &["rev-parse", "HEAD"]);
+    plain_git(&copy, &["merge", "-q", "--no-edit", &left]);
+    let tip = plain_git(&copy, &["rev-parse", "HEAD"]);
     assert!(unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
-    // The run's own commits made with `HEAD` on its branch are its own.
-    let before = plain_git(&repo, &["rev-parse", "HEAD~1"]);
-    assert!(!unpublished_not_own(&repo, &before, None, &own)
-        .await
-        .unwrap());
+    // The run's own commit alone is its own.
+    assert!(!unpublished_not_own(&repo, &made, None, &own).await.unwrap());
+    // Taken onto the run's branch by a fast-forward, or by `reset --hard`: the own
+    // branch's reflog holds the commit, but not as a commit the run made.
+    for how in [
+        &["merge", "-q", "--ff-only"][..],
+        &["reset", "-q", "--hard"],
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (repo, copy, left) = detached_world(tmp.path());
+        let mut args = how.to_vec();
+        args.push(&left);
+        plain_git(&copy, &args);
+        assert_eq!(plain_git(&copy, &["rev-parse", "HEAD"]), left);
+        assert!(
+            unpublished_not_own(&repo, &left, None, &own).await.unwrap(),
+            "{how:?}"
+        );
+    }
+    // A commit the run made with `HEAD` on its branch in the repository's own folder
+    // is its own.
+    let tmp = TempDir::new().unwrap();
+    let (repo, tip) = repo_with_origin_and_run_branch(tmp.path());
+    assert!(!unpublished_not_own(&repo, &tip, None, &own).await.unwrap());
     // Reachable only from a ref outside the branches, tags, remotes and the stash.
     for custom in ["refs/keep/x", "refs/original/refs/heads/keep"] {
         let tmp = TempDir::new().unwrap();
         let (repo, tip, kept) = unpushed_world(tmp.path());
         plain_git(&repo, &["update-ref", custom, &kept]);
         plain_git(&repo, &["branch", "-D", "keep"]);
-        std::fs::remove_dir_all(repo.join(".git/logs/refs/heads/keep")).ok();
-        std::fs::remove_file(repo.join(".git/logs/refs/heads/keep")).ok();
         // `HEAD`'s reflog holds the commit too (it was made with `HEAD` on `keep`):
         // taken out, so only the ref is left to find it.
-        plain_git(&repo, &["reflog", "expire", "--expire=all", "HEAD"]);
+        forget_head_s_reflog(&repo);
         assert!(
             unpublished_not_own(&repo, &tip, None, &own).await.unwrap(),
             "{custom}"

@@ -423,8 +423,8 @@ pub async fn branch_tip(repo_root: &Path, branch: &str) -> Result<Option<String>
 /// `refs/stash`, a branch of a remote other than `origin`, any ref outside
 /// `refs/heads/`, `refs/tags/` and `refs/remotes/`; or from any entry of the
 /// reflog of such a local branch, of `refs/stash` or of such a ref; or from
-/// an entry of `HEAD`'s reflog in `repo_root` that no own branch's reflog
-/// holds ([`reflog_reach`]). The refs are
+/// an entry of `HEAD`'s reflog in `repo_root` that is not a commit the run
+/// made on an own branch ([`head_entries`]). The refs are
 /// listed as `--exclude=<each own> --branches --tags --exclude='origin/*'
 /// --remotes --glob=refs/stas[h]`: an `--exclude` applies to the next
 /// `--branches` or `--remotes` only, and the bracket names `refs/stash`
@@ -491,9 +491,8 @@ pub async fn unpublished_not_own(
 /// listing does not read: any entry of the reflog of a local branch outside `own`, of
 /// `refs/stash`, and of any ref outside `refs/heads/`, `refs/tags/` and `refs/remotes/`
 /// (`refs/keep/*`, `refs/original/*`, a worktree's own refs), and the tip of each such
-/// ref; and every entry of the reflog of `HEAD` in `repo_root` that no reflog of an own
-/// branch also holds (a commit made with `HEAD` detached, and left). `None` past
-/// [`MAX_REFLOGS`] refs or [`OUTPUT_MAX`] of output.
+/// ref; and every entry of the reflog of `HEAD` in `repo_root` that is not the run's own
+/// ([`head_entries`]). `None` past [`MAX_REFLOGS`] refs or [`OUTPUT_MAX`] of output.
 async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
     let refs = ["for-each-ref", "--format=%(refname)"];
     let Some(listed) = run_capped(repo_root, &refs, "", OUTPUT_MAX).await? else {
@@ -527,20 +526,10 @@ async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>,
         };
         entries.push_str(&logged);
     }
-    let mut own_entries = std::collections::HashSet::new();
-    for name in &owned {
-        let Some(logged) = reflog_of(repo_root, name).await? else {
-            return Ok(None);
-        };
-        own_entries.extend(logged.lines().map(str::to_owned));
-    }
-    let Some(head) = reflog_of(repo_root, "HEAD").await? else {
+    let Some(head) = head_entries(repo_root, &owned).await? else {
         return Ok(None);
     };
-    for entry in head.lines().filter(|e| !own_entries.contains(*e)) {
-        entries.push_str(entry);
-        entries.push('\n');
-    }
+    entries.push_str(&head);
     for tip in &tips {
         entries.push_str(tip);
         entries.push('\n');
@@ -553,6 +542,87 @@ async fn reflog_reach(repo_root: &Path, own: &[&str]) -> Result<Option<Vec<u8>>,
     }
     let reach = ["rev-list", "--stdin", "--not", "--remotes=origin", "--"];
     run_capped(repo_root, &reach, &entries, OUTPUT_MAX).await
+}
+
+/// The reflog actions that make a commit: an entry of `HEAD`'s reflog is the
+/// run's own only when it is one of these.
+const OWN_ACTIONS: [&str; 3] = ["commit", "commit (merge)", "commit (amend)"];
+
+/// The new commit of every entry of `HEAD`'s reflog in `repo_root` that is
+/// not the run's own, one a line. An entry is the run's own only when an own
+/// branch's reflog (`owned`, full ref names) holds the very same update: the
+/// same line (old id, new id, who, time and message), its action one that
+/// makes a commit ([`OWN_ACTIONS`]). So a commit made with `HEAD` detached
+/// and then taken onto an own branch (`merge --ff-only`, `reset --hard`, a
+/// merge that is not a commit of its own) is not the run's own. The reflogs
+/// are read as git writes them (`logs/HEAD` in the git folder,
+/// `logs/<ref>` in the common one); a `HEAD` reflog git has but that is not
+/// such a file (another ref store) has no entry that is the run's own.
+/// `None` past [`OUTPUT_MAX`].
+async fn head_entries(repo_root: &Path, owned: &[String]) -> Result<Option<String>, GitError> {
+    let dirs = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ];
+    let ran = isolated(repo_root, &dirs).await?;
+    ran.ok()?;
+    let text = ran.stdout_text();
+    let mut folders = text.lines().map(std::path::PathBuf::from);
+    let (Some(git_dir), Some(common_dir)) = (folders.next(), folders.next()) else {
+        return Err(GitError::Failed { status: None });
+    };
+    let Some(head) = log_file(&git_dir.join("logs").join("HEAD")).await? else {
+        // No such file: git's own reading, if it has one, every entry taken.
+        return reflog_of(repo_root, "HEAD").await;
+    };
+    let mut own_lines = std::collections::HashSet::new();
+    for name in owned {
+        let Some(logged) = log_file(&common_dir.join("logs").join(name)).await? else {
+            continue;
+        };
+        own_lines.extend(
+            logged
+                .lines()
+                .filter(|line| OWN_ACTIONS.contains(&action_of(line)))
+                .map(str::to_owned),
+        );
+    }
+    let mut entries = String::new();
+    for line in head.lines().filter(|line| !own_lines.contains(*line)) {
+        let Some(new) = line.split(' ').nth(1) else {
+            continue;
+        };
+        if is_commit_id(new) && new.bytes().any(|b| b != b'0') {
+            entries.push_str(new);
+            entries.push('\n');
+        }
+    }
+    if entries.len() as u64 > OUTPUT_MAX {
+        return Ok(None);
+    }
+    Ok(Some(entries))
+}
+
+/// The action of a reflog line: its message (after the tab) up to the first
+/// `:`.
+fn action_of(line: &str) -> &str {
+    let message = line.split_once('\t').map_or("", |(_, message)| message);
+    message.split(':').next().unwrap_or_default()
+}
+
+/// The text of the reflog file `path` when it is a plain file; `None` when
+/// there is no such file. A file past [`OUTPUT_MAX`] is
+/// `Failed`, so nothing is taken as the run's own.
+async fn log_file(path: &Path) -> Result<Option<String>, GitError> {
+    match tokio::fs::symlink_metadata(path).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(meta) if meta.is_file() && meta.len() <= OUTPUT_MAX => {}
+        _ => return Err(GitError::Failed { status: None }),
+    }
+    let bytes = tokio::fs::read(path).await.map_err(GitError::Io)?;
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// The commits of `name`'s reflog, one a line; empty for a ref with no
