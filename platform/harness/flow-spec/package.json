@@ -18,7 +18,7 @@
     "prepublishOnly": "npm run test && npm run typecheck && npm run build"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "ts-json-schema-generator": "^2.9.0"
   },
