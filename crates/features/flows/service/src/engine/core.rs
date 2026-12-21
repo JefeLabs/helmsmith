@@ -9,11 +9,13 @@ use std::collections::VecDeque;
 use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_flow_spec::expression::{eval_expression, JsNotRun};
 use helmsmith_flow_spec::js::js_stringify;
-use helmsmith_flow_spec::run::{ExitKind, FlowRunState, NodeExit};
+use std::collections::BTreeMap;
+
+use helmsmith_flow_spec::run::{ExitKind, FlowRunState, NodeExit, RejectionPayload};
 use helmsmith_flow_spec::{
     Edge, Effect, Expression, JoinStrategy, StepConfig, StepKind, TaskStep, Terminal,
 };
-use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepState};
+use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepDecision, StepState};
 use helmsmith_protocol::ids::FlowRunId;
 use serde_json::Value;
 
@@ -86,6 +88,36 @@ fn row_delta(old: Option<&StepRow>, new: &StepRow) -> Delta {
         add: row_texts(new),
         remove: old.map_or(0, row_texts),
     }
+}
+
+/// What came due at a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Due {
+    Limit,
+    Approval,
+    Retry,
+}
+
+/// The step's `approval` tag.
+fn approval_of(node: &TaskStep) -> Option<&helmsmith_flow_spec::ApprovalTag> {
+    node.tags.as_ref()?.approval.as_ref()
+}
+
+/// Whether `row` waits on the person's decision on its approval.
+pub(crate) fn held_on_approval(row: &StepRow) -> bool {
+    row.state == StepState::NeedsYou
+        && row
+            .needs_you
+            .as_ref()
+            .is_some_and(|n| n.reason == NeedsYouReason::Approval)
+}
+
+/// `{hours}` of the deadline's sentence: `sla_ms` in hours, rounded to two
+/// decimals, trailing zeros and the point dropped; below 0.01, 0.01.
+pub(crate) fn hours_of(sla_ms: f64) -> String {
+    let rounded = (sla_ms / 3_600_000.0 * 100.0).round() / 100.0;
+    let shown = if rounded < 0.01 { 0.01 } else { rounded };
+    format!("{shown}")
 }
 
 /// Whether `row` holds an output while it is not done: a merge owed, or a
@@ -182,6 +214,14 @@ impl<'a> Engine<'a> {
                     message: Some(message),
                 };
                 let done = self.on_exit(&step, attempt, exit);
+                self.settle(done, &step);
+            }
+            Event::Decide {
+                step,
+                decision,
+                steering,
+            } => {
+                let done = self.decide(&step, decision, &steering);
                 self.settle(done, &step);
             }
             Event::Ready | Event::RetryFrom { .. } => {}
@@ -608,6 +648,199 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// A success of a step with the `approval` tag, its output checked already:
+    /// the attempt waits on the person's decision, `Approve {step} of {flow}`,
+    /// its output (`held`: the text and whether it is JSON) on its row, and its
+    /// deadline `slaMs` from now.
+    fn hold_for_approval(
+        &mut self,
+        node: &TaskStep,
+        attempt: u32,
+        held: Option<(String, bool)>,
+    ) -> Done {
+        let id = node.id.as_str();
+        let Some(old) = self.row(id, attempt).cloned() else {
+            return Ok(());
+        };
+        let sla = approval_of(node).map_or(0.0, |tag| tag.sla_ms);
+        // The number is checked: a whole number from 1 to 30 days.
+        let deadline = self
+            .now
+            .checked_add_signed(TimeDelta::milliseconds(sla.max(0.0) as i64))
+            .ok_or(Halt::Engine(EngineError::TimeOverflow))?;
+        let mut row = old.clone();
+        row.state = StepState::NeedsYou;
+        row.deadline_at = Some(deadline);
+        row.needs_you = Some(NeedsYouRow {
+            reason: NeedsYouReason::Approval,
+            message: format!("Approve {id} of {}", self.run.row.flow_id),
+            since: self.now,
+        });
+        match held {
+            Some((text, true)) => row.output_json = Some(text),
+            Some((text, false)) => row.output_text = Some(text),
+            None => {}
+        }
+        self.grow(row_delta(Some(&old), &row))?;
+        self.put_row(row);
+        Ok(())
+    }
+
+    /// The person's decision on a step waiting on its approval: approve adds
+    /// the guidance to `$.steering`, then merges an agent step's work (its
+    /// merge owed) or records any other step's held success and routes it;
+    /// reject merges nothing and sends the step's reject exit, the guidance
+    /// its reason.
+    fn decide(
+        &mut self,
+        step: &str,
+        decision: StepDecision,
+        steering: &BTreeMap<String, String>,
+    ) -> Done {
+        let node = self.node(step)?;
+        let Some(row) = self
+            .run
+            .last_attempt(step)
+            .filter(|r| held_on_approval(r))
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let fields: Vec<String> = approval_of(&node)
+            .and_then(|tag| tag.steering_inputs.as_ref())
+            .map(|inputs| inputs.fields.iter().map(|f| f.name.clone()).collect())
+            .unwrap_or_default();
+        let lines: Vec<String> = fields
+            .iter()
+            .filter_map(|field| {
+                let text = steering.get(field)?.trim();
+                (!text.is_empty()).then(|| format!("{field}: {text}"))
+            })
+            .collect();
+        match decision {
+            StepDecision::Approve => {
+                for line in lines {
+                    self.force_grow(member(0, json_len(&line), 0));
+                    self.run.state.steering.push(line);
+                }
+                self.dirty = true;
+                self.approved(&node, row)
+            }
+            StepDecision::Reject => {
+                let reason = if lines.is_empty() {
+                    "The person turned this down.".to_owned()
+                } else {
+                    lines.join("; ")
+                };
+                let steering = (!lines.is_empty()).then(|| lines.join("\n"));
+                self.rejected(&node, row.attempt, reason, steering)
+            }
+        }
+    }
+
+    /// Approve: an agent step's merge owed; any other step's held success
+    /// recorded and routed at once.
+    fn approved(&mut self, node: &TaskStep, old: StepRow) -> Done {
+        let attempt = old.attempt;
+        if node.kind() == StepKind::Agent {
+            let mut row = old.clone();
+            row.state = StepState::Running;
+            row.needs_you = None;
+            row.deadline_at = None;
+            self.force_grow(row_delta(Some(&old), &row));
+            self.put_row(row);
+            self.actions.push(Action::Act {
+                step: node.id.clone(),
+                attempt,
+                action: StepAction::MergeWork,
+            });
+            return Ok(());
+        }
+        match old.output_json.clone().or(old.output_text.clone()) {
+            Some(text) => {
+                let own = matches!(node.kind(), StepKind::Gate | StepKind::Transform);
+                let errored = self.output_of(node, attempt, text, own)?;
+                self.after_exit(node, attempt, errored)
+            }
+            None => {
+                // A gate's success carries no output.
+                let mut row = old.clone();
+                row.state = StepState::Done;
+                row.ended_at = Some(self.now);
+                row.needs_you = None;
+                row.deadline_at = None;
+                let exit = Self::success_exit(&node.id);
+                self.grow(
+                    row_delta(Some(&old), &row)
+                        + self.last_exit_delta(&exit)
+                        + self.completion_delta(&node.id),
+                )?;
+                self.put_row(row);
+                self.run.state.last_exit = Some(exit);
+                self.add_completion(node);
+                self.route_exit(node)
+            }
+        }
+    }
+
+    /// Reject (or the deadline): nothing merged, the held output gone with the
+    /// attempt, `$.attempts[step]` one higher and `$.rejectionPayload` set,
+    /// then the reject exit routed.
+    fn rejected(
+        &mut self,
+        node: &TaskStep,
+        attempt: u32,
+        reason: String,
+        steering: Option<String>,
+    ) -> Done {
+        let id = node.id.as_str();
+        let Some(old) = self.row(id, attempt).cloned() else {
+            return Ok(());
+        };
+        let count = self.run.state.attempts.get(id).copied().unwrap_or(0.0) + 1.0;
+        let payload = RejectionPayload {
+            reason: reason.clone(),
+            steering,
+            findings: None,
+            attempt: count,
+        };
+        let mut row = old.clone();
+        row.state = StepState::Done;
+        row.ended_at = Some(self.now);
+        row.needs_you = None;
+        row.deadline_at = None;
+        row.output_json = None;
+        row.output_text = Some(preview(&reason).to_owned());
+        let exit = NodeExit {
+            node_id: id.to_owned(),
+            kind: ExitKind::Reject,
+            error_name: None,
+            error_message: None,
+        };
+        let delta = row_delta(Some(&old), &row)
+            + self.last_exit_delta(&exit)
+            + member(json_len(id), json_len(&count), 0)
+            + member(
+                json_len("rejectionPayload"),
+                json_len(&payload),
+                json_len(&self.run.state.rejection_payload),
+            );
+        self.grow(delta)?;
+        self.put_row(row);
+        self.run.state.attempts.insert(id.to_owned(), count);
+        self.run.state.rejection_payload = Some(payload);
+        self.run.state.last_exit = Some(exit);
+        self.route_exit(node)
+    }
+
+    /// The approval's deadline passed: a reject with its sentence.
+    fn approval_due(&mut self, step: &str, attempt: u32) -> Done {
+        let node = self.node(step)?;
+        let sla = approval_of(&node).map_or(0.0, |tag| tag.sla_ms);
+        let reason = format!("No one decided within {} hours.", hours_of(sla));
+        self.rejected(&node, attempt, reason, None)
+    }
+
     /// An agent step's success: checked by its contract (an error is routed as
     /// any error), then its merge owed: the row `running` with the output held
     /// and no time limit, and `MergeWork` asked of the runner.
@@ -619,6 +852,10 @@ impl<'a> Engine<'a> {
                 return self.after_exit(node, attempt, true);
             }
         };
+        if approval_of(node).is_some() {
+            // Not merged until the person approves it.
+            return self.hold_for_approval(node, attempt, Some((text, json)));
+        }
         let id = node.id.as_str();
         let Some(old) = self.row(id, attempt).cloned() else {
             return Ok(());
@@ -682,26 +919,29 @@ impl<'a> Engine<'a> {
     /// The clock moved: every attempt past its time limit is stopped and
     /// ends `Timeout`, and every retry due is queued.
     fn tick(&mut self) {
-        let mut due: Vec<(DateTime<Utc>, String, u32, bool)> = self
+        let mut due: Vec<(DateTime<Utc>, String, u32, Due)> = self
             .run
             .steps
             .iter()
             .filter_map(|r| match (r.state, r.deadline_at, r.retry_at) {
                 (StepState::Running, Some(at), _) if at <= self.now => {
-                    Some((at, r.step_id.clone(), r.attempt, true))
+                    Some((at, r.step_id.clone(), r.attempt, Due::Limit))
+                }
+                (StepState::NeedsYou, Some(at), _) if at <= self.now && held_on_approval(r) => {
+                    Some((at, r.step_id.clone(), r.attempt, Due::Approval))
                 }
                 (StepState::Waiting, _, Some(at)) if at <= self.now => {
-                    Some((at, r.step_id.clone(), r.attempt, false))
+                    Some((at, r.step_id.clone(), r.attempt, Due::Retry))
                 }
                 _ => None,
             })
             .collect();
         due.sort();
-        for (_, step, attempt, timed_out) in due {
-            let done = if timed_out {
-                self.time_out(&step, attempt)
-            } else {
-                self.retry_due(&step, attempt)
+        for (_, step, attempt, due) in due {
+            let done = match due {
+                Due::Limit => self.time_out(&step, attempt),
+                Due::Approval => self.approval_due(&step, attempt),
+                Due::Retry => self.retry_due(&step, attempt),
             };
             self.settle(done, &step);
         }
@@ -738,6 +978,10 @@ impl<'a> Engine<'a> {
 
     /// What the runner said of a live attempt after a restart, applied.
     fn recover(&mut self, step: &str, attempt: u32, status: AttemptStatus) -> Done {
+        // An approval is the engine's own hold: the runner is never asked.
+        if self.row(step, attempt).is_some_and(held_on_approval) {
+            return Ok(());
+        }
         match status {
             AttemptStatus::NotStarted => self.start_again(step, attempt),
             // A row held on anything but its agent's question keeps its hold:
@@ -816,19 +1060,24 @@ impl<'a> Engine<'a> {
             match row.state {
                 StepState::Running | StepState::NeedsYou => {
                     let old = row.clone();
+                    // Nothing runs while an approval waits: no stop is owed.
+                    let runs = !held_on_approval(&row);
                     row.state = StepState::Failed;
                     row.ended_at = Some(self.now);
                     row.deadline_at = None;
+                    row.needs_you = None;
                     // A held output goes with the attempt.
                     row.output_text = None;
                     row.output_json = None;
                     row.note = Some(STOPPED_WITH_THE_RUN.to_owned());
-                    row.stop_owed = true;
+                    row.stop_owed = runs;
                     self.force_grow(row_delta(Some(&old), &row));
-                    self.actions.push(Action::Stop {
-                        step: row.step_id.clone(),
-                        attempt: row.attempt,
-                    });
+                    if runs {
+                        self.actions.push(Action::Stop {
+                            step: row.step_id.clone(),
+                            attempt: row.attempt,
+                        });
+                    }
                     self.put_row(row);
                 }
                 StepState::Waiting => {
@@ -1404,6 +1653,13 @@ impl<'a> Engine<'a> {
         row.started_at = Some(self.now);
         row.ended_at = Some(self.now);
         match verdict {
+            None if approval_of(node).is_some() => {
+                // It passed: its success waits on the person's decision.
+                row.state = StepState::Running;
+                row.ended_at = None;
+                self.put_row(row);
+                return self.hold_for_approval(node, attempt, None);
+            }
             None => {
                 let exit = Self::success_exit(id);
                 self.grow(self.last_exit_delta(&exit) + self.completion_delta(id))?;
@@ -1458,6 +1714,11 @@ impl<'a> Engine<'a> {
         let mut row = self.new_row(&node.id, attempt, StepState::Running);
         row.started_at = Some(self.now);
         self.put_row(row);
+        if approval_of(node).is_some() {
+            if let Checked::Ok { json, .. } = node_io::check(node, &text) {
+                return self.hold_for_approval(node, attempt, Some((text, json)));
+            }
+        }
         let errored = self.output_of(node, attempt, text, true)?;
         self.after_exit(node, attempt, errored)
     }

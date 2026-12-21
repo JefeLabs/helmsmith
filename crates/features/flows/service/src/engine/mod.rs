@@ -26,6 +26,24 @@
 //!   person, its output held. A retry or a fallback never takes a conflict.
 //! - **`onError: continue` of an agent step** leaves its work on the step's
 //!   own branch, unmerged, with a note on its row saying so.
+//! - **Approvals** (the `approval` tag), where flow-spec adds a synthetic
+//!   approval step after the tagged one:
+//!   - the step's work's error exits route by the step's own error edges
+//!     (flow-spec moves them to its approval step, where the work's error
+//!     then has no edge); a success is checked by its contract before it
+//!     waits on the person;
+//!   - an agent step's work is merged only once it is approved; a reject,
+//!     or the deadline, merges nothing;
+//!   - the reject counter is `$.attempts[<step>]` (flow-spec's is the
+//!     synthetic `<step>__approval`), so a gate with the tag shares one
+//!     counter for its own rejects and its approval's, where flow-spec keeps
+//!     two;
+//!   - a reject's reason is the person's guidance, or `The person turned
+//!     this down.` (flow-spec's is `rejected by reviewer`), the guidance kept
+//!     in the payload's `steering` too;
+//! - **An agent step's text output** is cut at 256,000 characters with
+//!   flow-spec's marker, where flow-spec caps only the evidence in `$.nodes`,
+//!   at 262,144 UTF-16 units, and never the output it relays.
 //! - **The flow's numbers** are refused before a run starts outside these
 //!   ranges, where flow-spec bounds none of them (each a refusal flow-spec
 //!   does not make; see [`check_numbers`]):
@@ -36,7 +54,8 @@
 //!   - `backoff.ms`, `backoff.baseMs` and `backoff.maxMs`: a whole number
 //!     from 0 to 2,592,000,000;
 //!   - `backoff.multiplier`: a finite number from 1 to 100;
-//!   - `joinStrategy.nOfM`: a whole number from 1 to 1,000.
+//!   - `joinStrategy.nOfM`: a whole number from 1 to 1,000;
+//!   - `approval.slaMs`: a whole number from 1 to 2,592,000,000 (30 days).
 
 mod core;
 mod end;
@@ -65,12 +84,12 @@ use chrono::{DateTime, Utc};
 use helmsmith_flow_spec::check::CheckedFlow;
 use helmsmith_flow_spec::run::RejectionPayload;
 use helmsmith_flow_spec::{StepKind, TaskStep};
-use helmsmith_protocol::flow_run::{MergeHow, NeedsYouReason};
+use helmsmith_protocol::flow_run::{MergeHow, NeedsYouReason, StepDecision};
 use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub(crate) use self::core::state_json;
+pub(crate) use self::core::{held_on_approval, state_json};
 pub use self::not_built::not_built;
 pub use self::numbers::check_numbers;
 pub(crate) use self::run::{step_states, wake_of, Run, Unreadable};
@@ -238,8 +257,6 @@ pub trait StepRunner: Send + Sync {
 pub const AGENT_NOT_BUILT: &str = "Agent steps are not run by this Helmsmith yet.";
 /// The sentence of a publish step this build does not run yet.
 pub const PUBLISH_NOT_BUILT: &str = "Publish steps are not run by this Helmsmith yet.";
-/// The sentence of an approval this build does not run yet.
-pub const APPROVAL_NOT_BUILT: &str = "Approvals are not run by this Helmsmith yet.";
 /// What a runner that runs nothing answers a start or an action.
 pub(crate) const RUNS_NOTHING: &str = "This Helmsmith does not run this step yet.";
 
@@ -345,6 +362,13 @@ pub enum Event {
     /// "Run step again": the step's live attempt ended (its stop owed) and
     /// its next one started.
     Again { step: String },
+    /// The person's decision on a step waiting on its approval: its guidance
+    /// by field, checked already against the fields the approval asks.
+    Decide {
+        step: String,
+        decision: StepDecision,
+        steering: std::collections::BTreeMap<String, String>,
+    },
     /// The daemon started again: what the runner said of each live attempt
     /// (step, attempt, status). An attempt it never started starts again
     /// with the input it was given; one that runs or needs the person is

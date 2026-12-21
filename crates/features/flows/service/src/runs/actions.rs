@@ -252,14 +252,17 @@ impl FlowRuns {
         self.get(id, false).await
     }
 
-    /// An approval's decision. No run of this build waits on an approval
-    /// (the engine refuses the tag before a run starts), so a step that
-    /// does not is `NoDecisionPending`.
+    /// An approval's decision, in order: the guidance's length; the run and
+    /// the step; then the step's live attempt waiting on its approval, whose
+    /// guidance must name only the approval's fields and give each required
+    /// one; then the decision applied. A step waiting on anything else has no
+    /// decision pending.
     ///
     /// # Errors
     ///
     /// `SteeringTooLong` over 4,000 characters of guidance in all;
-    /// `RunNotFound`; `RunUnreadable`; `StepNotFound`; `NoDecisionPending`.
+    /// `RunNotFound`; `RunUnreadable`; `StepNotFound`; `InvalidSteering`;
+    /// `NoDecisionPending`; `Store`.
     pub async fn decide(
         &self,
         id: FlowRunId,
@@ -270,24 +273,64 @@ impl FlowRuns {
         if chars > MAX_STEERING_CHARS {
             return Err(FlowRunError::SteeringTooLong);
         }
-        let waits = {
+        {
             let lock = self.lock_of(id);
             let _held = lock.lock().await;
             let run = self.load(id).await?;
-            if run.node(step).is_none() {
+            let Some(node) = run.node(step).cloned() else {
                 return Err(FlowRunError::StepNotFound(step.to_owned()));
+            };
+            let waits = live_attempt(&run, step).is_some_and(crate::engine::held_on_approval);
+            if !waits {
+                return Err(FlowRunError::NoDecisionPending(step.to_owned()));
             }
-            live_attempt(&run, step).is_some_and(|row| {
-                row.needs_you
-                    .as_ref()
-                    .is_some_and(|n| n.reason == NeedsYouReason::Approval)
-            })
-        };
-        if !waits {
-            return Err(FlowRunError::NoDecisionPending(step.to_owned()));
+            check_steering(&node, step, &request)?;
+            let event = Event::Decide {
+                step: step.to_owned(),
+                decision: request.decision,
+                steering: request.steering,
+            };
+            self.commit(run, event).await?;
         }
+        self.deliver(id).await;
         self.get(id, false).await
     }
+}
+
+/// The guidance of a decision on `node`'s approval: each field one the
+/// approval asks for, and each required one given and not empty.
+fn check_steering(
+    node: &helmsmith_flow_spec::TaskStep,
+    step: &str,
+    request: &StepDecisionRequest,
+) -> Result<(), FlowRunError> {
+    let fields = node
+        .tags
+        .as_ref()
+        .and_then(|t| t.approval.as_ref())
+        .and_then(|a| a.steering_inputs.as_ref())
+        .map(|inputs| inputs.fields.clone())
+        .unwrap_or_default();
+    for field in request.steering.keys() {
+        if !fields.iter().any(|f| &f.name == field) {
+            return Err(FlowRunError::InvalidSteering(format!(
+                "{step} asks for no {field}."
+            )));
+        }
+    }
+    for field in fields.iter().filter(|f| f.required == Some(true)) {
+        let given = request
+            .steering
+            .get(&field.name)
+            .is_some_and(|text| !text.trim().is_empty());
+        if !given {
+            return Err(FlowRunError::InvalidSteering(format!(
+                "{step} needs {}.",
+                field.name
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Whether an attempt is one a person may end or start again: running, or

@@ -408,6 +408,34 @@ impl StepWorld {
         self.runs.start(intent, self.request("demo")).await.must()
     }
 
+    /// [`Self::start_flow`] over `shop-web` and `others`.
+    pub async fn start_flow_in(&self, flow: serde_json::Value, others: &[&str]) -> FlowRun {
+        let intent = self.complete_intent(others).await;
+        self.keep_flow(flow).await;
+        self.runs.start(intent, self.request("demo")).await.must()
+    }
+
+    /// For each of `names`, the run branch's tip, its tree, and the integration
+    /// copy's `git status --porcelain`.
+    pub fn run_tips(&self, run: &FlowRun, names: &[&str]) -> Vec<(String, String, String)> {
+        names
+            .iter()
+            .map(|name| {
+                (
+                    self.git_in_run_copy(run, name, &["rev-parse", "HEAD"]),
+                    self.git_in_run_copy(run, name, &["rev-parse", "HEAD^{tree}"]),
+                    self.git_in_run_copy(run, name, &["status", "--porcelain"]),
+                )
+            })
+            .collect()
+    }
+
+    /// Whether a merge is under way in the run's integration copy `name`.
+    pub fn merging_in_run_copy(&self, run: &FlowRun, name: &str) -> bool {
+        let path = self.git_in_run_copy(run, name, &["rev-parse", "--git-path", "MERGE_HEAD"]);
+        self.copy(run.intent_id, name).join(path).exists()
+    }
+
     /// The run as it is now.
     pub async fn run(&self, run: &FlowRun) -> FlowRun {
         self.runs.get(run.id, false).await.must()

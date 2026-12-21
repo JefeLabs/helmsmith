@@ -4,7 +4,8 @@
 
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::flow_run::{
-    FlowRun, FlowRunStep, NeedsYouItem, RunState, StepAttempt, StepState,
+    ApprovalWaiting, FlowRun, FlowRunStep, NeedsYouItem, NeedsYouReason, RunState, StepAttempt,
+    StepState,
 };
 use helmsmith_protocol::ids::IntentId;
 use serde_json::Value;
@@ -74,9 +75,29 @@ fn step_of(run: &Run, id: String, state: StepState, attempt: u32) -> FlowRunStep
         ended_at: last.and_then(|r| r.ended_at),
         note,
         attempts: rows.iter().map(|r| attempt_of(r)).collect(),
-        approval: None,
+        approval: last.and_then(|row| approval_waiting(run, &id, row)),
         id,
     }
+}
+
+/// What a step waiting on its approval shows: since when, its deadline, the
+/// role of its tag, and the guidance's fields.
+fn approval_waiting(run: &Run, id: &str, row: &StepRow) -> Option<ApprovalWaiting> {
+    let held = row.needs_you.as_ref()?;
+    if row.state != StepState::NeedsYou || held.reason != NeedsYouReason::Approval {
+        return None;
+    }
+    let tag = run.node(id)?.tags.as_ref()?.approval.as_ref()?;
+    Some(ApprovalWaiting {
+        since: held.since,
+        deadline: row.deadline_at,
+        role: tag.assignee_role.clone(),
+        fields: tag
+            .steering_inputs
+            .as_ref()
+            .map(|inputs| inputs.fields.iter().map(|f| f.name.clone()).collect())
+            .unwrap_or_default(),
+    })
 }
 
 /// The run as the wire shows it; with `nodes`, every step's full output.

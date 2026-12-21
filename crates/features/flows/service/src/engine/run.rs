@@ -138,6 +138,10 @@ impl Run {
             if !matches!(row.state, StepState::Running | StepState::NeedsYou) {
                 continue;
             }
+            // An approval is the engine's own hold, whatever the step's kind.
+            if super::core::held_on_approval(row) {
+                continue;
+            }
             let Some(node) = flow.nodes.iter().find(|n| n.id == row.step_id) else {
                 return Err(Unreadable::Step);
             };
@@ -246,9 +250,9 @@ pub(crate) fn wake_of(run: &Run) -> Option<chrono::DateTime<chrono::Utc>> {
         .filter_map(|r| match r.state {
             StepState::Running => r.deadline_at,
             StepState::Waiting => r.retry_at,
-            StepState::NeedsYou | StepState::Done | StepState::Failed | StepState::NotReached => {
-                None
-            }
+            // An approval's deadline.
+            StepState::NeedsYou => r.deadline_at,
+            StepState::Done | StepState::Failed | StepState::NotReached => None,
         })
         .min()
 }

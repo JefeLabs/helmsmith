@@ -15,7 +15,9 @@ use helmsmith_kernel::store::{fixtures, Store};
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_kernel::test_log::{Capturing, Log};
 use helmsmith_protocol::event::EventKind;
-use helmsmith_protocol::flow_run::{FlowRun, RunState, StepState};
+use helmsmith_protocol::flow_run::{
+    FlowRun, RunState, StepDecision, StepDecisionRequest, StepState,
+};
 use helmsmith_protocol::ids::{FlowRunId, IntentId};
 use helmsmith_protocol::intent::IntentState;
 use helmsmith_repositories_service::rows::repos::RepoRows;
@@ -195,11 +197,29 @@ impl RunWorld {
         self.runs.get(run.id, true).await.must()
     }
 
+    /// The run's stored `$` (the stored state's `flow`).
+    pub async fn state(&self, run: &FlowRun) -> Value {
+        let stored = self.store.stored_run(run.id).await.must().must();
+        let mut whole: Value = serde_json::from_str(&stored.state_json).must();
+        whole["flow"].take()
+    }
+
     /// The one run of the world's intent.
     pub async fn only_run_id(&self) -> FlowRunId {
         let runs = self.store.runs_of_intent(self.intent).await.must();
         assert_eq!(runs.len(), 1, "one run");
         runs[0].id()
+    }
+}
+
+/// A decision on an approval, with its guidance by field.
+pub fn decision(decision: StepDecision, steering: &[(&str, &str)]) -> StepDecisionRequest {
+    StepDecisionRequest {
+        decision,
+        steering: steering
+            .iter()
+            .map(|(field, text)| ((*field).to_owned(), (*text).to_owned()))
+            .collect(),
     }
 }
 

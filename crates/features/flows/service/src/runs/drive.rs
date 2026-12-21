@@ -65,7 +65,9 @@ fn ended_by(event: &Event) -> (String, Option<u32>) {
         }
         | Event::Refused { step, attempt, .. } => (step.clone(), Some(*attempt)),
         Event::Exit { step, .. } => (step.clone(), None),
-        Event::RetryFrom { step } | Event::Again { step } => (step.clone(), None),
+        Event::RetryFrom { step } | Event::Again { step } | Event::Decide { step, .. } => {
+            (step.clone(), None)
+        }
         Event::Ready | Event::Tick | Event::Stop | Event::Recover(_) => (String::new(), None),
     }
 }

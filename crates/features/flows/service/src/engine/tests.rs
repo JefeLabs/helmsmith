@@ -730,13 +730,10 @@ fn not_built_lists_what_this_build_does_not_run() {
         [
             not_run("a", "Agent steps are not run by this Helmsmith yet."),
             not_run("p", "Publish steps are not run by this Helmsmith yet."),
-            not_run("g", "Approvals are not run by this Helmsmith yet."),
         ]
     );
-    assert_eq!(
-        not_built(checked.flow(), &RunsAll),
-        [not_run("g", "Approvals are not run by this Helmsmith yet.")]
-    );
+    // The engine runs approvals itself.
+    assert_eq!(not_built(checked.flow(), &RunsAll), []);
 }
 
 #[test]

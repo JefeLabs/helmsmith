@@ -85,6 +85,8 @@ impl FlowRuns {
                     .steps
                     .iter()
                     .filter(|r| matches!(r.state, StepState::Running | StepState::NeedsYou))
+                    // An approval is the engine's own hold: the runner is not asked.
+                    .filter(|r| !crate::engine::held_on_approval(r))
                     .map(|r| (r.step_id.clone(), r.attempt, r.version))
                     .collect(),
                 Err(FlowRunError::RunUnreadable) => return Ok(TakenUp::Unreadable),

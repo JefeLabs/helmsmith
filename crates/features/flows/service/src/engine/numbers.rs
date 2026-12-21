@@ -111,6 +111,9 @@ fn step_numbers(step: &TaskStep, lines: &mut Vec<FlowNotRun>) {
     if let Some(JoinStrategy::NOfM { n_of_m }) = step.join_strategy {
         check(id, "joinStrategy.nOfM", n_of_m, &COUNT, lines);
     }
+    if let Some(approval) = step.tags.as_ref().and_then(|t| t.approval.as_ref()) {
+        check(id, "approval.slaMs", approval.sla_ms, &TIMEOUT, lines);
+    }
     if let StepConfig::Agent(agent) = &step.config {
         if let Some(config) = &agent.agent.config {
             config_lines(id, config, lines);
