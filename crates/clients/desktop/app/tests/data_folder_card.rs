@@ -17,13 +17,16 @@ use std::path::PathBuf;
 use common::ui::{open_shell_options, quad_at};
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{point, px, AppContext as _, Bounds, ScrollDelta, ElementId, Pixels, TestAppContext, WindowHandle};
+use gpui_kit::{
+    point, px, AppContext as _, Bounds, ElementId, Pixels, ScrollDelta, TestAppContext,
+    WindowHandle,
+};
 use helmsmith_desktop_app::app::data_folder::DataFolderMove;
+use helmsmith_desktop_app::app::view_models::SettingsSection;
+use helmsmith_desktop_app::app::views::settings::{section_header_id, SETTINGS_SCROLL_ID};
 use helmsmith_desktop_app::app::views::workspaces::move_card::{
     CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, QUIT_ID, SHOW_ID,
 };
-use helmsmith_desktop_app::app::view_models::SettingsSection;
-use helmsmith_desktop_app::app::views::settings::{section_header_id, SETTINGS_SCROLL_ID};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_desktop_model::atomic_file::release_home;
 use helmsmith_desktop_model::data_folder::{DataFolder, TITLE};
@@ -178,7 +181,9 @@ fn the_section_says_its_title_once(cx: &mut TestAppContext) {
     let window = open(cx, &home, 7150.);
     let header = section_header_id(SettingsSection::DataFolder);
     let label = with_window(cx, window, |window, _| {
-        window.try_find(header).and_then(|found| found.label().map(str::to_owned))
+        window
+            .try_find(header)
+            .and_then(|found| found.label().map(str::to_owned))
     });
     assert_eq!(label.as_deref(), Some(TITLE), "the section's header");
     let card = bounds_of(cx, window, DATA_FOLDER_ID);
@@ -234,7 +239,9 @@ fn a_change_of_stage_brings_the_card_into_view(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let home = MovedHome::new();
     let window = open(cx, &home, 800.);
-    with_window(cx, window, |window, cx| scroll_settings(window, -100_000., cx));
+    with_window(cx, window, |window, cx| {
+        scroll_settings(window, -100_000., cx)
+    });
     let (card, pane) = (
         bounds_of(cx, window, DATA_FOLDER_ID),
         bounds_of(cx, window, SETTINGS_SCROLL_ID),

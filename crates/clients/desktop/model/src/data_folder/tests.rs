@@ -245,8 +245,8 @@ fn the_built_in_workspace_is_named_as_the_list_names_it() {
     let folder = user.folder(HomeKind::OldNotMoved);
     user.home(&folder.old_home(), true);
     let mut list = WorkspaceList::local_only();
-    let running = serde_json::json!({"blocker": "daemon_running", "home": folder.old_home()})
-        .to_string();
+    let running =
+        serde_json::json!({"blocker": "daemon_running", "home": folder.old_home()}).to_string();
     let sentence = |list: &WorkspaceList| {
         read_check(&running, &plan_to_move(&folder, list))
             .unwrap_or_else(|e| panic!("{e}"))
