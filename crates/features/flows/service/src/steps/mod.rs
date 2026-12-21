@@ -152,6 +152,26 @@ impl FlowStepRunner {
         self.queues.queues()
     }
 
+    /// How many attempts' starts and current turns it keeps of `run`.
+    #[cfg(feature = "test-util")]
+    pub fn kept_of(&self, run: FlowRunId) -> (usize, usize) {
+        let starts = self
+            .starts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .filter(|key| key.0 == run)
+            .count();
+        let current = self
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .filter(|key| key.0 == run)
+            .count();
+        (starts, current)
+    }
+
     /// Puts `item` on `run`'s queue, starting its worker when it is new.
     /// Never waits.
     pub(crate) fn push(&self, run: FlowRunId, item: QueueItem) {
@@ -496,6 +516,21 @@ impl StepRunner for FlowStepRunner {
 
     async fn stop(&self, run: FlowRunId, step: &str, _attempt: u32) {
         self.stop_step(run, step).await;
+    }
+
+    fn forget(&self, run: FlowRunId) {
+        self.starts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|key, _| key.0 != run);
+        self.current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|key, _| key.0 != run);
+        self.locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|key, lock| key.0 != run || Arc::strong_count(lock) > 1);
     }
 
     async fn status(&self, run: FlowRunId, step: &str, attempt: u32) -> AttemptStatus {

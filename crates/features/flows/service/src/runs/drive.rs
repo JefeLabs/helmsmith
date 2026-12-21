@@ -157,11 +157,18 @@ impl FlowRuns {
                 warn_unreadable(store, id, Unreadable::Row);
                 Err(FlowRunError::RunUnreadable)
             }
-            Some(RunRead::Stored(stored)) => Run::rebuild(stored, self.parts().runner.as_ref())
-                .map_err(|why| {
+            Some(RunRead::Stored(stored)) => {
+                let run = Run::rebuild(stored, self.parts().runner.as_ref()).map_err(|why| {
                     warn_unreadable(store, id, why);
                     FlowRunError::RunUnreadable
-                }),
+                })?;
+                // A refused action on an ended run leaves entries the next
+                // tick forgets.
+                if !is_live(run.row.state) {
+                    self.mark_ended(id, true);
+                }
+                Ok(run)
+            }
         }
     }
 

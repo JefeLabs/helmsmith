@@ -288,6 +288,17 @@ impl FlowRuns {
         }
     }
 
+    /// The runs marked ended whose entries are not forgotten yet.
+    fn ended_runs(&self) -> Vec<FlowRunId> {
+        self.inner
+            .ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .copied()
+            .collect()
+    }
+
     /// Whether the run's last commit ended it (`true`) or left it live.
     pub(crate) fn mark_ended(&self, id: FlowRunId, ended: bool) {
         let mut set = self

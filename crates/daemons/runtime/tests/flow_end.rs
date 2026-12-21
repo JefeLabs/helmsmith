@@ -126,6 +126,8 @@ async fn a_done_run_closes_merged_agents_and_resolves_its_step_intents() {
         s.fx.intents.get(run.intent_id).await.must().state,
         IntentState::Sent
     );
+    // The runner keeps nothing of the ended run's attempts.
+    assert_eq!(s.steps.clone().must().kept_of(run.id), (0, 0));
 }
 
 #[tokio::test]
@@ -169,6 +171,7 @@ async fn after_a_failure_every_agent_stays_open_and_retry_still_works() {
         s.fx.intents.get(step).await.must().state,
         IntentState::Resolved
     );
+    assert_eq!(s.steps.clone().must().kept_of(run.id), (0, 0));
     s.turn_fails("broke again");
     s.runs.retry(run.id, "a").await.must();
     assert_eq!(

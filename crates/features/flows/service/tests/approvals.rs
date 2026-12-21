@@ -141,7 +141,7 @@ async fn a_rejected_step_is_sent_back_with_the_guidance_as_its_reason() {
 }
 
 #[tokio::test]
-async fn a_reject_without_a_reject_edge_falls_through_as_plan_3_routes_it() {
+async fn a_reject_without_a_reject_edge_falls_through_as_any_reject_does() {
     let w = RunWorld::new().await;
     let run = w
         .begin(flow(
@@ -518,4 +518,46 @@ async fn a_held_approval_is_never_started_again_at_recovery() {
     again.runs.recover().await.must();
     assert!(again.runner.started().is_empty());
     assert_eq!(again.run(&run).await.steps[1].state, StepState::NeedsYou);
+}
+
+#[tokio::test]
+async fn an_approval_on_a_transform_or_a_publish_step_waits_then_goes_on() {
+    for step in [
+        transform("x", json!({"kind": "literal", "value": "made"})),
+        publish("x"),
+    ] {
+        let w = RunWorld::new().await;
+        let run = w
+            .begin(flow(
+                vec![trigger("t"), day(step), agent("b")],
+                vec![seq("t", "x"), seq("x", "b")],
+            ))
+            .await;
+        if w.runner.started().iter().any(|s| s.0 == "x") {
+            w.exit(&run, "x", 1, ok("made")).await;
+        }
+        let waiting = w.run(&run).await;
+        let kind = waiting.steps[1].kind.clone();
+        assert_eq!(
+            waiting.needs_you.first().map(|n| n.message.as_str()),
+            Some("Approve x of demo"),
+            "{kind}"
+        );
+        assert!(
+            waiting.steps[1]
+                .output_preview
+                .as_deref()
+                .is_some_and(|o| o.contains("made")),
+            "{kind}"
+        );
+        assert!(w.runner.started().iter().all(|s| s.0 != "b"));
+        w.runs
+            .decide(run.id, "x", decision(StepDecision::Approve, &[]))
+            .await
+            .must();
+        let b = w.runner.started().into_iter().find(|s| s.0 == "b").must();
+        assert!(b.2.contains("made"), "{kind}: {}", b.2);
+        assert_eq!(w.run(&run).await.steps[1].state, StepState::Done);
+        assert_eq!(merges(&w), 0);
+    }
 }

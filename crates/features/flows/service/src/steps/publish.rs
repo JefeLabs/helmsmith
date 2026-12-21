@@ -72,7 +72,10 @@ impl FlowStepRunner {
     }
 
     /// The attempt's publication, then its report: `decision` is the
-    /// person's answer to the public question, when asked.
+    /// person's answer to the public question, when asked. Made under the
+    /// step's lock, and only while the attempt is still the step's live one
+    /// (running, or, for an answer, still asking): a run stopped meanwhile
+    /// pushes nothing.
     pub(super) async fn publish_work(
         &self,
         run: FlowRunId,
@@ -80,7 +83,27 @@ impl FlowStepRunner {
         attempt: u32,
         decision: Option<StepDecision>,
     ) {
-        let event = self.publish_event(run, step, decision).await;
+        let lock = self.step_lock(run, step);
+        let event = {
+            let _held = lock.lock().await;
+            let Some(live) = self.live(run, step).await else {
+                return;
+            };
+            let asking = live.row.state == StepState::NeedsYou
+                && live
+                    .row
+                    .needs_you
+                    .as_ref()
+                    .is_some_and(|n| n.reason == NeedsYouReason::PublicRepository);
+            let waits = match decision {
+                None => live.row.state == StepState::Running,
+                Some(_) => asking,
+            };
+            if live.row.attempt != attempt || !waits {
+                return;
+            }
+            self.publish_event(run, step, decision).await
+        };
         if matches!(event, StepEvent::Exited(StepExit::Success { .. })) {
             tracing::info!(run_id = %run, attempt, "a step's work was published");
         }

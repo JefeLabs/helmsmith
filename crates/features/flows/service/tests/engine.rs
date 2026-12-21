@@ -691,6 +691,14 @@ async fn an_ended_run_leaves_no_lock_or_outbox_behind() {
     w.exit(&run, "a", 2, ok("made")).await;
     assert_eq!(w.run(&run).await.state, RunState::Done);
     assert_eq!(w.runs.held_runs(), (0, 0));
+
+    // A refused action on a forgotten run makes an entry; the next tick
+    // forgets it.
+    assert!(w.runs.stop(run.id).await.is_err());
+    assert!(w.runs.retry(run.id, "a").await.is_err());
+    assert_ne!(w.runs.held_runs(), (0, 0));
+    within("the tick", w.runs.fire_due()).await;
+    assert_eq!(w.runs.held_runs(), (0, 0));
 }
 
 #[tokio::test]

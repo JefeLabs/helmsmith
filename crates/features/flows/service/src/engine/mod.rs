@@ -253,6 +253,10 @@ pub trait StepRunner: Send + Sync {
         attempt: u32,
         action: StepAction,
     ) -> Result<(), Refused>;
+
+    /// The run `run` ended: whatever the runner keeps of its attempts may
+    /// go. A later start of it (a Retry) keeps what it needs again.
+    fn forget(&self, _run: FlowRunId) {}
 }
 
 /// The sentence of an agent step this build does not run yet.

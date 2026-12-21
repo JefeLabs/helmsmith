@@ -543,6 +543,18 @@ impl<'a> Engine<'a> {
             StepExit::Success { output } if node.kind() == StepKind::Agent => {
                 return self.owe_merge(&node, attempt, output);
             }
+            StepExit::Success { output } if approval_of(&node).is_some() => {
+                // Checked by its contract, then held on the person's decision.
+                match node_io::check(&node, &output) {
+                    Checked::Ok { json, .. } => {
+                        return self.hold_for_approval(&node, attempt, Some((output, json)));
+                    }
+                    Checked::Err { name, message } => {
+                        self.error_of(&node, attempt, name.to_owned(), Some(message))?;
+                        true
+                    }
+                }
+            }
             StepExit::Success { output } => self.output_of(&node, attempt, output, false)?,
             StepExit::Error { name, message } => {
                 self.error_of(&node, attempt, name, message)?;

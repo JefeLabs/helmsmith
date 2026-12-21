@@ -409,3 +409,34 @@ async fn a_send_back_after_a_reject_builds_on_the_rejected_commits() {
         assert!(s.exists_in_run_copy(&run, name, "b.txt"), "{name}");
     }
 }
+
+#[tokio::test]
+async fn a_chat_turn_while_an_approval_waits_changes_nothing() {
+    let s = world().await;
+    let run = waiting(&s, a_then_b()).await;
+    let before = s.run(&run).await;
+    let tips = s.run_tips(&run, &BOTH);
+    let agent = s.agent_of(&run, "a").await;
+    s.turn("More.");
+    s.say_in_chat(&run, "a", "One more thing.").await;
+    assert_eq!(s.requests(2).await.len(), 2, "the chat's turn ran");
+    s.until_idle(agent).await;
+    s.queues_drained().await;
+    let after = s.run(&run).await;
+    assert_eq!(after.state, RunState::NeedsYou);
+    assert_eq!(after.needs_you, before.needs_you);
+    assert_eq!(after.steps[1].approval, before.steps[1].approval);
+    let row =
+        s.fx.store
+            .stored_run(run.id)
+            .await
+            .must()
+            .must()
+            .steps
+            .into_iter()
+            .find(|r| r.step_id == "a")
+            .must();
+    assert_eq!(row.output_text.as_deref(), Some("Done."));
+    assert_eq!(s.run_tips(&run, &BOTH), tips);
+    assert!(after.steps[2].attempts.is_empty(), "b never started");
+}

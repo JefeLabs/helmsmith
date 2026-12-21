@@ -536,3 +536,22 @@ async fn the_run_s_pull_request_counts_the_step_branches_as_its_own() {
         Some(p.run_branch_tip(&run, "shop-web"))
     );
 }
+
+#[tokio::test]
+async fn a_publish_answered_then_stopped_pushes_nothing() {
+    let p = Pub::new(public_repo_gh()).await;
+    let run = p.run(ship(json!({}))).await;
+    p.s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
+    let runner = p.s.steps.clone().must();
+    let held = runner.hold_turn_ends(run.id).await;
+    p.s.runs
+        .decide(run.id, "ship", decision(StepDecision::Approve, &[]))
+        .await
+        .must();
+    p.s.runs.stop(run.id).await.must();
+    drop(held);
+    p.s.queues_drained().await;
+    assert_eq!(p.s.run(&run).await.state, RunState::Stopped);
+    assert_eq!(p.origin_branch_tip("shop-web", BRANCH), None);
+    assert!(p.creates().is_empty());
+}

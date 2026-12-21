@@ -99,6 +99,9 @@ impl FlowRuns {
                 }
             }
         }
+        for id in self.ended_runs() {
+            self.forget_if_idle(id);
+        }
     }
 
     /// The timer: sleeps toward `next_wake` (at most 60 s at a time), then

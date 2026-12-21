@@ -24,6 +24,7 @@ impl FlowRuns {
     /// After the commit that ended run `id` (of `intent`) as `state`: its
     /// step intents and agents, on the flows' task scope.
     pub(crate) fn after_end(&self, id: FlowRunId, intent: IntentId, state: RunState) {
+        self.parts().runner.forget(id);
         if !matches!(state, RunState::Done | RunState::Stopped) {
             return;
         }
