@@ -64,6 +64,7 @@ extra-edges = [
 "docs/*.md" = ["helmsmith-desktop-app"]
 "docs/plugins.md" = ["helmsmith-plugin-protocol", "helmsmith-plugins-model"]
 "plugins/**/*.rs" = ["contractgen"]
+"plugins/**/*.svg" = ["helmsmith-plugin-host"]
 "plugins/**/Cargo.toml" = ["contractgen"]
 "plugins/*/plugin.toml" = ["helmsmith-plugins-tool"]
 "tools/**/*.rs" = ["contractgen"]
