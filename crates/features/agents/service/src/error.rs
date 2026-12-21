@@ -196,6 +196,7 @@ impl TerminalRefusal {
                     | TerminalError::InputFull
                     | TerminalError::TakenOver => S::CONFLICT,
                     TerminalError::NotStarted(_) => S::INTERNAL_SERVER_ERROR,
+                    TerminalError::Stopping => S::SERVICE_UNAVAILABLE,
                 };
                 (status, e.code())
             }

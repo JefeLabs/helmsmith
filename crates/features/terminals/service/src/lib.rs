@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -105,6 +106,9 @@ pub enum TerminalError {
     TakenOver,
     #[error("the shell could not be started")]
     NotStarted(io::ErrorKind),
+    /// The daemon has begun to stop: nothing would end a terminal opened now.
+    #[error("this daemon runs no terminals")]
+    Stopping,
 }
 
 impl TerminalError {
@@ -118,6 +122,7 @@ impl TerminalError {
             Self::InputFull => "terminal_input_full",
             Self::TakenOver => "terminal_taken_over",
             Self::NotStarted(_) => "terminal_not_started",
+            Self::Stopping => "terminals_unavailable",
         }
     }
 }
@@ -149,6 +154,8 @@ struct Inner {
     /// The running terminals, oldest first.
     table: Mutex<Vec<Entry>>,
     counts: Arc<Counts>,
+    /// Set under the table's lock when the daemon begins to stop.
+    stopping: AtomicBool,
 }
 
 impl Inner {
@@ -168,6 +175,7 @@ impl TerminalService {
             config,
             table: Mutex::default(),
             counts: Arc::default(),
+            stopping: AtomicBool::new(false),
         }))
     }
 
@@ -177,7 +185,8 @@ impl TerminalService {
     ///
     /// [`TerminalError::InvalidSize`], [`TerminalError::FolderGone`],
     /// [`TerminalError::AgentLimit`] and [`TerminalError::Limit`] when nothing was started,
-    /// in this order, and [`TerminalError::NotStarted`] when the system refused to.
+    /// in this order, [`TerminalError::Stopping`] once the daemon has begun to stop, and
+    /// [`TerminalError::NotStarted`] when the system refused to.
     pub fn open(
         &self,
         agent: AgentId,
@@ -195,6 +204,9 @@ impl TerminalService {
         // Held until the terminal is in the table: two opens at once cannot both take the
         // last place, and a shell that ends at once is removed only after it was added.
         let mut table = self.0.table();
+        if self.0.stopping.load(Ordering::SeqCst) {
+            return Err(TerminalError::Stopping);
+        }
         let of_agent = table.iter().filter(|entry| entry.agent == agent).count();
         if of_agent >= config.limits.per_agent {
             return Err(TerminalError::AgentLimit);
@@ -284,8 +296,14 @@ impl TerminalService {
         self.close_all(|entry| entry.agent == agent).await;
     }
 
-    /// Ends every terminal, at once, each as [`Self::close`] does: the daemon stops.
+    /// Ends every terminal, at once, each as [`Self::close`] does, and opens none from now
+    /// on: the daemon stops.
     pub async fn shutdown(&self) {
+        // Under the table's lock: an open either is in the table, and is ended here, or
+        // finds this and is refused.
+        let table = self.0.table();
+        self.0.stopping.store(true, Ordering::SeqCst);
+        drop(table);
         self.close_all(|_| true).await;
     }
 

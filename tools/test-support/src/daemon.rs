@@ -17,7 +17,8 @@ use helmsmith_protocol::VERSION;
 use crate::{daemon_bin, fake_claude, no_agy_or_codex, stand_in_shell};
 
 /// How long a stopped daemon gets to remove its lockfile before SIGKILL. Covers
-/// the daemon's 5 s shutdown grace.
+/// the daemon's 5 s shutdown grace and its terminals' 3 s (2 s for their shells
+/// to stop, then 1 s to say so).
 const STOP_PATIENCE: Duration = Duration::from_secs(10);
 /// How long a daemon that is still starting is waited for: asked again
 /// while it starts, and waited for by a home being dropped until it has

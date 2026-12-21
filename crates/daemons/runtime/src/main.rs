@@ -828,8 +828,8 @@ async fn run(
     };
     let https = https.map(|(listener, _)| listener);
     let served = serve(listener, https, state, stop).await;
-    // Each shell is ended with what it started. One a request still open
-    // starts after this is killed when the runtime goes away.
+    // Each shell is ended with what it started, and a request still open
+    // can start no other.
     terminals.shutdown().await;
     // Cancel active turns, polish jobs, and detached service calls, then wait up to SHUTDOWN_GRACE.
     tasks.shutdown(SHUTDOWN_GRACE).await;

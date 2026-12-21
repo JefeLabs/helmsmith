@@ -532,3 +532,16 @@ async fn a_folder_gone_at_the_start_never_starts_the_shell_elsewhere() {
     })
     .await;
 }
+
+/// Once the daemon has begun to stop, no terminal opens: nothing would end it.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_terminal_opens_once_the_daemon_stops() {
+    let world = World::new(IGNORE);
+    let agent = AgentId::new();
+    world.open(agent);
+    timeout(PATIENCE, world.service.shutdown()).await.unwrap();
+    let refused = world.service.open(agent, &world.folder(), SIZE);
+    assert_eq!(refused.unwrap_err(), TerminalError::Stopping);
+    assert_eq!(TerminalError::Stopping.code(), "terminals_unavailable");
+    assert!(world.service.list(agent).is_empty());
+}
