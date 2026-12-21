@@ -276,10 +276,14 @@ pub struct StepExits {
 }
 
 impl StepExits {
-    /// Applies `event` to the attempt and returns after its commit,
-    /// delivering the actions it caused unless a delivery of the run is
-    /// under way (which then delivers them); one dropped as not live
-    /// answers Ok. Never waits on a runner call.
+    /// Applies `event` to the attempt and commits it; then, unless a
+    /// delivery of the run is under way (which then delivers them), delivers
+    /// the actions it caused before returning, awaiting each runner call
+    /// (the start of the next step, say). An event for an attempt that is
+    /// not live is dropped and answers Ok. Dropping the future while it
+    /// delivers releases the delivery: what was still queued goes out with
+    /// the run's next caller, and the runner call under way is not made
+    /// again (recovery asks the runner about it after a restart).
     ///
     /// # Errors
     ///

@@ -46,6 +46,70 @@ async fn the_run_s_lock_is_free_while_the_runner_works() {
     begun.await.must().must();
 }
 
+/// `a` then `b`, one after the other.
+fn two_agents() -> serde_json::Value {
+    flow(
+        vec![trigger("t"), agent("a"), agent("b")],
+        vec![seq("t", "a"), seq("a", "b")],
+    )
+}
+
+/// After a drain of `run_id` that never finished: `a`'s exit starts `b`,
+/// and Stop stops it, each within 10 seconds.
+async fn the_next_caller_drains(w: &RunWorld, run_id: helmsmith_protocol::ids::FlowRunId) {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        w.runs
+            .exits()
+            .report(run_id, "a", 1, StepEvent::Exited(ok("made"))),
+    )
+    .await
+    .must()
+    .must();
+    tokio::time::timeout(Duration::from_secs(10), w.runs.stop(run_id))
+        .await
+        .must()
+        .must();
+    assert_eq!(w.runner.calls(), ["start a 1", "start b 1", "stop b 1"]);
+}
+
+#[tokio::test]
+async fn a_drain_dropped_midway_leaves_the_outbox_to_the_next_caller() {
+    let w = RunWorld::new().await;
+    let held = w.runner.hold_starts();
+    let runs = w.runs.clone();
+    let new = w.new_run(two_agents());
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    wait_until("start a 1 reached the runner", || {
+        w.runner.calls() == ["start a 1"]
+    })
+    .await;
+    let run_id = w.only_run_id().await;
+    // The drain is dropped while the runner works on `start a 1`.
+    begun.abort();
+    let ended = tokio::time::timeout(Duration::from_secs(10), begun)
+        .await
+        .must();
+    assert!(ended.is_err_and(|e| e.is_cancelled()));
+    drop(held);
+    the_next_caller_drains(&w, run_id).await;
+}
+
+#[tokio::test]
+async fn a_drain_that_panics_leaves_the_outbox_to_the_next_caller() {
+    let w = RunWorld::new().await;
+    w.runner.panic_on_start("a");
+    let runs = w.runs.clone();
+    let new = w.new_run(two_agents());
+    let begun = tokio::spawn(async move { runs.begin_unchecked(new).await });
+    let ended = tokio::time::timeout(Duration::from_secs(10), begun)
+        .await
+        .must();
+    assert!(ended.is_err_and(|e| e.is_panic()));
+    let run_id = w.only_run_id().await;
+    the_next_caller_drains(&w, run_id).await;
+}
+
 #[tokio::test]
 async fn a_refusal_is_applied_only_while_its_attempt_is_unchanged() {
     let w = RunWorld::new().await;

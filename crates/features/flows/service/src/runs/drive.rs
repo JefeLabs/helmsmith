@@ -268,13 +268,16 @@ impl FlowRuns {
     }
 
     /// Delivers the run's outbox, in order, unless another caller is: one
-    /// caller at a time drains it, with no lock of the run held.
+    /// caller at a time drains it, with no lock of the run held. A drain
+    /// dropped before it ends, or one whose runner call panics, releases
+    /// its claim: what was still queued is delivered by the run's next
+    /// caller, and the call under way is not made again.
     pub(crate) async fn deliver(&self, id: FlowRunId) {
         let outbox = self.outbox_of(id);
-        if !claim(&outbox) {
+        let Some(mut draining) = Draining::claim(&outbox) else {
             return;
-        }
-        while let Some(item) = pop_or_release(&outbox) {
+        };
+        while let Some(item) = draining.next() {
             self.call_runner(id, item).await;
         }
     }
@@ -349,22 +352,48 @@ fn still_as_started(run: &Run, step: &str, attempt: u32, version: u64) -> bool {
         && run.row_of(step, attempt).map(|r| r.version) == Some(version)
 }
 
-/// Claims the outbox for this caller: `draining` false to true.
-fn claim(outbox: &Mutex<Outbox>) -> bool {
-    let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
-    if outbox.draining {
-        return false;
-    }
-    outbox.draining = true;
-    true
+/// A caller's claim on a run's outbox, released when it is dropped: when
+/// the outbox is empty, or when the drain is dropped or panics part way.
+struct Draining<'a> {
+    outbox: &'a Mutex<Outbox>,
+    /// Whether the claim is still this caller's to release.
+    held: bool,
 }
 
-/// The next item; or, with none, the claim released, under the same lock.
-fn pop_or_release(outbox: &Mutex<Outbox>) -> Option<Outgoing> {
-    let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
-    let next = outbox.queue.pop_front();
-    if next.is_none() {
-        outbox.draining = false;
+impl<'a> Draining<'a> {
+    /// Claims the outbox (`draining` false to true); none when another
+    /// caller holds it.
+    fn claim(outbox: &'a Mutex<Outbox>) -> Option<Self> {
+        let mut inside = outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        if inside.draining {
+            return None;
+        }
+        inside.draining = true;
+        Some(Draining { outbox, held: true })
     }
-    next
+
+    /// The next item; or, with none, the claim released, under the same
+    /// lock, so an item queued after it finds no drain and starts one.
+    fn next(&mut self) -> Option<Outgoing> {
+        let mut inside = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        let next = inside.queue.pop_front();
+        if next.is_none() {
+            inside.draining = false;
+            // Released here: a later drop must not release another
+            // caller's claim.
+            self.held = false;
+        }
+        next
+    }
+}
+
+impl Drop for Draining<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            self.outbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .draining = false;
+        }
+    }
 }

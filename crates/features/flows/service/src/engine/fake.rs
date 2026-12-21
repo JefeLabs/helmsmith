@@ -22,6 +22,7 @@ struct Calls {
     calls: Vec<String>,
     not_running: HashSet<String>,
     refused: HashMap<String, String>,
+    panics: HashSet<String>,
     statuses: HashMap<(String, u32), AttemptStatus>,
 }
 
@@ -77,6 +78,12 @@ impl FakeRunner {
             .insert(step.to_owned(), message.to_owned());
     }
 
+    /// `start` of `step` panics from now on, once it is in
+    /// [`FakeRunner::calls`].
+    pub fn panic_on_start(&self, step: &str) {
+        self.inner().panics.insert(step.to_owned());
+    }
+
     /// What `status` answers for the attempt; `Running` when not told.
     pub fn set_status(&self, step: &str, attempt: u32, status: AttemptStatus) {
         self.inner()
@@ -128,9 +135,14 @@ impl StepRunner for FakeRunner {
     }
 
     async fn start(&self, start: StepStart) -> Result<(), Refused> {
-        self.inner()
-            .calls
-            .push(format!("start {} {}", start.step.id, start.attempt));
+        let panics = {
+            let mut calls = self.inner();
+            calls
+                .calls
+                .push(format!("start {} {}", start.step.id, start.attempt));
+            calls.panics.contains(&start.step.id)
+        };
+        assert!(!panics, "the runner stopped on purpose, for a test");
         let _held = self.starts.lock().await;
         let mut calls = self.inner();
         calls.started.push((
