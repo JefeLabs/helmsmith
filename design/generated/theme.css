@@ -53,6 +53,8 @@
   --card-2-foreground: oklch(0.96 0.005 260);
   --center-pane: oklch(0.22 0.012 260);
   --center-pane-foreground: oklch(0.96 0.005 260);
+  --center-pane-hex: #171b20;
+  --center-pane-foreground-hex: #f0f2f5;
   --popover: oklch(0.25 0.014 260);
   --popover-foreground: oklch(0.96 0.005 260);
   --primary: oklch(0.92 0.01 260);
@@ -87,6 +89,8 @@
   --card-2-foreground: oklch(0.2 0.01 260);
   --center-pane: oklch(0.985 0.003 260);
   --center-pane-foreground: oklch(0.2 0.01 260);
+  --center-pane-hex: #f9fafc;
+  --center-pane-foreground-hex: #13161b;
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.2 0.01 260);
   --primary: oklch(0.22 0.01 260);

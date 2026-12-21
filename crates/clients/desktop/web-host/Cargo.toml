@@ -32,5 +32,8 @@ wry.workspace = true
 # The bare window's pages tell their panels what happened over a channel.
 futures.workspace = true
 helmsmith-test-support.workspace = true
+# The bare window's document page: its theme, and the JSON it is given.
+helmsmith-theme.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true

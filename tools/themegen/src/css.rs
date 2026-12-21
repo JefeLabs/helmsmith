@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use helmsmith_theme::color::fmt_num;
-use helmsmith_theme::tokens::{Appearance, ThemeSet, COLOR_TOKENS};
+use helmsmith_theme::tokens::{Appearance, ThemeFile, ThemeSet, COLOR_TOKENS};
 
 /// Renders the full generated stylesheet. Output is deterministic.
 pub fn render_css(set: &ThemeSet) -> String {
@@ -43,6 +43,9 @@ pub fn render_css(set: &ThemeSet) -> String {
             if let Some(color) = theme.colors.get(*token) {
                 let _ = writeln!(out, "  --{token}: {};", color.css());
             }
+            if *token == "center-pane-foreground" {
+                write_editor_colors(&mut out, theme);
+            }
         }
         let _ = writeln!(out, "  --agent-l: {};", fmt_num(theme.agent.l));
         let _ = writeln!(out, "  --agent-c: {};", fmt_num(theme.agent.c));
@@ -67,4 +70,17 @@ pub fn render_css(set: &ThemeSet) -> String {
 
     out.push_str("\nhtml { font-size: calc(16px * var(--text-scale, 1)); }\n");
     out
+}
+
+/// The center's two colors once more, as `#rrggbb`: the document page's
+/// editor takes no other form, and a browser gives a computed `oklch()` back
+/// as it is. The conversion is the one the native center is drawn with. A
+/// color outside sRGB (the token set's own check refuses one) has no line.
+fn write_editor_colors(out: &mut String, theme: &ThemeFile) {
+    for token in ["center-pane", "center-pane-foreground"] {
+        let rgb = theme.colors.get(token).and_then(|c| c.to_srgb().ok());
+        if let Some(rgb) = rgb {
+            let _ = writeln!(out, "  --{token}-hex: {};", rgb.hex());
+        }
+    }
 }

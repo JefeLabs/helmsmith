@@ -10,6 +10,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Placement, WindowExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, size, App, AppContext as _, Bounds, Context, DismissEvent, Entity,
     InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton, OsAction,
@@ -17,6 +18,9 @@ use gpui_kit::{
     Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
+use helmsmith_theme::tokens::Appearance;
+
+use crate::document::{diff_script, file_script, PageTheme};
 use crate::page::{Overlay, PagePanel, PageSpec, Place};
 use crate::{CloseWindow, Quit};
 
@@ -25,6 +29,8 @@ use crate::{CloseWindow, Quit};
 pub enum Mode {
     /// Two pages beneath GPUI's content.
     Pages,
+    /// The built document page, and the other page, beneath GPUI's content.
+    Document,
     /// The first page above GPUI's content, hidden under what opens.
     Above,
 }
@@ -39,6 +45,9 @@ const FRUIT: [&str; 12] = [
 const TASKS: [&str; 6] = ["Open", "Rename", "Duplicate", "Archive", "Print", "Share"];
 
 const LONG_HINT: &str = "A long hint that reaches out of the column and over the edge of the page";
+
+/// Said where the document page would show, when it was never built.
+const NO_PAGE: &str = "Build the page first: npm run build in web/.";
 
 /// Runs the window until it is closed.
 pub fn run(mode: Mode) {
@@ -155,12 +164,18 @@ struct Proof {
     rows: Entity<Rows>,
     /// What was last chosen in the context menu.
     chosen: SharedString,
+    /// The document page's theme, in the document mode.
+    theme: Option<PageTheme>,
     _dropdown_closed: Subscription,
 }
 
 impl Proof {
     fn new(mode: Mode, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (page, other) = pages(mode, window, cx);
+        let theme = (mode == Mode::Document).then(|| PageTheme::new(Appearance::Dark));
+        let (page, other) = pages(mode, theme.as_ref(), window, cx);
+        if mode == Mode::Document {
+            page.update(cx, |page, _| page.push_document(file_script()));
+        }
         let (dock, skin) = DockSkin::dock_area("bare", None, window, cx);
         // A tab bar for one tab too, so a group of one can be dragged back.
         skin.set_panel_style(PanelStyle::TabBar, cx);
@@ -180,6 +195,7 @@ impl Proof {
             fruit,
             rows: cx.new(|_| Rows { clicks: 0 }),
             chosen: "nothing".into(),
+            theme,
             _dropdown_closed: closed,
         }
     }
@@ -275,6 +291,36 @@ impl Proof {
             })
     }
 
+    /// What the document page is asked to show.
+    fn document_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let show = |id: &'static str, label: &'static str, script: fn() -> String| {
+            Button::new(id)
+                .label(label)
+                .on_click(cx.listener(move |proof, _, _, cx| {
+                    proof
+                        .page
+                        .update(cx, |page, _| page.push_document(script()));
+                }))
+        };
+        v_flex()
+            .gap_3()
+            .child(show("show-file", "Show a file", file_script))
+            .child(show("show-diff", "Show a diff", diff_script))
+            .child(
+                Button::new("switch-theme")
+                    .label("Switch theme")
+                    .on_click(cx.listener(|proof, _, _, cx| {
+                        let Some(theme) = proof.theme.as_ref().map(PageTheme::other) else {
+                            return;
+                        };
+                        proof.page.update(cx, |page, cx| {
+                            page.push_theme(theme.script(), theme.background, cx);
+                        });
+                        proof.theme = Some(theme);
+                    })),
+            )
+    }
+
     /// The column. Each button sits at its right edge, so that what it opens
     /// reaches over the pages.
     fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -289,6 +335,9 @@ impl Proof {
             .border_r_1()
             .border_color(cx.theme().border)
             .child(Input::new(&self.field))
+            .when(self.theme.is_some(), |column| {
+                column.child(self.document_buttons(cx))
+            })
             .child(at_the_edge(self.popover().into_any_element()))
             .child(at_the_edge(self.dropdown().into_any_element()))
             .child(at_the_edge(self.context_menu(cx).into_any_element()))
@@ -306,29 +355,51 @@ impl Proof {
 }
 
 /// The two pages' panels: the first is built with the window, the other at
-/// its tab's first paint.
+/// its tab's first paint. `theme` is the document page's, where that is the
+/// first page.
 fn pages(
     mode: Mode,
+    theme: Option<&PageTheme>,
     window: &mut Window,
     cx: &mut Context<Proof>,
 ) -> (Entity<PagePanel>, Entity<PagePanel>) {
     let own: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/bare");
     let background = cx.theme().background;
-    let spec = |title, url, place| PageSpec {
+    let place = match mode {
+        Mode::Pages | Mode::Document => Place::Beneath,
+        Mode::Above => Place::Above,
+    };
+    let bare = |title, url| PageSpec {
         title,
         root: own.clone(),
         url,
         background,
         place,
+        init: None,
     };
-    let (first, second) = ("helmsmith://app/index.html", "helmsmith://app/other.html");
-    let place = match mode {
-        Mode::Pages => Place::Beneath,
-        Mode::Above => Place::Above,
+    let first = match theme {
+        None => bare("Page", "helmsmith://app/index.html"),
+        Some(theme) => PageSpec {
+            title: "Page",
+            root: helmsmith_test_support::repo_root().join("web").join("dist"),
+            url: "helmsmith://app/document.html",
+            background: theme.background,
+            place,
+            init: Some(theme.init_script()),
+        },
     };
-    let page = cx.new(|cx| PagePanel::built(spec("Page", first, place), window, cx));
+    let built = theme.is_none() || first.root.join("document.html").is_file();
+    let page = cx.new(|cx| {
+        if built {
+            PagePanel::built(first, window, cx)
+        } else {
+            PagePanel::saying("Page", NO_PAGE, window, cx)
+        }
+    });
     let other = cx.new(|cx| match mode {
-        Mode::Pages => PagePanel::new(spec("Other", second, place), window, cx),
+        Mode::Pages | Mode::Document => {
+            PagePanel::new(bare("Other", "helmsmith://app/other.html"), window, cx)
+        }
         Mode::Above => PagePanel::saying("Other", "W1 shows one page at a time.", window, cx),
     });
     (page, other)

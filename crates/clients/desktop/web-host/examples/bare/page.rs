@@ -18,6 +18,7 @@ use helmsmith_web_host::embed::{embed, page_builder, EmbeddedPage};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtDarwin as _};
 
+use crate::document::READY;
 use crate::{CloseWindow, Quit};
 
 /// What a page says once its web content process has ended twice.
@@ -47,6 +48,8 @@ pub struct PageSpec {
     /// with its panel.
     pub background: Hsla,
     pub place: Place,
+    /// What runs before the page's own scripts, for a page that has any.
+    pub init: Option<String>,
 }
 
 /// What GPUI draws over the pages; one of these open hides a page that is
@@ -64,6 +67,8 @@ pub enum Overlay {
 enum PageEvent {
     /// The page's web content process ended.
     Ended,
+    /// The page can take a document.
+    Ready,
 }
 
 enum Shown {
@@ -84,6 +89,12 @@ pub struct PagePanel {
     active: bool,
     /// The overlays open now.
     covered_by: Vec<Overlay>,
+    /// Whether the page said it can take a document.
+    ready: bool,
+    /// The scripts of the latest theme and document pushed, given to the
+    /// page each time it is ready.
+    theme: Option<String>,
+    document: Option<String>,
     events: UnboundedSender<PageEvent>,
     _events: Task<()>,
 }
@@ -134,6 +145,9 @@ impl PagePanel {
             ends: 0,
             active: false,
             covered_by: Vec::new(),
+            ready: false,
+            theme: None,
+            document: None,
             events,
             _events: task,
         }
@@ -145,6 +159,7 @@ impl PagePanel {
         match event {
             PageEvent::Ended => {
                 self.ends += 1;
+                self.ready = false;
                 eprintln!(
                     "{}: its web content process ended ({})",
                     self.title, self.ends
@@ -160,6 +175,37 @@ impl PagePanel {
                 }
                 cx.notify();
             }
+            PageEvent::Ready => {
+                self.ready = true;
+                for script in [&self.theme, &self.document].into_iter().flatten() {
+                    self.eval(script);
+                }
+            }
+        }
+    }
+
+    /// Shows a document, now or when the page is ready.
+    pub fn push_document(&mut self, script: String) {
+        if self.ready {
+            self.eval(&script);
+        }
+        self.document = Some(script);
+    }
+
+    /// Changes the page's theme, and the color behind it.
+    pub fn push_theme(&mut self, script: String, background: Hsla, cx: &mut App) {
+        if self.ready {
+            self.eval(&script);
+        }
+        self.theme = Some(script);
+        if let Shown::Beneath(page) = &self.shown {
+            page.view().set_background(background, cx);
+        }
+    }
+
+    fn eval(&self, script: &str) {
+        if let Shown::Beneath(page) = &self.shown {
+            page.eval(script);
         }
     }
 
@@ -206,14 +252,24 @@ fn build(
     cx: &mut App,
 ) -> gpui_kit::Result<Shown> {
     let own = spec.url;
-    let builder: WebViewBuilder<'static> = page_builder(Arc::from(spec.root.as_path()))
+    let ended = events.clone();
+    let mut builder: WebViewBuilder<'static> = page_builder(Arc::from(spec.root.as_path()))
         .with_url(own)
         .with_navigation_handler(move |url| url.split('#').next() == Some(own))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_on_web_content_process_terminate_handler(move || {
             // The panel has gone when nothing receives it.
-            let _ = events.unbounded_send(PageEvent::Ended);
+            let _ = ended.unbounded_send(PageEvent::Ended);
         });
+    if let Some(init) = &spec.init {
+        builder = builder
+            .with_initialization_script_for_main_only(init.as_str(), true)
+            .with_ipc_handler(move |message| {
+                if message.body() == READY {
+                    let _ = events.unbounded_send(PageEvent::Ready);
+                }
+            });
+    }
     if spec.place == Place::Above {
         let page = builder.with_visible(false).build_as_child(&*window)?;
         return Ok(Shown::Above(Rc::new(page)));

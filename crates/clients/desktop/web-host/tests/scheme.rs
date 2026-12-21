@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use helmsmith_test_support::repo_root;
 use helmsmith_web_host::scheme::{serve, DOCUMENT_CSP};
 use tempfile::TempDir;
 
@@ -154,4 +155,14 @@ fn a_link_out_of_the_root_is_not_found() {
     let pages = pages();
     std::os::unix::fs::symlink("../secret.txt", pages.root.join("link.txt")).unwrap();
     assert_eq!(serve(&pages.root, "helmsmith://app/link.txt").status, 404);
+}
+
+#[test]
+fn the_header_is_the_page_s_policy() {
+    let page = fs::read_to_string(repo_root().join("web/src/document/csp.ts")).unwrap();
+    let line = format!("export const DOCUMENT_CSP = \"{DOCUMENT_CSP}\";");
+    assert!(
+        page.lines().any(|own| own == line),
+        "the page's policy and the header are one"
+    );
 }
