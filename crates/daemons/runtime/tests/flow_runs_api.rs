@@ -1124,3 +1124,51 @@ async fn a_base_commit_made_after_the_cut_is_never_pushed_once_the_base_moves() 
     pr.stop().await;
     refused_as_another_branch_s(&pr).await;
 }
+
+#[tokio::test]
+async fn a_copy_remade_from_an_unpushed_commit_is_never_pushed() {
+    let pr = PrRun::new().await;
+    pr.commit("hometowns.txt");
+    pr.stop().await;
+    // The copy's row is made again, cut from a commit `origin` has not got;
+    // the first row, cut from a published one, is kept as removed.
+    let web = pr.s.web.path.clone();
+    commit_in(&web, "local.txt");
+    let unpushed = scratch_git(&web, &["rev-parse", "HEAD"]).trim().to_owned();
+    let store = pr.s.fx.store.writer();
+    let first: String = sqlx::query_scalar(
+        "SELECT id FROM working_copies WHERE intent_id = ? AND name = 'shop-web'",
+    )
+    .bind(pr.intent.to_string())
+    .fetch_one(store)
+    .await
+    .must();
+    sqlx::query("UPDATE working_copies SET removed_at = '2026-12-29T09:00:00Z' WHERE id = ?")
+        .bind(&first)
+        .execute(store)
+        .await
+        .must();
+    sqlx::query(
+        "INSERT INTO working_copies (id, intent_id, work_session_id, repo_id, name, path, \
+         branch, base, ord, created_at, last_used_at, git_entry, from_sandbox, start_commit) \
+         SELECT ?, intent_id, work_session_id, repo_id, name, path, branch, base, ord, \
+         '2026-12-30T10:00:00Z', last_used_at, git_entry, from_sandbox, ? \
+         FROM working_copies WHERE id = ?",
+    )
+    .bind(helmsmith_protocol::ids::WorkingCopyId::new().to_string())
+    .bind(&unpushed)
+    .bind(&first)
+    .execute(store)
+    .await
+    .must();
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "unpushed_commits", "message": "shop-web's copy was cut from commits that are not on origin. Push main first, so they are not published with the run's work."})
+        )
+    );
+    assert_eq!(pr.origin_tip(&pr.branch), None);
+    assert!(pr.creates().is_empty());
+}

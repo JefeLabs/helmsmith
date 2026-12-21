@@ -42,6 +42,8 @@ pub struct UnitCopy {
     pub kept: Option<String>,
     /// The commit its branch was cut from, when Helmsmith cut it.
     pub start_commit: Option<String>,
+    /// When its row was made.
+    pub created_at: DateTime<Utc>,
 }
 
 /// Why a resolve may not go on now.
@@ -132,6 +134,7 @@ impl IntentService {
                 removed: row.removed_at.is_some(),
                 kept: row.kept,
                 start_commit: row.start_commit,
+                created_at: row.created_at,
             })
             .collect())
     }
