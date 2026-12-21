@@ -1,7 +1,8 @@
 //! Headless checks of the data folder's card as Settings draws it, on a
 //! moved data folder until Done: its buttons stay inside the card and each
 //! is drawn as a button, its Quit quits the app as ⌘Q does, and the section
-//! says its title once. The data folder is a
+//! says its title once, and a change of the card's stage brings it into
+//! view. The data folder is a
 //! temporary one, and no daemon runs: the daemon's program named here does
 //! not exist, and no press here runs it.
 //!
@@ -16,13 +17,13 @@ use std::path::PathBuf;
 use common::ui::{open_shell_options, quad_at};
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{point, px, AppContext as _, Bounds, ElementId, Pixels, TestAppContext, WindowHandle};
+use gpui_kit::{point, px, AppContext as _, Bounds, ScrollDelta, ElementId, Pixels, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::data_folder::DataFolderMove;
 use helmsmith_desktop_app::app::views::workspaces::move_card::{
     CHECK_AGAIN_ID, DATA_FOLDER_ID, DONE_ID, GO_BACK_ID, QUIT_ID, SHOW_ID,
 };
 use helmsmith_desktop_app::app::view_models::SettingsSection;
-use helmsmith_desktop_app::app::views::settings::section_header_id;
+use helmsmith_desktop_app::app::views::settings::{section_header_id, SETTINGS_SCROLL_ID};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_desktop_model::atomic_file::release_home;
 use helmsmith_desktop_model::data_folder::{DataFolder, TITLE};
@@ -212,4 +213,58 @@ fn quit_on_the_card_quits_the_app(cx: &mut TestAppContext) {
     click(cx, window, QUIT_ID);
     cx.run_until_parked();
     assert_eq!(windows(cx), 0, "the window is still open");
+}
+
+/// Scrolls Settings by `dy` (negative: down), as a wheel does.
+fn scroll_settings(window: &mut gpui_kit::Window, dy: f32, cx: &mut gpui_kit::App) {
+    window.scroll(
+        SETTINGS_SCROLL_ID,
+        ScrollDelta::Pixels(point(px(0.), px(dy))),
+        cx,
+    );
+}
+
+/// Go back is pressed with the card in view, then Settings is scrolled to
+/// its top while Go back runs: when it ends, the card's new stage (here,
+/// that going back did not finish, with Quit) is brought into view, its top
+/// within Settings' visible area.
+#[gpui_kit::test]
+fn a_change_of_stage_brings_the_card_into_view(cx: &mut TestAppContext) {
+    // Go back runs the daemon's program, which does not exist, on a thread.
+    cx.executor().allow_parking();
+    let home = MovedHome::new();
+    let window = open(cx, &home, 800.);
+    with_window(cx, window, |window, cx| scroll_settings(window, -100_000., cx));
+    let (card, pane) = (
+        bounds_of(cx, window, DATA_FOLDER_ID),
+        bounds_of(cx, window, SETTINGS_SCROLL_ID),
+    );
+    assert!(
+        card.top() >= pane.top() && card.top() < pane.bottom(),
+        "the card is not in view before the press: {card:?} in {pane:?}"
+    );
+    with_window(cx, window, |window, cx| {
+        window.click(GO_BACK_ID, cx);
+        scroll_settings(window, 100_000., cx);
+    });
+    for _ in 0..200 {
+        frame(cx, window);
+        if with_window(cx, window, |window, _| window.try_find(QUIT_ID).is_some()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    frame(cx, window);
+    let (card, pane) = (
+        bounds_of(cx, window, DATA_FOLDER_ID),
+        bounds_of(cx, window, SETTINGS_SCROLL_ID),
+    );
+    assert!(
+        with_window(cx, window, |window, _| window.try_find(QUIT_ID).is_some()),
+        "Go back did not end"
+    );
+    assert!(
+        card.top() >= pane.top() && card.top() < pane.bottom(),
+        "the card is out of view: {card:?} in {pane:?}"
+    );
 }

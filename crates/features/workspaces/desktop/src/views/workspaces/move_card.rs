@@ -24,9 +24,10 @@ use crate::data_folder::{
     TITLE,
 };
 use crate::shell::{Quit, ShowSignIns};
-use crate::shell_state::{AppearanceState, SignInsState};
+use crate::shell_state::{AppearanceState, ChromeState, SignInsState};
 use crate::sign_ins_vm::MOVE_SIGN_IN_LABEL;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
+use crate::view_models::SettingsSection;
 use helmsmith_desktop::data_folder::{DaemonSteps, DataFolderMove};
 
 /// Element id of the card.
@@ -80,9 +81,12 @@ pub struct DataFolderCard {
     /// The open shell's sign-ins (Settings' section only): while one signs
     /// in from a folder kept in the old folder, Done's sentence stays.
     sign_ins: Option<Entity<SignInsState>>,
-    /// Whether the card says its title: on the Workspaces page, never in
-    /// Settings, whose section header already says it.
+    /// Whether the card says its title: on the Workspaces page (made with no
+    /// chrome), never in Settings, whose section header already says it.
     titled: bool,
+    /// The open shell's chrome (Settings' section only): a change of stage
+    /// scrolls Settings to the section.
+    chrome: Option<WeakEntity<ChromeState>>,
 }
 
 /// What the card says while it reads the data folder.
@@ -93,20 +97,23 @@ const READING_TEXT: &str = "Reading the data folder…";
 pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
     cx.try_global::<DataFolderMove>()?
         .offers()
-        .then(|| cx.new(|cx| DataFolderCard::new(None, None, true, cx)))
+        .then(|| cx.new(|cx| DataFolderCard::new(None, None, None, cx)))
 }
 
 /// Settings' Data folder section: the card, or, with nothing to offer,
 /// what the shell's `sign_ins` say of a sign-in folder kept in the old
-/// folder ([`settled_text`]). Registered only in an app given a data folder.
+/// folder ([`settled_text`]). Each change of its stage brings the section
+/// into view, through the shell's `chrome`. Registered only in an app given
+/// a data folder.
 pub fn data_folder_section(
     appearance: WeakEntity<AppearanceState>,
     sign_ins: Entity<SignInsState>,
+    chrome: WeakEntity<ChromeState>,
     cx: &mut App,
 ) -> Entity<DataFolderCard> {
     cx.new(|cx| {
         cx.observe(&sign_ins, |_, _, cx| cx.notify()).detach();
-        DataFolderCard::new(Some(appearance), Some(sign_ins), false, cx)
+        DataFolderCard::new(Some(appearance), Some(sign_ins), Some(chrome), cx)
     })
 }
 
@@ -117,14 +124,15 @@ impl DataFolderCard {
     fn new(
         appearance: Option<WeakEntity<AppearanceState>>,
         sign_ins: Option<Entity<SignInsState>>,
-        titled: bool,
+        chrome: Option<WeakEntity<ChromeState>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut card = Self {
             stage: Stage::Running(READING_TEXT),
             appearance,
             sign_ins,
-            titled,
+            titled: chrome.is_none(),
+            chrome,
         };
         card.read_state(cx);
         card
@@ -180,6 +188,20 @@ impl DataFolderCard {
         cx.notify();
     }
 
+    /// The card's stage changed after a press: it is drawn again and, in
+    /// Settings, the section is brought into view (the pane's other
+    /// sections change too once the app lets go of its folder, and the
+    /// card's new text would be out of sight). On the Workspaces page it is
+    /// only drawn again.
+    fn stage_changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(chrome) = self.chrome.as_ref().and_then(WeakEntity::upgrade) {
+            chrome.update(cx, |chrome, cx| {
+                chrome.request_settings_focus(SettingsSection::DataFolder, cx);
+            });
+        }
+    }
+
     /// Check again: what holds the move, run off the window's thread.
     fn check(&mut self, cx: &mut Context<Self>) {
         let Some(moves) = cx.try_global::<DataFolderMove>() else {
@@ -223,7 +245,7 @@ impl DataFolderCard {
         }
         tracing::info!("moving the data folder");
         self.stage = Stage::Running("Stopping the daemons and moving your data…");
-        cx.notify();
+        self.stage_changed(cx);
         cx.spawn(async move |card, cx| {
             let moved = move_my_data(&steps, &plan).await;
             if moved.is_err() {
@@ -235,7 +257,7 @@ impl DataFolderCard {
                     lines,
                     text: text.to_owned(),
                 };
-                cx.notify();
+                card.stage_changed(cx);
             });
         })
         .detach();
@@ -254,7 +276,7 @@ impl DataFolderCard {
         }
         tracing::info!("going back to the old data folder");
         self.stage = Stage::Running("Stopping the daemons and setting the new folder aside…");
-        cx.notify();
+        self.stage_changed(cx);
         cx.spawn(async move |card, cx| {
             let went = go_back(&steps, &moved).await;
             if went.is_err() {
@@ -266,7 +288,7 @@ impl DataFolderCard {
                     lines,
                     text: text.to_owned(),
                 };
-                cx.notify();
+                card.stage_changed(cx);
             });
         })
         .detach();
@@ -286,7 +308,7 @@ impl DataFolderCard {
             return;
         }
         self.stage = Stage::Running("Forgetting the old folder…");
-        cx.notify();
+        self.stage_changed(cx);
         cx.spawn(async move |card, cx| {
             let done = forget_old(&steps, &plan).await;
             let _ = card.update(cx, |card, cx| {
@@ -297,7 +319,7 @@ impl DataFolderCard {
                         failed: Some(why),
                     },
                 };
-                cx.notify();
+                card.stage_changed(cx);
             });
         })
         .detach();
@@ -314,7 +336,7 @@ impl DataFolderCard {
             lines: Vec::new(),
             text: RELEASED_QUIT.to_owned(),
         };
-        cx.notify();
+        self.stage_changed(cx);
         true
     }
 
