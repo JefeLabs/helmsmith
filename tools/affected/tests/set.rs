@@ -439,6 +439,7 @@ fn this_repository_runs_every_always_test() {
                 &["every_cleared_environment_keeps_the_four_switches"]
             ),
             target("helmsmith-runtime", "vocabulary", &[]),
+            target("helmsmith-runtime", "no_old_name", &[]),
             target(
                 "helmsmith-desktop",
                 "notifier",
@@ -805,6 +806,9 @@ const NOT_READS: [(&str, &str, &str); 11] = [
 /// literal (an `include_str!`, a join, a constant) must select that crate
 /// when it changes: through Cargo's dependencies, an extra edge or a reader.
 /// A read nothing selects is a test that the affected check would skip.
+/// The file of a test executable every check runs whole (an `always` entry
+/// with no filters) may name any path: no change can skip it. An entry with
+/// filters runs only some of its file's tests, so its file is checked.
 #[test]
 fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
     let root = repo_root_on_disk();
@@ -813,6 +817,22 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
     let mut checked = 0;
     let mut missed = BTreeSet::new();
     let mut allowed_used = BTreeSet::new();
+    let always_whole: Vec<PathBuf> = config
+        .always
+        .iter()
+        .filter(|target| target.filters.is_empty())
+        .filter_map(|target| {
+            let krate = ws.crates.iter().find(|k| k.name == target.package)?;
+            let test = target.test.as_ref()?;
+            Some(krate.dir.join("tests").join(format!("{test}.rs")))
+        })
+        .collect();
+    assert!(
+        always_whole
+            .iter()
+            .any(|file| file.ends_with("runtime/tests/no_old_name.rs")),
+        "the old-name guard runs whole on every check: {always_whole:?}"
+    );
     // The check's own tests name paths as samples of a change, not reads.
     for krate in ws.crates.iter().filter(|k| k.name != "affected") {
         let mut files = Vec::new();
@@ -827,7 +847,9 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
                 .iter()
                 .filter(|k| relative.starts_with(&k.dir))
                 .max_by_key(|k| k.dir.components().count());
-            if owner.map(|k| &k.name) != Some(&krate.name) {
+            if owner.map(|k| &k.name) != Some(&krate.name)
+                || always_whole.iter().any(|whole| whole == relative)
+            {
                 continue;
             }
             let text = std::fs::read_to_string(&file)

@@ -143,6 +143,11 @@ filters = ["every_cleared_environment_keeps_the_four_switches"]
 package = "helmsmith-runtime"
 test = "vocabulary"
 
+# The old-name guard reads all product code, the web pages and the guides.
+[[always]]
+package = "helmsmith-runtime"
+test = "no_old_name"
+
 # desktop track
 # Only the test that reads every crate's sources.
 [[always]]
