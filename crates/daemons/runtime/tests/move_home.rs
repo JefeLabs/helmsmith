@@ -1119,30 +1119,40 @@ async fn a_home_s_own_path_in_secrets_toml_is_rewritten() {
     fs::write(
         old.join("secrets.toml"),
         format!(
-            "[agent_env]\nOTHER_DIR = {{ value = \"{}\" }}\nCLAUDE_CONFIG_DIR = {{ value = \"{}\" }}\nAGY_DIR = {{ value = \"{}\" }}\n",
-            text(&old, "/other"),
+            "[agent_env]\nOTHER_DIR = {{ value = \"{}\" }}\nCLAUDE_CONFIG_DIR = {{ value = \"{}\" }}\nAGY_DIR = {{ value = \"{}\" }}\nORG_DIR = {{ value = \"{}\" }}\n",
+            text(&old, "/plugins/other"),
             text(&old, "/claude-config"),
             text(&old, "/agy-home"),
+            text(&old, "/config/org"),
         ),
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let repo = old.join("repos").join("shop-api");
+    let repo = old.join("plugins").join("shop-api");
+    // Another tool's repository, in its own folder of the old home.
+    let theirs = old.join("config").join("shop-meta");
     let mut conn = db(&old).await;
-    sqlx::query(
-        "INSERT INTO repos (id, path, created_at) VALUES ('r1', ?1, '2026-12-18T00:00:00Z')",
-    )
-    .bind(repo.to_str().unwrap_or_default())
-    .execute(&mut conn)
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
+    for (id, path) in [("r1", &repo), ("r2", &theirs)] {
+        sqlx::query(
+            "INSERT INTO repos (id, path, created_at) VALUES (?1, ?2, '2026-12-18T00:00:00Z')",
+        )
+        .bind(id)
+        .bind(path.to_str().unwrap_or_default())
+        .execute(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
     conn.close().await.unwrap_or_else(|e| panic!("{e}"));
     let plan = user.plan(&[], 0);
     let report = move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
     let new = user.new_home();
     let moved = fs::read_to_string(new.join("secrets.toml")).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        moved.contains(&text(&new, "/other")),
+        moved.contains(&text(&new, "/plugins/other")),
         "the other folder was not rewritten"
+    );
+    assert!(
+        moved.contains(&text(&old, "/config/org")),
+        "a path into another tool's folder changed"
     );
     assert!(
         moved.contains(&text(&old, "/claude-config")),
@@ -1152,7 +1162,7 @@ async fn a_home_s_own_path_in_secrets_toml_is_rewritten() {
         moved.contains(&text(&old, "/agy-home")),
         "agy-home's pointer changed"
     );
-    assert!(!moved.contains(&text(&old, "/other")));
+    assert!(!moved.contains(&text(&old, "/plugins/other")));
     assert!(report
         .rewritten
         .iter()
@@ -1163,13 +1173,21 @@ async fn a_home_s_own_path_in_secrets_toml_is_rewritten() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        Path::new(&path) == new.join("repos").join("shop-api"),
+        Path::new(&path) == new.join("plugins").join("shop-api"),
         "the column was not rewritten"
+    );
+    let path: String = sqlx::query_scalar("SELECT path FROM repos WHERE id = 'r2'")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        Path::new(&path) == theirs,
+        "another tool's repository's path changed"
     );
     assert!(report.rewritten.iter().any(|r| r.place == "repos.path"));
     // The old home is as it was.
     let kept = fs::read_to_string(old.join("secrets.toml")).unwrap_or_else(|e| panic!("{e}"));
-    assert!(kept.contains(&text(&old, "/other")));
+    assert!(kept.contains(&text(&old, "/plugins/other")));
 }
 
 #[tokio::test]

@@ -22,8 +22,9 @@
 //!    path into an old home is listed). Its databases are written with
 //!    `VACUUM INTO` (a live `-wal` is read through, not copied);
 //! 4. rewrites each old home's path to the new one in every text file and
-//!    every text column, except where it names a sign-in folder that stays;
-//!    a hit that is not a whole path is listed, not changed;
+//!    every text column of the copy, except where it names a sign-in folder
+//!    or another tool's entry, which stay; a hit that is not a whole path
+//!    is listed, not changed;
 //! 5. verifies each copied database against its backup;
 //! 6. writes `moved-from` into each new home's place in the copy;
 //! 7. renames the copy to `<new>`: the switch, one rename, and the move's
@@ -1139,9 +1140,13 @@ fn is_database_file(name: &str) -> bool {
 
 /// The rewrite of old homes' paths: each old home, as given and canonical,
 /// with its new place, the longest first; a path into a folder the plan
-/// leaves behind still names it where it stays.
+/// leaves behind, or into an entry of an old home that is not the home's
+/// own ([`Rewriter::stays`]), still names it where it stays.
 struct Rewriter {
     homes: Vec<(String, String)>,
+    /// Each old home's text (as in `homes`) with the name of an entry of it
+    /// that holds another home of the plan: the home's own.
+    holders: Vec<(String, String)>,
     left: Vec<String>,
 }
 
@@ -1155,6 +1160,7 @@ struct Found {
 impl Rewriter {
     fn of(plan: &MovePlan) -> Rewriter {
         let mut homes = Vec::new();
+        let mut holders = Vec::new();
         for (old, new) in &plan.homes {
             let new = new.to_string_lossy().into_owned();
             let mut forms = vec![old.clone()];
@@ -1163,8 +1169,17 @@ impl Rewriter {
                     forms.push(canonical);
                 }
             }
+            let held: Vec<String> = plan
+                .homes
+                .iter()
+                .filter_map(|(other, _)| other.strip_prefix(old).ok())
+                .filter_map(|inside| inside.components().next())
+                .map(|first| first.as_os_str().to_string_lossy().into_owned())
+                .collect();
             for form in forms {
-                homes.push((form.to_string_lossy().into_owned(), new.clone()));
+                let form = form.to_string_lossy().into_owned();
+                holders.extend(held.iter().map(|name| (form.clone(), name.clone())));
+                homes.push((form, new.clone()));
             }
         }
         homes.sort_by_key(|(old, _)| std::cmp::Reverse(old.len()));
@@ -1177,7 +1192,42 @@ impl Rewriter {
                 }
             }
         }
-        Rewriter { homes, left }
+        Rewriter {
+            homes,
+            holders,
+            left,
+        }
+    }
+
+    /// Whether the path `old` (an old home's text) followed by `rest` names
+    /// an entry of that home that is not the home's own
+    /// ([`home_entry`]), which stays where it is: another tool's, or a part
+    /// of a folder only some of which is the home's. One that holds another
+    /// home of the plan is the home's.
+    fn stays(&self, old: &str, rest: &str) -> bool {
+        /// The first name of `path` and what follows it.
+        fn first(path: &str) -> (&str, &str) {
+            let end = path
+                .find(|c: char| c == '/' || !is_path_char(c))
+                .unwrap_or(path.len());
+            path.split_at(end)
+        }
+        let Some(inside) = rest.strip_prefix('/') else {
+            return false;
+        };
+        let (name, after) = first(inside);
+        let held = self.holders.iter().any(|(o, n)| o == old && n == name);
+        if name.is_empty() || held {
+            return false;
+        }
+        match home_entry(name) {
+            None => true,
+            Some(HomeEntry::Whole) => false,
+            Some(HomeEntry::Only(parts)) => after
+                .strip_prefix('/')
+                .map(first)
+                .is_some_and(|(part, _)| !part.is_empty() && !parts.contains(&part)),
+        }
     }
 
     /// The length of the path at the start of `rest` that names a folder
@@ -1217,13 +1267,15 @@ impl Rewriter {
                 if next.is_some_and(|c| c != '/' && is_path_char(c)) {
                     found.listed += 1;
                     out.push_str(old);
-                } else if KEPT_FOLDERS.iter().any(|kept| {
-                    rest.strip_prefix('/')
-                        .and_then(|r| r.strip_prefix(kept))
-                        .is_some_and(|r| {
-                            !r.chars().next().is_some_and(is_path_char) || r.starts_with('/')
-                        })
-                }) {
+                } else if self.stays(old, rest)
+                    || KEPT_FOLDERS.iter().any(|kept| {
+                        rest.strip_prefix('/')
+                            .and_then(|r| r.strip_prefix(kept))
+                            .is_some_and(|r| {
+                                !r.chars().next().is_some_and(is_path_char) || r.starts_with('/')
+                            })
+                    })
+                {
                     out.push_str(old);
                 } else {
                     found.rewritten += 1;
@@ -1738,8 +1790,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            Rewriter::of(&plan).apply("x = \"/u/.smithagents/other\"").0,
-            "x = \"/u/.helmsmith/runtime/other\""
+            Rewriter::of(&plan)
+                .apply("x = \"/u/.smithagents/plugins/other\"")
+                .0,
+            "x = \"/u/.helmsmith/runtime/plugins/other\""
         );
         for (from, to) in [
             ("/u/x/../.smithagents", "/u/.helmsmith/runtime"),
@@ -1759,14 +1813,15 @@ mod tests {
     fn a_home_s_path_is_rewritten_but_where_it_names_a_folder_that_stays() {
         let rewriter = Rewriter {
             homes: vec![("/o/home".into(), "/n/home".into())],
-            left: vec!["/o/home/gone".into()],
+            holders: vec![],
+            left: vec!["/o/home/plugins/gone".into()],
         };
         let (text, found) = rewriter.apply(
-            "a = \"/o/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /o/home\ne = \"/o/home/agy-home/x\"\nf = /o/home/gone/x /o/home/gone2\n",
+            "a = \"/o/home/plugins/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /o/home\ne = \"/o/home/agy-home/x\"\nf = /o/home/plugins/gone/x /o/home/plugins/gone2\n",
         );
         assert_eq!(
             text,
-            "a = \"/n/home/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /n/home\ne = \"/o/home/agy-home/x\"\nf = /o/home/gone/x /n/home/gone2\n"
+            "a = \"/n/home/plugins/other\"\nb = \"/o/home/claude-config\"\nc = \"/o/home-x\"\nd = /n/home\ne = \"/o/home/agy-home/x\"\nf = /o/home/plugins/gone/x /n/home/plugins/gone2\n"
         );
         assert_eq!((found.rewritten, found.listed), (3, 1));
         // A longer old home is matched first.
@@ -1775,10 +1830,34 @@ mod tests {
                 ("/o/home/nested/w".into(), "/n/home/nested/w".into()),
                 ("/o/home".into(), "/n/home".into()),
             ],
+            holders: vec![("/o/home".into(), "nested".into())],
             left: vec![],
         };
-        let (text, _) = nested.apply("/o/home/nested/w/claude-config /o/home/nested/w/x");
-        assert_eq!(text, "/o/home/nested/w/claude-config /n/home/nested/w/x");
+        let (text, _) = nested.apply("/o/home/nested/w/claude-config /o/home/nested/w/plugins");
+        assert_eq!(
+            text,
+            "/o/home/nested/w/claude-config /n/home/nested/w/plugins"
+        );
+    }
+
+    /// A path into an entry of the old home that is not the home's own
+    /// (another tool's, which stays) keeps naming it there; a path into one
+    /// that holds a home of the plan is the home's.
+    #[test]
+    fn a_path_into_another_tool_s_entry_keeps_its_old_home() {
+        let rewriter = Rewriter {
+            homes: vec![("/o/home".into(), "/n/home".into())],
+            holders: vec![("/o/home".into(), "nested".into())],
+            left: vec![],
+        };
+        let (text, found) = rewriter.apply(
+            "a /o/home/config/org\nb /o/home/plugins/x\nc /o/home/logs/agy/1.log\nd /o/home/logs/task-1/s.log\ne /o/home/nested/w\nf /o/home\ng \"/o/home/cli-tools.json\"\nh /o/home/logs\n",
+        );
+        assert_eq!(
+            text,
+            "a /o/home/config/org\nb /n/home/plugins/x\nc /n/home/logs/agy/1.log\nd /o/home/logs/task-1/s.log\ne /n/home/nested/w\nf /n/home\ng \"/o/home/cli-tools.json\"\nh /n/home/logs\n"
+        );
+        assert_eq!((found.rewritten, found.listed), (5, 0));
     }
 
     #[test]

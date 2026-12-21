@@ -164,7 +164,7 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
             (r#""/u/.smithagents/backups/rename-20261218T000000Z""#, 1),
             (r#""/u/.smithagents/nested/w1""#, 2),
             (r#""/u/.smithagents/nested/w1/""#, 1),
-            (r#""/u/.smithagents/other\""#, 1),
+            (r#""/u/.smithagents/plugins/other\""#, 1),
             (r#""/u/x/../.smithagents""#, 1),
             (r#""smithagents-cache.db""#, 1),
             (r#""smithagents-cache.db-shm""#, 1),
