@@ -2,12 +2,14 @@
 
 use crate::error::FlowsError;
 
+pub use helmsmith_protocol::flow::is_flow_id;
+
 /// The most flows one list reads, by id in ascending order.
 pub const MAX_FLOWS: usize = 200;
 /// The largest flow file, in bytes.
 pub const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// The longest id.
-pub const MAX_ID_CHARS: usize = 63;
+pub const MAX_ID_CHARS: usize = helmsmith_protocol::flow::MAX_FLOW_ID_CHARS;
 /// What every flow file's name ends with.
 pub const FLOW_FILE_SUFFIX: &str = ".flow.json";
 /// The folder flows are kept in, in META and in the runtime's home.
@@ -54,20 +56,6 @@ impl FlowId {
 impl std::fmt::Display for FlowId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
-    }
-}
-
-/// Whether `text` is a flow's id: `^[a-z0-9][a-z0-9-]{0,62}$`.
-pub fn is_flow_id(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let allowed = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    match bytes.split_first() {
-        Some((first, rest)) => {
-            bytes.len() <= MAX_ID_CHARS
-                && allowed(first)
-                && rest.iter().all(|b| allowed(b) || *b == b'-')
-        }
-        None => false,
     }
 }
 
