@@ -266,6 +266,34 @@ async fn an_open_worktree_agent_blocks_the_move() {
     assert!(!plan.backups.exists(), "backups were made");
 }
 
+/// A daemon on an old home blocks the move before anything is written: the
+/// move takes every old home's lock first, and reads what else holds the
+/// homes under them.
+#[tokio::test]
+async fn a_daemon_on_an_old_home_blocks_the_move_before_anything_is_written() {
+    use helmsmith_runtime::lifecycle::acquire_instance_lock;
+    use helmsmith_runtime::paths::Paths;
+    let user = User::new();
+    let workspace = user.old().join("app-workspaces").join("w1");
+    make_home(user.tmp.path(), &workspace);
+    let running = acquire_instance_lock(&Paths {
+        home: workspace.clone(),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let plan = user.plan(&["w1"], 0);
+    let before = snapshot(&user.old());
+    assert!(matches!(
+        move_homes(&plan).await,
+        Err(MoveError::Blocked(1))
+    ));
+    assert!(!plan.backups.exists(), "backups were made");
+    assert!(!user.new_home().exists(), "the new home was made");
+    assert!(user.beside_new("moving").is_empty(), "a copy was started");
+    assert!(snapshot(&user.old()) == before, "the old home changed");
+    drop(running);
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// A Workspace home an older build last opened has an older `agents`
 /// table: its columns are read as their migrations' defaults.
 #[tokio::test]

@@ -5,8 +5,9 @@
 //! resolves a default home. A move:
 //! 1. is refused while a home has an open agent whose work is in the home (a
 //!    working copy, a container or a sandbox) or a daemon running, or a
-//!    Workspace home under `--from` is not in the plan ([`blockers`]), and
-//!    holds each old home's instance lock while it runs;
+//!    Workspace home under `--from` is not in the plan ([`blockers`]); it
+//!    takes each old home's instance lock first, reads the rest under them,
+//!    and holds them while it runs;
 //! 2. backs each home's databases up with `VACUUM INTO`, and its `app-*.json`
 //!    files and `secrets.toml` by copy, into the plan's backups folder;
 //! 3. copies each home into `<new>.moving-<time>`, leaving out `run/`,
@@ -313,6 +314,17 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
                 Err(LockError::Io(e)) => return Err(e.into()),
             }
         }
+    }
+    found.extend(held(plan).await?);
+    Ok(found)
+}
+
+/// What holds the plan's homes but a daemon: each home's open agents whose
+/// work is in it, and the Workspace homes the plan does not name. A move
+/// reads it with every lock held, so nothing starts or opens meanwhile.
+async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
+    let mut found = Vec::new();
+    for (old, _) in &plan.homes {
         let db = old.join(DATABASES[0]);
         if !db.is_file() {
             continue;
@@ -439,11 +451,14 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
         Fault::AfterFiles(files) => Some(files),
         _ => None,
     };
-    let found = blockers(plan).await?;
+    old_homes_are_there(plan)?;
+    // The locks first, then what holds the homes, read under them: a daemon
+    // that started and opened an agent in between would not be seen.
+    let _locks = lock_all(plan)?;
+    let found = held(plan).await?;
     if !found.is_empty() {
         return Err(MoveError::Blocked(found.len()));
     }
-    let _locks = lock_all(plan)?;
     let (from, to) = plan.top();
     let staging = staging_of(plan)?;
     // Read before anything moves: the label is a hash of the canonical path.
