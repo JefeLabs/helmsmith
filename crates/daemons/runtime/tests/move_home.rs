@@ -533,6 +533,33 @@ async fn a_workspace_home_not_in_the_plan_blocks_and_a_paired_one_is_moved_like_
     assert!(w2.join("moved-to").is_file());
 }
 
+/// A link is copied as it is, never followed or changed; one whose target
+/// is an absolute path into an old home is listed for the person, since
+/// it still points there after the move.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_absolute_link_into_the_old_home_is_listed() {
+    let user = User::new();
+    let old = user.old();
+    let target = old.join("plugins").join("shop");
+    std::os::unix::fs::symlink(&target, old.join("abs-link")).unwrap_or_else(|e| panic!("{e}"));
+    let report = move_homes(&user.plan(&[], 0))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let new = user.new_home();
+    assert!(
+        fs::read_link(new.join("abs-link")).ok() == Some(target),
+        "the link was changed"
+    );
+    let listed: Vec<&str> = report
+        .listed
+        .iter()
+        .filter(|found| found.home == new)
+        .map(|found| found.place.as_str())
+        .collect();
+    assert_eq!(listed, ["abs-link"], "only the absolute link is listed");
+}
+
 #[tokio::test]
 async fn a_home_s_own_path_in_secrets_toml_is_rewritten() {
     let user = User::new();

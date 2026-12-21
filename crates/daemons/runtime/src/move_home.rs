@@ -12,7 +12,8 @@
 //! 3. copies each home into `<new>.moving-<time>`, leaving out `run/`,
 //!    `tmp/`, `backups/`, `mise/` and the sign-in folders `claude-config/`
 //!    and `agy-home/`, which stay where they are; modes are kept and links
-//!    are copied as links, never followed. Its databases are written with
+//!    are copied as links, never followed (one whose target is an absolute
+//!    path into an old home is listed). Its databases are written with
 //!    `VACUUM INTO` (a live `-wal` is read through, not copied);
 //! 4. rewrites each old home's path to the new one in every text file and
 //!    every text column, except where it names a sign-in folder that stays;
@@ -455,6 +456,8 @@ pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport
     make_parent(&staging)?;
     Copy {
         roots: &roots,
+        old_forms: old_forms(plan),
+        tops: (from, to),
         stop_after,
         report: &mut report,
     }
@@ -687,10 +690,27 @@ async fn vacuum_into(from: &Path, to: &Path) -> Result<(), MoveError> {
     Ok(())
 }
 
+/// Each old home of `plan`, as given and canonical.
+fn old_forms(plan: &MovePlan) -> Vec<PathBuf> {
+    let mut forms = Vec::new();
+    for (old, _) in &plan.homes {
+        forms.push(old.clone());
+        if let Ok(canonical) = fs::canonicalize(old) {
+            forms.push(canonical);
+        }
+    }
+    forms
+}
+
 /// The copy of homes' trees.
 struct Copy<'a> {
     /// The old homes: in each, [`LEFT_OUT`] and the databases are skipped.
     roots: &'a BTreeSet<PathBuf>,
+    /// The old homes, as given and canonical: a link into one is listed.
+    old_forms: Vec<PathBuf>,
+    /// `--from` and `--to`: a listed link's place is from `--from`, under
+    /// `--to`.
+    tops: (&'a Path, &'a Path),
     stop_after: Option<u64>,
     report: &'a mut MoveReport,
 }
@@ -718,7 +738,21 @@ impl Copy<'_> {
             let (source, target) = (entry.path(), to.join(&name));
             let kind = fs::symlink_metadata(&source)?.file_type();
             if kind.is_symlink() {
-                link(&fs::read_link(&source)?, &target)?;
+                let points_to = fs::read_link(&source)?;
+                if points_to.is_absolute()
+                    && self.old_forms.iter().any(|old| points_to.starts_with(old))
+                {
+                    let (from, to) = self.tops;
+                    self.report.listed.push(PathFound {
+                        home: to.to_path_buf(),
+                        place: source
+                            .strip_prefix(from)
+                            .unwrap_or(&source)
+                            .to_string_lossy()
+                            .into_owned(),
+                    });
+                }
+                link(&points_to, &target)?;
                 self.counted()?;
             } else if kind.is_dir() {
                 self.tree(&source, &target)?;
