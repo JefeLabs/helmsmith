@@ -67,13 +67,13 @@ impl Paths {
     /// [`HomeRefused`](helmsmith_protocol::daemon::HomeRefused) when the
     /// home would be a default one and `HELMSMITH_NO_REAL_HOME` is `1`.
     pub fn from_env() -> Result<Paths, helmsmith_protocol::daemon::HomeRefused> {
-        use helmsmith_protocol::daemon::{home_inputs_from_env, resolve_home};
+        use helmsmith_protocol::daemon::{home_inputs_from_env, resolve_home, RealDisk};
         use helmsmith_protocol::env::{old_name_read, OLD_HOME, RUNTIME_HOME};
         let inputs = home_inputs_from_env();
         if inputs.reads_the_old_variable() {
             tracing::info!("{}", old_name_read(OLD_HOME, RUNTIME_HOME));
         }
-        let home = resolve_home(&inputs, &|path| path.exists())?;
+        let home = resolve_home(&inputs, &RealDisk)?;
         Ok(Paths { home: home.path })
     }
 

@@ -385,27 +385,69 @@ pub struct Home {
     pub kind: HomeKind,
 }
 
-/// The home from `inputs`, `exists` telling which folders and markers are
+/// What `moved-from` holds, in a new home a move made: the old home, its
+/// label hash (the containers' label of the old home), and the move's time.
+/// `Debug` prints no path.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedFrom {
+    pub from: PathBuf,
+    pub label: String,
+    pub at: String,
+}
+
+impl fmt::Debug for MovedFrom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MovedFrom")
+            .field("at", &self.at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the resolver reads of the disk: whether a path is there, and a
+/// small file's bytes.
+pub trait HomeDisk {
+    /// Whether `path` is there.
+    fn exists(&self, path: &Path) -> bool;
+    /// The bytes of the file `path`; `None` when it cannot be read.
+    fn read(&self, path: &Path) -> Option<Vec<u8>>;
+}
+
+/// The disk of this computer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RealDisk;
+
+impl HomeDisk for RealDisk {
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn read(&self, path: &Path) -> Option<Vec<u8>> {
+        std::fs::read(path).ok()
+    }
+}
+
+/// The home from `inputs`, `disk` telling which folders and markers are
 /// there. The rule is keyed on the markers, never on a folder merely
 /// existing:
 /// - `given` wins, then `old_given`;
 /// - with `no_real_home`, both defaults are refused, and nothing is looked at;
-/// - an old home (`~/.smithagents`) with no [`MOVED_TO`] is the home, whether
-///   or not the new one exists;
-/// - otherwise the new home (`~/.helmsmith/runtime`), made if missing.
+/// - a new home (`~/.helmsmith/runtime`) whose [`MOVED_FROM`] names the old
+///   home is the home, whether or not the old home holds [`MOVED_TO`]: the
+///   move put it there with the copy, before its one rename;
+/// - otherwise an old home (`~/.smithagents`) with no [`MOVED_TO`] is the
+///   home, whether or not the new one exists;
+/// - otherwise the new home, made if missing.
 ///
-/// A copy a move is still making (`runtime.moving-<time>`) is never a
-/// candidate. A relative path stands for the user's home when it is not
-/// known.
+/// Only `~/.helmsmith/runtime` is looked in, never `~/.helmsmith` itself
+/// (other tools' folder). A copy a move is still making
+/// (`runtime.moving-<time>`) is never a candidate. A relative path stands
+/// for the user's home when it is not known.
 ///
 /// # Errors
 ///
 /// [`HomeRefused`] when the home would be a default one and `no_real_home`
 /// is set.
-pub fn resolve_home(
-    inputs: &HomeInputs,
-    exists: &dyn Fn(&Path) -> bool,
-) -> Result<Home, HomeRefused> {
+pub fn resolve_home(inputs: &HomeInputs, disk: &dyn HomeDisk) -> Result<Home, HomeRefused> {
     if let Some(dir) = inputs.given.as_ref().or(inputs.old_given.as_ref()) {
         return Ok(Home {
             path: PathBuf::from(dir),
@@ -417,16 +459,31 @@ pub fn resolve_home(
     }
     let user = inputs.user_home.clone().unwrap_or_default();
     let old = user.join(OLD_HOME_FOLDER);
-    if exists(&old) && !exists(&old.join(MOVED_TO)) {
+    let new = user.join(HELMSMITH_FOLDER).join(RUNTIME_FOLDER);
+    if moved_from_names(disk, &new, &old) {
+        return Ok(Home {
+            path: new,
+            kind: HomeKind::New,
+        });
+    }
+    if disk.exists(&old) && !disk.exists(&old.join(MOVED_TO)) {
         return Ok(Home {
             path: old,
             kind: HomeKind::OldNotMoved,
         });
     }
     Ok(Home {
-        path: user.join(HELMSMITH_FOLDER).join(RUNTIME_FOLDER),
+        path: new,
         kind: HomeKind::New,
     })
+}
+
+/// Whether `new` holds a [`MOVED_FROM`] that names `old` (compared as paths,
+/// by their parts).
+fn moved_from_names(disk: &dyn HomeDisk, new: &Path, old: &Path) -> bool {
+    disk.read(&new.join(MOVED_FROM))
+        .and_then(|bytes| serde_json::from_slice::<MovedFrom>(&bytes).ok())
+        .is_some_and(|moved| moved.from == old)
 }
 
 /// The resolver's inputs from `var`, an environment read by name, and the
@@ -463,7 +520,7 @@ pub fn home_inputs_from_env() -> HomeInputs {
 /// [`HomeRefused`] when the home would be a default one and
 /// [`NO_REAL_HOME`] is `1`.
 pub fn home_from_env() -> Result<Home, HomeRefused> {
-    resolve_home(&home_inputs_from_env(), &|path| path.exists())
+    resolve_home(&home_inputs_from_env(), &RealDisk)
 }
 
 /// Location of the daemon lockfile: `<home>/run/daemon.json`.
@@ -891,10 +948,121 @@ mod tests {
         }
     }
 
-    /// An `exists` that answers true for exactly `paths`.
-    fn only(paths: &[&str]) -> impl Fn(&Path) -> bool {
-        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-        move |path: &Path| paths.iter().any(|p| p == path)
+    /// A disk holding exactly `paths`, and `files` with their bytes; it
+    /// counts what it is asked.
+    #[derive(Default)]
+    struct Disk {
+        paths: Vec<PathBuf>,
+        files: Vec<(PathBuf, Vec<u8>)>,
+        asked: std::cell::Cell<usize>,
+    }
+
+    impl Disk {
+        /// `path` is there, holding `bytes`.
+        fn with_file(mut self, path: &str, bytes: &[u8]) -> Disk {
+            self.paths.push(PathBuf::from(path));
+            self.files.push((PathBuf::from(path), bytes.to_vec()));
+            self
+        }
+    }
+
+    impl HomeDisk for Disk {
+        fn exists(&self, path: &Path) -> bool {
+            self.asked.set(self.asked.get() + 1);
+            self.paths.iter().any(|p| p == path)
+        }
+
+        fn read(&self, path: &Path) -> Option<Vec<u8>> {
+            self.asked.set(self.asked.get() + 1);
+            self.files
+                .iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, bytes)| bytes.clone())
+        }
+    }
+
+    /// A disk holding exactly `paths`.
+    fn only(paths: &[&str]) -> Disk {
+        Disk {
+            paths: paths.iter().map(PathBuf::from).collect(),
+            ..Disk::default()
+        }
+    }
+
+    /// `moved-from` naming `from`.
+    fn moved_from(from: &str) -> Vec<u8> {
+        serde_json::to_vec(&MovedFrom {
+            from: from.into(),
+            label: "label".into(),
+            at: "20261218T000000Z".into(),
+        })
+        .unwrap()
+    }
+
+    /// After a move, the new home's `moved-from` names the old home: it wins
+    /// whether or not the old home holds `moved-to` (a step after the switch
+    /// that did not run, or an old home made again, empty).
+    #[test]
+    fn a_new_home_whose_moved_from_names_the_old_one_wins() {
+        let moved = only(&["/u/.smithagents", "/u/.helmsmith", "/u/.helmsmith/runtime"]).with_file(
+            "/u/.helmsmith/runtime/moved-from",
+            &moved_from("/u/.smithagents"),
+        );
+        assert_eq!(
+            resolve_home(&defaults("/u"), &moved),
+            home("/u/.helmsmith/runtime", HomeKind::New)
+        );
+        let also_marked = only(&[
+            "/u/.smithagents",
+            "/u/.smithagents/moved-to",
+            "/u/.helmsmith/runtime",
+        ])
+        .with_file(
+            "/u/.helmsmith/runtime/moved-from",
+            &moved_from("/u/.smithagents"),
+        );
+        assert_eq!(
+            resolve_home(&defaults("/u"), &also_marked),
+            home("/u/.helmsmith/runtime", HomeKind::New)
+        );
+    }
+
+    /// A `moved-from` that names another home, or cannot be read, changes
+    /// nothing: the old home with no `moved-to` is still the home.
+    #[test]
+    fn a_moved_from_naming_another_home_or_unreadable_changes_nothing() {
+        for bytes in [
+            moved_from("/elsewhere/.smithagents"),
+            b"not json".to_vec(),
+            Vec::new(),
+        ] {
+            let disk = only(&["/u/.smithagents", "/u/.helmsmith/runtime"])
+                .with_file("/u/.helmsmith/runtime/moved-from", &bytes);
+            assert_eq!(
+                resolve_home(&defaults("/u"), &disk),
+                home("/u/.smithagents", HomeKind::OldNotMoved)
+            );
+        }
+        // Only `runtime` is looked in, never `~/.helmsmith` itself.
+        let beside = only(&["/u/.smithagents", "/u/.helmsmith"])
+            .with_file("/u/.helmsmith/moved-from", &moved_from("/u/.smithagents"));
+        assert_eq!(
+            resolve_home(&defaults("/u"), &beside),
+            home("/u/.smithagents", HomeKind::OldNotMoved)
+        );
+    }
+
+    #[test]
+    fn moved_from_s_debug_names_no_path() {
+        let text = format!(
+            "{:?}",
+            MovedFrom {
+                from: "/path/to/old".into(),
+                label: "l".into(),
+                at: "t".into()
+            }
+        );
+        assert!(!text.contains("/path/to/old"), "{text}");
     }
 
     fn home(path: &str, kind: HomeKind) -> Result<Home, HomeRefused> {
@@ -1053,11 +1221,10 @@ mod tests {
 
     #[test]
     fn the_guard_refuses_both_defaults() {
-        let asked = std::cell::Cell::new(0);
-        let exists = |_: &Path| {
-            asked.set(asked.get() + 1);
-            true
-        };
+        let exists = only(&["/u/.smithagents", "/u/.helmsmith/runtime"]).with_file(
+            "/u/.helmsmith/runtime/moved-from",
+            &moved_from("/u/.smithagents"),
+        );
         let guarded = HomeInputs {
             no_real_home: true,
             ..defaults("/u")
@@ -1068,7 +1235,7 @@ mod tests {
             ..guarded.clone()
         };
         assert_eq!(resolve_home(&nobody, &exists), Err(HomeRefused));
-        assert_eq!(asked.get(), 0, "no default folder is even looked at");
+        assert_eq!(exists.asked.get(), 0, "no default folder is even looked at");
         let sentence = HomeRefused.to_string();
         assert_eq!(
             sentence,

@@ -44,6 +44,7 @@ use crate::paths::Paths;
 use crate::sign_ins::record::{self, RECORD_VERSION, SIGN_INS_KEY};
 use crate::store::{Store, StoreError};
 use helmsmith_protocol::agent::AgentProgram;
+pub use helmsmith_protocol::daemon::MovedFrom;
 use helmsmith_protocol::daemon::{MOVED_FROM, MOVED_TO};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::sign_ins::SignInChoice;
@@ -403,14 +404,6 @@ pub async fn move_homes_with(
         )?;
     }
     Ok(report)
-}
-
-/// What `moved-from` holds: the old home, its label hash, the move's time.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MovedFrom {
-    pub from: PathBuf,
-    pub label: String,
-    pub at: String,
 }
 
 /// What `moved-to` holds: the new home, the move's time, and whether the

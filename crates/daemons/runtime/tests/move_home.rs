@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, TimeZone as _, Utc};
-use helmsmith_protocol::daemon::{read_lockfile, resolve_home, HomeInputs, HomeKind};
+use helmsmith_protocol::daemon::{read_lockfile, resolve_home, HomeInputs, HomeKind, RealDisk};
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_runtime::engine::container::home_label;
 use helmsmith_runtime::move_home::{
@@ -108,8 +108,7 @@ impl User {
             user_home: Some(self.home()),
             no_real_home: false,
         };
-        let home = resolve_home(&inputs, &|path| path.exists())
-            .unwrap_or_else(|e| panic!("the resolver: {e}"));
+        let home = resolve_home(&inputs, &RealDisk).unwrap_or_else(|e| panic!("the resolver: {e}"));
         (home.path, home.kind)
     }
 

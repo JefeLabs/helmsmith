@@ -23,7 +23,10 @@ fn main() {
         use helmsmith_protocol::env::{old_name_read, OLD_HOME, RUNTIME_HOME};
         tracing::info!("{}", old_name_read(OLD_HOME, RUNTIME_HOME));
     }
-    let app_home = match helmsmith_protocol::daemon::resolve_home(&inputs, &|path| path.exists()) {
+    let app_home = match helmsmith_protocol::daemon::resolve_home(
+        &inputs,
+        &helmsmith_protocol::daemon::RealDisk,
+    ) {
         Ok(home) => home.path,
         Err(refused) => {
             eprintln!("helmsmith: {refused}");
