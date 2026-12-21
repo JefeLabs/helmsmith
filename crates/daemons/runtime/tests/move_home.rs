@@ -326,134 +326,217 @@ async fn run_sql(home: &Path, statements: &[String]) {
     conn.close().await.unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// A working copy of a unit of work (`unit_column` is `intent_id` or
-/// `work_session_id`) at `path`, removed when `removed`.
-fn copy_row(
-    unit_column: &str,
-    unit: &str,
-    repo: &str,
-    path: Option<&Path>,
-    removed: bool,
-) -> String {
-    let path = path.map_or_else(
-        || "NULL".to_owned(),
-        |path| format!("'{}'", path.to_string_lossy()),
-    );
-    let removed = if removed {
-        "'2026-12-18T00:00:09Z'"
-    } else {
-        "NULL"
-    };
-    format!(
-        "INSERT INTO working_copies (id, {unit_column}, repo_id, name, path, branch, base, ord, \
-         created_at, last_used_at, removed_at) VALUES ('{}', '{unit}', '{repo}', 'shop-web', \
-         {path}, 'work/a', 'main', 0, '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z', {removed})",
-        AgentId::new()
-    )
+/// Intents, sessions and their working copies written into a user's old
+/// home, on three repositories.
+struct Units<'a> {
+    user: &'a User,
+    repos: [String; 3],
+    rows: Vec<String>,
 }
 
-/// A live working copy of an intent or a session in a home blocks the
-/// move, even with every agent closed: git still names the copy's folder
-/// there. Each is named by its intent's title or its session's agent,
-/// once per unit; a removed copy, one inside a sandbox (no folder) and one
-/// outside the home do not block.
+impl<'a> Units<'a> {
+    fn new(user: &'a User) -> Units<'a> {
+        let repos = [(); 3].map(|()| AgentId::new().to_string());
+        let rows = repos
+            .iter()
+            .zip(["shop-web", "shop-api", "shop-docs"])
+            .map(|(id, name)| {
+                format!(
+                    "INSERT INTO repos (id, path, created_at) VALUES ('{id}', '{}', \
+                     '2026-12-18T00:00:00Z')",
+                    user.home().join(name).to_string_lossy()
+                )
+            })
+            .collect();
+        Units { user, repos, rows }
+    }
+
+    /// An intent `slug` in `state`, with `content`, made `second` seconds
+    /// after the fixed time.
+    fn intent(&mut self, slug: &str, content: &str, state: &str, second: u8) -> String {
+        let id = AgentId::new().to_string();
+        self.rows.push(format!(
+            "INSERT INTO intents (id, repo_id, slug, state, phase_json, seed_json, content_json, \
+             created_at, updated_at) VALUES ('{id}', '{}', '{slug}', '{state}', '{{}}', '{{}}', \
+             '{content}', '2026-12-18T00:00:0{second}Z', '2026-12-18T00:00:00Z')",
+            self.repos[0]
+        ));
+        id
+    }
+
+    /// A session whose one agent, `name`, works in its copies; closed when
+    /// `closed`. The session and the agent's id.
+    fn session(&mut self, name: &str, closed: bool, second: u8) -> (String, AgentId) {
+        let (id, agent) = (AgentId::new().to_string(), AgentId::new());
+        let closed_at = if closed {
+            format!("'2026-12-18T00:00:0{second}Z'")
+        } else {
+            "NULL".to_owned()
+        };
+        self.rows.push(format!(
+            "INSERT INTO work_sessions (id, created_at) VALUES ('{id}', \
+             '2026-12-18T00:00:0{second}Z')"
+        ));
+        self.rows.push(format!(
+            "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, state, \
+             created_at, closed_at, work_session_id, has_set) VALUES ('{agent}', '{name}', '{{}}', \
+             '{}', '', 'work/a', 'idle', '2026-12-18T00:00:0{second}Z', {closed_at}, '{id}', 1)",
+            self.repos[0]
+        ));
+        (id, agent)
+    }
+
+    /// A copy of the unit `unit` (`unit_column` is `intent_id` or
+    /// `work_session_id`) of repository `repo` at `path` (none: inside a
+    /// sandbox), removed when `removed`.
+    fn copy(
+        &mut self,
+        unit_column: &str,
+        unit: &str,
+        repo: usize,
+        path: Option<&Path>,
+        removed: bool,
+    ) {
+        let path = path.map_or_else(
+            || "NULL".to_owned(),
+            |path| format!("'{}'", path.to_string_lossy()),
+        );
+        let removed = if removed {
+            "'2026-12-18T00:00:09Z'"
+        } else {
+            "NULL"
+        };
+        self.rows.push(format!(
+            "INSERT INTO working_copies (id, {unit_column}, repo_id, name, path, branch, base, \
+             ord, created_at, last_used_at, removed_at) VALUES ('{}', '{unit}', '{}', \
+             'shop-web', {path}, 'work/a', 'main', 0, '2026-12-18T00:00:00Z', \
+             '2026-12-18T00:00:00Z', {removed})",
+            AgentId::new(),
+            self.repos[repo]
+        ));
+    }
+
+    /// `<old>/worktrees/<unit>/<repo>`.
+    fn place(&self, unit: &str, repo: &str) -> PathBuf {
+        self.user.old().join("worktrees").join(unit).join(repo)
+    }
+
+    async fn write(self) {
+        run_sql(&self.user.old(), &self.rows).await;
+    }
+}
+
+/// A working copy of an intent not yet resolved blocks the move, even with
+/// no agent open: git still names the copy's folder there. Each intent is
+/// named once, by its title, else its slug; a removed copy, one inside a
+/// sandbox (no folder) and one outside the home do not block. The line
+/// `--check` prints is the one the app reads.
 #[tokio::test]
-async fn a_live_intent_or_session_working_copy_blocks_the_move() {
+async fn a_live_intent_s_working_copy_blocks_the_move() {
     let user = User::new();
     let old = user.old();
-    let repo = AgentId::new().to_string();
-    let (intent, untitled, gone, session) = (
-        AgentId::new().to_string(),
-        AgentId::new().to_string(),
-        AgentId::new().to_string(),
-        AgentId::new().to_string(),
-    );
-    let (api, docs) = (AgentId::new().to_string(), AgentId::new().to_string());
-    let repo_row = |id: &str, name: &str| {
-        format!(
-            "INSERT INTO repos (id, path, created_at) VALUES ('{id}', '{}', \
-             '2026-12-18T00:00:00Z')",
-            user.home().join(name).to_string_lossy()
-        )
-    };
-    let copies = old.join("worktrees");
-    let intent_row = |id: &str, slug: &str, content: &str, second: u8| {
-        format!(
-            "INSERT INTO intents (id, repo_id, slug, state, phase_json, seed_json, content_json, \
-             created_at, updated_at) VALUES ('{id}', '{repo}', '{slug}', 'resolved', '{{}}', \
-             '{{}}', '{content}', '2026-12-18T00:00:0{second}Z', '2026-12-18T00:00:00Z')"
-        )
-    };
-    run_sql(
-        &old,
-        &[
-            repo_row(&repo, "shop-web"),
-            repo_row(&api, "shop-api"),
-            repo_row(&docs, "shop-docs"),
-            intent_row(&intent, "dark-mode", r#"{"title": "Add dark mode"}"#, 1),
-            intent_row(&untitled, "fix-login", r#"{"title": "  "}"#, 2),
-            intent_row(&gone, "old-work", r#"{"title": "Old work"}"#, 3),
-            format!(
-                "INSERT INTO work_sessions (id, created_at) VALUES ('{session}', \
-                 '2026-12-18T00:00:05Z')"
-            ),
-            format!(
-                "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, state, \
-                 created_at, closed_at, work_session_id, has_set) VALUES ('{}', 'tidy-docs', '{{}}', \
-                 '{repo}', '', 'work/a', 'idle', '2026-12-18T00:00:05Z', '2026-12-18T00:00:06Z', \
-                 '{session}', 1)",
-                AgentId::new()
-            ),
-            copy_row("intent_id", &intent, &repo, Some(&copies.join("i1").join("shop-web")), false),
-            copy_row("intent_id", &intent, &api, Some(&copies.join("i1").join("shop-api")), false),
-            copy_row("intent_id", &untitled, &repo, Some(&copies.join("i2").join("shop-web")), false),
-            copy_row("intent_id", &gone, &repo, Some(&copies.join("i3").join("shop-web")), true),
-            copy_row("intent_id", &gone, &api, None, false),
-            copy_row("intent_id", &gone, &docs, Some(&user.home().join("elsewhere")), false),
-            copy_row("work_session_id", &session, &repo, Some(&copies.join("s1").join("shop-web")), false),
-        ],
-    )
-    .await;
+    let mut units = Units::new(&user);
+    let titled = units.intent("dark-mode", r#"{"title": "Add dark mode"}"#, "sent", 1);
+    let untitled = units.intent("fix-login", r#"{"title": "  "}"#, "draft", 2);
+    let none = units.intent("old-work", r#"{"title": "Old work"}"#, "queued", 3);
+    for (repo, name) in [(0, "shop-web"), (1, "shop-api")] {
+        let place = units.place("i1", name);
+        units.copy("intent_id", &titled, repo, Some(&place), false);
+    }
+    let place = units.place("i2", "shop-web");
+    units.copy("intent_id", &untitled, 0, Some(&place), false);
+    let place = units.place("i3", "shop-web");
+    units.copy("intent_id", &none, 0, Some(&place), true);
+    units.copy("intent_id", &none, 1, None, false);
+    let elsewhere = user.home().join("elsewhere");
+    units.copy("intent_id", &none, 2, Some(&elsewhere), false);
+    units.write().await;
     let plan = user.plan(&[], 0);
     let found = blockers(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    let intent = |title: &str| Blocker::IntentWorkingCopy {
+        title: title.to_owned(),
+        home: old.clone(),
+    };
     assert!(
-        found
-            == [
-                Blocker::IntentWorkingCopy {
-                    title: "Add dark mode".to_owned(),
-                    home: old.clone()
-                },
-                Blocker::IntentWorkingCopy {
-                    title: "fix-login".to_owned(),
-                    home: old.clone()
-                },
-                Blocker::SessionWorkingCopy {
-                    name: "tidy-docs".to_owned(),
-                    home: old.clone()
-                },
-            ],
-        "the live working copies are not named by their units"
+        found == [intent("Add dark mode"), intent("fix-login")],
+        "the live intents are not named by their titles"
     );
-    // The lines `--check` prints, which the app reads by these names.
-    let lines: Vec<serde_json::Value> = found
-        .iter()
-        .map(|blocker| serde_json::to_value(blocker).unwrap_or_else(|e| panic!("{e}")))
-        .collect();
+    let line = serde_json::to_value(&found[0]).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        lines[0]
-            == serde_json::json!({"blocker": "intent_working_copy", "title": "Add dark mode",
-                "home": old})
-            && lines[2]
-                == serde_json::json!({"blocker": "session_working_copy", "name": "tidy-docs",
-                    "home": old}),
+        line == serde_json::json!({"blocker": "intent_working_copy", "title": "Add dark mode",
+            "home": old}),
         "a check line is not in the form the app reads"
     );
     assert!(matches!(
         move_homes(&plan).await,
-        Err(MoveError::Blocked(3))
+        Err(MoveError::Blocked(2))
     ));
     assert!(!user.new_home().exists(), "the new home was made");
     assert!(!plan.backups.exists(), "backups were made");
+}
+
+/// A resolved intent's copy, still on disk, does not block: the move
+/// copies it, and git's entry still reaches the old copy, since the old
+/// folder is kept.
+#[tokio::test]
+async fn a_resolved_intent_s_copy_on_disk_does_not_block_the_move() {
+    let user = User::new();
+    let mut units = Units::new(&user);
+    let done = units.intent("dark-mode", r#"{"title": "Add dark mode"}"#, "resolved", 1);
+    let place = units.place("i1", "shop-web");
+    fs::create_dir_all(&place).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(place.join("README.md"), "shop\n").unwrap_or_else(|e| panic!("{e}"));
+    units.copy("intent_id", &done, 0, Some(&place), false);
+    units.write().await;
+    let plan = user.plan(&[], 0);
+    assert!(
+        blockers(&plan)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty(),
+        "a resolved intent's copy blocks the move"
+    );
+    move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        place.join("README.md").is_file(),
+        "the old copy is not kept"
+    );
+}
+
+/// A session's copy blocks the move while the session is open, named by
+/// its agent (whose open agent is named too); a closed session's does not.
+#[tokio::test]
+async fn a_live_session_s_copy_blocks_the_move_and_a_closed_one_s_does_not() {
+    let user = User::new();
+    let old = user.old();
+    let mut units = Units::new(&user);
+    let (open, agent) = units.session("tidy-docs", false, 1);
+    let (closed, _) = units.session("old-docs", true, 2);
+    let place = units.place("s1", "shop-web");
+    units.copy("work_session_id", &open, 0, Some(&place), false);
+    let place = units.place("s2", "shop-web");
+    units.copy("work_session_id", &closed, 0, Some(&place), false);
+    units.write().await;
+    let plan = user.plan(&[], 0);
+    let found = blockers(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    let session = Blocker::SessionWorkingCopy {
+        name: "tidy-docs".to_owned(),
+        home: old.clone(),
+    };
+    assert!(
+        found == [working_copy(agent, "tidy-docs", &old), session],
+        "the open session is not named, or the closed one is"
+    );
+    let line = serde_json::to_value(&found[1]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        line == serde_json::json!({"blocker": "session_working_copy", "name": "tidy-docs",
+            "home": old}),
+        "a check line is not in the form the app reads"
+    );
+    assert!(matches!(
+        move_homes(&plan).await,
+        Err(MoveError::Blocked(2))
+    ));
 }
 
 /// A daemon on an old home blocks the move before anything is written: the

@@ -226,8 +226,9 @@ fn blockers_are_listed_by_agent_name_not_path() {
     );
 }
 
-/// A live working copy of an intent or a session holds the move, named by
-/// the intent's title or the session's agent, never by path or id; one in
+/// A working copy of an intent not yet resolved or of a session still open
+/// holds the move, named by the intent's title or the session's agent,
+/// never by path or id, with what to do; one in
 /// a removed Workspace's folder leaves that folder behind, as an open
 /// agent's does.
 #[test]
@@ -271,18 +272,15 @@ fn live_intent_and_session_copies_are_named_and_hold_the_move() {
     );
     assert_eq!(
         checked.blockers[0].sentence(),
-        "The intent Add dark mode has a working copy in the data folder, and git still names \
-         that place, so the move stops."
+        "Add dark mode is still open with a working copy. Resolve it, then press Check again."
     );
     assert_eq!(
         checked.blockers[1].sentence(),
-        "The session of tidy-docs has a working copy in the data folder, and git still names \
-         that place, so the move stops."
+        "tidy-docs is still open with a working copy. Close the session, then press Check again."
     );
     assert_eq!(
         checked.blockers[2].sentence(),
-        "A session has a working copy in the data folder, and git still names that place, so \
-         the move stops."
+        "A session is still open with a working copy. Close it, then press Check again."
     );
 }
 

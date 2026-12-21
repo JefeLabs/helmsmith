@@ -115,13 +115,13 @@ pub enum Blocker {
         name: String,
         home: PathBuf,
     },
-    /// A live working copy of an intent in the home, by the intent's
-    /// title (its slug when it has none): the repository's git still names
-    /// the copy's folder, so moving it would leave git pointing at the old
-    /// place, with or without an open agent.
+    /// A working copy in the home of an intent not yet resolved, by the
+    /// intent's title (its slug when it has none): the repository's git
+    /// still names the copy's folder, and the intent would go on from the
+    /// new one, with or without an open agent.
     IntentWorkingCopy { title: String, home: PathBuf },
-    /// A live working copy of a session in the home, by the name of the
-    /// session's agent (empty when none is stored), as for an intent's.
+    /// A working copy in the home of a session still open (it has an open
+    /// agent), by the name of the session's agent, as for an intent's.
     SessionWorkingCopy { name: String, home: PathBuf },
     /// A daemon holds the home.
     DaemonRunning { home: PathBuf },
@@ -426,11 +426,13 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     Ok(found)
 }
 
-/// The units of work with a live working copy in `home`, once each: the
-/// intents by title (their slug when it is blank), then the sessions by
-/// their agent's name. A removed copy, one inside a sandbox (it has no
-/// folder) and one outside the home hold nothing; a database older than
-/// working copies has none.
+/// The live units of work with a working copy in `home`, once each: the
+/// intents not resolved, by title (their slug when it is blank), then the
+/// sessions with an open agent, by their agent's name. A resolved intent's
+/// or a closed session's copy holds nothing: the move copies it, and git's
+/// entry still reaches the old copy, since the old folder is kept. Nor
+/// does a removed copy, one inside a sandbox (it has no folder) or one
+/// outside the home; a database older than working copies has none.
 async fn live_copies(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<Blocker>, MoveError> {
     let tables: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'working_copies'",
@@ -450,7 +452,9 @@ async fn live_copies(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<Blo
              ORDER BY a.created_at DESC, a.id LIMIT 1) END AS title \
          FROM working_copies c LEFT JOIN intents i ON i.id = c.intent_id \
          LEFT JOIN work_sessions s ON s.id = c.work_session_id \
-         WHERE c.removed_at IS NULL AND c.path IS NOT NULL \
+         WHERE c.removed_at IS NULL AND c.path IS NOT NULL AND (i.state <> 'resolved' \
+             OR EXISTS (SELECT 1 FROM agents o WHERE o.work_session_id = c.work_session_id \
+             AND o.closed_at IS NULL)) \
          ORDER BY of_intent DESC, COALESCE(i.created_at, s.created_at), unit, c.ord",
     )
     .fetch_all(&mut *conn)

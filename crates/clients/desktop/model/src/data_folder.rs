@@ -445,10 +445,10 @@ pub enum Blocker {
     Container(String),
     /// An open agent working in a sandbox.
     Sandbox(String),
-    /// A live working copy of an intent, by its title.
+    /// A working copy of an intent not yet resolved, by its title.
     IntentCopy(String),
-    /// A live working copy of a session, by its agent's name (empty when
-    /// none is known).
+    /// A working copy of a session still open, by its agent's name (empty
+    /// when none is known).
     SessionCopy(String),
     /// A home's daemon runs: Move my data stops it first.
     DaemonRunning(HomeName),
@@ -472,15 +472,14 @@ impl Blocker {
             }
             Blocker::Sandbox(name) => format!("{name} works in a sandbox. Close the agent first."),
             Blocker::IntentCopy(title) => format!(
-                "The intent {title} has a working copy in the data folder, and git still names \
-                 that place, so the move stops."
+                "{title} is still open with a working copy. Resolve it, then press Check again."
             ),
-            Blocker::SessionCopy(name) if name.is_empty() => "A session has a working copy in \
-                 the data folder, and git still names that place, so the move stops."
+            Blocker::SessionCopy(name) if name.is_empty() => "A session is still open with a \
+                 working copy. Close it, then press Check again."
                 .to_owned(),
             Blocker::SessionCopy(name) => format!(
-                "The session of {name} has a working copy in the data folder, and git still \
-                 names that place, so the move stops."
+                "{name} is still open with a working copy. Close the session, then press Check \
+                 again."
             ),
             Blocker::DaemonRunning(home) => format!(
                 "The daemon of {} is running. {MOVE_LABEL} stops it first.",
