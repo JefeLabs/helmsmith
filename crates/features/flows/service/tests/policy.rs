@@ -632,6 +632,35 @@ async fn the_running_size_matches_what_is_stored() {
     );
 }
 
+/// Fails unless the run's running size is what is stored, at most 1% over.
+async fn size_matches(w: &RunWorld, run: helmsmith_protocol::ids::FlowRunId) {
+    let kept = w.runs.stored_bytes(run).await.must();
+    let total = stored_total(w, run).await;
+    assert!(kept >= total, "{kept} < {total}");
+    assert!(
+        kept - total <= total / 100,
+        "{kept} is more than 1% above {total}"
+    );
+}
+
+#[tokio::test]
+async fn the_running_size_counts_the_runner_s_rows_across_events() {
+    let w = RunWorld::new().await;
+    let run = w
+        .begin(flow(
+            vec![trigger("t"), agent("a"), agent("b"), agent("c")],
+            vec![seq("t", "a"), seq("a", "b"), seq("b", "c")],
+        ))
+        .await;
+    // An agent's row keeps its whole output, so the rows' part of the size
+    // must be read back from the store at the next event.
+    w.exit(&run, "a", 1, ok(&"a".repeat(MIB))).await;
+    size_matches(&w, run.id).await;
+    w.exit(&run, "b", 1, ok(&"b".repeat(MIB / 2))).await;
+    size_matches(&w, run.id).await;
+    assert!(stored_total(&w, run.id).await > MIB + MIB / 2);
+}
+
 #[tokio::test]
 async fn the_timer_fires_what_is_due_without_a_sleep_in_the_test() {
     let w = RunWorld::new().await;
