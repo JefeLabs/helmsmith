@@ -72,14 +72,21 @@ async fn world() -> StepWorld {
 /// `flow` started over both repositories; `a`'s turn commits `a.txt` in each,
 /// then ends `Done.`; the run once `a` waits on its approval.
 async fn waiting(s: &StepWorld, flow: Value) -> FlowRun {
+    waiting_since(s, flow).await.0
+}
+
+/// [`waiting`], and the run's tips in both repositories as they were before `a`'s turn
+/// ended: anything merged from then on moves them.
+async fn waiting_since(s: &StepWorld, flow: Value) -> (FlowRun, Vec<(String, String, String)>) {
     s.turn_pending();
     let run = s.start_flow_in(flow, &["shop-api"]).await;
     for name in BOTH {
         s.commit_in_step(&run, "a", name, "a.txt", "from a\n").await;
     }
+    let before = s.run_tips(&run, &BOTH);
     s.turn_now("Done.").await;
     s.until_run(&run, |r| r.state == RunState::NeedsYou).await;
-    run
+    (run, before)
 }
 
 /// How many merge commits of `a` the run's branch of `name` has.
@@ -195,8 +202,7 @@ async fn a_decision_s_refusals_over_http() {
 #[tokio::test]
 async fn a_rejected_step_s_work_is_not_in_the_run_s_branch() {
     let s = world().await;
-    let run = waiting(&s, a_then_b()).await;
-    let before = s.run_tips(&run, &BOTH);
+    let (run, before) = waiting_since(&s, a_then_b()).await;
     s.turn_pending(); // b's
     s.runs
         .decide(run.id, "a", decision(StepDecision::Reject, &[]))
@@ -214,8 +220,7 @@ async fn a_rejected_step_s_work_is_not_in_the_run_s_branch() {
 #[tokio::test]
 async fn a_reject_at_the_deadline_merges_nothing() {
     let s = world().await;
-    let run = waiting(&s, a_then_b()).await;
-    let before = s.run_tips(&run, &BOTH);
+    let (run, before) = waiting_since(&s, a_then_b()).await;
     s.turn_pending(); // b's
     s.clock.advance(TimeDelta::hours(24));
     s.runs.fire_due().await;
@@ -487,8 +492,7 @@ async fn retried_merges(s: &StepWorld, run: &FlowRun) {
 #[tokio::test]
 async fn a_merge_that_cannot_read_the_store_is_refused_and_retried() {
     let s = world().await;
-    let run = waiting(&s, a_then_b()).await;
-    let before = s.run_tips(&run, &BOTH);
+    let (run, before) = waiting_since(&s, a_then_b()).await;
     let step = s.step_of(&run, "a").await;
     let kept: String =
         sqlx::query_scalar("SELECT created_at FROM working_copies WHERE intent_id = ? LIMIT 1")
@@ -511,8 +515,7 @@ async fn a_merge_that_cannot_read_the_store_is_refused_and_retried() {
 #[tokio::test]
 async fn a_merge_that_cannot_read_git_is_refused_and_retried() {
     let s = world().await;
-    let run = waiting(&s, a_then_b()).await;
-    let before = s.run_tips(&run, &BOTH);
+    let (run, before) = waiting_since(&s, a_then_b()).await;
     let git = s.web.path.join(".git");
     let away = s.web.path.join(".git-away");
     std::fs::rename(&git, &away).must();
@@ -530,8 +533,7 @@ async fn a_merge_that_cannot_read_git_is_refused_and_retried() {
 #[tokio::test]
 async fn a_step_branch_that_is_gone_is_not_merged() {
     let s = world().await;
-    let run = waiting(&s, a_then_b()).await;
-    let before = s.run_tips(&run, &BOTH);
+    let (run, before) = waiting_since(&s, a_then_b()).await;
     let branch = "refs/heads/intent/show-hometowns--a";
     let tip = scratch_git(&s.web.path, &["rev-parse", branch])
         .trim()
@@ -552,8 +554,7 @@ async fn a_step_branch_that_is_gone_is_not_merged() {
 async fn a_merge_asked_while_an_approval_waits_merges_nothing() {
     use helmsmith_flows_service::engine::{StepAction, StepRunner};
     let s = world().await;
-    let run = waiting(&s, a_then_b()).await;
-    let before = s.run_tips(&run, &BOTH);
+    let (run, before) = waiting_since(&s, a_then_b()).await;
     let runner = s.steps.clone().must();
     runner
         .act(run.id, "a", 1, StepAction::MergeWork)

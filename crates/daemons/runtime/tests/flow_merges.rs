@@ -674,6 +674,30 @@ async fn retry_from_after_a_refused_merge_merges_without_a_turn() {
 }
 
 #[tokio::test]
+async fn a_refused_merge_retried_at_once_starts_its_next_attempt() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let s = StepWorld::with_steps().await; // no identity: the merge is refused
+        s.turn_pending();
+        let a = with_policy(agent("a"), json!({"retry": {"maxAttempts": 2}}));
+        let run = s
+            .start_flow(flow(vec![trigger("t"), a], vec![seq("t", "a")]))
+            .await;
+        s.commit_in_step(&run, "a", "shop-web", "a.txt", "from a")
+            .await;
+        s.turn("Done."); // attempt 2's
+        s.turn_now("Done.").await;
+        let read = s.until_run(&run, |r| r.steps[1].attempt == 2).await;
+        assert_eq!(
+            read.steps[1].attempts[0].error_name.as_deref(),
+            Some("MergeRefused")
+        );
+        s.requests(2).await;
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the retry did not start within 10 s"));
+}
+
+#[tokio::test]
 async fn an_integration_copy_with_changes_is_never_merged_over() {
     let s = world().await;
     s.turn_pending();
