@@ -617,7 +617,7 @@ pub async fn state(meta: Option<&Meta>, home: &Path) -> AppState {
 
 /// The plugin manager: with `commands`, the embedded plugins, which find
 /// their commands there; else none.
-async fn plugins_for(
+pub async fn plugins_for(
     store: &Store,
     bus: &EventBus,
     commands: Option<CommandFinder>,

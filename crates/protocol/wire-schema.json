@@ -135,6 +135,10 @@
     },
     {
       "method": "POST",
+      "path": "/v1/flow-runs/{id}/pull-request"
+    },
+    {
+      "method": "POST",
       "path": "/v1/flow-runs/{id}/retry"
     },
     {
@@ -24455,6 +24459,39 @@
         }
       },
       "title": "RunFilter",
+      "type": "object"
+    },
+    "RunPullRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/flow-runs/{id}/pull-request`: the run's branch in one of its\nrepositories, by the copy's name, delivered as a draft pull request. A\nrepository that is (or may be) public needs `public_acknowledged`.",
+      "properties": {
+        "public_acknowledged": {
+          "default": false,
+          "type": "boolean"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository"
+      ],
+      "title": "RunPullRequest",
+      "type": "object"
+    },
+    "RunPullRequestAnswer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The answer to [`RunPullRequest`]: the pull request's address.",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "RunPullRequestAnswer",
       "type": "object"
     },
     "SandboxChoice": {

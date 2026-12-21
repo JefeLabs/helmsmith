@@ -100,10 +100,10 @@ pub enum FlowsError {
         "The branch flows/{0} has reached its commit limit of 200 commits, so it is not pushed."
     )]
     PushAtCommitLimit(String),
-    /// A push would publish META's default branch's own commits, or nothing
-    /// is known of `origin`.
+    /// A push would publish the base branch's own commits, or nothing is
+    /// known of `origin`.
     #[error("{0}")]
-    Unpublished(&'static str),
+    Unpublished(String),
     /// A push or a `gh` step failed: its own code and sentence.
     #[error("{}", .0.message)]
     Step(FeedbackFailure),
@@ -134,7 +134,7 @@ pub const UNPUSHED_SENTENCE: &str = "META's default branch has commits that are 
 pub const NEVER_FETCHED_SENTENCE: &str = "META has never been fetched from origin, so it is not known what is already published. Fetch first.";
 /// What a pull request whose branch changed on GitHub answers.
 pub const HEAD_MOVED_SENTENCE: &str =
-    "The branch flows/{id} changed on GitHub since it was pushed. Look at its pull request there.";
+    "The branch {branch} changed on GitHub since it was pushed. Look at its pull request there.";
 
 /// `no_remote`'s sentence for META.
 pub const NO_ORIGIN: &str = "META has no remote named origin.";
@@ -144,6 +144,8 @@ pub const NOTHING_TO_FETCH: &str =
 
 /// The four things git is run for, as a `Git` failure names them.
 pub const READ_META: &str = "read META";
+/// The step a failure to read a run's repository names.
+pub const READ_REPOSITORY: &str = "read the repository";
 pub const WRITE_COMMIT: &str = "write the flow's commit";
 pub const MOVE_BRANCH: &str = "move the flow's branch";
 pub const FETCH_ORIGIN: &str = "fetch from origin";

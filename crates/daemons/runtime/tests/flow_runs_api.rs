@@ -444,6 +444,21 @@ async fn step_actions_go_to_the_runner_and_answer_their_states() {
         s.runner.calls().last().map(String::as_str),
         Some("act a 2 merge")
     );
+    assert!(s.fx.harness.requests().is_empty());
+}
+
+#[tokio::test]
+async fn step_actions_refuse_with_their_sentences() {
+    let s = world().await;
+    let app = app_with_runs(&s).await;
+    let run = started(
+        &s,
+        &app,
+        flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]),
+    )
+    .await;
+    let id = id_of(&run);
+    let step = |action: &str| format!("/v1/flow-runs/{id}/steps/a/{action}");
     let (status, body) = call(
         &app,
         Method::POST,
@@ -659,4 +674,295 @@ async fn a_route_failure_is_logged_once_at_error_without_its_content() {
         "{lines:?}"
     );
     assert!(s.fx.harness.requests().is_empty());
+}
+
+/// `shop-web`'s `origin`: a github.com address that the repository's own
+/// `url.<bare>.insteadOf` sends to a bare repository in the test's folder.
+const WEB_URL: &str = "https://github.com/shop-test-invalid/shop-web.git";
+
+/// A run on `shop-web` with the fake `gh`, `shop-web`'s `main` pushed to
+/// its `origin`.
+struct PrRun {
+    s: StartWorld,
+    app: axum::Router,
+    fake: common::feedback::FakeCommands,
+    dir: tempfile::TempDir,
+    bare: std::path::PathBuf,
+    intent: helmsmith_protocol::ids::IntentId,
+    id: FlowRunId,
+    branch: String,
+}
+
+impl PrRun {
+    async fn new() -> PrRun {
+        isolate_git_config();
+        daemon_git();
+        let dir = tempfile::tempdir().must();
+        let fake = common::feedback::FakeCommands::new(&dir.path().join("fakes"), true, false);
+        let s = StartWorld::with_gh(fake.finder()).await;
+        let bare = dir.path().join("origin.git");
+        let at = bare.to_str().must();
+        scratch_git(dir.path(), &["init", "-q", "--bare", "-b", "main", at]);
+        scratch_git(&s.web.path, &["remote", "add", "origin", WEB_URL]);
+        let instead = format!("url.{at}.insteadOf");
+        scratch_git(&s.web.path, &["config", &instead, WEB_URL]);
+        scratch_git(&s.web.path, &["push", "-q", "origin", "main"]);
+        scratch_git(&s.web.path, &["fetch", "-q", "origin"]);
+        let app = app_with_runs(&s).await;
+        let run = started(
+            &s,
+            &app,
+            flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]),
+        )
+        .await;
+        let id = id_of(&run);
+        let intent = s.runs.get(id, false).await.must().intent_id;
+        let branch = run["copies"][0]["branch"].as_str().must().to_owned();
+        PrRun {
+            s,
+            app,
+            fake,
+            dir,
+            bare,
+            intent,
+            id,
+            branch,
+        }
+    }
+
+    /// A commit of `name` on the run's branch, in its copy: its id.
+    fn commit(&self, name: &str) -> String {
+        let copy = self.s.copy(self.intent, "shop-web");
+        common::sets::write_file(&copy.join(name), b"the run's work\n");
+        scratch_git(&copy, &["add", "-A"]);
+        scratch_git(&copy, &["commit", "-q", "-m", "The run's work"]);
+        scratch_git(&copy, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    async fn stop(&self) {
+        let path = format!("/v1/flow-runs/{}/stop", self.id);
+        let (status, body) = call(&self.app, Method::POST, &path, None).await;
+        assert_eq!(status, 200, "{body}");
+    }
+
+    async fn press(&self, body: Value) -> (u16, Value) {
+        let path = format!("/v1/flow-runs/{}/pull-request", self.id);
+        call(&self.app, Method::POST, &path, Some(body)).await
+    }
+
+    /// The bare repository's `branch`, or `None`.
+    fn origin_tip(&self, branch: &str) -> Option<String> {
+        let full = format!("refs/heads/{branch}");
+        (flows_support::scratch_git_exit(&self.bare, &["rev-parse", "--verify", "--quiet", &full])
+            == 0)
+            .then(|| {
+                scratch_git(&self.bare, &["rev-parse", &full])
+                    .trim()
+                    .to_owned()
+            })
+    }
+
+    fn creates(&self) -> Vec<String> {
+        self.fake
+            .calls()
+            .into_iter()
+            .filter(|l| l.starts_with("pr create"))
+            .collect()
+    }
+}
+
+use common::scratch_git;
+
+#[tokio::test]
+async fn the_run_s_pull_request_pushes_its_branch_and_opens_a_draft() {
+    let pr = PrRun::new().await;
+    let tip = pr.commit("hometowns.txt");
+    pr.stop().await;
+    let (log, _capturing) = Log::capture();
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({"url": "https://github.com/smithagents-test-invalid/widgets/pull/8"})
+    );
+    assert_eq!(pr.origin_tip(&pr.branch), Some(tip.clone()));
+    let creates = pr.creates();
+    assert_eq!(creates.len(), 1);
+    let head = format!(
+        "pr create --draft --base=main --head={} --title=Show applicants' hometowns",
+        pr.branch
+    );
+    assert!(creates[0].starts_with(&head), "{}", creates[0]);
+    assert!(
+        creates[0].ends_with("--repo=github.com/shop-test-invalid/shop-web"),
+        "{}",
+        creates[0]
+    );
+    assert_eq!(
+        pr.fake.read("pr-body.md").unwrap_or_default(),
+        format!(
+            "The work of the intent \"Show applicants' hometowns\", made by the flow demo in Helmsmith on {}.",
+            pr.branch
+        )
+    );
+    let lines = flows_support::floored(log.lines(""));
+    let home = std::env::var("HOME").must();
+    let kept_out = [
+        flows_support::TOKEN,
+        pr.dir.path().to_str().must(),
+        pr.s.web.path.to_str().must(),
+        home.as_str(),
+    ];
+    assert!(
+        lines
+            .iter()
+            .all(|l| kept_out.iter().all(|s| !l.contains(s))),
+        "{lines:?}"
+    );
+    // A second press answers the pull request already open for that commit.
+    let url = "https://github.com/shop-test-invalid/shop-web/pull/7";
+    pr.fake.set(
+        "pr-list",
+        &json!([{"url": url, "headRefOid": tip, "state": "OPEN"}]).to_string(),
+    );
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!((status, body), (200, json!({ "url": url })));
+    assert_eq!(pr.creates().len(), 1);
+    assert!(pr.s.fx.harness.requests().is_empty());
+}
+
+#[tokio::test]
+async fn the_run_s_pull_request_refuses_what_it_should() {
+    let pr = PrRun::new().await;
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "wrong_state", "message": "This run is still going, so its work cannot be delivered yet."})
+        )
+    );
+    pr.stop().await;
+    let (status, body) = pr.press(json!({"repository": "shop-docs"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            400,
+            json!({"error": "invalid_repository", "message": "No working copy shop-docs is in this run."})
+        )
+    );
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "nothing_to_deliver", "message": format!("shop-web's branch {} has no commits to deliver.", pr.branch)})
+        )
+    );
+    pr.commit("hometowns.txt");
+    pr.fake.set("visibility", "PUBLIC");
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "public_not_acknowledged", "message": "This repository is public. The run's work will be visible to anyone. Confirm that before opening the pull request."})
+        )
+    );
+    pr.fake.set("visibility", "PRIVATE");
+    // `main` gains a commit `origin` has not got, and the run's branch takes it.
+    common::sets::write_file(&pr.s.web.path.join("local.txt"), b"not pushed\n");
+    scratch_git(&pr.s.web.path, &["add", "local.txt"]);
+    scratch_git(&pr.s.web.path, &["commit", "-q", "-m", "Not pushed"]);
+    let copy = pr.s.copy(pr.intent, "shop-web");
+    scratch_git(&copy, &["merge", "-q", "--no-edit", "main"]);
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body),
+        (
+            409,
+            json!({"error": "unpushed_commits", "message": "shop-web's branch main has commits that are not on origin. Push them first, so they are not published with the run's work."})
+        )
+    );
+    assert_eq!(pr.origin_tip(&pr.branch), None);
+    assert!(pr.creates().is_empty());
+    assert!(pr.s.fx.harness.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_repository_git_cannot_read_names_the_repository() {
+    let pr = PrRun::new().await;
+    pr.commit("hometowns.txt");
+    pr.stop().await;
+    std::fs::remove_file(pr.s.web.path.join(".git").join("HEAD")).must();
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (500, Some("git_failed")),
+        "{body}"
+    );
+    let message = body["message"].as_str().must();
+    assert!(message.contains("read the repository"), "{message}");
+    assert!(!message.contains("META"), "{message}");
+    assert_eq!(pr.origin_tip(&pr.branch), None);
+    assert!(pr.creates().is_empty());
+}
+
+#[tokio::test]
+async fn the_run_s_push_runs_no_hook_and_no_filter() {
+    let pr = PrRun::new().await;
+    let copy = pr.s.copy(pr.intent, "shop-web");
+    let marks = pr.dir.path().join("marks");
+    std::fs::create_dir_all(&marks).must();
+    let hooks = pr.s.web.path.join(".git").join("hooks");
+    std::fs::create_dir_all(&hooks).must();
+    for hook in ["pre-push", "reference-transaction"] {
+        helmsmith_test_support::shell_script(
+            &hooks.join(hook),
+            &format!(
+                "echo ran > '{}'; cat > /dev/null; exit 0",
+                marks.join(hook).display()
+            ),
+        );
+    }
+    let configured = helmsmith_test_support::shell_script(
+        &pr.dir.path().join("configured-hook"),
+        &format!(
+            "echo ran > '{}'; cat > /dev/null; exit 0",
+            marks.join("configured").display()
+        ),
+    );
+    let web = &pr.s.web.path;
+    scratch_git(
+        web,
+        &["config", "hook.mark.command", configured.to_str().must()],
+    );
+    scratch_git(web, &["config", "hook.mark.event", "reference-transaction"]);
+    let clean = format!("echo ran > '{}'; cat", marks.join("clean").display());
+    scratch_git(web, &["config", "filter.canary.clean", &clean]);
+    common::sets::write_file(&copy.join(".gitattributes"), b"* filter=canary\n");
+    let tip = pr.commit("hometowns.txt");
+    pr.stop().await;
+    // The positive control: the test's own git runs each of them.
+    let control = pr.dir.path().join("control.git");
+    let at = control.to_str().must();
+    scratch_git(pr.dir.path(), &["init", "-q", "--bare", at]);
+    scratch_git(&copy, &["push", "-q", at, "HEAD:refs/heads/control"]);
+    common::sets::write_file(&copy.join("more.txt"), b"more\n");
+    scratch_git(&copy, &["add", "more.txt"]);
+    scratch_git(&copy, &["reset", "-q", "more.txt"]);
+    std::fs::remove_file(copy.join("more.txt")).must();
+    for mark in ["pre-push", "reference-transaction", "configured", "clean"] {
+        assert!(
+            marks.join(mark).exists(),
+            "{mark} did not run for the test's own git"
+        );
+        std::fs::remove_file(marks.join(mark)).must();
+    }
+    let (status, body) = pr.press(json!({"repository": "shop-web"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(pr.origin_tip(&pr.branch), Some(tip));
+    for mark in ["pre-push", "reference-transaction", "configured", "clean"] {
+        assert!(!marks.join(mark).exists(), "{mark} ran for the run's push");
+    }
 }

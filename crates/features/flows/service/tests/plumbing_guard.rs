@@ -1,6 +1,6 @@
 //! Every git command the flows' service runs is built in one module, which
 //! keeps hooks, filters and attributes off and git inside META's folder,
-//! and nothing is pushed but by a flow's pull request.
+//! and nothing is pushed but by the delivery of a pull request.
 
 use std::path::{Path, PathBuf};
 
@@ -70,12 +70,12 @@ fn every_git_command_is_built_in_the_plumbing_module() {
             }
         }
     }
-    // A push is made in one place: a flow's pull request.
+    // A push is made in one place: the delivery both pull requests share.
     for (path, text) in &files {
-        let pull_request = path.ends_with("pull_request.rs");
+        let deliver = path.ends_with("src/deliver.rs");
         assert_eq!(
             text.contains("push_commit"),
-            pull_request,
+            deliver,
             "{} and push_commit",
             path.display()
         );

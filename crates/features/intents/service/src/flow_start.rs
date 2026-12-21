@@ -13,7 +13,7 @@ use helmsmith_agents_service::rows::working_copies::{CopyRow, WorkingCopyRows};
 use helmsmith_kernel::paths::{repo_folder_name, UnitKey};
 use helmsmith_kernel::store::StoreError;
 use helmsmith_protocol::agent::{Isolation, Repo};
-use helmsmith_protocol::ids::{FlowRunId, IntentId};
+use helmsmith_protocol::ids::{FlowRunId, IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentState, IntentVersion, VersionAuthor};
 
 use super::brief::{self, Place};
@@ -29,11 +29,12 @@ pub struct UnitMade {
     pub copies: Vec<CopyRow>,
 }
 
-/// One copy an intent's unit has had: its folder's name, its branch, the
-/// branch its changes are counted against, whether it was removed, and why
-/// a removal kept it.
+/// One copy an intent's unit has had: its repository, its folder's name,
+/// its branch, the branch its changes are counted against, whether it was
+/// removed, and why a removal kept it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitCopy {
+    pub repo_id: RepoId,
     pub name: String,
     pub branch: String,
     pub base: String,
@@ -122,6 +123,7 @@ impl IntentService {
         Ok(rows
             .into_iter()
             .map(|row| UnitCopy {
+                repo_id: row.repo_id,
                 name: row.name,
                 branch: row.branch,
                 base: row.base,

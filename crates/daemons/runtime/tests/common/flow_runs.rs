@@ -28,7 +28,10 @@ use serde_json::Value;
 
 use crate::common::scratch_git;
 use crate::common::sets::SetFx;
-use crate::flows_support::{Fixed, Must};
+use crate::flows_support::{plugins_for, Fixed, Must};
+use helmsmith_plugin_host::CommandFinder;
+use helmsmith_runtime::feedback::FeedbackService;
+use helmsmith_runtime::plugins::PluginManager;
 
 pub use helmsmith_flows_service::engine::testing::*;
 
@@ -44,6 +47,8 @@ pub struct StartWorld {
     /// The runs' runner, unless the world was made with another.
     pub runner: Arc<FakeRunner>,
     pub clock: Arc<FixedClock>,
+    /// Feedback over the fake commands, when the world was made with them.
+    pub feedback: Option<(FeedbackService, PluginManager)>,
 }
 
 /// How a [`StartWorld`] is made.
@@ -51,6 +56,7 @@ struct Options {
     runner: Option<Arc<dyn StepRunner>>,
     programs: Arc<dyn ProgramsHere>,
     meta: bool,
+    commands: Option<CommandFinder>,
 }
 
 impl StartWorld {
@@ -59,6 +65,7 @@ impl StartWorld {
             runner: None,
             programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
             meta: false,
+            commands: None,
         })
         .await
     }
@@ -69,6 +76,7 @@ impl StartWorld {
             runner: Some(runner),
             programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
             meta: false,
+            commands: None,
         })
         .await
     }
@@ -79,6 +87,7 @@ impl StartWorld {
             runner: None,
             programs,
             meta: false,
+            commands: None,
         })
         .await
     }
@@ -89,6 +98,19 @@ impl StartWorld {
             runner: None,
             programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
             meta: true,
+            commands: None,
+        })
+        .await
+    }
+
+    /// With feedback over `commands` (the fake `gh`), so a run's pull
+    /// request can be opened.
+    pub async fn with_gh(commands: CommandFinder) -> StartWorld {
+        Self::build(Options {
+            runner: None,
+            programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
+            meta: false,
+            commands: Some(commands),
         })
         .await
     }
@@ -110,12 +132,19 @@ impl StartWorld {
             None
         };
         let tasks = TaskScope::new();
+        let feedback = match options.commands {
+            Some(finder) => {
+                let plugins = plugins_for(&fx.store, &fx.bus, Some(finder)).await;
+                Some((feedback_of(&fx, &plugins, &tasks), plugins))
+            }
+            None => None,
+        };
         let flows = FlowsService::new(FlowsParts {
             store: fx.store.clone(),
             paths: fx.paths.clone(),
             bus: fx.bus.clone(),
             tasks: tasks.clone(),
-            feedback: None,
+            feedback: feedback.as_ref().map(|(f, _)| f.clone()),
             programs: options.programs,
         });
         let fake = FakeRunner::new();
@@ -144,6 +173,7 @@ impl StartWorld {
             runs,
             runner: fake,
             clock,
+            feedback,
         }
     }
 
@@ -256,45 +286,24 @@ impl StartWorld {
 /// The daemon's router over the world's services, with its flows and their
 /// runs; the token is the flows' tests' own.
 pub async fn app_with_runs(s: &StartWorld) -> axum::Router {
-    use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
     use helmsmith_runtime::api::{router, AppState};
     use helmsmith_runtime::events::DeltaHub;
-    use helmsmith_runtime::feedback::FeedbackService;
-    use helmsmith_runtime::intents::rows::intents::repository_users;
-    use helmsmith_runtime::plugins::{ManagerConfig, PluginManager};
-    use helmsmith_runtime::repo_coord::RepoCoordinator;
     use helmsmith_runtime::secrets::SecretsService;
 
     let fx = &s.fx;
-    let repo_coord = RepoCoordinator::new(
-        fx.store.clone(),
-        fx.paths.clone(),
-        repository_users(&fx.store),
-    );
-    let plugins = PluginManager::start(
-        fx.store.clone(),
-        fx.bus.clone(),
-        Arc::new(StaticSecrets(Default::default())),
-        vec![],
-        ManagerConfig::default(),
-    )
-    .await
-    .must();
+    let (feedback, plugins) = match &s.feedback {
+        Some((feedback, plugins)) => (feedback.clone(), plugins.clone()),
+        None => {
+            let plugins = plugins_for(&fx.store, &fx.bus, None).await;
+            (feedback_of(fx, &plugins, &s.tasks), plugins)
+        }
+    };
     let secrets = SecretsService::new(
         &fx.paths,
         &[],
         CommandFinder::new(Vec::new()),
         fx.bus.clone(),
         None,
-    );
-    let feedback = FeedbackService::new(
-        fx.store.clone(),
-        fx.intents.clone(),
-        fx.agents.clone(),
-        repo_coord,
-        plugins.clone(),
-        fx.paths.clone(),
-        s.tasks.clone(),
     );
     router(AppState {
         service: fx.agents.clone(),
@@ -317,6 +326,27 @@ pub async fn app_with_runs(s: &StartWorld) -> axum::Router {
         ws_clients: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         started_at: std::time::Instant::now(),
     })
+}
+
+/// Feedback over the world's services and `plugins`.
+fn feedback_of(fx: &SetFx, plugins: &PluginManager, tasks: &TaskScope) -> FeedbackService {
+    use helmsmith_runtime::intents::rows::intents::repository_users;
+    use helmsmith_runtime::repo_coord::RepoCoordinator;
+
+    let repo_coord = RepoCoordinator::new(
+        fx.store.clone(),
+        fx.paths.clone(),
+        repository_users(&fx.store),
+    );
+    FeedbackService::new(
+        fx.store.clone(),
+        fx.intents.clone(),
+        fx.agents.clone(),
+        repo_coord,
+        plugins.clone(),
+        fx.paths.clone(),
+        tasks.clone(),
+    )
 }
 
 /// Whether `path` is there, as a link or anything else.

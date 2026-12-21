@@ -3,30 +3,19 @@
 //! refusal comes before anything is pushed, and nothing but the flow's own
 //! commits is ever published.
 
-use helmsmith_feedback_service::github::{
-    create_pull_request, find_pull_request, gh_readiness, is_public, not_ready_sentence,
-    DraftPullRequest, Gh, GithubRepo, PullRequestSearch,
-};
 use helmsmith_feedback_service::issue::{no_mentions_in_body, no_mentions_in_title};
-use helmsmith_feedback_service::repo::{push_failure, PUSH_TIMEOUT};
-use helmsmith_feedback_service::FeedbackService;
-use helmsmith_kernel::git::{self, Changes, Publication};
-use helmsmith_protocol::agent::Repo;
-use helmsmith_protocol::feedback::{FeedbackFailure, FeedbackStep};
+use helmsmith_kernel::git::{self, Changes};
 use serde_json::Value;
 
+use crate::deliver::{publisher, Delivery, DeliverySentences};
 use crate::error::{
-    BranchBlock, FlowsError, HEAD_MOVED_SENTENCE, MAYBE_PUBLIC_SENTENCE, NEVER_FETCHED_SENTENCE,
-    PUBLIC_SENTENCE, READ_META, UNPUSHED_SENTENCE,
+    BranchBlock, FlowsError, MAYBE_PUBLIC_SENTENCE, NEVER_FETCHED_SENTENCE, PUBLIC_SENTENCE,
+    READ_META, UNPUSHED_SENTENCE,
 };
 use crate::id::{FlowId, MAX_FILE_BYTES};
 use crate::meta::{self, BranchOf, BranchState, SCOPE_COMMITS};
 use crate::plumbing::MetaGit;
-use crate::save::IndexDir;
 use crate::{default_of, FlowsService};
-
-/// The pull request's body file, in its scratch folder.
-const BODY_FILE: &str = "body.md";
 
 impl FlowsService {
     /// Pushes the flow's branch `flows/<id>` to META's `origin` and opens a
@@ -58,24 +47,19 @@ impl FlowsService {
         let default = default_of(&repo);
         let git = MetaGit::open(&repo.path).await?;
         let (tip, d) = to_push(&git, default, id).await?;
-        let github = github_of(feedback, &repo).await?;
-        let gh = feedback.gh();
-        may_publish(&gh, &github, public_acknowledged).await?;
+        let sentences = meta_sentences();
+        let publisher = publisher(feedback, &repo, &git, public_acknowledged, &sentences).await?;
         let base = in_scope(&git, id, &tip, &d).await?;
-        published(&git, &base).await?;
         let head = id.branch();
-        push(&git, &tip, &head).await?;
-        if let Some(url) = already_open(&gh, &github, id, &tip).await? {
-            return Ok(url);
-        }
-        let (title, body) = text_of(&git, id, &tip).await?;
-        let draft = Draft {
-            base: default,
+        let delivery = Delivery {
+            tip: &tip,
             head: &head,
-            title: &title,
-            body: &body,
+            into: default,
+            published_base: &base,
         };
-        let url = self.create_draft(&gh, &github, &draft).await?;
+        let url = publisher
+            .deliver(&self.tmp(), delivery, text_of(&git, id, &tip))
+            .await?;
         tracing::info!(
             step = "open_pull_request",
             "a flow's pull request was opened"
@@ -84,115 +68,14 @@ impl FlowsService {
     }
 }
 
-/// A draft pull request to open: its branches, title and body.
-struct Draft<'a> {
-    base: &'a str,
-    head: &'a str,
-    title: &'a str,
-    body: &'a str,
-}
-
-impl FlowsService {
-    /// Opens `draft` with `gh`, its body written to a scratch file under the
-    /// runtime's `flows-tmp` folder that is removed afterwards.
-    async fn create_draft(
-        &self,
-        gh: &Gh<'_>,
-        github: &GithubRepo,
-        draft: &Draft<'_>,
-    ) -> Result<String, FlowsError> {
-        let scratch = IndexDir::make(&self.tmp())?;
-        let body_file = scratch.path().join(BODY_FILE);
-        let opened = match tokio::fs::write(&body_file, draft.body).await {
-            Ok(()) => {
-                let pr = DraftPullRequest {
-                    base: draft.base,
-                    head: draft.head,
-                    title: draft.title,
-                    body_file: &body_file,
-                };
-                create_pull_request(gh, github, &pr)
-                    .await
-                    .map_err(|not| FlowsError::Step(not.failure))
-            }
-            Err(source) => Err(FlowsError::Io {
-                what: "write the pull request's body",
-                source,
-            }),
-        };
-        scratch.remove().await;
-        opened
-    }
-}
-
-/// The github.com repository META's `origin` names.
-async fn github_of(feedback: &FeedbackService, repo: &Repo) -> Result<GithubRepo, FlowsError> {
-    feedback
-        .github_of(repo)
-        .await
-        .map_err(|_| FlowsError::git(READ_META, None))?
-        .ok_or(FlowsError::NoGithubRemote)
-}
-
-/// `tip` pushed to `origin`'s `head`, never forced.
-async fn push(git: &MetaGit, tip: &str, head: &str) -> Result<(), FlowsError> {
-    git::push_commit(git.root(), tip, head, PUSH_TIMEOUT)
-        .await
-        .map_err(|e| FlowsError::Step(push_failure(e)))?;
-    tracing::info!(step = "push", "a flow's branch was pushed");
-    Ok(())
-}
-
-/// `gh` ready and signed in, and the repository private or the person's
-/// confirmation given; asked on every press.
-async fn may_publish(
-    gh: &Gh<'_>,
-    github: &GithubRepo,
-    acknowledged: bool,
-) -> Result<(), FlowsError> {
-    if let Some(reason) = gh_readiness(gh).await.reason {
-        return Err(FlowsError::GhNotReady(not_ready_sentence(&reason)));
-    }
-    if acknowledged {
-        return Ok(());
-    }
-    match is_public(gh, github).await {
-        Some(false) => Ok(()),
-        Some(true) => Err(FlowsError::PublicNotAcknowledged(PUBLIC_SENTENCE)),
-        None => Err(FlowsError::PublicNotAcknowledged(MAYBE_PUBLIC_SENTENCE)),
-    }
-}
-
-/// `Ok` when `base`, with its history, is on `origin`: the push then
-/// publishes the flow's commits alone.
-async fn published(git: &MetaGit, base: &str) -> Result<(), FlowsError> {
-    match git::publication(git.root(), &[base]).await {
-        Ok(Publication::Published) => Ok(()),
-        Ok(Publication::Unpushed) => Err(FlowsError::Unpublished(UNPUSHED_SENTENCE)),
-        Ok(Publication::NeverFetched) => Err(FlowsError::Unpublished(NEVER_FETCHED_SENTENCE)),
-        Err(_) => Err(FlowsError::git(READ_META, None)),
-    }
-}
-
-/// The pull request of `flows/<id>` whose head is `tip`, when there is one;
-/// an open one with another head refuses (the branch changed on GitHub).
-async fn already_open(
-    gh: &Gh<'_>,
-    github: &GithubRepo,
-    id: &FlowId,
-    tip: &str,
-) -> Result<Option<String>, FlowsError> {
-    match find_pull_request(gh, github, &id.branch(), tip)
-        .await
-        .map_err(FlowsError::Step)?
-    {
-        PullRequestSearch::Found(url) => Ok(Some(url)),
-        PullRequestSearch::HeadMoved => Err(FlowsError::Step(FeedbackFailure {
-            step: FeedbackStep::OpenPullRequest,
-            code: "pr_head_moved".to_owned(),
-            message: HEAD_MOVED_SENTENCE.replace("{id}", id.as_str()),
-        })),
-        PullRequestSearch::NotFound => Ok(None),
+/// A flow's pull request's sentences, about META.
+fn meta_sentences() -> DeliverySentences {
+    DeliverySentences {
+        public: PUBLIC_SENTENCE,
+        may_be_public: MAYBE_PUBLIC_SENTENCE,
+        unpushed: UNPUSHED_SENTENCE.to_owned(),
+        never_fetched: NEVER_FETCHED_SENTENCE.to_owned(),
+        whose: "a flow",
     }
 }
 

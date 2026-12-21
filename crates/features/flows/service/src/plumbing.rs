@@ -28,6 +28,8 @@ pub(crate) const FETCH_REFSPEC: &str = "+refs/heads/*:refs/remotes/origin/*";
 pub(crate) struct MetaGit {
     root: PathBuf,
     hooks: HooksOff,
+    /// The step a failure to read the repository names.
+    read: &'static str,
 }
 
 /// The refs one read is made from: META's default branch, `origin`'s, and
@@ -81,13 +83,32 @@ impl MetaGit {
     /// `Git` (`read META`) when the names cannot be read, or one cannot be
     /// switched off by name (a space, a quote): no command runs on META.
     pub(crate) async fn open(root: &Path) -> Result<MetaGit, FlowsError> {
+        Self::open_reading(root, READ_META).await
+    }
+
+    /// [`Self::open`] for another repository than META: every failure to
+    /// read it names `read`.
+    ///
+    /// # Errors
+    ///
+    /// `Git` (`read`), as [`Self::open`].
+    pub(crate) async fn open_reading(
+        root: &Path,
+        read: &'static str,
+    ) -> Result<MetaGit, FlowsError> {
         let hooks = HooksOff::read_strictly(root)
             .await
-            .map_err(|_| FlowsError::git(READ_META, None))?;
+            .map_err(|_| FlowsError::git(read, None))?;
         Ok(MetaGit {
             root: root.to_owned(),
             hooks,
+            read,
         })
+    }
+
+    /// The step a failure to read the repository names.
+    pub(crate) fn read_step(&self) -> &'static str {
+        self.read
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -153,9 +174,9 @@ impl MetaGit {
     /// [`LISTING_MAX`] is `Git`, never read as if it ended there.
     async fn listing(&self, args: &[&str]) -> Result<Ran, FlowsError> {
         let ran = self
-            .ok(args, None, LISTING_MAX.saturating_add(1), READ_META)
+            .ok(args, None, LISTING_MAX.saturating_add(1), self.read)
             .await?;
-        whole(&ran.stdout, LISTING_MAX)?;
+        whole(&ran.stdout, LISTING_MAX, self.read)?;
         Ok(ran)
     }
 
@@ -163,11 +184,11 @@ impl MetaGit {
     pub(crate) async fn commit_of(&self, full_ref: &str) -> Result<Option<String>, FlowsError> {
         let rev = format!("{full_ref}^{{commit}}");
         let args = ["rev-parse", "--verify", "--quiet", "--end-of-options", &rev];
-        let ran = self.run(&args, None, SHORT_MAX, READ_META).await?;
+        let ran = self.run(&args, None, SHORT_MAX, self.read).await?;
         match ran.status.code() {
             Some(0) => Ok(Some(text(&ran.stdout))),
             Some(1) => Ok(None),
-            status => Err(FlowsError::git(READ_META, status)),
+            status => Err(FlowsError::git(self.read, status)),
         }
     }
 
@@ -175,7 +196,7 @@ impl MetaGit {
     /// 64 for SHA-256.
     pub(crate) async fn object_format_zero(&self) -> Result<String, FlowsError> {
         let args = ["rev-parse", "--show-object-format"];
-        let ran = self.ok(&args, None, SHORT_MAX, READ_META).await?;
+        let ran = self.ok(&args, None, SHORT_MAX, self.read).await?;
         Ok(match text(&ran.stdout).as_str() {
             "sha256" => "0".repeat(64),
             _ => "0".repeat(40),
@@ -270,23 +291,23 @@ impl MetaGit {
     /// Whether commit `a` is `b` or in its history.
     pub(crate) async fn is_ancestor(&self, a: &str, b: &str) -> Result<bool, FlowsError> {
         let args = ["merge-base", "--is-ancestor", a, b];
-        let ran = self.run(&args, None, SHORT_MAX, READ_META).await?;
+        let ran = self.run(&args, None, SHORT_MAX, self.read).await?;
         match ran.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
-            status => Err(FlowsError::git(READ_META, status)),
+            status => Err(FlowsError::git(self.read, status)),
         }
     }
 
     /// `merge-base a b`; `None` when the histories are unrelated (exit 1).
     pub(crate) async fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>, FlowsError> {
         let ran = self
-            .run(&["merge-base", a, b], None, SHORT_MAX, READ_META)
+            .run(&["merge-base", a, b], None, SHORT_MAX, self.read)
             .await?;
         match ran.status.code() {
             Some(0) => Ok(Some(text(&ran.stdout))),
             Some(1) => Ok(None),
-            status => Err(FlowsError::git(READ_META, status)),
+            status => Err(FlowsError::git(self.read, status)),
         }
     }
 
@@ -384,10 +405,10 @@ impl MetaGit {
     pub(crate) async fn read_blob(&self, blob: &str, max: u64) -> Result<Vec<u8>, FlowsError> {
         let args = ["cat-file", "blob", blob];
         let ran = self
-            .ok(&args, None, max.saturating_add(1), READ_META)
+            .ok(&args, None, max.saturating_add(1), self.read)
             .await?;
         if ran.stdout.len() as u64 > max {
-            return Err(FlowsError::git(READ_META, None));
+            return Err(FlowsError::git(self.read, None));
         }
         Ok(ran.stdout)
     }
@@ -412,21 +433,21 @@ impl MetaGit {
                 &["cat-file", "--batch"],
                 Some(input.as_bytes()),
                 bound.saturating_add(1),
-                READ_META,
+                self.read,
             )
             .await?;
-        parse_batch(&ran.stdout, blobs).ok_or(FlowsError::git(READ_META, None))
+        parse_batch(&ran.stdout, blobs).ok_or(FlowsError::git(self.read, None))
     }
 
     /// Whether META has a remote named `origin`.
     pub(crate) async fn has_origin(&self) -> Result<bool, FlowsError> {
         let args = ["remote", "get-url", "origin"];
-        let ran = self.run(&args, None, SHORT_MAX, READ_META).await?;
+        let ran = self.run(&args, None, SHORT_MAX, self.read).await?;
         match ran.status.code() {
             Some(0) => Ok(true),
             // "No such remote".
             Some(2) => Ok(false),
-            status => Err(FlowsError::git(READ_META, status)),
+            status => Err(FlowsError::git(self.read, status)),
         }
     }
 
@@ -485,9 +506,9 @@ impl FetchFailure {
 
 /// `Ok` unless `stdout` is longer than `max` bytes: then `Git`, since what
 /// was kept is not all of it.
-fn whole(stdout: &[u8], max: u64) -> Result<(), FlowsError> {
+fn whole(stdout: &[u8], max: u64, read: &'static str) -> Result<(), FlowsError> {
     if stdout.len() as u64 > max {
-        Err(FlowsError::git(READ_META, None))
+        Err(FlowsError::git(read, None))
     } else {
         Ok(())
     }
@@ -668,9 +689,9 @@ mod tests {
 
     #[test]
     fn a_listing_longer_than_its_bound_is_never_taken_as_whole() {
-        assert!(whole(&[b'x'; 10], 10).is_ok());
+        assert!(whole(&[b'x'; 10], 10, READ_META).is_ok());
         assert!(matches!(
-            whole(&[b'x'; 11], 10),
+            whole(&[b'x'; 11], 10, READ_META),
             Err(FlowsError::Git {
                 step: "read META",
                 status: None

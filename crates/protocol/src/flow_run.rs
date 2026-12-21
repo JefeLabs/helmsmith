@@ -242,6 +242,25 @@ pub struct StepMergeRequest {
     pub how: MergeHow,
 }
 
+/// `POST /v1/flow-runs/{id}/pull-request`: the run's branch in one of its
+/// repositories, by the copy's name, delivered as a draft pull request. A
+/// repository that is (or may be) public needs `public_acknowledged`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RunPullRequest {
+    pub repository: String,
+    #[serde(default)]
+    pub public_acknowledged: bool,
+}
+
+/// The answer to [`RunPullRequest`]: the pull request's address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RunPullRequestAnswer {
+    pub url: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

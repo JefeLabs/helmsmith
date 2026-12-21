@@ -6,8 +6,8 @@ use axum::{Json, Router};
 use helmsmith_kernel::http::{json_body, path_id, query, ApiBytes, ApiError, ApiPath};
 use helmsmith_kernel::tasks::{DetachedError, TaskScope};
 use helmsmith_protocol::flow_run::{
-    FlowRun, FlowRunList, RetryFlowRunRequest, StartFlowRunRequest, StepDecisionRequest,
-    StepMergeRequest,
+    FlowRun, FlowRunList, RetryFlowRunRequest, RunPullRequest, RunPullRequestAnswer,
+    StartFlowRunRequest, StepDecisionRequest, StepMergeRequest,
 };
 use helmsmith_protocol::ids::{FlowRunId, IntentId};
 use serde::Deserialize;
@@ -36,6 +36,7 @@ pub fn routes(state: FlowRunRoutes) -> Router {
         .route("/v1/flow-runs/{id}", get(get_run))
         .route("/v1/flow-runs/{id}/stop", post(stop_run))
         .route("/v1/flow-runs/{id}/retry", post(retry_run))
+        .route("/v1/flow-runs/{id}/pull-request", post(open_pull_request))
         .route("/v1/flow-runs/{id}/steps/{step}/decision", post(decide))
         .route("/v1/flow-runs/{id}/steps/{step}/done", post(step_done))
         .route("/v1/flow-runs/{id}/steps/{step}/again", post(step_again))
@@ -160,6 +161,22 @@ async fn retry_run(
     let request: RetryFlowRunRequest = json_body(&body)?;
     Ok(Json(
         detached(&s.tasks, async move { runs.retry(id, &request.step).await }).await?,
+    ))
+}
+
+async fn open_pull_request(
+    State(s): State<FlowRunRoutes>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Json<RunPullRequestAnswer>, Refused> {
+    let runs = runs(&s)?;
+    let id = run_id(&id)?;
+    let request: RunPullRequest = json_body(&body)?;
+    Ok(Json(
+        detached(&s.tasks, async move {
+            runs.open_pull_request(id, request).await
+        })
+        .await?,
     ))
 }
 

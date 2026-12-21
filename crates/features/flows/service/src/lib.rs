@@ -8,6 +8,7 @@
 
 mod assess;
 mod changes;
+mod deliver;
 pub mod engine;
 pub mod error;
 mod fetch;

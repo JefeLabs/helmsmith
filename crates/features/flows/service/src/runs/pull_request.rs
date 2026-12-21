@@ -1,0 +1,151 @@
+//! A run's pull request: the branch of one of the run's working copies
+//! pushed from its repository to `origin`, and a draft opened into the
+//! copy's base, through the delivery a flow's pull request uses. Every
+//! refusal comes before anything is pushed.
+
+use helmsmith_feedback_service::issue::{no_mentions_in_body, no_mentions_in_title};
+use helmsmith_intents_service::rows::intents::IntentRows;
+use helmsmith_protocol::flow_run::{RunPullRequest, RunPullRequestAnswer, RunState};
+use helmsmith_protocol::ids::FlowRunId;
+use helmsmith_repositories_service::rows::repos::RepoRows;
+
+use crate::deliver::{publisher, Delivery, DeliverySentences};
+use crate::error::READ_REPOSITORY;
+use crate::plumbing::MetaGit;
+use crate::FlowsError;
+
+use super::{FlowRunError, FlowRuns};
+
+/// What a press on a live run answers.
+pub const STILL_GOING: &str = "This run is still going, so its work cannot be delivered yet.";
+/// `public_not_acknowledged` for a run's public repository.
+const RUN_PUBLIC: &str = "This repository is public. The run's work will be visible to anyone. Confirm that before opening the pull request.";
+/// The same, for a repository `gh` could not tell the visibility of.
+const RUN_MAY_BE_PUBLIC: &str = "This repository may be public. The run's work will be visible to anyone. Confirm that before opening the pull request.";
+
+impl FlowRuns {
+    /// Pushes the run's branch in its working copy `request.repository` to
+    /// that repository's `origin` and opens a draft pull request into the
+    /// copy's base, or answers the one already open for that commit. Only a
+    /// run that has ended (done, failed or stopped) is delivered.
+    ///
+    /// # Errors
+    ///
+    /// `RunNotFound`; `WrongState` (a live run); `InvalidRepository`;
+    /// `NothingToDeliver`; `Flows` (`Unavailable` without feedback,
+    /// `NoGithubRemote`, `GhNotReady`, `PublicNotAcknowledged`,
+    /// `Unpublished`, `Step`, `Git` naming `read the repository`, `Io`);
+    /// `Intent`; `Store`.
+    pub async fn open_pull_request(
+        &self,
+        id: FlowRunId,
+        request: RunPullRequest,
+    ) -> Result<RunPullRequestAnswer, FlowRunError> {
+        let run = self.get(id, false).await?;
+        if matches!(run.state, RunState::Running | RunState::NeedsYou) {
+            return Err(FlowRunError::WrongState(STILL_GOING.to_owned()));
+        }
+        let flows = self
+            .parts()
+            .flows
+            .as_ref()
+            .ok_or(FlowRunError::Unavailable)?;
+        let feedback = flows
+            .parts
+            .feedback
+            .as_ref()
+            .ok_or(FlowsError::Unavailable)?;
+        let intents = self
+            .parts()
+            .intents
+            .as_ref()
+            .ok_or(FlowRunError::Unavailable)?;
+        let invalid = || FlowRunError::InvalidRepository(request.repository.clone());
+        let copy = intents
+            .unit_copies(run.intent_id)
+            .await?
+            .into_iter()
+            .find(|copy| copy.name == request.repository)
+            .ok_or_else(invalid)?;
+        let repo = self
+            .parts()
+            .store
+            .get_repo(copy.repo_id)
+            .await?
+            .ok_or_else(invalid)?;
+        let git = MetaGit::open_reading(&repo.path, READ_REPOSITORY).await?;
+        let nothing = || FlowRunError::NothingToDeliver {
+            name: copy.name.clone(),
+            branch: copy.branch.clone(),
+        };
+        let tip = git
+            .commit_of(&format!("refs/heads/{}", copy.branch))
+            .await?
+            .ok_or_else(nothing)?;
+        let base_tip = git
+            .commit_of(&format!("refs/heads/{}", copy.base))
+            .await?
+            .ok_or(FlowsError::git(READ_REPOSITORY, None))?;
+        let base = git
+            .merge_base(&tip, &base_tip)
+            .await?
+            .ok_or(FlowsError::git(READ_REPOSITORY, None))?;
+        if base == tip {
+            return Err(nothing());
+        }
+        let sentences = run_sentences(&copy.name, &copy.base);
+        let publisher = publisher(
+            feedback,
+            &repo,
+            &git,
+            request.public_acknowledged,
+            &sentences,
+        )
+        .await?;
+        let delivery = Delivery {
+            tip: &tip,
+            head: &copy.branch,
+            into: &copy.base,
+            published_base: &base,
+        };
+        let title = self
+            .parts()
+            .store
+            .get_intent(run.intent_id)
+            .await?
+            .map(|intent| intent.content.title)
+            .unwrap_or_default();
+        let text = async {
+            Ok((
+                no_mentions_in_title(&title),
+                no_mentions_in_body(&format!(
+                    "The work of the intent \"{title}\", made by the flow {} in Helmsmith on {}.",
+                    run.flow_id, copy.branch
+                )),
+            ))
+        };
+        let url = publisher.deliver(&flows.tmp(), delivery, text).await?;
+        tracing::info!(
+            run = %id,
+            step = "open_pull_request",
+            "a run's pull request was opened"
+        );
+        Ok(RunPullRequestAnswer { url })
+    }
+}
+
+/// A run's pull request's sentences, about the copy `name`'s repository and
+/// its base branch `base`.
+fn run_sentences(name: &str, base: &str) -> DeliverySentences {
+    DeliverySentences {
+        public: RUN_PUBLIC,
+        may_be_public: RUN_MAY_BE_PUBLIC,
+        unpushed: format!(
+            "{name}'s branch {base} has commits that are not on origin. Push them first, so they are not published with the run's work."
+        ),
+        never_fetched: format!(
+            "{name} has never been fetched from origin, so it is not known what is already published. Fetch first."
+        ),
+        whose: "a run",
+    }
+}
