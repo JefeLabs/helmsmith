@@ -115,6 +115,14 @@ pub enum Blocker {
         name: String,
         home: PathBuf,
     },
+    /// A live working copy of an intent in the home, by the intent's
+    /// title (its slug when it has none): the repository's git still names
+    /// the copy's folder, so moving it would leave git pointing at the old
+    /// place, with or without an open agent.
+    IntentWorkingCopy { title: String, home: PathBuf },
+    /// A live working copy of a session in the home, by the name of the
+    /// session's agent (empty when none is stored), as for an intent's.
+    SessionWorkingCopy { name: String, home: PathBuf },
     /// A daemon holds the home.
     DaemonRunning { home: PathBuf },
     /// A nested home under the old home that the plan does not name.
@@ -352,7 +360,8 @@ fn beside(path: &Path, what: &str, stamp: &str) -> Result<PathBuf, MoveError> {
 }
 
 /// What holds the plan's homes: open agents whose work is in a home, by
-/// agent, a daemon running on a home, and a nested home under `--from`
+/// agent, the live working copies of intents and sessions there, by unit,
+/// a daemon running on a home, and a nested home under `--from`
 /// that the plan does not name. Each state database is opened
 /// read-only; a home without one holds nothing.
 ///
@@ -378,7 +387,8 @@ pub async fn blockers(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
 }
 
 /// What holds the plan's homes but a daemon: each home's open agents whose
-/// work is in it, and the nested homes the plan does not name. A move
+/// work is in it and its live working copies, and the nested homes the plan
+/// does not name. A move
 /// reads it with every lock held, so nothing starts or opens meanwhile.
 async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
     let mut found = Vec::new();
@@ -409,9 +419,60 @@ async fn held(plan: &MovePlan) -> Result<Vec<Blocker>, MoveError> {
                 found.push(Blocker::OpenWorkingCopy { agent, name, home });
             }
         }
+        found.extend(live_copies(&mut conn, old).await?);
         conn.close().await?;
     }
     found.extend(homes_not_in_plan(plan)?);
+    Ok(found)
+}
+
+/// The units of work with a live working copy in `home`, once each: the
+/// intents by title (their slug when it is blank), then the sessions by
+/// their agent's name. A removed copy, one inside a sandbox (it has no
+/// folder) and one outside the home hold nothing; a database older than
+/// working copies has none.
+async fn live_copies(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<Blocker>, MoveError> {
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'working_copies'",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if tables == 0 {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(
+        "SELECT c.path AS path, c.intent_id IS NOT NULL AS of_intent, \
+         COALESCE(c.intent_id, c.work_session_id) AS unit, \
+         CASE WHEN c.intent_id IS NOT NULL THEN COALESCE(NULLIF(TRIM(CASE \
+             WHEN json_valid(i.content_json) THEN json_extract(i.content_json, '$.title') END), \
+             ''), i.slug) \
+         ELSE (SELECT a.name FROM agents a WHERE a.work_session_id = c.work_session_id \
+             ORDER BY a.created_at DESC, a.id LIMIT 1) END AS title \
+         FROM working_copies c LEFT JOIN intents i ON i.id = c.intent_id \
+         LEFT JOIN work_sessions s ON s.id = c.work_session_id \
+         WHERE c.removed_at IS NULL AND c.path IS NOT NULL \
+         ORDER BY of_intent DESC, COALESCE(i.created_at, s.created_at), unit, c.ord",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut units: Vec<String> = Vec::new();
+    let mut found = Vec::new();
+    for row in rows {
+        let path: String = row.try_get("path")?;
+        let unit: String = row.try_get("unit")?;
+        if !Path::new(&path).starts_with(home) || units.contains(&unit) {
+            continue;
+        }
+        units.push(unit);
+        let title: Option<String> = row.try_get("title")?;
+        let title = title.unwrap_or_default();
+        let home = home.to_path_buf();
+        found.push(if row.try_get("of_intent")? {
+            Blocker::IntentWorkingCopy { title, home }
+        } else {
+            Blocker::SessionWorkingCopy { name: title, home }
+        });
+    }
     Ok(found)
 }
 

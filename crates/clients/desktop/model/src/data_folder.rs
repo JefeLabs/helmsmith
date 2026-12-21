@@ -439,6 +439,11 @@ pub enum Blocker {
     Container(String),
     /// An open agent working in a sandbox.
     Sandbox(String),
+    /// A live working copy of an intent, by its title.
+    IntentCopy(String),
+    /// A live working copy of a session, by its agent's name (empty when
+    /// none is known).
+    SessionCopy(String),
     /// A home's daemon runs: Move my data stops it first.
     DaemonRunning(HomeName),
     /// A runtime's home inside the old folder that the app does not know.
@@ -460,6 +465,17 @@ impl Blocker {
                 format!("{name} works in a container. Close the agent first.")
             }
             Blocker::Sandbox(name) => format!("{name} works in a sandbox. Close the agent first."),
+            Blocker::IntentCopy(title) => format!(
+                "The intent {title} has a working copy in the data folder, and git still names \
+                 that place, so the move stops."
+            ),
+            Blocker::SessionCopy(name) if name.is_empty() => "A session has a working copy in \
+                 the data folder, and git still names that place, so the move stops."
+                .to_owned(),
+            Blocker::SessionCopy(name) => format!(
+                "The session of {name} has a working copy in the data folder, and git still \
+                 names that place, so the move stops."
+            ),
             Blocker::DaemonRunning(home) => format!(
                 "The daemon of {} is running. {MOVE_LABEL} stops it first.",
                 home.in_sentence()
@@ -489,6 +505,8 @@ enum CheckLine {
     OpenWorkingCopy { name: String, home: PathBuf },
     OpenContainer { name: String, home: PathBuf },
     OpenSandbox { name: String, home: PathBuf },
+    IntentWorkingCopy { title: String, home: PathBuf },
+    SessionWorkingCopy { name: String, home: PathBuf },
     DaemonRunning { home: PathBuf },
     HomeNotInPlan {},
     IncompleteHome {},
@@ -537,6 +555,8 @@ pub fn read_check(stdout: &str, plan: &MovePlan) -> Result<Checked, String> {
             CheckLine::OpenWorkingCopy { name, home } => (Blocker::WorkingCopy(name), home),
             CheckLine::OpenContainer { name, home } => (Blocker::Container(name), home),
             CheckLine::OpenSandbox { name, home } => (Blocker::Sandbox(name), home),
+            CheckLine::IntentWorkingCopy { title, home } => (Blocker::IntentCopy(title), home),
+            CheckLine::SessionWorkingCopy { name, home } => (Blocker::SessionCopy(name), home),
             CheckLine::DaemonRunning { home } => {
                 let blocker = plan
                     .name_of(&home)

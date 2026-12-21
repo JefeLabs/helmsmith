@@ -226,6 +226,66 @@ fn blockers_are_listed_by_agent_name_not_path() {
     );
 }
 
+/// A live working copy of an intent or a session holds the move, named by
+/// the intent's title or the session's agent, never by path or id; one in
+/// a removed Workspace's folder leaves that folder behind, as an open
+/// agent's does.
+#[test]
+fn live_intent_and_session_copies_are_named_and_hold_the_move() {
+    let user = User::new();
+    let (list, id) = studio();
+    let folder = user.folder(HomeKind::OldNotMoved);
+    let removed = workspace_folder(&folder.old_home(), &WorkspaceId::random());
+    user.home(&workspace_folder(&folder.old_home(), &id), true);
+    user.home(&removed, false);
+    let plan = plan_to_move(&folder, &list);
+    let lines = [
+        serde_json::json!({"blocker": "intent_working_copy", "title": "Old intent",
+            "home": removed}),
+        serde_json::json!({"blocker": "intent_working_copy", "title": "Add dark mode",
+            "home": folder.old_home()}),
+        serde_json::json!({"blocker": "session_working_copy", "name": "tidy-docs",
+            "home": workspace_folder(&folder.old_home(), &id)}),
+        serde_json::json!({"blocker": "session_working_copy", "name": "",
+            "home": folder.old_home()}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    let checked = read_check(&lines, &plan).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        checked.blockers,
+        [
+            Blocker::IntentCopy("Add dark mode".into()),
+            Blocker::SessionCopy("tidy-docs".into()),
+            Blocker::SessionCopy(String::new()),
+        ]
+    );
+    assert!(
+        checked.holds(),
+        "a live working copy does not hold the move"
+    );
+    assert_eq!(
+        checked.plan.left,
+        [removed],
+        "the removed folder is not left"
+    );
+    assert_eq!(
+        checked.blockers[0].sentence(),
+        "The intent Add dark mode has a working copy in the data folder, and git still names \
+         that place, so the move stops."
+    );
+    assert_eq!(
+        checked.blockers[1].sentence(),
+        "The session of tidy-docs has a working copy in the data folder, and git still names \
+         that place, so the move stops."
+    );
+    assert_eq!(
+        checked.blockers[2].sentence(),
+        "A session has a working copy in the data folder, and git still names that place, so \
+         the move stops."
+    );
+}
+
 /// A removed Workspace's folder with open agents is left in the old
 /// folder (`--leave`), and its agents do not hold the move; one with none
 /// moves with the rest. The card and the report say so, with no path.
