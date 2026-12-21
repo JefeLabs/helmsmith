@@ -786,6 +786,60 @@ fn numbers_outside_their_range_are_refused_and_never_panic() {
     assert!(check_numbers(checked.flow()).is_empty());
     let sim = Sim::begin(at_bounds);
     assert_eq!(sim.started_steps(), ["a"]);
+    // One past each bound, above and below (flow-spec itself refuses a
+    // count below 1).
+    let past_bounds = flow(
+        vec![
+            trigger("t"),
+            with_policy(
+                agent("a"),
+                json!({"timeout": 2_592_000_001_u64, "retry": {"maxAttempts": 1001,
+                    "backoff": {"kind": "exponential", "baseMs": 2_592_000_001_u64,
+                        "multiplier": 100.5, "maxMs": 2_592_000_001_u64}}}),
+            ),
+            with_policy(
+                agent("b"),
+                json!({"timeout": 0, "retry": {"maxAttempts": 1,
+                    "backoff": {"kind": "fixed", "ms": 2_592_000_001_u64}}}),
+            ),
+            with_policy(
+                agent("c"),
+                json!({"retry": {"maxAttempts": 1,
+                    "backoff": {"kind": "exponential", "baseMs": -1, "multiplier": 0.5}}}),
+            ),
+            with(agent("j"), "joinStrategy", json!({"nOfM": 1001})),
+            gate("g", &[(lit(json!(true)), "fine")]),
+        ],
+        vec![
+            seq("t", "a"),
+            seq("a", "b"),
+            seq("b", "j"),
+            seq("j", "c"),
+            seq("c", "g"),
+            reject("g", "c", Some(1001), None),
+        ],
+    );
+    let checked = check_flow(&past_bounds, "demo.flow.json").unwrap();
+    let messages: Vec<String> = check_numbers(checked.flow())
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "a's timeout must be a whole number from 1 to 2,592,000,000, not 2592000001.",
+            "a's retry.maxAttempts must be a whole number from 1 to 1,000, not 1001.",
+            "a's backoff.baseMs must be a whole number from 0 to 2,592,000,000, not 2592000001.",
+            "a's backoff.multiplier must be a finite number from 1 to 100, not 100.5.",
+            "a's backoff.maxMs must be a whole number from 0 to 2,592,000,000, not 2592000001.",
+            "b's timeout must be a whole number from 1 to 2,592,000,000, not 0.",
+            "b's backoff.ms must be a whole number from 0 to 2,592,000,000, not 2592000001.",
+            "c's backoff.baseMs must be a whole number from 0 to 2,592,000,000, not -1.",
+            "c's backoff.multiplier must be a finite number from 1 to 100, not 0.5.",
+            "j's joinStrategy.nOfM must be a whole number from 1 to 1,000, not 1001.",
+            "g's reject edge's maxAttempts must be a whole number from 1 to 1,000, not 1001.",
+        ]
+    );
 }
 
 fn applied(sim: &mut Sim, event: Event) -> Vec<Action> {
