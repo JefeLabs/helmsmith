@@ -17,13 +17,20 @@
 //!    every text column, except where it names a sign-in folder that stays;
 //!    a hit that is not a whole path is listed, not changed;
 //! 5. verifies each copied database against its backup;
-//! 6. renames the copy to `<new>` (the switch), then writes the markers:
-//!    `moved-from` in each new home and `moved-to` in each old one.
+//! 6. writes `moved-from` into each new home's place in the copy;
+//! 7. renames the copy to `<new>`: the switch, one rename, and the move's
+//!    one point of no return. From then on the resolver takes the new home,
+//!    since its `moved-from` names the old one;
+//! 8. writes `moved-to` in each old home, the Workspace homes' first and
+//!    `--from`'s last. A failure here is a move done with steps left
+//!    ([`MoveReport::steps_left`]); the next start on a new home finishes
+//!    its old home's marker ([`settle_moved_home`]).
 //!
-//! A copy that stopped half-way is a `.moving-*` folder that no resolver
-//! takes for a home; the old home is untouched and the next try makes a
-//! copy of its own. Nothing is ever deleted: going back sets the new home
-//! aside, and the old home stays until the person removes it.
+//! A failure before the switch leaves the old homes as they were, with no
+//! marker: a copy that stopped half-way is a `.moving-*` folder that no
+//! resolver takes for a home, and the next try makes a copy of its own.
+//! Nothing is ever deleted: going back sets the new home aside, and the old
+//! home stays until the person removes it.
 //!
 //! No log line or error names a path.
 
@@ -124,6 +131,38 @@ pub struct MoveReport {
     pub listed: Vec<PathFound>,
     /// The sign-in folders left in the old homes.
     pub kept_in_place: Vec<PathBuf>,
+    /// The switch was made, but a step after it (an old home's `moved-to`)
+    /// failed: the move is done, and the next start on the new home
+    /// finishes it.
+    pub steps_left: bool,
+}
+
+/// A step of a move, in its order: where the tests make one fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    BackUp,
+    Copy,
+    Databases,
+    Rewrite,
+    Verify,
+    /// Each new home's `moved-from`, written inside the copy.
+    MovedFrom,
+    /// The one rename of the copy to the new home: the point of no return.
+    Switch,
+    /// The `n`th old home's `moved-to`, in the order they are written (the
+    /// Workspace homes', then `--from`'s).
+    MovedTo(usize),
+}
+
+/// How the tests interrupt a move.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Fault {
+    #[default]
+    None,
+    /// [`MoveError::Stopped`] once this many files are copied.
+    AfterFiles(u64),
+    /// [`MoveError::Stopped`] in place of this step.
+    Before(Step),
 }
 
 /// Why a move did not run or did not finish. No sentence names a path.
@@ -151,10 +190,10 @@ pub enum MoveError {
 
 impl MovePlan {
     /// The plan of `move-home --from <from> --to <to> [--home-pair <old>=<new>]…`
-    /// at `now`. Every path must be absolute. A pair whose old home is inside
-    /// another's must be at the same place inside that one's new home (a
-    /// Workspace's home under `app-workspaces/`); no new home may be inside
-    /// an old one or hold one.
+    /// at `now`. Every path must be absolute. Each pair's old home is inside
+    /// `from`, and its new home at the same place inside `to` (a Workspace's
+    /// home under `app-workspaces/`), so the whole move is one copy and one
+    /// rename; no new home may be inside an old one or hold one.
     ///
     /// # Errors
     /// [`MoveError::Plan`] when the paths are not a usable plan.
@@ -175,6 +214,9 @@ impl MovePlan {
         for (old, new) in &homes {
             if !old.is_absolute() || !new.is_absolute() {
                 return Err(MoveError::Plan("a path is not absolute"));
+            }
+            if !old.starts_with(&homes[0].0) {
+                return Err(MoveError::Plan("a home of the plan is not inside --from"));
             }
         }
         for (i, (old, new)) in homes.iter().enumerate() {
@@ -205,19 +247,10 @@ impl MovePlan {
         })
     }
 
-    /// The pairs that are inside no other: each is copied whole, those inside
-    /// it with it.
-    fn tops(&self) -> Vec<(PathBuf, PathBuf)> {
-        self.homes
-            .iter()
-            .filter(|(old, _)| {
-                !self
-                    .homes
-                    .iter()
-                    .any(|(other, _)| other != old && old.starts_with(other))
-            })
-            .cloned()
-            .collect()
+    /// `--from` and `--to`: copied whole, every other home inside them.
+    fn top(&self) -> (&Path, &Path) {
+        let (from, to) = &self.homes[0];
+        (from, to)
     }
 }
 
@@ -311,45 +344,53 @@ async fn open_agents_query(conn: &mut SqliteConnection) -> Result<String, sqlx::
 /// failed. The old homes are never changed but for their markers, written
 /// last.
 pub async fn move_homes(plan: &MovePlan) -> Result<MoveReport, MoveError> {
-    move_homes_with(plan, None).await
+    move_homes_with(plan, Fault::None).await
 }
 
-/// [`move_homes`], stopped with [`MoveError::Stopped`] once `stop_after`
-/// files are copied: how the tests interrupt a copy.
+/// [`move_homes`], interrupted as `fault` says: how the tests make a step
+/// fail.
 ///
 /// # Errors
 /// As [`move_homes`].
-pub async fn move_homes_with(
-    plan: &MovePlan,
-    stop_after: Option<u64>,
-) -> Result<MoveReport, MoveError> {
+pub async fn move_homes_with(plan: &MovePlan, fault: Fault) -> Result<MoveReport, MoveError> {
+    let failed = |step: Step| {
+        if fault == Fault::Before(step) {
+            Err(MoveError::Stopped)
+        } else {
+            Ok(())
+        }
+    };
+    let stop_after = match fault {
+        Fault::AfterFiles(files) => Some(files),
+        _ => None,
+    };
     let found = blockers(plan).await?;
     if !found.is_empty() {
         return Err(MoveError::Blocked(found.len()));
     }
     let _locks = lock_all(plan)?;
-    let tops = staged_tops(plan)?;
+    let (from, to) = plan.top();
+    let staging = staging_of(plan)?;
     // Read before anything moves: the label is a hash of the canonical path.
     let labels: Vec<String> = plan.homes.iter().map(|(old, _)| home_label(old)).collect();
+    failed(Step::BackUp)?;
     back_up(plan).await?;
     let mut report = MoveReport::default();
     let roots: BTreeSet<PathBuf> = plan.homes.iter().map(|(old, _)| old.clone()).collect();
-    {
-        let mut copy = Copy {
-            roots: &roots,
-            stop_after,
-            report: &mut report,
-        };
-        for (old, _, staging) in &tops {
-            make_parent(staging)?;
-            copy.tree(old, staging)?;
-        }
+    failed(Step::Copy)?;
+    make_parent(&staging)?;
+    Copy {
+        roots: &roots,
+        stop_after,
+        report: &mut report,
     }
+    .tree(from, &staging)?;
     let staged: Vec<PathBuf> = plan
         .homes
         .iter()
-        .map(|(_, new)| staged_place(&tops, new))
-        .collect::<Result<_, _>>()?;
+        .map(|(_, new)| staging.join(new.strip_prefix(to).unwrap_or(new)))
+        .collect();
+    failed(Step::Databases)?;
     for ((old, _), staged) in plan.homes.iter().zip(&staged) {
         for db in DATABASES {
             if old.join(db).is_file() {
@@ -357,6 +398,7 @@ pub async fn move_homes_with(
             }
         }
     }
+    failed(Step::Rewrite)?;
     let rewriter = Rewriter::of(plan);
     let staged_homes: BTreeSet<PathBuf> = staged.iter().cloned().collect();
     for ((_, new), staged) in plan.homes.iter().zip(&staged) {
@@ -367,6 +409,7 @@ pub async fn move_homes_with(
             }
         }
     }
+    failed(Step::Verify)?;
     for (k, ((_, new), staged)) in plan.homes.iter().zip(&staged).enumerate() {
         for db in DATABASES {
             if staged.join(db).is_file() {
@@ -380,30 +423,47 @@ pub async fn move_homes_with(
             }
         }
     }
-    for (_, new, staging) in &tops {
-        fs::rename(staging, new)?;
+    failed(Step::MovedFrom)?;
+    for (((old, _), staged), label) in plan.homes.iter().zip(&staged).zip(&labels) {
+        let moved = MovedFrom {
+            from: old.clone(),
+            label: label.clone(),
+            at: plan.stamp.clone(),
+        };
+        write_new_private(
+            &staged.join(MOVED_FROM),
+            &serde_json::to_vec(&moved).map_err(io::Error::other)?,
+        )?;
     }
-    for ((old, new), label) in plan.homes.iter().zip(&labels) {
-        write_private(
-            &new.join(MOVED_FROM),
-            &serde_json::to_vec(&MovedFrom {
-                from: old.clone(),
-                label: label.clone(),
-                at: plan.stamp.clone(),
-            })
-            .map_err(io::Error::other)?,
-        )?;
-        write_private(
-            &old.join(MOVED_TO),
-            &serde_json::to_vec(&MovedTo {
-                to: new.clone(),
-                at: plan.stamp.clone(),
-                done: false,
-            })
-            .map_err(io::Error::other)?,
-        )?;
+    failed(Step::Switch)?;
+    fs::rename(&staging, to)?;
+    // The move is done: what follows only marks the old homes.
+    if mark_old_homes(plan, fault).is_err() {
+        tracing::warn!("the home was moved, with steps left: the next start finishes them");
+        report.steps_left = true;
     }
     Ok(report)
+}
+
+/// Each old home's `moved-to`, the Workspace homes' first and `--from`'s
+/// last; [`MoveError::Stopped`] where `fault` says.
+fn mark_old_homes(plan: &MovePlan, fault: Fault) -> Result<(), MoveError> {
+    let order = plan.homes.iter().skip(1).chain(plan.homes.first());
+    for (n, (old, new)) in order.enumerate() {
+        if fault == Fault::Before(Step::MovedTo(n)) {
+            return Err(MoveError::Stopped);
+        }
+        let marker = MovedTo {
+            to: new.clone(),
+            at: plan.stamp.clone(),
+            done: false,
+        };
+        write_new_private(
+            &old.join(MOVED_TO),
+            &serde_json::to_vec(&marker).map_err(io::Error::other)?,
+        )?;
+    }
+    Ok(())
 }
 
 /// What `moved-to` holds: the new home, the move's time, and whether the
@@ -430,33 +490,18 @@ fn lock_all(plan: &MovePlan) -> Result<Vec<InstanceLock>, MoveError> {
         .collect()
 }
 
-/// Each top pair with the folder its copy is made in, after checking that
-/// neither the new home nor that folder is there.
-fn staged_tops(plan: &MovePlan) -> Result<Vec<(PathBuf, PathBuf, PathBuf)>, MoveError> {
-    plan.tops()
-        .into_iter()
-        .map(|(old, new)| {
-            if fs::symlink_metadata(&new).is_ok() {
-                return Err(MoveError::TargetExists);
-            }
-            let staging = beside(&new, "moving", &plan.stamp)?;
-            if fs::symlink_metadata(&staging).is_ok() {
-                return Err(MoveError::StagingExists);
-            }
-            Ok((old, new, staging))
-        })
-        .collect()
-}
-
-/// Where `new` is made before the switch: its place inside its top's copy.
-fn staged_place(tops: &[(PathBuf, PathBuf, PathBuf)], new: &Path) -> Result<PathBuf, MoveError> {
-    tops.iter()
-        .find_map(|(_, top_new, staging)| {
-            new.strip_prefix(top_new)
-                .ok()
-                .map(|inside| staging.join(inside))
-        })
-        .ok_or(MoveError::Plan("a new home belongs to no copy"))
+/// The folder the copy is made in, `<to>.moving-<stamp>`, after checking
+/// that neither it nor the new home is there.
+fn staging_of(plan: &MovePlan) -> Result<PathBuf, MoveError> {
+    let (_, to) = plan.top();
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(MoveError::TargetExists);
+    }
+    let staging = beside(to, "moving", &plan.stamp)?;
+    if fs::symlink_metadata(&staging).is_ok() {
+        return Err(MoveError::StagingExists);
+    }
+    Ok(staging)
 }
 
 /// The parent of `path`, made if missing.
@@ -520,6 +565,22 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
+}
+
+/// Writes `bytes` to `path`, `0600`, only when nothing is there: a marker
+/// is never written over one, nor through a link.
+fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// A connection to the database at `path`.
@@ -928,10 +989,9 @@ pub fn go_back(plan: &MovePlan) -> Result<(), MoveError> {
             _ => {}
         }
     }
-    for (_, new) in plan.tops() {
-        if fs::symlink_metadata(&new).is_ok() {
-            fs::rename(&new, beside(&new, "gone-back", &plan.stamp)?)?;
-        }
+    let (_, new) = plan.top();
+    if fs::symlink_metadata(new).is_ok() {
+        fs::rename(new, beside(new, "gone-back", &plan.stamp)?)?;
     }
     Ok(())
 }
@@ -983,6 +1043,9 @@ pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<Move
     };
     let moved: MovedFrom = serde_json::from_slice(&text)
         .map_err(|_| MoveError::Plan("the home's moved-from marker cannot be read"))?;
+    if finish_old_marker(home, &moved).is_err() {
+        tracing::warn!("a moved home's old marker could not be written");
+    }
     let mut record = record::load(store).await;
     if record.moved_from_settled.as_deref() == Some(moved.from.as_path()) {
         return Ok(Some(moved));
@@ -1003,6 +1066,26 @@ pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<Move
         .await?;
     tracing::info!("a moved home's sign-in folders were settled");
     Ok(Some(moved))
+}
+
+/// The old home's `moved-to`, when the move's step after its switch did not
+/// write it: written only into an old home that is a folder holding none.
+/// Nothing is made when the old home is gone, and a marker that is there
+/// (one saying Done) is never written over.
+fn finish_old_marker(home: &Path, moved: &MovedFrom) -> io::Result<()> {
+    let is_folder = fs::symlink_metadata(&moved.from).is_ok_and(|found| found.is_dir());
+    let marker = moved.from.join(MOVED_TO);
+    if !is_folder || fs::symlink_metadata(&marker).is_ok() {
+        return Ok(());
+    }
+    let to = MovedTo {
+        to: home.to_path_buf(),
+        at: moved.at.clone(),
+        done: false,
+    };
+    write_new_private(&marker, &serde_json::to_vec(&to).map_err(io::Error::other)?)?;
+    tracing::info!("a moved home's old marker was written at its start");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1032,7 +1115,7 @@ mod tests {
             plan.backups,
             PathBuf::from("/u/.smithagents/backups/rename-20261218T000000Z")
         );
-        assert_eq!(plan.tops().len(), 1);
+        assert_eq!(plan.top().0, Path::new("/u/.smithagents"));
         let now = Utc::now();
         let bad = |from: &str, to: &str, pairs: Vec<(PathBuf, PathBuf)>| {
             MovePlan::new(from.into(), to.into(), pairs, now).is_err()
@@ -1043,6 +1126,12 @@ mod tests {
             "/u/old/inner",
             "/u/old2",
             vec![("/u/old".into(), "/u/x".into())]
+        ));
+        // Every home is inside --from: the move is one copy and one rename.
+        assert!(bad(
+            "/u/old",
+            "/u/new",
+            vec![("/u/other/w".into(), "/u/new/w".into())]
         ));
         assert!(bad(
             "/u/old",

@@ -19,8 +19,8 @@ use helmsmith_protocol::daemon::{read_lockfile, resolve_home, HomeInputs, HomeKi
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_runtime::engine::container::home_label;
 use helmsmith_runtime::move_home::{
-    blockers, forget_old, go_back, move_homes, move_homes_with, settle_moved_home, Blocker,
-    MoveError, MovePlan, MovedFrom, MovedTo,
+    blockers, forget_old, go_back, move_homes, move_homes_with, settle_moved_home, Blocker, Fault,
+    MoveError, MovePlan, MovedFrom, MovedTo, Step,
 };
 use helmsmith_runtime::sign_ins::record::{self, SignInsRecord};
 use helmsmith_runtime::store::Store;
@@ -508,7 +508,7 @@ async fn a_half_copied_home_is_renamed_only_at_the_switch() {
     let user = User::new();
     let plan = user.plan(&[], 0);
     assert!(matches!(
-        move_homes_with(&plan, Some(1)).await,
+        move_homes_with(&plan, Fault::AfterFiles(1)).await,
         Err(MoveError::Stopped)
     ));
     assert!(
@@ -529,7 +529,7 @@ async fn an_interrupted_copy_leaves_the_old_home_working_and_the_next_try_starts
     let user = User::new();
     let first = user.plan(&[], 0);
     assert!(matches!(
-        move_homes_with(&first, Some(2)).await,
+        move_homes_with(&first, Fault::AfterFiles(2)).await,
         Err(MoveError::Stopped)
     ));
     assert!(
@@ -554,6 +554,137 @@ async fn an_interrupted_copy_leaves_the_old_home_working_and_the_next_try_starts
         move_homes(&again).await,
         Err(MoveError::TargetExists)
     ));
+}
+
+/// How many of `plan`'s old homes hold `moved-to`, and how many of its new
+/// homes hold `moved-from`.
+fn markers(plan: &MovePlan) -> (usize, usize) {
+    plan.homes.iter().fold((0, 0), |(to, from), (old, new)| {
+        (
+            to + usize::from(old.join("moved-to").exists()),
+            from + usize::from(new.join("moved-from").exists()),
+        )
+    })
+}
+
+/// Reads `old`'s `moved-to`.
+fn moved_to(old: &Path) -> MovedTo {
+    serde_json::from_slice(&fs::read(old.join("moved-to")).unwrap_or_else(|e| panic!("{e}")))
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// What a start on `new` does first: it settles the moved home.
+async fn start_on(new: &Path) {
+    let store = Store::open(&new.join("smithagents.db"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    settle_moved_home(&store, new)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The rename of the copy is the move's one point of no return: a failure
+/// at any step before it leaves the old home the home, with no marker
+/// written and no new home.
+#[tokio::test]
+async fn a_failure_at_each_step_before_the_switch_leaves_the_old_home_in_use() {
+    let user = User::new();
+    make_home(
+        user.tmp.path(),
+        &user.old().join("app-workspaces").join("w1"),
+    );
+    let mut when = 0;
+    for step in [
+        Step::BackUp,
+        Step::Copy,
+        Step::Databases,
+        Step::Rewrite,
+        Step::Verify,
+        Step::MovedFrom,
+        Step::Switch,
+    ] {
+        when += 1;
+        let plan = user.plan(&["w1"], when);
+        assert!(
+            matches!(
+                move_homes_with(&plan, Fault::Before(step)).await,
+                Err(MoveError::Stopped)
+            ),
+            "{step:?}: the move did not stop"
+        );
+        assert!(!user.new_home().exists(), "{step:?}: the new home is there");
+        assert_eq!(markers(&plan), (0, 0), "{step:?}: a marker was written");
+        let (home, kind) = user.resolved();
+        assert!(home == user.old(), "{step:?}: the old home is not the home");
+        assert_eq!(kind, HomeKind::OldNotMoved, "{step:?}");
+    }
+    // A try after them all finishes.
+    let plan = user.plan(&["w1"], when + 1);
+    let report = move_homes(&plan).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(!report.steps_left);
+    assert_eq!(markers(&plan), (2, 2));
+    assert_eq!(user.resolved().1, HomeKind::New);
+}
+
+/// A failure after the switch (an old home's `moved-to`) is a move done
+/// with steps left: the new home is the home, and the next start on each new
+/// home writes its old home's marker, never over one that is there.
+#[tokio::test]
+async fn a_failure_after_the_switch_gives_the_new_home_and_the_next_start_finishes_the_markers() {
+    for failed in [0, 1] {
+        let user = User::new();
+        make_home(
+            user.tmp.path(),
+            &user.old().join("app-workspaces").join("w1"),
+        );
+        let plan = user.plan(&["w1"], 0);
+        let report = move_homes_with(&plan, Fault::Before(Step::MovedTo(failed)))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(report.steps_left, "marker {failed}: no step was left");
+        let (home, kind) = user.resolved();
+        assert!(home == user.new_home(), "marker {failed}: not the new home");
+        assert_eq!(kind, HomeKind::New);
+        // The Workspace home's marker is written first, `--from`'s last.
+        let workspace_old = &plan.homes[1].0;
+        assert_eq!(
+            (
+                workspace_old.join("moved-to").exists(),
+                user.old().join("moved-to").exists()
+            ),
+            (failed == 1, false),
+            "marker {failed}"
+        );
+        assert_eq!(markers(&plan).1, 2, "each new home holds moved-from");
+        for (old, new) in &plan.homes {
+            start_on(new).await;
+            let to = moved_to(old);
+            assert!(to.to == *new && !to.done, "marker {failed}: not finished");
+        }
+        // Done stays done: the next start never writes over a marker.
+        forget_old(&plan).unwrap_or_else(|e| panic!("{e}"));
+        start_on(&user.new_home()).await;
+        assert!(moved_to(&user.old()).done, "the next start wrote over Done");
+        assert_eq!(user.resolved().1, HomeKind::New);
+    }
+}
+
+/// After a move, an old home removed and made again, empty (no
+/// `moved-to`), is not taken for the home: the new home's `moved-from`
+/// names it. A start on the new home never makes it.
+#[tokio::test]
+async fn after_a_move_an_old_home_made_again_empty_still_resolves_to_the_new_home() {
+    let user = User::new();
+    move_homes(&user.plan(&[], 0))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::rename(user.old(), user.tmp.path().join("old-aside")).unwrap_or_else(|e| panic!("{e}"));
+    start_on(&user.new_home()).await;
+    assert!(!user.old().exists(), "a start made the old home again");
+    fs::create_dir(user.old()).unwrap_or_else(|e| panic!("{e}"));
+    let (home, kind) = user.resolved();
+    assert!(home == user.new_home(), "the empty old home is the home");
+    assert_eq!(kind, HomeKind::New);
 }
 
 #[tokio::test]

@@ -10,7 +10,9 @@
 //!
 //! `--check` prints each blocker as a JSON line; `--run` prints the report
 //! as JSON; `--go-back` and `--forget-old` print nothing. A failure is one
-//! line on standard error that names no path.
+//! line on standard error that names no path. A `--run` whose switch was
+//! made but a step after it failed exits 0: its report says `steps_left`,
+//! and standard error says so in one line.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -20,6 +22,9 @@ use helmsmith_runtime::move_home::{self, MoveError, MovePlan};
 
 const NAME: &str = "move-home";
 const EXIT_USAGE: u8 = 2;
+/// What `--run` says when the switch was made and a step after it failed:
+/// the move is done (exit 0, `steps_left` in the report).
+const STEPS_LEFT: &str = "moved, with steps left: the next start finishes them";
 
 /// What `move-home` was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +103,9 @@ fn run(mode: Mode, plan: &MovePlan) -> ExitCode {
                 .collect()),
             Mode::Run => {
                 let report = move_home::move_homes(plan).await?;
+                if report.steps_left {
+                    eprintln!("helmsmithd {NAME}: {STEPS_LEFT}");
+                }
                 Ok(vec![serde_json::to_string(&report).unwrap_or_default()])
             }
             Mode::GoBack => move_home::go_back(plan).map(|()| Vec::new()),
