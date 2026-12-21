@@ -285,10 +285,63 @@ async fn stop_daemon_never_signals_a_process_that_does_not_prove_the_token() {
             matches!(stopped, Err(EnsureError::DaemonDidNotStop)),
             "the stop did not say the daemon did not stop"
         );
+        // A signalled child stays a zombie, alive to `kill(pid, 0)`, until
+        // it is waited for: ask whether it ended.
         assert!(
-            common::pid_alive(bystander.id()),
+            matches!(bystander.try_wait(), Ok(None)),
             "a process that proved nothing was signalled"
         );
+        let _ = bystander.kill();
+        let _ = bystander.wait();
+    })
+    .await;
+}
+
+/// A run file naming a process that is not a daemon program is never acted
+/// on, even when what answers on its port proves the home's token for
+/// that process id: the stop refuses, and that process is not signalled.
+#[tokio::test]
+async fn stop_daemon_never_signals_a_process_that_is_not_a_daemon_program() {
+    let home = TestHome::new();
+    bounded(async {
+        let mut bystander = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let (port, _heads, lock_guard) = locked_impostor(
+            &home,
+            json!({"version": VERSION, "pid": bystander.id(), "running_agents": 0,
+                "ws_clients": 0}),
+            bystander.id(),
+            "token",
+        )
+        .await;
+        write_lockfile(
+            &home,
+            &DaemonInfo {
+                pid: bystander.id(),
+                port,
+                token: "token".into(),
+                version: VERSION.into(),
+                tls: None,
+            },
+        );
+        let stopped = within(
+            "a stop",
+            helmsmith_client::stop_daemon(home.path(), Duration::from_secs(2)),
+        )
+        .await;
+        assert!(
+            matches!(stopped, Err(EnsureError::DaemonDidNotStop)),
+            "the stop did not refuse a process that is not a daemon program"
+        );
+        // A child that was signalled stays a zombie, alive to `kill(pid, 0)`,
+        // until it is waited for: ask whether it ended.
+        assert!(
+            matches!(bystander.try_wait(), Ok(None)),
+            "a process that is not a daemon program was signalled"
+        );
+        drop(lock_guard);
         let _ = bystander.kill();
         let _ = bystander.wait();
     })

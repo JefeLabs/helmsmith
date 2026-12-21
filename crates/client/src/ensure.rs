@@ -88,8 +88,9 @@ pub enum EnsureError {
     )]
     OldDaemonDidNotStop,
     /// A daemon held the home and did not stop when asked
-    /// ([`stop_daemon`]): it did not prove it holds the home's token, so it
-    /// was not signalled, or it still held the home at the deadline. It is
+    /// ([`stop_daemon`]): it did not prove it holds the home's token, or the
+    /// process is not a daemon program, so it was not signalled; or it
+    /// still held the home at the deadline. It is
     /// never killed. No path is named.
     #[error("The daemon on this home did not stop. Quit it and try again.")]
     DaemonDidNotStop,
@@ -247,6 +248,17 @@ async fn connect_existing(
     connect(&info, expected, http).await
 }
 
+/// Whether `pid` runs the daemon's program, under its name or its name from
+/// before the rename ([`is_daemon_program`]), as the system names the
+/// process: a process of another program is never signalled.
+async fn runs_a_daemon_program(pid: u32) -> bool {
+    tokio::task::spawn_blocking(move || {
+        program_name(pid).is_some_and(|name| is_daemon_program(&name))
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Whether `pid` runs the daemon's program under its name from before the
 /// rename ([`OLD_DAEMON_PROGRAM`]), as the system names the process.
 async fn runs_the_old_program(pid: u32) -> bool {
@@ -295,14 +307,15 @@ async fn stop_old_daemon(home: &Path, pid: u32, deadline: Instant) -> Result<(),
 
 /// Stops the daemon that holds `home`, whatever its name, and returns once
 /// the home's instance lock is free: what a move of the home needs. Nothing
-/// is done when no daemon holds the home. A daemon is signalled only once it
-/// proved it holds the home's token (the identity challenge), then waited
+/// is done when no daemon holds the home. A process is signalled only once
+/// it proved it holds the home's token (the identity challenge) and the
+/// system names it a daemon program ([`is_daemon_program`]), then waited
 /// for at most `within` ([`term_and_wait`]). Never a SIGKILL.
 ///
 /// # Errors
-/// [`EnsureError::DaemonDidNotStop`] when the daemon holding the home did
-/// not prove the token (it is not signalled) or still holds the home after
-/// `within`; [`EnsureError::Io`] when the home's lock or lockfile cannot be
+/// [`EnsureError::DaemonDidNotStop`] when the process holding the home did
+/// not prove the token or is not a daemon program (it is not signalled),
+/// or still holds the home after `within`; [`EnsureError::Io`] when the home's lock or lockfile cannot be
 /// read.
 pub async fn stop_daemon(home: &Path, within: Duration) -> Result<(), EnsureError> {
     let deadline = Instant::now() + within;
@@ -311,7 +324,9 @@ pub async fn stop_daemon(home: &Path, within: Duration) -> Result<(), EnsureErro
     }
     let http = Client::build_http(Duration::from_secs(5));
     let proved = match lockfile_async(home).await? {
-        Some(info) => (daemon_process_alive(info.pid).await && verify_identity(&info, &http).await)
+        Some(info) => (daemon_process_alive(info.pid).await
+            && verify_identity(&info, &http).await
+            && runs_a_daemon_program(info.pid).await)
             .then_some(info.pid),
         None => None,
     };
