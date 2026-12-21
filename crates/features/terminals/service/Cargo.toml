@@ -31,3 +31,5 @@ helmsmith-test-support.workspace = true
 rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+# The other end of a terminal's socket.
+tokio-tungstenite.workspace = true

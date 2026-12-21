@@ -12,10 +12,12 @@
 mod ring;
 mod session;
 mod shell;
+pub mod socket;
 
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,12 +25,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use futures::future::join_all;
+use futures::future::{join_all, BoxFuture};
+use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{
     Terminal, TerminalSize, MAX_TERMINALS, MAX_TERMINALS_PER_AGENT, MAX_TERMINAL_SIDE, REPLAY_BYTES,
 };
+use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 pub use session::{Attachment, Output, TerminalInput, LINGER_LOG_AFTER};
 pub use shell::{resolve_shell, ShellNotExecutable};
@@ -37,6 +43,9 @@ use session::{Control, Counts, Slot};
 
 /// How long a terminal nothing is attached to is kept.
 const DETACHED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// Whether an agent is open.
+pub type StillOpen = Arc<dyn Fn(AgentId) -> BoxFuture<'static, bool> + Send + Sync>;
 
 /// What every terminal of a daemon is started with.
 pub struct TerminalConfig {
@@ -270,6 +279,45 @@ impl TerminalService {
     /// Ends every terminal, at once, each as [`Self::close`] does: the daemon stops.
     pub async fn shutdown(&self) {
         self.close_all(|_| true).await;
+    }
+
+    /// Ends the terminals of each agent that `live` says was closed, until `cancel`. When
+    /// events were missed, ends those of each agent that `still_open` says is not. It is a
+    /// task of its own: counted among the daemon's work, it would keep the daemon from its
+    /// idle exit for ever.
+    pub fn follow_closes(
+        &self,
+        mut live: broadcast::Receiver<Event>,
+        cancel: CancellationToken,
+        still_open: StillOpen,
+    ) -> JoinHandle<()> {
+        let service = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let received = tokio::select! {
+                    () = cancel.cancelled() => return,
+                    received = live.recv() => received,
+                };
+                match received {
+                    Ok(event) => {
+                        if let EventKind::AgentClosed { agent_id } = event.kind {
+                            service.close_agent(agent_id).await;
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => service.close_the_closed(&still_open).await,
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        })
+    }
+
+    async fn close_the_closed(&self, still_open: &StillOpen) {
+        let agents: HashSet<AgentId> = self.0.table().iter().map(|entry| entry.agent).collect();
+        for agent in agents {
+            if !still_open(agent).await {
+                self.close_agent(agent).await;
+            }
+        }
     }
 
     async fn close_all(&self, which: impl Fn(&Entry) -> bool) {

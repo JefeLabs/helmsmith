@@ -153,16 +153,13 @@ pub struct TerminalInput(Arc<Shared>);
 impl TerminalInput {
     fn new(
         writer: mpsc::Sender<Bytes>,
-        master: Box<dyn MasterPty + Send>,
+        master: Option<Box<dyn MasterPty + Send>>,
         size: TerminalSize,
     ) -> Self {
         Self(Arc::new(Shared {
             writer: Mutex::new(Some(writer)),
             queued: AtomicUsize::new(0),
-            screen: Mutex::new(Screen {
-                master: Some(master),
-                size,
-            }),
+            screen: Mutex::new(Screen { master, size }),
             attached: AtomicBool::new(false),
         }))
     }
@@ -226,6 +223,38 @@ impl TerminalInput {
     }
 }
 
+/// The writer's end of an input whose terminal is not there.
+#[cfg(test)]
+pub(crate) struct TestWriter {
+    frames: mpsc::Receiver<Bytes>,
+    input: TerminalInput,
+}
+
+#[cfg(test)]
+impl TestWriter {
+    /// Takes one frame, as the writer's thread does.
+    pub(crate) fn write_one(&mut self) -> Bytes {
+        let frame = self.frames.try_recv().unwrap();
+        self.input.0.queued.fetch_sub(1, Ordering::SeqCst);
+        frame
+    }
+}
+
+#[cfg(test)]
+impl TerminalInput {
+    /// An input of no terminal, with room for `capacity` frames.
+    pub(crate) fn for_test(capacity: usize) -> (Self, TestWriter) {
+        let (writer, frames) = mpsc::channel(capacity);
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let input = Self::new(writer, None, size);
+        let writer = TestWriter {
+            frames,
+            input: input.clone(),
+        };
+        (input, writer)
+    }
+}
+
 /// Each lock here guards one plain value, whole at every moment, so a poisoned one is still
 /// usable.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -267,7 +296,7 @@ pub(crate) fn spawn(
         .spawn(move || read_to_end(from_shell, &chunks, running))
         .map_err(|e| e.kind())?;
     let (writer, frames) = mpsc::channel(INPUT_FRAMES);
-    let input = TerminalInput::new(writer, pty.master, size);
+    let input = TerminalInput::new(writer, Some(pty.master), size);
     let running = Running::new(slot);
     let shared = Arc::clone(&input.0);
     std::thread::Builder::new()
