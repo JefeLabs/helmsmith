@@ -71,8 +71,7 @@ pub struct DataFolderCard {
 const READING_TEXT: &str = "Reading the data folder…";
 
 /// The Workspaces page's card, made in an app given a data folder while the
-/// move or its Done is offered; `None` otherwise. It is made while the root
-/// is made, so the root is read only once that ends ([`DataFolderCard::new`]).
+/// move or its Done is offered; `None` otherwise.
 pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
     cx.try_global::<DataFolderMove>()?
         .offers()
@@ -80,24 +79,21 @@ pub fn data_folder_card(cx: &mut App) -> Option<Entity<DataFolderCard>> {
 }
 
 /// Settings' Data folder section: the card, or the sentence that there is
-/// nothing to offer. Registered only in an app given a data folder; made
-/// while a shell is built, inside an update of the root.
+/// nothing to offer. Registered only in an app given a data folder.
 pub fn data_folder_section(cx: &mut App) -> Entity<DataFolderCard> {
     cx.new(DataFolderCard::new)
 }
 
 impl DataFolderCard {
-    /// The card, which reads what it offers once the update it is made in
-    /// has ended: the root, whose list names the Workspaces, may be the
-    /// entity being updated then.
+    /// The card, which reads what it offers at once: from the disk alone
+    /// ([`DataFolderMove::state`]), never from the root, so it can be made
+    /// inside an update of the root (a shell is built in one).
     fn new(cx: &mut Context<Self>) -> Self {
-        let card = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            let _ = card.update(cx, |card, cx| card.read_state(cx));
-        });
-        Self {
+        let mut card = Self {
             stage: Stage::Running(READING_TEXT),
-        }
+        };
+        card.read_state(cx);
+        card
     }
 
     /// Reads what the card offers from the disk, and checks the move when
@@ -106,7 +102,7 @@ impl DataFolderCard {
     fn read_state(&mut self, cx: &mut Context<Self>) {
         let state = cx
             .try_global::<DataFolderMove>()
-            .map_or(MoveState::Nothing, |moves| moves.state(cx));
+            .map_or(MoveState::Nothing, DataFolderMove::state);
         self.stage = match state {
             MoveState::Offer => Stage::Offer {
                 checked: None,
@@ -129,7 +125,7 @@ impl DataFolderCard {
         let Some(moves) = cx.try_global::<DataFolderMove>() else {
             return;
         };
-        let (plan, steps) = (moves.plan_to_move(cx), moves.steps(cx));
+        let (plan, steps) = (moves.plan_to_move(), moves.steps(cx));
         if let Stage::Offer { checking, .. } = &mut self.stage {
             *checking = true;
         }

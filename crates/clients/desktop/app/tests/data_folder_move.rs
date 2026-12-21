@@ -1,7 +1,7 @@
 //! The move of the data folder in the window's root: the card and the
-//! Settings section read the root's list only once the update they are made
-//! in has ended, and a released data folder stops the link, builds no shell
-//! and is never written again. No daemon runs: the daemon's program named
+//! Settings section never read the root, so they are made inside its
+//! updates, and a released data folder stops the link, builds no shell and
+//! is never written again. No daemon runs: the daemon's program named
 //! here does not exist.
 
 mod common;
@@ -19,9 +19,9 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use helmsmith_desktop_app::app::app_root::{AppRoot, AppRootOptions, ShellFactory};
 use helmsmith_desktop_app::app::data_folder::DataFolderMove;
 use helmsmith_desktop_app::app::shell::Quit;
-use helmsmith_desktop_app::app::workspaces::{WorkspaceId, WORKSPACES_FILE};
+use helmsmith_desktop_app::app::workspaces::{workspace_folder, WorkspaceId, WORKSPACES_FILE};
 use helmsmith_desktop_app::app::{shell_options, AppConfig};
-use helmsmith_desktop_model::data_folder::DataFolder;
+use helmsmith_desktop_model::data_folder::{DataFolder, HomeName, MoveState};
 use helmsmith_protocol::daemon::HomeKind;
 use serde_json::json;
 
@@ -101,10 +101,9 @@ fn missing_daemon_shells(home: &Path) -> ShellFactory {
 
 /// The card on the Workspaces page and Settings' Data folder section are
 /// made while the root is made, and the section again while a switch
-/// builds a shell inside an update of the root: neither reads the root
-/// then, and both have read the data folder once it ended.
+/// builds a shell inside an update of the root: neither reads the root.
 #[gpui_kit::test]
-fn the_card_and_the_section_read_the_root_only_once_its_update_ended(cx: &mut TestAppContext) {
+fn the_card_and_the_section_are_made_inside_an_update_of_the_root(cx: &mut TestAppContext) {
     allow_link_threads(cx);
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let user = tmp.path().join("user");
@@ -143,6 +142,57 @@ fn the_card_and_the_section_read_the_root_only_once_its_update_ended(cx: &mut Te
         studio(),
         "the switch did not end"
     );
+}
+
+/// What the data folder offers, and the plan of its move, are read from
+/// the disk alone: never from the root, so they can be read at any time,
+/// inside an update of the root too (a shell is built in one). The
+/// Workspaces are named as the list on disk names them.
+#[gpui_kit::test]
+fn the_data_folder_is_read_without_the_root_even_inside_its_update(cx: &mut TestAppContext) {
+    allow_link_threads(cx);
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let user = tmp.path().join("user");
+    let home = user.join(".smithagents");
+    write_list(&home);
+    let studio_home = workspace_folder(&home, &studio());
+    fs::create_dir_all(&studio_home).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(studio_home.join("smithagents.db"), b"db").unwrap_or_else(|e| panic!("{e}"));
+    let (tab_host, _, _) = recording_engine();
+    let (shells, _) = offline_shells(&home, |_| vec![]);
+    let (_window, root) = open_root(
+        cx,
+        AppRootOptions {
+            app_home: home.clone(),
+            tab_host: Some(tab_host),
+            shells,
+            list_read_only: false,
+            remote: no_remote(&home),
+        },
+    );
+    cx.update(|cx| {
+        cx.set_global(DataFolderMove {
+            folder: DataFolder {
+                user_home: user.clone(),
+                kind: HomeKind::OldNotMoved,
+            },
+            app_home: home.clone(),
+            daemon_bin: tmp.path().join("no-helmsmithd"),
+            root: Some(root.downgrade()),
+        });
+    });
+    let (state, names) = root.update(cx, |_, cx| {
+        let moves = cx.global::<DataFolderMove>();
+        let names: Vec<HomeName> = moves
+            .plan_to_move()
+            .nested
+            .into_iter()
+            .map(|home| home.name)
+            .collect();
+        (moves.state(), names)
+    });
+    assert_eq!(state, MoveState::Offer);
+    assert_eq!(names, [HomeName::Workspace("Studio".into())]);
 }
 
 /// A released data folder: the link's thread has ended when the release's

@@ -19,7 +19,7 @@ use crate::app_root::AppRoot;
 use crate::desktop_model::data_folder::{
     failure_line, move_state, plan_to_move, DataFolder, MovePlan, MoveState, MoveSteps,
 };
-use crate::workspaces::WorkspaceList;
+use crate::workspaces::{WorkspaceList, WorkspacesStore};
 
 /// What the card says when a daemon could not be stopped, for a reason
 /// other than that it did not stop.
@@ -35,37 +35,36 @@ pub struct DataFolderMove {
     /// The daemon's program, which runs `move-home`.
     pub daemon_bin: PathBuf,
     /// The window's root, once it is made: it lets go of its links and its
-    /// saves before a move.
+    /// saves before a move. It is only ever updated from a press's task,
+    /// never read: what the card offers is read from the disk.
     pub root: Option<WeakEntity<AppRoot>>,
 }
 
 impl Global for DataFolderMove {}
 
 impl DataFolderMove {
-    /// Whether the card has anything to offer, read from the disk alone:
-    /// safe at any time, the root's list unread.
+    /// Whether the card has anything to offer, read from the disk alone.
     pub fn offers(&self) -> bool {
         move_state(&self.folder, &self.app_home, &WorkspaceList::local_only()) != MoveState::Nothing
     }
 
-    /// What the card offers now, read from the disk, Workspaces named as the
-    /// root's list names them. It reads the root: never call it while the
-    /// root is being updated (a shell is built inside such an update), only
-    /// from a deferred call, a press or a task.
-    pub fn state(&self, cx: &App) -> MoveState {
-        match self.root.as_ref().and_then(WeakEntity::upgrade) {
-            Some(root) => move_state(&self.folder, &self.app_home, root.read(cx).list()),
-            None => move_state(&self.folder, &self.app_home, &WorkspaceList::local_only()),
-        }
+    /// The list of Workspaces as the app home's file holds it: the root
+    /// saves each change there, and is never read here, so the card reads
+    /// at any time, inside an update of the root too.
+    fn list(&self) -> WorkspaceList {
+        WorkspacesStore::read_only(&self.app_home).load().list
     }
 
-    /// The plan of the move from the old folder. It reads the root, as
-    /// [`DataFolderMove::state`] does.
-    pub fn plan_to_move(&self, cx: &App) -> MovePlan {
-        match self.root.as_ref().and_then(WeakEntity::upgrade) {
-            Some(root) => plan_to_move(&self.folder, root.read(cx).list()),
-            None => plan_to_move(&self.folder, &WorkspaceList::local_only()),
-        }
+    /// What the card offers now, read from the disk, Workspaces named as the
+    /// list on disk names them.
+    pub fn state(&self) -> MoveState {
+        move_state(&self.folder, &self.app_home, &self.list())
+    }
+
+    /// The plan of the move from the old folder, read as
+    /// [`DataFolderMove::state`] is.
+    pub fn plan_to_move(&self) -> MovePlan {
+        plan_to_move(&self.folder, &self.list())
     }
 
     /// The steps of a move, run from `cx`.
