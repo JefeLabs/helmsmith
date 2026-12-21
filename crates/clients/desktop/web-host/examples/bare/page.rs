@@ -262,19 +262,18 @@ fn build(
             let _ = ended.unbounded_send(PageEvent::Ended);
         });
     if let Some(init) = &spec.init {
-        builder = builder
-            .with_initialization_script_for_main_only(init.as_str(), true)
-            .with_ipc_handler(move |message| {
-                if message.body() == READY {
-                    let _ = events.unbounded_send(PageEvent::Ready);
-                }
-            });
+        builder = builder.with_initialization_script_for_main_only(init.as_str(), true);
     }
     if spec.place == Place::Above {
         let page = builder.with_visible(false).build_as_child(&*window)?;
         return Ok(Shown::Above(Rc::new(page)));
     }
-    let page = embed(builder, spec.background, window, cx)?;
+    let ready = move |message: String| {
+        if message == READY {
+            let _ = events.unbounded_send(PageEvent::Ready);
+        }
+    };
+    let page = embed(builder, spec.background, ready, window, cx)?;
     let view = page.view();
     view.reserve_action::<Quit>();
     view.reserve_action::<CloseWindow>();

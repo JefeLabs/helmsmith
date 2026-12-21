@@ -3,6 +3,9 @@
 //! has the keyboard, and draws its own content above it.
 
 use std::borrow::Cow;
+
+use futures::channel::mpsc::unbounded;
+use futures::StreamExt as _;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -10,13 +13,13 @@ use std::sync::Arc;
 
 use gpui_kit::{
     div, AnyElement, App, Focusable as _, Hsla, IntoElement, NativeView, ParentElement as _, Rgba,
-    Styled as _, Window,
+    Styled as _, Task, Window,
 };
 use wry::http::Response;
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS as _, RGBA};
 
 use crate::edit::{edit_script, take_edits, Edit, EDIT_SCRIPT};
-use crate::menu::PageMenu;
+use crate::menu::{menu_asked, PageMenu};
 use crate::scheme::{serve, Served, SCHEME};
 
 /// A builder for a page of `web_root`, loaded from `helmsmith://app`. Web
@@ -63,11 +66,17 @@ pub struct EmbeddedPage {
     /// Asks the page for an edit.
     ask: Rc<dyn Fn(Edit)>,
     menu: PageMenu,
+    /// Opens the menu when the page asks.
+    _menu_asked: Task<()>,
 }
 
 /// Builds `builder`'s page in `window`, as a native view of it. `background`
 /// is the page's own: it shows until the page first paints, and wherever the
 /// page has not caught up with its place, instead of the system's white.
+///
+/// The page's messages go to `on_message`, but for its asking for its
+/// right-click menu, which is the engine's own. The builder's own message
+/// handler is replaced: give it here.
 ///
 /// # Errors
 ///
@@ -76,11 +85,21 @@ pub struct EmbeddedPage {
 pub fn embed(
     builder: WebViewBuilder<'_>,
     background: Hsla,
+    on_message: impl Fn(String) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui_kit::Result<EmbeddedPage> {
+    let (menus, mut asked) = unbounded();
     let webview = builder
         .with_background_color(bytes(background))
+        .with_ipc_handler(move |message| {
+            let message = message.into_body();
+            match menu_asked(&message) {
+                // Nothing receives it once the page has gone.
+                Some(at) => drop(menus.unbounded_send(at)),
+                None => on_message(message),
+            }
+        })
         .build_as_child(&*window)?;
     let page = webview.webview();
     page.removeFromSuperview();
@@ -103,11 +122,23 @@ pub fn embed(
         }
     });
     let menu = PageMenu::new(view.focus_handle(cx), ask.clone(), inspector(&webview));
+    let opens = menu.clone();
+    let menu_asked = window.spawn(cx, async move |cx| {
+        while let Some(at) = asked.next().await {
+            if cx
+                .update(|window, cx| opens.open_at(at, window, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
     Ok(EmbeddedPage {
         view,
         webview,
         ask,
         menu,
+        _menu_asked: menu_asked,
     })
 }
 

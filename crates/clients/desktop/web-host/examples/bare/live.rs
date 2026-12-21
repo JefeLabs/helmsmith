@@ -117,14 +117,12 @@ impl Web {
         let builder = page_builder(Arc::from(pages))
             .with_url(PAGE)
             .with_navigation_handler(|url| url == PAGE)
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .with_ipc_handler(move |message| {
-                // Nothing receives it once the window has gone.
-                let _ = said.unbounded_send(message.into_body());
-            });
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
+        // Nothing receives it once the window has gone.
+        let say = move |message: String| drop(said.unbounded_send(message));
         let background = cx.theme().background;
         let web = Self {
-            page: embed(builder, background, window, cx)?,
+            page: embed(builder, background, say, window, cx)?,
             feed: Feed::new(most),
             ready: false,
         };

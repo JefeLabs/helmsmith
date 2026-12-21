@@ -95,12 +95,17 @@ impl Render for Place {
             .left_0()
             .size(px(80.))
             .occlude();
-        self.menu.around(div().size_full().child(page)).child(over)
+        // The page starts 100 px from the window's left edge.
+        div()
+            .size_full()
+            .pl(px(100.))
+            .child(self.menu.around(div().size_full().child(page)).child(over))
     }
 }
 
 struct Scene {
     page: FocusHandle,
+    menu: PageMenu,
     window: gpui_kit::WindowHandle<gpui_kit::base::Root>,
     asked: Rc<RefCell<Vec<Asked>>>,
 }
@@ -110,6 +115,7 @@ fn scene(cx: &mut TestAppContext, inspect: bool) -> Scene {
     let asked = Rc::new(RefCell::new(Vec::new()));
     let (edits, inspected) = (asked.clone(), asked.clone());
     let mut kept = None;
+    let mut menu_kept = None;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: Point::default(),
@@ -125,14 +131,13 @@ fn scene(cx: &mut TestAppContext, inspect: bool) -> Scene {
                 let inspect = inspect.then(|| {
                     Rc::new(move || inspected.borrow_mut().push(Asked::Inspect)) as Rc<dyn Fn()>
                 });
-                Place {
-                    menu: PageMenu::new(
-                        page.clone(),
-                        Rc::new(move |edit| edits.borrow_mut().push(Asked::Edit(edit))),
-                        inspect,
-                    ),
-                    page,
-                }
+                let menu = PageMenu::new(
+                    page.clone(),
+                    Rc::new(move |edit| edits.borrow_mut().push(Asked::Edit(edit))),
+                    inspect,
+                );
+                menu_kept = Some(menu.clone());
+                Place { menu, page }
             })
         })
     });
@@ -143,17 +148,29 @@ fn scene(cx: &mut TestAppContext, inspect: bool) -> Scene {
         panic!("the window has no root");
     };
     cx.run_until_parked();
-    let Some(page) = kept else {
+    let (Some(page), Some(menu)) = (kept, menu_kept) else {
         panic!("the page was not made");
     };
     Scene {
         page,
+        menu,
         window,
         asked,
     }
 }
 
 impl Scene {
+    /// The page asks for its menu, as it does when it hears a right click at `at`, in the
+    /// page's own coordinates.
+    fn page_asks(&self, cx: &mut TestAppContext, at: Point<gpui_kit::Pixels>) {
+        let menu = self.menu.clone();
+        cx.update_window(self.window.into(), |_, window, cx| {
+            menu.open_at(at, window, cx);
+        })
+        .unwrap_or_else(|e| panic!("the window has gone: {e}"));
+        cx.run_until_parked();
+    }
+
     fn right_click(&self, cx: &mut TestAppContext, at: Point<gpui_kit::Pixels>) {
         cx.update_window(self.window.into(), |_, window, cx| {
             window.pointer_move(at, None, cx);
@@ -190,10 +207,10 @@ fn item(menu: Bounds<gpui_kit::Pixels>, ix: f32) -> Point<gpui_kit::Pixels> {
 }
 
 #[gpui_kit::test]
-fn a_right_click_on_a_page_opens_the_app_s_menu_where_it_was(cx: &mut TestAppContext) {
+fn the_page_s_word_opens_the_app_s_menu_where_its_right_click_was(cx: &mut TestAppContext) {
     let scene = scene(cx, false);
     assert_eq!(scene.items(cx), None);
-    scene.right_click(cx, point(px(200.), px(150.)));
+    scene.page_asks(cx, point(px(100.), px(150.)));
     let Some(menu) = scene.items(cx) else {
         panic!("no menu opened");
     };
@@ -202,7 +219,7 @@ fn a_right_click_on_a_page_opens_the_app_s_menu_where_it_was(cx: &mut TestAppCon
     scene.click(cx, item(menu, 0.));
     assert_eq!(*scene.asked.borrow(), [Asked::Edit(Edit::Copy)]);
     assert_eq!(scene.items(cx), None, "a choice closes the menu");
-    scene.right_click(cx, point(px(100.), px(100.)));
+    scene.page_asks(cx, point(px(0.), px(100.)));
     let Some(menu) = scene.items(cx) else {
         panic!("no menu opened");
     };
@@ -218,7 +235,7 @@ fn a_right_click_on_a_page_opens_the_app_s_menu_where_it_was(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn the_menu_stays_when_the_page_takes_the_keyboard(cx: &mut TestAppContext) {
     let scene = scene(cx, false);
-    scene.right_click(cx, point(px(200.), px(150.)));
+    scene.page_asks(cx, point(px(100.), px(150.)));
     let page = scene.page.clone();
     cx.update_window(scene.window.into(), |_, window, cx| page.focus(window, cx))
         .unwrap_or_else(|e| panic!("the window has gone: {e}"));
@@ -230,19 +247,22 @@ fn the_menu_stays_when_the_page_takes_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(*scene.asked.borrow(), [Asked::Edit(Edit::Copy)]);
 }
 
-/// A limit: the menu goes by where the page is, so a right click on something of the app's
-/// own that lies over the page opens it too.
+/// A right click the page did not hear opens nothing: on something of the app's own that lies
+/// over the page, it is that thing's, as a left click is. WebKit gives the page a right click
+/// where the page is in front, as it gives it a left click, and only then does the page ask.
 #[gpui_kit::test]
-fn a_right_click_on_what_lies_over_the_page_opens_the_menu_too(cx: &mut TestAppContext) {
+fn a_right_click_the_page_never_heard_opens_nothing(cx: &mut TestAppContext) {
     let scene = scene(cx, false);
-    scene.right_click(cx, point(px(40.), px(40.)));
-    assert!(scene.items(cx).is_some());
+    scene.right_click(cx, point(px(140.), px(40.)));
+    assert_eq!(scene.items(cx), None, "over what lies over the page");
+    scene.right_click(cx, point(px(300.), px(200.)));
+    assert_eq!(scene.items(cx), None, "the page has not asked");
 }
 
 #[gpui_kit::test]
 fn a_click_elsewhere_closes_the_menu_and_asks_nothing(cx: &mut TestAppContext) {
     let scene = scene(cx, false);
-    scene.right_click(cx, point(px(200.), px(150.)));
+    scene.page_asks(cx, point(px(100.), px(150.)));
     assert!(scene.items(cx).is_some());
     scene.click(cx, point(px(20.), px(380.)));
     assert_eq!(scene.items(cx), None);
@@ -252,10 +272,10 @@ fn a_click_elsewhere_closes_the_menu_and_asks_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn inspect_element_is_there_only_where_it_is_given(cx: &mut TestAppContext) {
     let plain = scene(cx, false);
-    plain.right_click(cx, point(px(200.), px(150.)));
+    plain.page_asks(cx, point(px(100.), px(150.)));
     let short = plain.items(cx).map(|menu| menu.size.height);
     let inspecting = scene(cx, true);
-    inspecting.right_click(cx, point(px(200.), px(150.)));
+    inspecting.page_asks(cx, point(px(100.), px(150.)));
     let Some(menu) = inspecting.items(cx) else {
         panic!("no menu opened");
     };

@@ -21,7 +21,11 @@ too_many_lines = "warn"
 cognitive_complexity = "warn"
 
 [dependencies]
+futures.workspace = true
 gpui-kit.workspace = true
+# A page's request for its menu.
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 url.workspace = true
 
@@ -31,11 +35,8 @@ wry.workspace = true
 [dev-dependencies]
 # The bare window's dock takes a tab dropped over a page as the app's does.
 helmsmith-desktop.workspace = true
-# The bare window's pages tell their panels what happened over a channel.
-futures.workspace = true
 helmsmith-test-support.workspace = true
-# The bare window's document page: its theme, and the JSON it is given.
+# The bare window's document page: its theme.
 helmsmith-theme.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true
