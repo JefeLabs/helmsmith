@@ -240,7 +240,10 @@ fn a_removed_workspace_s_folder_with_open_agents_is_left_behind() {
     assert!(checked.plan.left.is_empty() && !checked.holds());
     assert!(!checked.plan.args(MoveMode::Run).contains(&"--leave".into()));
 
+    // The daemon's lines come first; a folder left behind is not stopped,
+    // so its running daemon is not said to be.
     let lines = [
+        serde_json::json!({"blocker": "daemon_running", "home": removed_home}),
         serde_json::json!({"blocker": "open_working_copy", "agent": agent, "name": "old-fix",
             "home": removed_home}),
         serde_json::json!({"blocker": "open_sandbox", "agent": agent, "name": "old-try",

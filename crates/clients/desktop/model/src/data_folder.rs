@@ -518,10 +518,10 @@ impl Checked {
 /// # Errors
 /// A sentence, naming nothing of what was printed, when a line is not one.
 pub fn read_check(stdout: &str, plan: &MovePlan) -> Result<Checked, String> {
-    let mut checked = Checked {
-        blockers: Vec::new(),
-        plan: plan.clone(),
-    };
+    let mut left = plan.clone();
+    // Each blocker in the order printed, a running daemon with its home:
+    // one of a folder left behind is not stopped, so it is not said to be.
+    let mut found: Vec<(Blocker, Option<PathBuf>)> = Vec::new();
     for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
         let read: CheckLine = serde_json::from_str(line)
             .map_err(|_| "The check's answer could not be read.".to_owned())?;
@@ -530,24 +530,32 @@ pub fn read_check(stdout: &str, plan: &MovePlan) -> Result<Checked, String> {
             CheckLine::OpenContainer { name, home } => (Blocker::Container(name), home),
             CheckLine::OpenSandbox { name, home } => (Blocker::Sandbox(name), home),
             CheckLine::DaemonRunning { home } => {
-                checked.blockers.push(
-                    plan.name_of(&home)
-                        .map_or(Blocker::UnknownHome, Blocker::DaemonRunning),
-                );
+                let blocker = plan
+                    .name_of(&home)
+                    .map_or(Blocker::UnknownHome, Blocker::DaemonRunning);
+                found.push((blocker, Some(home)));
                 continue;
             }
             CheckLine::HomeNotInPlan {} => {
-                checked.blockers.push(Blocker::UnknownHome);
+                found.push((Blocker::UnknownHome, None));
                 continue;
             }
         };
         if plan.name_of(&home) == Some(HomeName::Removed) {
-            checked.plan.leaving(&home);
+            left.leaving(&home);
         } else {
-            checked.blockers.push(agent);
+            found.push((agent, None));
         }
     }
-    Ok(checked)
+    let blockers = found
+        .into_iter()
+        .filter(|(_, daemon)| daemon.as_ref().is_none_or(|home| !left.left.contains(home)))
+        .map(|(blocker, _)| blocker)
+        .collect();
+    Ok(Checked {
+        blockers,
+        plan: left,
+    })
 }
 
 /// What a move did, by its counts: the report's paths are never kept.
