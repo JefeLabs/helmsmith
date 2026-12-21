@@ -325,6 +325,7 @@ mod tests {
             git_entry: None,
             ord,
             removed_at: None,
+            kept: None,
         }
     }
 

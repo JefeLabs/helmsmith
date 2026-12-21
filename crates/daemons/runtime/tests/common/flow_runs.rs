@@ -1,0 +1,259 @@
+#![allow(dead_code)]
+//! The flow runs' tests over the daemon's services: the sets' world
+//! ([`SetFx`]) with `shop-web` and `shop-api`, the flows kept in the
+//! runtime's folder (or in a scratch META), and the runs over the fake step
+//! runner and a fixed clock.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chrono::FixedOffset;
+use helmsmith_flow_spec::run_table::Program;
+use helmsmith_flows_service::engine::{FakeRunner, StepRunner};
+use helmsmith_flows_service::rows::runs::FlowRunRows;
+use helmsmith_flows_service::runs::{FlowRuns, RunParts};
+use helmsmith_flows_service::{FlowId, FlowsParts, FlowsService, ProgramsHere};
+use helmsmith_kernel::clock::FixedClock;
+use helmsmith_kernel::paths::UnitKey;
+use helmsmith_kernel::tasks::TaskScope;
+use helmsmith_protocol::agent::Repo;
+use helmsmith_protocol::flow_run::StartFlowRunRequest;
+use helmsmith_protocol::ids::{FlowRunId, IntentId, ItemId, RepoId};
+use helmsmith_protocol::intent::{
+    CreateIntentRequest, IntentState, Item, ItemStatus, Phase, SeedInput,
+};
+use helmsmith_runtime::intents::queue::{Scheduler, SchedulerHandle};
+use helmsmith_runtime::intents::rows::intents::IntentRows;
+use serde_json::Value;
+
+use crate::common::scratch_git;
+use crate::common::sets::SetFx;
+use crate::flows_support::{Fixed, Must};
+
+pub use helmsmith_flows_service::engine::testing::*;
+
+/// The sets' world with the flows and their runs over it.
+pub struct StartWorld {
+    pub fx: SetFx,
+    pub web: Repo,
+    pub api: Repo,
+    pub meta: Option<Repo>,
+    pub tasks: TaskScope,
+    pub flows: FlowsService,
+    pub runs: FlowRuns,
+    /// The runs' runner, unless the world was made with another.
+    pub runner: Arc<FakeRunner>,
+    pub clock: Arc<FixedClock>,
+}
+
+/// How a [`StartWorld`] is made.
+struct Options {
+    runner: Option<Arc<dyn StepRunner>>,
+    programs: Arc<dyn ProgramsHere>,
+    meta: bool,
+}
+
+impl StartWorld {
+    pub async fn new() -> StartWorld {
+        Self::build(Options {
+            runner: None,
+            programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
+            meta: false,
+        })
+        .await
+    }
+
+    /// With another runner than the fake one.
+    pub async fn with_runner(runner: Arc<dyn StepRunner>) -> StartWorld {
+        Self::build(Options {
+            runner: Some(runner),
+            programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
+            meta: false,
+        })
+        .await
+    }
+
+    /// With other programs on this runtime.
+    pub async fn with_programs(programs: Arc<dyn ProgramsHere>) -> StartWorld {
+        Self::build(Options {
+            runner: None,
+            programs,
+            meta: false,
+        })
+        .await
+    }
+
+    /// With a scratch `shop-meta` named META, its flows kept there.
+    pub async fn with_meta() -> StartWorld {
+        Self::build(Options {
+            runner: None,
+            programs: Arc::new(Fixed(vec![Program::ClaudeCode])),
+            meta: true,
+        })
+        .await
+    }
+
+    async fn build(options: Options) -> StartWorld {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let api = fx.repo("shop-api").await;
+        let meta = if options.meta {
+            let meta = fx.repo("shop-meta").await;
+            scratch_git(&meta.path, &["config", "user.name", "Flow Tester"]);
+            scratch_git(
+                &meta.path,
+                &["config", "user.email", "flows@example.invalid"],
+            );
+            fx.set_meta(&meta).await;
+            Some(meta)
+        } else {
+            None
+        };
+        let tasks = TaskScope::new();
+        let flows = FlowsService::new(FlowsParts {
+            store: fx.store.clone(),
+            paths: fx.paths.clone(),
+            bus: fx.bus.clone(),
+            tasks: tasks.clone(),
+            feedback: None,
+            programs: options.programs,
+        });
+        let fake = FakeRunner::new();
+        let runner: Arc<dyn StepRunner> = options.runner.unwrap_or_else(|| fake.clone());
+        let clock = Arc::new(FixedClock::new(
+            t("2026-12-29T10:00:00Z"),
+            FixedOffset::east_opt(0).must(),
+        ));
+        let runs = FlowRuns::new(RunParts {
+            store: fx.store.clone(),
+            bus: fx.bus.clone(),
+            tasks: tasks.clone(),
+            clock: clock.clone(),
+            runner,
+            flows: Some(flows.clone()),
+            intents: Some(fx.intents.clone()),
+        });
+        fx.intents.set_resolve_guard(Some(runs.resolve_guard()));
+        StartWorld {
+            fx,
+            web,
+            api,
+            meta,
+            tasks,
+            flows,
+            runs,
+            runner: fake,
+            clock,
+        }
+    }
+
+    /// A scheduler of its own channel, its pass run by its handle.
+    pub fn scheduler(&self) -> SchedulerHandle {
+        Scheduler::spawn(
+            Scheduler::channel().1,
+            self.fx.intents.clone(),
+            self.fx.agents.clone(),
+            self.fx.store.clone(),
+            self.fx.bus.clone(),
+        )
+    }
+
+    /// An intent of `shop-web`, slug `show-hometowns`, title `Show
+    /// applicants' hometowns`, naming `others` beside it, `Complete` with one
+    /// accepted criterion.
+    pub async fn complete_intent(&self, others: &[&str]) -> IntentId {
+        self.complete_intent_as(others, "show-hometowns").await
+    }
+
+    /// [`Self::complete_intent`] with the slug `slug`.
+    pub async fn complete_intent_as(&self, others: &[&str], slug: &str) -> IntentId {
+        let more: Vec<RepoId> = others
+            .iter()
+            .map(|name| match *name {
+                "shop-api" => self.api.id,
+                other => panic!("no repository {other} in the world"),
+            })
+            .collect();
+        let made = self
+            .fx
+            .intents
+            .create(CreateIntentRequest {
+                kind: None,
+                repo_id: Some(self.web.id),
+                seed: SeedInput::Text("show where applicants come from".into()),
+                more_repo_ids: more,
+            })
+            .await
+            .must();
+        let mut intent = self.fx.store.get_intent(made.id).await.must().must();
+        intent.slug = slug.into();
+        intent.content.title = "Show applicants' hometowns".into();
+        intent.content.criteria = vec![Item {
+            id: ItemId::new(),
+            text: "Each applicant shows a hometown".into(),
+            status: ItemStatus::Accepted,
+            edited: false,
+            intent_ref: None,
+            fixed: false,
+        }];
+        intent.phase = Phase::Review;
+        intent.state = IntentState::Complete;
+        self.fx.store.save_intent(&intent).await.must();
+        intent.id
+    }
+
+    /// `flow` kept as `demo`, over what is kept now.
+    pub async fn keep_flow(&self, flow: Value) {
+        let id = FlowId::parse("demo").must();
+        let base = self.flows.get(&id).await.ok().map(|record| record.revision);
+        self.flows.save(&id, flow, base.as_deref()).await.must();
+    }
+
+    /// The start of `demo`'s current revision with no goal.
+    pub fn request(&self, flow_id: &str) -> StartFlowRunRequest {
+        StartFlowRunRequest {
+            flow_id: flow_id.into(),
+            revision: None,
+            goal_id: None,
+        }
+    }
+
+    /// The intent's unit's folder.
+    pub fn unit_folder(&self, intent: IntentId) -> PathBuf {
+        self.fx.paths.unit_dir(&UnitKey::Intent(intent))
+    }
+
+    /// The unit's copy `name`.
+    pub fn copy(&self, intent: IntentId, name: &str) -> PathBuf {
+        self.fx
+            .paths
+            .unit_worktree_dir(&UnitKey::Intent(intent))
+            .join(name)
+    }
+
+    /// The test's own git in the unit's copy `name`, its output trimmed.
+    pub fn git_in_copy(&self, intent: IntentId, name: &str, args: &[&str]) -> String {
+        scratch_git(&self.copy(intent, name), args)
+            .trim()
+            .to_owned()
+    }
+
+    /// `$.input`, as the run's stored state holds it.
+    pub async fn state_input(&self, run: FlowRunId) -> Value {
+        let stored = self.fx.store.stored_run(run).await.must().must();
+        let state: Value = serde_json::from_str(&stored.state_json).must();
+        state["flow"]["input"].clone()
+    }
+
+    /// The runtime folder's file of the flow `id`, written as it is.
+    pub fn write_runtime_flow(&self, id: &str, text: &str) {
+        let dir = self.fx.paths.home.join("flows");
+        std::fs::create_dir_all(&dir).must();
+        std::fs::write(dir.join(format!("{id}.flow.json")), text).must();
+    }
+}
+
+/// Whether `path` is there, as a link or anything else.
+pub fn there(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}

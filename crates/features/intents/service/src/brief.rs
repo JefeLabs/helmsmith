@@ -127,6 +127,10 @@ pub enum Place {
     SandboxSet { repository: String, set: SetBrief },
     /// A Strands Box set: the program runs in the folder that holds the copies (`worktree/`).
     BoxSet(SetBrief),
+    /// The trigger of a flow's run: the intent as a lone agent's first message gives it, its
+    /// dependencies listed, and nothing told of a fetch or a rebase (a flow's steps neither
+    /// push nor rebase). It has no system append of its own.
+    FlowRun,
 }
 
 impl Place {
@@ -205,7 +209,7 @@ fn left_out_sentence(place: &Place, left_out: &[String]) -> String {
     if left_out.is_empty()
         || matches!(
             place,
-            Place::Set(_) | Place::SandboxSet { .. } | Place::BoxSet(_)
+            Place::Set(_) | Place::SandboxSet { .. } | Place::BoxSet(_) | Place::FlowRun
         )
     {
         return String::new();
@@ -453,6 +457,7 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
             Place::Worktree | Place::Set(_) if idea_of(intent).is_some() => parts.push(depends),
             Place::Worktree => parts.push(format!("{depends}\n\n{REBASE_ON_DEPENDENCIES}")),
             Place::Set(_) => parts.push(format!("{depends}\n\n{REBASE_IN_EACH}")),
+            Place::FlowRun => parts.push(depends),
             // A sandbox has no credential for the remote: it is never told
             // to fetch, and an idea's agent is told nothing, as in a worktree.
             Place::SandboxedFolder => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_PLACE}")),
@@ -479,33 +484,40 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
     // commits, and a sandboxed idea agent keeps the idea's, which already
     // says to commit and not to push: each gets only what the sandbox
     // refuses added.
-    let mut system_append = match &place {
-        Place::Folder => PLAIN_SYSTEM_APPEND.to_owned(),
-        Place::Container => CONTAINER_SYSTEM_APPEND.to_owned(),
-        Place::Worktree if idea_of(intent).is_some() => IDEA_SYSTEM_APPEND.to_owned(),
-        Place::Worktree => SYSTEM_APPEND.to_owned(),
-        Place::SandboxedFolder => format!("{PLAIN_SYSTEM_APPEND} {SANDBOX_REFUSALS}"),
-        Place::SandboxedWorktree if idea_of(intent).is_some() => {
-            format!("{IDEA_SYSTEM_APPEND} {SANDBOX_REFUSALS}")
-        }
-        Place::SandboxedWorktree => format!(
-            "Work only in this worktree. Satisfy every acceptance criterion in the intent you are given. {SANDBOX_SENTENCE}"
-        ),
-        Place::SandboxCopy { repository } if idea_of(intent).is_some() => format!(
-            "{} Prepare the idea package the intent describes and nothing else: do not implement the idea, do not push, and do not open a pull request. Commit your work inside the issue folder and stop. {SANDBOX_REFUSALS}",
-            sandbox_copy_opening(repository)
-        ),
-        Place::SandboxCopy { repository } => format!(
-            "{} Satisfy every acceptance criterion in the intent you are given. {SANDBOX_SENTENCE}",
-            sandbox_copy_opening(repository)
-        ),
-        Place::Set(set) => set_brief_append(intent, set),
-        Place::BoxSet(set) => box_set_append(intent, set),
-        Place::SandboxSet { repository, set } => sandbox_set_append(intent, repository, set),
-    };
+    let mut system_append = system_append_of(intent, &place);
     system_append.push_str(&left_out_sentence(&place, left_out));
     Brief {
         system_append,
         first_message: parts.join("\n\n"),
     }
+}
+
+/// The system-prompt append of an intent's agent in `place`, before the
+/// sentence of the repositories it was left without.
+fn system_append_of(intent: &Intent, place: &Place) -> String {
+    match place {
+    Place::Folder => PLAIN_SYSTEM_APPEND.to_owned(),
+    Place::Container => CONTAINER_SYSTEM_APPEND.to_owned(),
+    Place::Worktree if idea_of(intent).is_some() => IDEA_SYSTEM_APPEND.to_owned(),
+    Place::Worktree => SYSTEM_APPEND.to_owned(),
+    Place::SandboxedFolder => format!("{PLAIN_SYSTEM_APPEND} {SANDBOX_REFUSALS}"),
+    Place::SandboxedWorktree if idea_of(intent).is_some() => {
+        format!("{IDEA_SYSTEM_APPEND} {SANDBOX_REFUSALS}")
+    }
+    Place::SandboxedWorktree => format!(
+        "Work only in this worktree. Satisfy every acceptance criterion in the intent you are given. {SANDBOX_SENTENCE}"
+    ),
+    Place::SandboxCopy { repository } if idea_of(intent).is_some() => format!(
+        "{} Prepare the idea package the intent describes and nothing else: do not implement the idea, do not push, and do not open a pull request. Commit your work inside the issue folder and stop. {SANDBOX_REFUSALS}",
+        sandbox_copy_opening(repository)
+    ),
+    Place::SandboxCopy { repository } => format!(
+        "{} Satisfy every acceptance criterion in the intent you are given. {SANDBOX_SENTENCE}",
+        sandbox_copy_opening(repository)
+    ),
+    Place::Set(set) => set_brief_append(intent, set),
+    Place::BoxSet(set) => box_set_append(intent, set),
+    Place::SandboxSet { repository, set } => sandbox_set_append(intent, repository, set),
+    Place::FlowRun => String::new(),
+}
 }

@@ -11,8 +11,7 @@ use helmsmith_protocol::ids::FlowRunId;
 
 use super::{FlowRunError, FlowRuns};
 use crate::engine::{
-    self, apply, first_run, state_json, wake_of, Action, Ctx, EngineError, Event, NewRun, Run,
-    StepEvent, Unreadable,
+    self, apply, state_json, wake_of, Action, Ctx, EngineError, Event, Run, StepEvent, Unreadable,
 };
 use crate::rows::runs::{FlowRunRows, RunRead, RunWrite, StepRow};
 
@@ -69,9 +68,14 @@ impl FlowRuns {
     }
 
     /// The run's first write (the trigger done), then its first arrivals
-    /// run.
-    pub(crate) async fn begin(&self, id: FlowRunId, new: &NewRun) -> Result<(), FlowRunError> {
-        let run = first_run(id, new, self.parts().clock.now());
+    /// run: a run begun with none of the start's checks, for tests.
+    #[cfg(feature = "test-util")]
+    pub(crate) async fn begin(
+        &self,
+        id: FlowRunId,
+        new: &crate::engine::NewRun,
+    ) -> Result<(), FlowRunError> {
+        let run = crate::engine::first_run(id, new, self.parts().clock.now());
         {
             let lock = self.lock_of(id);
             let _held = lock.lock().await;

@@ -270,6 +270,103 @@ async fn git_file_names(work_tree: &Path, git_dir: &Path) -> bool {
     }
 }
 
+/// What [`remove_worktree_if_clean`] did with a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CleanRemoval {
+    /// It was clean, and is removed: its folder and its registration, its
+    /// branch kept.
+    Removed,
+    /// It has changes that are not committed (an untracked file counts), so
+    /// it stays.
+    NotClean,
+    /// It could not be checked without running its repository's own
+    /// programs, so it stays.
+    NotChecked,
+    /// Its folder is gone.
+    Gone,
+}
+
+/// Removes the copy `record` names when it is clean, never recursively and
+/// never forced, its branch kept. Its folders come from the record, never
+/// from the copy's `.git` file or its entry's `commondir`, and it is read
+/// under the guarded read in full ([`ContentGit::Guarded`]): `git status
+/// --porcelain=v1 -z --untracked-files=all --ignore-submodules=none` in the
+/// copy; when that prints nothing, `git worktree remove -- <copy>` without
+/// `--force`, run in the repository's registered folder with the same
+/// attributes guard (the repository's empty tree as the only attributes,
+/// no attributes file of the person's or of the system's), so the clean
+/// check git makes again runs no clean filter, and with every hook off. A
+/// copy the guard refuses (no entry, a `.git` file that names another, a
+/// non-empty `info/attributes`, `extensions.worktreeConfig` on, a git older
+/// than 2.40) is `NotChecked` and stays; one git finds changes in at the
+/// remove is `NotClean`.
+///
+/// # Errors
+///
+/// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be
+/// started; `Io` when it cannot be run.
+pub async fn remove_worktree_if_clean(record: &CopyRecord) -> Result<CleanRemoval, GitError> {
+    match tokio::fs::symlink_metadata(&record.work_tree).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(CleanRemoval::Gone),
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) | Err(_) => return Ok(CleanRemoval::NotChecked),
+    }
+    let Some(repository) = record.repository.clone() else {
+        return Ok(CleanRemoval::NotChecked);
+    };
+    let content = ContentGit::Guarded(record.clone());
+    let guard = match content.guard(&record.work_tree, &record.work_tree).await {
+        Ok(Some(guard)) => guard,
+        Ok(None) => return Ok(CleanRemoval::NotChecked),
+        Err(e @ (GitError::TimedOut | GitError::NotInstalled)) => return Err(e),
+        Err(_) => return Ok(CleanRemoval::NotChecked),
+    };
+    let status = read_in(
+        &record.work_tree,
+        &record.work_tree,
+        Some(&guard),
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ],
+    )
+    .await?;
+    if !status.status.success() {
+        return Ok(CleanRemoval::NotChecked);
+    }
+    if !status.stdout.is_empty() {
+        return Ok(CleanRemoval::NotClean);
+    }
+    let Some(attr_source) = guard.attr_source.as_deref() else {
+        return Ok(CleanRemoval::NotChecked);
+    };
+    let place = record.work_tree.to_string_lossy().into_owned();
+    let mut cmd = isolated_command(
+        &repository,
+        &[
+            attr_source,
+            "-c",
+            "core.attributesFile=/dev/null",
+            "worktree",
+            "remove",
+            "--",
+            &place,
+        ],
+    );
+    stop_above(&mut cmd, &repository);
+    cmd.env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_LFS_SKIP_SMUDGE", "1");
+    let removed = run(cmd, local_timeout(), None, OUTPUT_MAX).await?;
+    Ok(if removed.status.success() {
+        CleanRemoval::Removed
+    } else {
+        CleanRemoval::NotClean
+    })
+}
+
 /// [`isolated_command`] for `args` in `folder`, with `guard`'s options before the command and
 /// its folders and environment when there is one.
 fn guarded_command(folder: &Path, guard: Option<&Guard>, args: &[&str]) -> Command {

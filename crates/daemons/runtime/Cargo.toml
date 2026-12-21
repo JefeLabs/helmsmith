@@ -77,6 +77,9 @@ test-util = ["helmsmith-agent-run/test-util", "helmsmith-agents-service/test-uti
 # the binary shares this package's features. The hooks do nothing unless a
 # test sets them, and `cargo build` puts the plain daemon back.
 helmsmith-runtime = { workspace = true, features = ["test-util"] }
+# The flows service's fake step runner and flow builders, for the flow runs'
+# tests.
+helmsmith-flows-service = { workspace = true, features = ["test-util"] }
 # On in test builds so the daemon's logging test means something (see
 # `init_logging` in src/main.rs).
 tracing-subscriber = { workspace = true, features = ["tracing-log"] }

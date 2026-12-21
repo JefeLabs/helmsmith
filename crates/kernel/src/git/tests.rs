@@ -1829,3 +1829,285 @@ async fn the_commit_identity_is_the_repository_s_first() {
     std::fs::create_dir_all(&outside).unwrap();
     assert!(commit_identity(&outside).await.is_err());
 }
+
+/// git for a fixture with neither the system's nor the user's configuration.
+fn plain_git(cwd: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Flow Tester",
+            "-c",
+            "user.email=flows@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(cwd)
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repository `repo` with one file, and a copy of it at `copy` on its new branch
+/// `intent/x`, as the daemon records it.
+fn repo_with_copy(tmp: &Path) -> (PathBuf, PathBuf, CopyRecord) {
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    let copy = tmp.join("unit").join("copy");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x",
+            copy.to_str().unwrap(),
+        ],
+    );
+    let record = CopyRecord {
+        repository: Some(repo.clone()),
+        entry: Some("copy".into()),
+        work_tree: copy.clone(),
+    };
+    (repo, copy, record)
+}
+
+fn listed(repo: &Path) -> (String, String) {
+    (
+        plain_git(repo, &["worktree", "list", "--porcelain"]),
+        plain_git(
+            repo,
+            &["branch", "--list", "--format=%(refname:short)", "intent/x"],
+        ),
+    )
+}
+
+#[tokio::test]
+async fn a_clean_worktree_is_removed_and_its_branch_kept() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::Removed
+    );
+    assert!(!copy.exists());
+    let (worktrees, branch) = listed(&repo);
+    assert!(!worktrees.contains("copy"), "{worktrees}");
+    assert_eq!(branch, "intent/x");
+    assert!(tmp.path().join("unit").is_dir());
+}
+
+#[tokio::test]
+async fn a_worktree_with_an_untracked_file_is_not_clean() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::write(copy.join("new.txt"), "new\n").unwrap();
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotClean
+    );
+    assert!(copy.join("new.txt").is_file());
+    let (worktrees, branch) = listed(&repo);
+    assert!(worktrees.contains("copy"), "{worktrees}");
+    assert_eq!(branch, "intent/x");
+}
+
+#[tokio::test]
+async fn a_worktree_with_a_staged_change_is_not_clean() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::write(copy.join("a.txt"), "changed\n").unwrap();
+    plain_git(&copy, &["add", "a.txt"]);
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotClean
+    );
+    let (worktrees, branch) = listed(&repo);
+    assert!(worktrees.contains("copy"), "{worktrees}");
+    assert_eq!(branch, "intent/x");
+}
+
+#[tokio::test]
+async fn a_worktree_whose_folder_is_gone_is_gone() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::remove_dir_all(&copy).unwrap();
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::Gone
+    );
+    let (worktrees, branch) = listed(&repo);
+    assert!(worktrees.contains("copy"), "{worktrees}");
+    assert_eq!(branch, "intent/x");
+}
+
+/// The names of the marks in `marks`.
+fn marks_in(marks: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(marks)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn clear(marks: &Path) {
+    for name in marks_in(marks) {
+        std::fs::remove_file(marks.join(name)).unwrap();
+    }
+}
+
+/// An executable script at `path`.
+fn script(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// Moves `file`'s time to now, so git must read it again to know it is unchanged.
+fn make_racy(file: &Path) {
+    let text = std::fs::read(file).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+#[tokio::test]
+async fn removing_a_clean_worktree_runs_no_hook_and_no_filter() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    plain_git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".gitattributes"), "* filter=planted\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    plain_git(&repo, &["add", ".gitattributes", "a.txt"]);
+    plain_git(&repo, &["commit", "-q", "-m", "first"]);
+    let filter = tmp.path().join("clean-filter");
+    script(
+        &filter,
+        &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+    );
+    plain_git(
+        &repo,
+        &["config", "filter.planted.clean", filter.to_str().unwrap()],
+    );
+    for hook in ["post-checkout", "reference-transaction"] {
+        script(
+            &repo.join(".git/hooks").join(hook),
+            &format!("echo x >> '{}'", marks.join(hook).display()),
+        );
+    }
+    // The positive control: the test's own git runs every plant.
+    let copy = tmp.path().join("unit").join("copy");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    plain_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "intent/x",
+            copy.to_str().unwrap(),
+        ],
+    );
+    make_racy(&copy.join("a.txt"));
+    plain_git(&copy, &["status", "--porcelain"]);
+    assert_eq!(
+        marks_in(&marks),
+        ["filter", "post-checkout", "reference-transaction"]
+    );
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    let record = CopyRecord {
+        repository: Some(repo.clone()),
+        entry: Some("copy".into()),
+        work_tree: copy.clone(),
+    };
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::Removed
+    );
+    assert_eq!(marks_in(&marks), Vec::<String>::new());
+    assert!(!copy.exists());
+}
+
+#[tokio::test]
+async fn a_planted_info_attributes_keeps_the_copy_unchecked() {
+    let tmp = TempDir::new().unwrap();
+    let marks = tmp.path().join("marks");
+    std::fs::create_dir(&marks).unwrap();
+    let (repo, copy, record) = repo_with_copy(tmp.path());
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=planted2\n").unwrap();
+    let filter = tmp.path().join("clean-filter");
+    script(
+        &filter,
+        &format!("echo x >> '{}'\ncat", marks.join("filter").display()),
+    );
+    plain_git(
+        &repo,
+        &["config", "filter.planted2.clean", filter.to_str().unwrap()],
+    );
+    // The positive control: the test's own git runs the filter on an add.
+    std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+    plain_git(&repo, &["add", "b.txt"]);
+    assert_eq!(marks_in(&marks), ["filter"]);
+    clear(&marks);
+    make_racy(&copy.join("a.txt"));
+    assert_eq!(
+        remove_worktree_if_clean(&record).await.unwrap(),
+        CleanRemoval::NotChecked
+    );
+    assert!(copy.join("a.txt").is_file());
+    assert_eq!(marks_in(&marks), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_copy_the_guard_refuses_is_not_checked() {
+    for case in ["worktree config", "another entry"] {
+        let tmp = TempDir::new().unwrap();
+        let (repo, copy, record) = repo_with_copy(tmp.path());
+        match case {
+            "worktree config" => {
+                plain_git(&repo, &["config", "extensions.worktreeConfig", "true"]);
+            }
+            _ => {
+                let other = tmp.path().join("other");
+                plain_git(
+                    &repo,
+                    &[
+                        "worktree",
+                        "add",
+                        "-q",
+                        "-b",
+                        "intent/y",
+                        other.to_str().unwrap(),
+                    ],
+                );
+                let named = std::fs::read_to_string(other.join(".git")).unwrap();
+                std::fs::write(copy.join(".git"), named).unwrap();
+            }
+        }
+        assert_eq!(
+            remove_worktree_if_clean(&record).await.unwrap(),
+            CleanRemoval::NotChecked,
+            "{case}"
+        );
+        assert!(copy.join("a.txt").is_file(), "{case}");
+    }
+}

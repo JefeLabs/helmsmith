@@ -66,13 +66,23 @@ pub struct CopyRow {
     pub ord: i64,
     /// When its folder was removed, or found gone; `None` while it is live.
     pub removed_at: Option<DateTime<Utc>>,
+    /// Why its removal kept it, in a sentence; `None` when no removal did.
+    pub kept: Option<String>,
+}
+
+/// What `working_copies.kept_json` holds: the last refusal of a copy's
+/// removal, by its code and its sentence.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    code: String,
+    sentence: String,
 }
 
 /// The columns a copy is read from.
 macro_rules! copy_columns {
     () => {
         "id, intent_id, work_session_id, repo_id, name, path, branch, base, ord, created_at, \
-         last_used_at, git_entry, removed_at"
+         last_used_at, git_entry, removed_at, kept_json"
     };
 }
 
@@ -195,7 +205,7 @@ impl RowSources {
 
 /// Marks the copies `ids` removed at `at` on `conn`, which is in a
 /// transaction. A copy marked already keeps its first time.
-async fn mark_removed_in(
+pub(crate) async fn mark_removed_in(
     conn: &mut SqliteConnection,
     ids: &[WorkingCopyId],
     at: DateTime<Utc>,
@@ -235,6 +245,12 @@ fn copy_from_row(r: &SqliteRow) -> Result<CopyRow, StoreError> {
         git_entry: r.try_get("git_entry")?,
         ord: r.try_get("ord")?,
         removed_at: opt_ts(r, "removed_at")?,
+        // A refusal this build cannot read says nothing: it is a note, never
+        // a reason to fail the read of the copy.
+        kept: r
+            .try_get::<Option<String>, _>("kept_json")?
+            .and_then(|json| serde_json::from_str::<Kept>(&json).ok())
+            .map(|kept| kept.sentence),
     })
 }
 
@@ -335,6 +351,19 @@ pub trait WorkingCopyRows {
         &self,
         ids: &[WorkingCopyId],
         at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Records why the removal of copy `id` kept it: `code` and the
+    /// `sentence` a person reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    async fn mark_copy_kept(
+        &self,
+        id: WorkingCopyId,
+        code: &str,
+        sentence: &str,
     ) -> Result<(), StoreError>;
 
     /// Sets the time every live copy of `unit` was last used to `at`, and
@@ -547,6 +576,25 @@ impl WorkingCopyRows for Store {
         let mut tx = self.begin_write().await?;
         mark_removed_in(&mut tx, ids, at).await?;
         tx.commit().await?;
+        Ok(())
+    }
+
+    async fn mark_copy_kept(
+        &self,
+        id: WorkingCopyId,
+        code: &str,
+        sentence: &str,
+    ) -> Result<(), StoreError> {
+        let kept = serde_json::to_string(&Kept {
+            code: code.to_owned(),
+            sentence: sentence.to_owned(),
+        })
+        .map_err(corrupt)?;
+        sqlx::query("UPDATE working_copies SET kept_json = ? WHERE id = ?")
+            .bind(kept)
+            .bind(id.to_string())
+            .execute(self.writer())
+            .await?;
         Ok(())
     }
 

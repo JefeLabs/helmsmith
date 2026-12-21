@@ -596,7 +596,7 @@ pub use set_brief::{
     SANDBOX_SET_COMMIT,
 };
 pub use set_brief::{meta_sentence, sandbox_others, unshared_sentences};
-pub use sets::SetPlan;
 pub use sets::{could_not_start, named_repo_of_start, read_named_repo, set_start_error};
+pub use sets::{kept_sentence, CopyRemoval, SetPlan, NOT_CHECKED, NOT_CLEAN};
 pub use sign_in_sessions::AgentServiceSessions;
 use turn_parts::TurnParts;

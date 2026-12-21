@@ -201,6 +201,18 @@ pub enum MergeHow {
     MergedByMe,
 }
 
+/// `POST /v1/intents/{id}/flow-run`: the flow to run, the revision it was
+/// read at (`null` for the current one), and the goal it runs under (none
+/// yet).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StartFlowRunRequest {
+    pub flow_id: String,
+    pub revision: Option<String>,
+    pub goal_id: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

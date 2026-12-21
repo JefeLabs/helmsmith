@@ -650,14 +650,42 @@ impl IntentService {
         if intent.state != IntentState::Sent {
             return Err(wrong_state_or_phase(&intent, "sent"));
         }
+        if let Some(guard) = self.resolve_guard() {
+            match guard.may_resolve(&intent).await {
+                Ok(()) => {}
+                Err(GuardRefusal::Live(sentence)) => {
+                    return Err(IntentError::FlowRunning(sentence))
+                }
+                Err(GuardRefusal::Store(e)) => return Err(IntentError::Store(e)),
+            }
+        }
         intent.state = IntentState::Resolved;
         intent.resolved_at = Some(Utc::now());
         touch(&mut intent);
         self.inner.store.save_intent(&intent).await?;
         self.publish_updated(&intent);
+        if intent.flow_run_id.is_some() {
+            self.remove_integration_copies(id).await;
+        }
         drop(reservation);
         self.kick_scheduler();
         Ok(intent)
+    }
+
+    /// The clean integration copies of a flow run's intent, removed once it
+    /// is resolved; a copy with changes, or one that could not be checked,
+    /// is kept with its sentence. A failure is logged by its code with the
+    /// intent's id, and never fails the resolve.
+    async fn remove_integration_copies(&self, id: IntentId) {
+        let removed = self
+            .inner
+            .agents
+            .remove_clean_unit_copies(helmsmith_kernel::paths::UnitKey::Intent(id))
+            .await;
+        if let Err(e) = removed {
+            let (_, code) = e.status_and_code();
+            tracing::warn!(intent_id = %id, code, "the integration copies of a resolved intent could not be removed");
+        }
     }
 
     /// The stored agent defaults (see [`Store::agent_defaults`]), with a

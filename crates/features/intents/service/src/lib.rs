@@ -283,6 +283,8 @@ pub(crate) struct Inner {
     pub(crate) agent_defaults: AsyncMutex<()>,
     /// The model warnings this service gave (its polish passes').
     pub(crate) model_notes: ModelNotes,
+    /// What every resolve asks first (a flow run's guard).
+    pub(crate) resolve_guard: Mutex<Option<Arc<dyn flow_start::ResolveGuard>>>,
     /// Runs at the beginning of every start (see [`IntentService::set_start_hook`]).
     #[cfg(feature = "test-util")]
     pub(crate) start_hook: Mutex<Option<StartHook>>,
@@ -350,6 +352,7 @@ impl IntentService {
                 dependencies: AsyncMutex::new(()),
                 agent_defaults: AsyncMutex::new(()),
                 model_notes: ModelNotes::default(),
+                resolve_guard: Mutex::new(None),
                 #[cfg(feature = "test-util")]
                 start_hook: Mutex::new(None),
                 #[cfg(feature = "test-util")]
@@ -519,6 +522,7 @@ impl IntentService {
 pub mod brief;
 mod error;
 mod execution;
+mod flow_start;
 mod intent_polish;
 mod lifecycle;
 pub mod polish;
@@ -545,5 +549,6 @@ pub use execution::close_after_turn;
 pub(crate) use execution::StartFailure;
 #[allow(unused_imports)]
 use execution::{state_text, wrong_state_or_phase};
+pub use flow_start::{FlowStart, GuardRefusal, ResolveGuard, UnitCopy, UnitMade};
 #[allow(unused_imports)]
 pub use lifecycle::*;

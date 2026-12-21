@@ -11,6 +11,7 @@
 
 mod drive;
 mod error;
+mod start;
 mod timer;
 mod view;
 
@@ -23,7 +24,7 @@ use helmsmith_kernel::clock::WallClock;
 use helmsmith_kernel::events::EventBus;
 use helmsmith_kernel::store::Store;
 use helmsmith_kernel::tasks::TaskScope;
-use helmsmith_protocol::flow_run::FlowRun;
+use helmsmith_protocol::flow_run::{FlowRun, RunCopy};
 use helmsmith_protocol::ids::{FlowRunId, IntentId};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
@@ -33,6 +34,7 @@ use crate::FlowsService;
 
 use self::drive::Outbox;
 pub use self::error::{FlowRunError, RUN_UNREADABLE};
+pub use self::start::FLOW_RUNNING;
 pub use crate::engine::NewRun;
 
 /// What flow runs are made of. `flows` and `intents` are used by a run's
@@ -108,8 +110,29 @@ impl FlowRuns {
     pub async fn get(&self, id: FlowRunId, nodes: bool) -> Result<FlowRun, FlowRunError> {
         match self.parts().store.read_run(id).await? {
             None => Err(FlowRunError::RunNotFound(id)),
-            Some(read) => Ok(self.view_of(read, nodes)),
+            Some(read) => self.with_copies(self.view_of(read, nodes)).await,
         }
+    }
+
+    /// `run` with its intent's integration copies and the run's branch.
+    async fn with_copies(&self, mut run: FlowRun) -> Result<FlowRun, FlowRunError> {
+        let Some(intents) = &self.parts().intents else {
+            return Ok(run);
+        };
+        run.copies = intents
+            .unit_copies(run.intent_id)
+            .await?
+            .into_iter()
+            .map(|copy| RunCopy {
+                name: copy.name,
+                branch: copy.branch,
+                base: copy.base,
+                removed: copy.removed,
+                kept: copy.kept,
+            })
+            .collect();
+        run.branch = run.copies.first().map(|copy| copy.branch.clone());
+        Ok(run)
     }
 
     /// The intent's runs, newest first.
@@ -119,10 +142,11 @@ impl FlowRuns {
     /// `Store`.
     pub async fn of_intent(&self, intent: IntentId) -> Result<Vec<FlowRun>, FlowRunError> {
         let reads = self.parts().store.runs_of_intent(intent).await?;
-        Ok(reads
-            .into_iter()
-            .map(|read| self.view_of(read, false))
-            .collect())
+        let mut runs = Vec::with_capacity(reads.len());
+        for read in reads {
+            runs.push(self.with_copies(self.view_of(read, false)).await?);
+        }
+        Ok(runs)
     }
 
     /// Runs `check_numbers` (refused `NotRunnable`), writes the run's first

@@ -391,6 +391,44 @@ impl FlowsService {
         }
     }
 
+    /// The flow `id` for a run: its current record, refused `FlowChanged`
+    /// when `revision` is given and names neither the current revision nor
+    /// a commit of META whose file equals it.
+    ///
+    /// # Errors
+    ///
+    /// `FlowNotFound`; `FlowChanged`; git's and the store's.
+    pub async fn for_run(
+        &self,
+        id: &FlowId,
+        revision: Option<&str>,
+    ) -> Result<FlowRecord, FlowsError> {
+        let record = self.get(id).await?;
+        let Some(revision) = revision else {
+            return Ok(record);
+        };
+        if record.revision == revision {
+            return Ok(record);
+        }
+        let Some(repo) = self.meta().await? else {
+            return Err(FlowsError::FlowChanged);
+        };
+        if !helmsmith_kernel::git::is_commit_id(revision) || record.place == FlowPlace::Runtime {
+            return Err(FlowsError::FlowChanged);
+        }
+        let git = MetaGit::open(&repo.path).await?;
+        if git.commit_of(revision).await?.is_none() {
+            return Err(FlowsError::FlowChanged);
+        }
+        let then = git.blob_at(revision, &id.path()).await?;
+        let now = git.blob_at(&record.revision, &id.path()).await?;
+        if then.is_some() && then == now {
+            Ok(record)
+        } else {
+            Err(FlowsError::FlowChanged)
+        }
+    }
+
     /// What the flows are kept from now, read whole, for after a write: the
     /// refs and the folder as they are. What cannot be read counts as none.
     async fn seen_now(&self) -> Seen {

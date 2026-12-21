@@ -36,13 +36,17 @@ fn variant(e: &IntentError) -> &'static str {
         IntentError::NeedsSourceControl => "NeedsSourceControl",
         IntentError::ProgramUnavailable(_) => "ProgramUnavailable",
         IntentError::ProgramHeld(_) => "ProgramHeld",
+        IntentError::DependenciesUnresolved => "DependenciesUnresolved",
+        IntentError::FlowNeedsSourceControl(_) => "FlowNeedsSourceControl",
+        IntentError::FlowIsolation(_) => "FlowIsolation",
+        IntentError::FlowRunning(_) => "FlowRunning",
         IntentError::Service(_) => "Service",
         IntentError::Store(_) => "Store",
         IntentError::Panicked => "Panicked",
     }
 }
 
-const VARIANTS: [&str; 23] = [
+const VARIANTS: [&str; 27] = [
     "NotFound",
     "RepoNotFound",
     "AgentNotFound",
@@ -63,6 +67,10 @@ const VARIANTS: [&str; 23] = [
     "NeedsSourceControl",
     "ProgramUnavailable",
     "ProgramHeld",
+    "DependenciesUnresolved",
+    "FlowNeedsSourceControl",
+    "FlowIsolation",
+    "FlowRunning",
     "Service",
     "Store",
     "Panicked",
@@ -220,6 +228,28 @@ fn refusal_cases_apart() -> Vec<(IntentError, StatusCode, &'static str)> {
             "program_unavailable",
         ),
         (IntentError::ProgramHeld(held), S::CONFLICT, "program_held"),
+        (
+            IntentError::DependenciesUnresolved,
+            S::CONFLICT,
+            "dependencies_unresolved",
+        ),
+        (
+            IntentError::FlowNeedsSourceControl("shop-docs".into()),
+            S::CONFLICT,
+            "needs_source_control",
+        ),
+        (
+            IntentError::FlowIsolation("Strands Box"),
+            S::CONFLICT,
+            "flow_isolation",
+        ),
+        (
+            IntentError::FlowRunning(
+                "This intent's flow is still running. Stop the run first.".into(),
+            ),
+            S::CONFLICT,
+            "flow_running",
+        ),
         (
             IntentError::InvalidRepositories,
             S::BAD_REQUEST,

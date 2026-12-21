@@ -147,6 +147,7 @@ fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
         git_entry: copy.git_entry.clone(),
         ord: copy.ord,
         removed_at: None,
+        kept: None,
     }
 }
 
