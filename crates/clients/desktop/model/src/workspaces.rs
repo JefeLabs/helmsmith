@@ -2366,6 +2366,16 @@ mod tests {
 
     use super::*;
 
+    /// The app's Workspace files and folders in its home are the home's
+    /// own, so a move copies them.
+    #[test]
+    fn the_workspaces_files_are_the_home_s_own() {
+        use helmsmith_protocol::daemon::{home_entry, HomeEntry};
+        for name in [WORKSPACES_FILE, SET_ASIDE_FILE, WORKSPACES_FOLDER] {
+            assert_eq!(home_entry(name), Some(HomeEntry::Whole), "{name}");
+        }
+    }
+
     const UNREADABLE: &str = "{not json";
     const FRESH: &str = r#"{"version": 1, "workspaces": []}"#;
     const HELD: &str = "The list of Workspaces could not be read or set aside (";

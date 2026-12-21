@@ -112,3 +112,23 @@ fn open_lock_file(app_home: &Path, path: &Path) -> io::Result<File> {
     }
     crate::atomic_file::open_private_lock(path)
 }
+
+#[cfg(test)]
+mod tests {
+    use helmsmith_protocol::daemon::{home_entry, HomeEntry};
+
+    /// The app's files in its home are the home's own, so a move copies
+    /// them.
+    #[test]
+    fn the_app_s_files_are_the_home_s_own() {
+        for name in [
+            super::APP_LOCK_FILE,
+            crate::app_state::APP_STATE_FILE_NAME,
+            crate::layout_store::LAYOUT_FILE_NAME,
+            crate::layout_store::WINDOW_FILE_NAME,
+            crate::settings::SETTINGS_FILE_NAME,
+        ] {
+            assert_eq!(home_entry(name), Some(HomeEntry::Whole), "{name}");
+        }
+    }
+}

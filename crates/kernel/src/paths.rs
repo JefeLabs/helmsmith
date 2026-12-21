@@ -93,7 +93,7 @@ impl Paths {
     }
 
     pub fn db_path(&self) -> PathBuf {
-        self.home.join("smithagents.db")
+        self.home.join(helmsmith_protocol::daemon::STATE_DATABASE)
     }
 
     /// Sibling plugin cache database (`<home>/smithagents-cache.db`).
@@ -469,6 +469,168 @@ pub fn home_as_tilde(text: &str, home: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The constants `Paths` joins to the home, by the name its source
+    /// writes them with.
+    const NAMED: [(&str, &str); 6] = [
+        ("MOVED_TO", helmsmith_protocol::daemon::MOVED_TO),
+        ("MOVED_FROM", helmsmith_protocol::daemon::MOVED_FROM),
+        (
+            "WORKTREES_FOLDER",
+            helmsmith_protocol::daemon::WORKTREES_FOLDER,
+        ),
+        (
+            "CONTAINERS_FOLDER",
+            helmsmith_protocol::daemon::CONTAINERS_FOLDER,
+        ),
+        (
+            "SANDBOXES_FOLDER",
+            helmsmith_protocol::daemon::SANDBOXES_FOLDER,
+        ),
+        ("STATE_DATABASE", helmsmith_protocol::daemon::STATE_DATABASE),
+    ];
+
+    /// Each argument of a `.join(…)` on `self.home` in `source` (its code
+    /// before its tests) whose name is not a home's own
+    /// ([`helmsmith_protocol::daemon::home_entry`]), or is neither a
+    /// literal nor a constant of [`NAMED`].
+    fn joins_not_owned(source: &str) -> Vec<String> {
+        let code = source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or(source);
+        let mut found = Vec::new();
+        for (at, _) in code.match_indices("self.home") {
+            let rest = code[at + "self.home".len()..].trim_start();
+            let Some(rest) = rest.strip_prefix(".join(") else {
+                continue;
+            };
+            let argument = rest.split(')').next().unwrap_or_default().trim();
+            let last = argument.rsplit("::").next().unwrap_or(argument);
+            let name = argument
+                .strip_prefix('"')
+                .and_then(|text| text.strip_suffix('"'))
+                .or_else(|| NAMED.iter().find(|(n, _)| *n == last).map(|(_, v)| *v));
+            if name
+                .and_then(helmsmith_protocol::daemon::home_entry)
+                .is_none()
+            {
+                found.push(argument.to_owned());
+            }
+        }
+        found
+    }
+
+    /// The names joined to a home in `source`: each `<…home>.join("<name>")`
+    /// (`home`, `self.home`, `app_home`, `home()`…), the name's first part.
+    /// The person's own home (`user_home`, a name starting with `.`) and the
+    /// sandbox tool's (`box_home`) are not a home of ours.
+    fn names_joined_to_a_home(source: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for (at, _) in source.match_indices(".join(\"") {
+            let before = source[..at].trim_end();
+            let before = before.strip_suffix("()").unwrap_or(before);
+            let start = before
+                .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .map_or(0, |i| i + 1);
+            let receiver = &before[start..];
+            let ours = receiver == "home"
+                || (receiver.ends_with("_home") && !["user_home", "box_home"].contains(&receiver));
+            let rest = &source[at + ".join(\"".len()..];
+            let name = rest.split('"').next().unwrap_or_default();
+            let first = name.split('/').next().unwrap_or_default();
+            if ours && !first.starts_with('.') {
+                found.push(first.to_owned());
+            }
+        }
+        found
+    }
+
+    /// The Rust files under each `src` folder of `dir`, but test files.
+    fn source_files(dir: &Path, in_src: bool, found: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() && name != "target" {
+                source_files(&path, in_src || name == "src", found);
+            } else if in_src && path.extension().is_some_and(|ext| ext == "rs") {
+                let name = name.to_string_lossy();
+                let a_test = name == "tests.rs" || name.ends_with("_tests.rs");
+                if !a_test && !path.components().any(|part| part.as_os_str() == "tests") {
+                    found.push(path);
+                }
+            }
+        }
+    }
+
+    /// What the daemon and the app write in a home beside what `Paths`
+    /// names is the home's own too, so a move copies it: a name joined to
+    /// a home anywhere in the product's code and not in the list fails
+    /// here.
+    #[test]
+    fn every_name_joined_to_a_home_is_the_home_s_own() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        source_files(&crates, false, &mut files);
+        assert!(files.len() > 100, "the product's code was not found");
+        let mut not_owned = Vec::new();
+        let mut seen = 0;
+        for file in &files {
+            let source = std::fs::read_to_string(file).unwrap();
+            let code = source
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(&source);
+            for name in names_joined_to_a_home(code) {
+                seen += 1;
+                if helmsmith_protocol::daemon::home_entry(&name).is_none() {
+                    let file = file.strip_prefix(&crates).unwrap_or(file);
+                    not_owned.push(format!("{}: {name}", file.display()));
+                }
+            }
+        }
+        assert!(seen > 20, "too few joins found: {seen}");
+        assert!(not_owned.is_empty(), "not a home's own: {not_owned:?}");
+        // The controls: what is a home's, and what is not.
+        assert_eq!(
+            names_joined_to_a_home(
+                "a.home.join(\"x\") app_home()\n .join(\"y/z\") home.join(\".local\") \
+                 box_home.join(\"w\") user_home.join(\"v\") tmp.join(\"u\")"
+            ),
+            ["x", "y"]
+        );
+    }
+
+    /// Every entry `Paths` places in the home is the home's own, so a move
+    /// copies it: a new one not in the list fails here.
+    #[test]
+    fn every_entry_paths_names_is_the_home_s_own() {
+        let found = joins_not_owned(include_str!("paths.rs"));
+        assert!(found.is_empty(), "not a home's own: {found:?}");
+        let paths = Paths {
+            home: PathBuf::from("/path/to/home"),
+        };
+        let cache = paths.plugin_cache_db_path();
+        let name = cache.file_name().unwrap().to_str().unwrap();
+        assert!(
+            helmsmith_protocol::daemon::home_entry(name).is_some(),
+            "{name}"
+        );
+        // The controls: a join the list does not hold is found, and so is
+        // one this test cannot read.
+        assert_eq!(
+            joins_not_owned("fn x(&self) { self.home\n    .join(\"elsewhere\") }"),
+            ["\"elsewhere\""]
+        );
+        assert_eq!(
+            joins_not_owned("fn x(&self) { self.home.join(OTHER) }"),
+            ["OTHER"]
+        );
+        assert!(joins_not_owned("fn x(&self) { self.home.join(daemon::MOVED_TO) }").is_empty());
+    }
 
     #[test]
     fn layout_and_markers() {

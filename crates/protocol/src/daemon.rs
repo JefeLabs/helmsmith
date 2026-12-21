@@ -356,6 +356,92 @@ pub const AGENT_WRITABLE_FOLDERS: [&str; 3] =
     [WORKTREES_FOLDER, CONTAINERS_FOLDER, SANDBOXES_FOLDER];
 /// The file in a home's `run/` folder whose lock a running daemon holds.
 pub const INSTANCE_LOCK_FILE: &str = "daemon.lock";
+/// A home's state database. Its name is kept from before the rename.
+pub const STATE_DATABASE: &str = "smithagents.db";
+/// A home's plugin cache database, beside the state database.
+pub const CACHE_DATABASE: &str = "smithagents-cache.db";
+
+/// How much of a top-level entry of a home is the home's own
+/// ([`home_entry`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeEntry {
+    /// The whole entry.
+    Whole,
+    /// Only these entries inside the folder: the rest is other tools'.
+    Only(&'static [&'static str]),
+}
+
+/// The top-level entries of a home that are its own, by name, but the
+/// databases and the app's files ([`home_entry`]): what the daemon's
+/// `Paths` names, and what other code of the daemon and the app writes
+/// beside it. The old home's folder ([`OLD_HOME_FOLDER`]) is shared with
+/// other tools, so a name not here is theirs.
+const OWN_ENTRIES: &[(&str, HomeEntry)] = &[
+    (MOVED_TO, HomeEntry::Whole),
+    (MOVED_FROM, HomeEntry::Whole),
+    ("run", HomeEntry::Whole),
+    (WORKTREES_FOLDER, HomeEntry::Whole),
+    (CONTAINERS_FOLDER, HomeEntry::Whole),
+    (SANDBOXES_FOLDER, HomeEntry::Whole),
+    ("operations", HomeEntry::Whole),
+    ("plugins", HomeEntry::Whole),
+    ("cache", HomeEntry::Whole),
+    ("tmp", HomeEntry::Whole),
+    ("clone-templates", HomeEntry::Whole),
+    ("agy-home", HomeEntry::Whole),
+    ("agy-plan", HomeEntry::Whole),
+    // Other tools keep their own logs here too.
+    ("logs", HomeEntry::Only(&["agy"])),
+    ("secrets.toml", HomeEntry::Whole),
+    // What an older build left when a write of secrets.toml stopped.
+    ("secrets.toml.tmp", HomeEntry::Whole),
+    // The sign-in folders.
+    ("claude-config", HomeEntry::Whole),
+    ("codex-home", HomeEntry::Whole),
+    // The sandbox tool's own home.
+    ("box", HomeEntry::Whole),
+    // The private mise root.
+    ("mise", HomeEntry::Whole),
+    // A move's backups.
+    ("backups", HomeEntry::Whole),
+    // The app's feedback drafts, and the daemons it installs on other
+    // machines.
+    ("feedback", HomeEntry::Whole),
+    ("daemons", HomeEntry::Whole),
+    // The daemon's program, where a home is another machine's.
+    ("bin", HomeEntry::Whole),
+    ("bin.new", HomeEntry::Whole),
+    ("bin.old", HomeEntry::Whole),
+    ("bin.part", HomeEntry::Whole),
+    ("bin.unconfirmed", HomeEntry::Whole),
+];
+/// The app's lock file in its home.
+const APP_LOCK_FILE: &str = "app.lock";
+/// What starts the name of each of the app's other files and folders in
+/// its home.
+const APP_PREFIX: &str = "app-";
+/// What SQLite keeps beside a database.
+const DATABASE_SIDE_FILES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// How much of the top-level entry `name` of a home is the home's own:
+/// the databases and what SQLite keeps beside them, the app's files
+/// (`app.lock` and every `app-` name), and the entries the daemon writes.
+/// `None` for any other name: another tool's, since the old home's folder
+/// is shared with other tools.
+#[must_use]
+pub fn home_entry(name: &str) -> Option<HomeEntry> {
+    let database = [STATE_DATABASE, CACHE_DATABASE].iter().any(|db| {
+        name.strip_prefix(db)
+            .is_some_and(|rest| rest.is_empty() || DATABASE_SIDE_FILES.contains(&rest))
+    });
+    if database || name == APP_LOCK_FILE || name.starts_with(APP_PREFIX) {
+        return Some(HomeEntry::Whole);
+    }
+    OWN_ENTRIES
+        .iter()
+        .find(|(own, _)| *own == name)
+        .map(|(_, entry)| *entry)
+}
 
 /// What the home is resolved from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -635,6 +721,81 @@ pub fn read_lockfile(home: &Path) -> io::Result<Option<DaemonInfo>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A home's own entries are known by name; every other name, the other
+    /// tools' that share the old home's folder above all, is not.
+    #[test]
+    fn a_home_s_own_entries_are_known_and_others_are_not() {
+        let databases = [STATE_DATABASE, CACHE_DATABASE];
+        let mut own: Vec<String> = databases.iter().map(|db| (*db).to_owned()).collect();
+        for db in databases {
+            for side in ["-wal", "-shm", "-journal"] {
+                own.push(format!("{db}{side}"));
+            }
+        }
+        own.extend(
+            [
+                MOVED_TO,
+                MOVED_FROM,
+                "run",
+                WORKTREES_FOLDER,
+                CONTAINERS_FOLDER,
+                SANDBOXES_FOLDER,
+                "operations",
+                "plugins",
+                "cache",
+                "tmp",
+                "clone-templates",
+                "agy-home",
+                "agy-plan",
+                "secrets.toml",
+                "secrets.toml.tmp",
+                "claude-config",
+                "codex-home",
+                "box",
+                "mise",
+                "backups",
+                "feedback",
+                "daemons",
+                "bin",
+                "bin.new",
+                "bin.old",
+                "bin.part",
+                "bin.unconfirmed",
+                "app.lock",
+                "app-settings.json",
+                "app-workspaces.json.unreadable",
+                "app-workspaces",
+            ]
+            .map(str::to_owned),
+        );
+        for name in &own {
+            assert_eq!(home_entry(name), Some(HomeEntry::Whole), "{name}");
+        }
+        assert_eq!(home_entry("logs"), Some(HomeEntry::Only(&["agy"])));
+        for name in [
+            "agents",
+            "avatars",
+            "cli-tools.json",
+            "config",
+            "containers.json",
+            "queue",
+            "sessions",
+            "squads",
+            "state-version.json",
+            "users",
+            "work",
+            "workspaces",
+            "workspaces.json",
+            "clones",
+            "app",
+            "bins",
+            "",
+        ] {
+            assert_eq!(home_entry(name), None, "{name}");
+        }
+        assert_eq!(home_entry(&format!("{STATE_DATABASE}x")), None);
+    }
 
     #[test]
     fn the_version_line_round_trips() {

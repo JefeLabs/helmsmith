@@ -133,8 +133,9 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
             ("/path/to/home/.smithagents:", 1),
         ],
     ),
-    // The old home (`OLD_HOME_FOLDER`, `SMITHAGENTS_HOME`), its resolver and
-    // the move's old paths; the version line of an older daemon.
+    // The old home (`OLD_HOME_FOLDER`, `SMITHAGENTS_HOME`), its databases'
+    // kept names, its resolver and the move's old paths; the version line
+    // of an older daemon.
     (
         "crates/protocol/src/daemon.rs",
         &[
@@ -145,6 +146,8 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
             (r#""/x/bin/smithagentsd""#, 1),
             (r#""SMITHAGENTS_HOME""#, 1),
             (r#""smithagents""#, 1),
+            (r#""smithagents-cache.db""#, 1),
+            (r#""smithagents.db""#, 1),
             (r#""smithagentsd""#, 3),
             ("`SMITHAGENTS_HOME`", 1),
             ("`smithagentsd`", 1),
@@ -207,7 +210,6 @@ const ALLOWED: &[(&str, &[(&str, usize)])] = &[
         &[
             (r#""/state/smithagents-cache.db""#, 1),
             (r#""/state/smithagents.db""#, 1),
-            (r#""smithagents.db""#, 1),
             ("/smithagents-cache.db", 1),
             ("`SMITHAGENTS_HOME`", 1),
         ],
