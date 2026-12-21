@@ -786,8 +786,11 @@ fn numbers_outside_their_range_are_refused_and_never_panic() {
     assert!(check_numbers(checked.flow()).is_empty());
     let sim = Sim::begin(at_bounds);
     assert_eq!(sim.started_steps(), ["a"]);
-    // One past each bound, above and below (flow-spec itself refuses a
-    // count below 1).
+}
+
+#[test]
+fn numbers_one_past_their_bounds_are_refused() {
+    // Above and below (flow-spec itself refuses a count below 1).
     let past_bounds = flow(
         vec![
             trigger("t"),
