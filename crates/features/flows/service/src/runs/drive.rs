@@ -7,6 +7,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
 use helmsmith_kernel::store::{Store, MAX_WARNED_ROWS};
+use helmsmith_protocol::flow_run::RunState;
 use helmsmith_protocol::ids::FlowRunId;
 
 use super::{FlowRunError, FlowRuns};
@@ -43,6 +44,13 @@ pub(crate) struct Outbox {
     draining: bool,
 }
 
+impl Outbox {
+    /// Nothing queued and nobody draining.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.queue.is_empty() && !self.draining
+    }
+}
+
 /// Warns once, by its id and the kind alone, that a stored run cannot be
 /// taken up by this build.
 pub(crate) fn warn_unreadable(store: &Store, id: FlowRunId, why: Unreadable) {
@@ -52,6 +60,11 @@ pub(crate) fn warn_unreadable(store: &Store, id: FlowRunId, why: Unreadable) {
     {
         tracing::warn!(run_id = %id, code = why.code(), "a stored flow run cannot be read");
     }
+}
+
+/// Whether a run in `state` is live.
+fn is_live(state: RunState) -> bool {
+    matches!(state, RunState::Running | RunState::NeedsYou)
 }
 
 /// The step an event is about, for a failure's note, and the attempt it
@@ -187,6 +200,7 @@ impl FlowRuns {
         }
         let ctx = self.ctx().await;
         let before = run.row.version;
+        let was_live = is_live(run.row.state);
         let (step, ended) = ended_by(&event);
         let panics = self.take_panic();
         let mut working = run.clone();
@@ -214,6 +228,11 @@ impl FlowRuns {
         self.keep_size(id, run.stored_bytes);
         self.set_wake(id, wake_of(&run));
         self.publish(&run).await;
+        let live = is_live(run.row.state);
+        self.mark_ended(id, !live);
+        if was_live && !live {
+            self.after_end(id, run.row.intent_id, run.row.state);
+        }
         let outbox = self.outbox_of(id);
         let mut outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
         for action in actions {
@@ -285,13 +304,16 @@ impl FlowRuns {
     /// its claim: what was still queued is delivered by the run's next
     /// caller, and the call under way is not made again.
     pub(crate) async fn deliver(&self, id: FlowRunId) {
-        let outbox = self.outbox_of(id);
-        let Some(mut draining) = Draining::claim(&outbox) else {
-            return;
-        };
-        while let Some(item) = draining.next() {
-            self.call_runner(id, item).await;
+        {
+            let outbox = self.outbox_of(id);
+            let Some(mut draining) = Draining::claim(&outbox) else {
+                return;
+            };
+            while let Some(item) = draining.next() {
+                self.call_runner(id, item).await;
+            }
         }
+        self.forget_if_idle(id);
     }
 
     async fn call_runner(&self, id: FlowRunId, item: Outgoing) {

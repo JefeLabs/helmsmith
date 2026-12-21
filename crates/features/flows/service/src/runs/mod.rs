@@ -11,6 +11,7 @@
 
 mod actions;
 mod drive;
+mod end;
 mod error;
 mod pull_request;
 mod recover;
@@ -19,7 +20,7 @@ mod start;
 mod timer;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use chrono::{DateTime, Utc};
@@ -67,6 +68,9 @@ pub(crate) struct Inner {
     locks: Mutex<HashMap<FlowRunId, Arc<AsyncMutex<()>>>>,
     /// One outbox per run.
     outboxes: Mutex<HashMap<FlowRunId, Arc<Mutex<Outbox>>>>,
+    /// The runs whose last commit ended them, until their entries are
+    /// forgotten.
+    ended: Mutex<HashSet<FlowRunId>>,
     /// Each live run's next wake.
     wakes: Mutex<HashMap<FlowRunId, DateTime<Utc>>>,
     /// Wakes the timer when a wake changes.
@@ -92,6 +96,7 @@ impl FlowRuns {
                 parts,
                 locks: Mutex::default(),
                 outboxes: Mutex::default(),
+                ended: Mutex::default(),
                 wakes: Mutex::default(),
                 wake: Notify::new(),
                 #[cfg(feature = "test-util")]
@@ -241,6 +246,70 @@ impl FlowRuns {
     }
 
     /// The outbox of run `id`.
+    /// Removes the run's lock and outbox from their maps when it has ended,
+    /// nobody holds a clone of either (taken under the maps' mutexes), and
+    /// its outbox is empty and not draining. A later event of it makes new
+    /// ones.
+    pub(crate) fn forget_if_idle(&self, id: FlowRunId) {
+        let inner = &self.inner;
+        let mut ended = inner.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        if !ended.contains(&id) {
+            return;
+        }
+        let mut locks = inner.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut outboxes = inner
+            .outboxes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let lock_idle = locks
+            .get(&id)
+            .is_none_or(|lock| Arc::strong_count(lock) == 1);
+        let outbox_idle = outboxes.get(&id).is_none_or(|outbox| {
+            Arc::strong_count(outbox) == 1
+                && outbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_idle()
+        });
+        if lock_idle && outbox_idle {
+            locks.remove(&id);
+            outboxes.remove(&id);
+            ended.remove(&id);
+        }
+    }
+
+    /// Whether the run's last commit ended it (`true`) or left it live.
+    pub(crate) fn mark_ended(&self, id: FlowRunId, ended: bool) {
+        let mut set = self
+            .inner
+            .ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if ended {
+            set.insert(id);
+        } else {
+            set.remove(&id);
+        }
+    }
+
+    /// How many runs the lock and outbox maps hold, for the tests.
+    #[cfg(feature = "test-util")]
+    pub fn held_runs(&self) -> (usize, usize) {
+        let locks = self
+            .inner
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        let outboxes = self
+            .inner
+            .outboxes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        (locks, outboxes)
+    }
+
     fn outbox_of(&self, id: FlowRunId) -> Arc<Mutex<Outbox>> {
         Arc::clone(
             self.inner

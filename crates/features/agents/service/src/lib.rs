@@ -547,6 +547,7 @@ impl AgentService {
 pub mod agent_files;
 mod agents;
 mod box_sets;
+mod closing;
 mod containers;
 pub mod copy_settings;
 mod error;
@@ -599,6 +600,7 @@ pub use helmsmith_isolation_service::sandbox::{SandboxCode, SandboxRefusal};
 use repos::discard_unsaved;
 // The tests' world (`fixtures::ServiceForTests`) hands a reservation out;
 // nothing else outside this crate sees one.
+pub use closing::CloseAnswer;
 pub use merges::MergeAnswer;
 #[cfg(not(any(test, feature = "test-util")))]
 pub(crate) use reservation::{Reservation, Slot};

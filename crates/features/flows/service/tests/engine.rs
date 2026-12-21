@@ -6,6 +6,7 @@ use common::*;
 use helmsmith_flows_service::engine::{StartReason, StepEvent};
 use helmsmith_flows_service::rows::runs::FlowRunRows;
 use helmsmith_flows_service::runs::FlowRunError;
+use helmsmith_intents_service::rows::intents::IntentRows;
 use helmsmith_protocol::flow_run::{NeedsYouReason, RunState, StepState};
 use serde_json::json;
 
@@ -645,4 +646,49 @@ async fn an_immediate_retry_starts_under_a_deferred_merge() {
     })
     .await;
     assert_eq!(w.run(&run).await.steps[1].state, StepState::Done);
+}
+
+#[tokio::test]
+async fn an_ended_run_leaves_no_lock_or_outbox_behind() {
+    let w = RunWorld::new().await;
+    for _ in 0..20 {
+        let run = w
+            .begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+            .await;
+        w.exit(&run, "a", 1, ok("made")).await;
+        assert_eq!(w.run(&run).await.state, RunState::Done);
+    }
+    assert_eq!(w.runs.held_runs(), (0, 0));
+
+    // A stop under way keeps its run's entries until it returns.
+    let run = w
+        .begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    let held = w.runner.hold_stops();
+    let runs = w.runs.clone();
+    let stopping = tokio::spawn(async move { runs.stop(run.id).await });
+    wait_until("the stop's call", || {
+        w.runner.calls().iter().any(|c| c.starts_with("stop a"))
+    })
+    .await;
+    assert_ne!(w.runs.held_runs(), (0, 0));
+    drop(held);
+    within("the stop", stopping).await.must().must();
+    assert_eq!(w.runs.held_runs(), (0, 0));
+
+    // A failed run forgotten, then retried: new entries, and it goes on.
+    let mut intent = w.store.get_intent(w.intent).await.must().must();
+    intent.state = helmsmith_protocol::intent::IntentState::Sent;
+    w.store.save_intent(&intent).await.must();
+    let run = w
+        .begin(flow(vec![trigger("t"), agent("a")], vec![seq("t", "a")]))
+        .await;
+    w.exit(&run, "a", 1, err("Flaky")).await;
+    assert_eq!(w.run(&run).await.state, RunState::Failed);
+    assert_eq!(w.runs.held_runs(), (0, 0));
+    within("the retry", w.runs.retry(run.id, "a")).await.must();
+    assert!(w.runner.started().iter().any(|s| s.0 == "a" && s.1 == 2));
+    w.exit(&run, "a", 2, ok("made")).await;
+    assert_eq!(w.run(&run).await.state, RunState::Done);
+    assert_eq!(w.runs.held_runs(), (0, 0));
 }

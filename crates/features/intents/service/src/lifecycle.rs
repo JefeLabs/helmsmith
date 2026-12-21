@@ -673,7 +673,8 @@ impl IntentService {
         if intent.state != IntentState::Sent {
             return Err(wrong_state_or_phase(&intent, "sent"));
         }
-        if let Some(guard) = self.resolve_guard() {
+        let guard = self.resolve_guard();
+        if let Some(guard) = &guard {
             match guard.may_resolve(&intent).await {
                 Ok(()) => {}
                 Err(GuardRefusal::Live(sentence)) => {
@@ -691,6 +692,9 @@ impl IntentService {
             self.remove_integration_copies(id).await;
         }
         drop(reservation);
+        if let Some(guard) = &guard {
+            guard.after_resolve(&intent).await;
+        }
         self.kick_scheduler();
         Ok(intent)
     }

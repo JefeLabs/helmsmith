@@ -63,6 +63,10 @@ pub trait ResolveGuard: Send + Sync {
     /// column alone, so a run whose other columns are corrupt is live until
     /// Stop.
     async fn may_resolve(&self, intent: &Intent) -> Result<(), GuardRefusal>;
+
+    /// After `intent` was resolved: the flows' clean-up. Its failures are
+    /// logged by code.
+    async fn after_resolve(&self, _intent: &Intent) {}
 }
 
 /// An intent reserved for a flow run's start: checked, its copies made,

@@ -2,7 +2,7 @@
 //! order; then the intent's integration copies; then, in one transaction,
 //! the intent `Sent` and the run's first rows. And the guard a resolve asks.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use helmsmith_flow_spec::check::check_flow;
@@ -54,9 +54,11 @@ pub(crate) fn run_input(intent: &Intent, copies: &[(&str, &str, &str)]) -> Value
     })
 }
 
-/// The guard a resolve asks: refused while the intent's run is live.
+/// The guard a resolve asks: refused while the intent's run is live; after
+/// a resolve, the step intents of its runs resolved.
 struct RunGuard {
     store: Store,
+    runs: Weak<super::Inner>,
 }
 
 #[async_trait]
@@ -66,6 +68,12 @@ impl ResolveGuard for RunGuard {
             Ok(Some(_)) => Err(GuardRefusal::Live(FLOW_RUNNING.to_owned())),
             Ok(None) => Ok(()),
             Err(e) => Err(GuardRefusal::Store(e)),
+        }
+    }
+
+    async fn after_resolve(&self, intent: &Intent) {
+        if let Some(inner) = self.runs.upgrade() {
+            FlowRuns { inner }.after_intent_resolved(intent.id).await;
         }
     }
 }
@@ -167,6 +175,7 @@ impl FlowRuns {
     pub fn resolve_guard(&self) -> Arc<dyn ResolveGuard> {
         Arc::new(RunGuard {
             store: self.parts().store.clone(),
+            runs: Arc::downgrade(&self.inner),
         })
     }
 }

@@ -215,6 +215,24 @@ async fn config_model_and_effort_override_accepts() {
     assert_eq!(agent.model.as_deref(), Some("claude-opus-4-6"));
 }
 
+/// The step intent `id` once it is resolved, within 10 s.
+async fn until_resolved(
+    s: &StepWorld,
+    id: helmsmith_protocol::ids::IntentId,
+) -> helmsmith_protocol::intent::Intent {
+    tokio::time::timeout(WITHIN, async {
+        loop {
+            let read = s.fx.intents.get(id).await.must();
+            if read.state == IntentState::Resolved {
+                return read;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the step intent was not resolved within 10 s"))
+}
+
 #[tokio::test]
 async fn a_brief_for_a_step_that_moved_on_is_withdrawn() {
     let s = StepWorld::with_steps().await;
@@ -225,8 +243,9 @@ async fn a_brief_for_a_step_that_moved_on_is_withdrawn() {
     let step = s.wait_step_intent(run.intent_id, "a").await;
     s.runs.stop(run.id).await.must();
     slot_freed(&s, other).await;
-    let left = s.fx.intents.get(step).await.must();
-    assert_eq!((left.state, left.agent_id), (IntentState::Complete, None));
+    // Withdrawn, never started; then resolved with its stopped run.
+    let left = until_resolved(&s, step).await;
+    assert_eq!(left.agent_id, None);
     assert_eq!(s.fx.harness.requests().len(), 1, "only the other turn ran");
 }
 
@@ -662,14 +681,17 @@ async fn stop_takes_a_queued_step_intent_out_of_the_queue() {
     );
     let stopped = s.runs.stop(run.id).await.must();
     assert_eq!(stopped.state, RunState::Stopped);
-    assert_eq!(
+    // Out of the queue at once; then resolved with its stopped run.
+    assert_ne!(
         s.fx.intents.get(step).await.must().state,
-        IntentState::Complete
+        IntentState::Queued
     );
+    assert_eq!(until_resolved(&s, step).await.agent_id, None);
     slot_freed(&s, other).await;
     assert_eq!(
         s.fx.intents.get(step).await.must().state,
-        IntentState::Complete
+        IntentState::Resolved,
+        "a freed slot never starts it"
     );
     assert_eq!(s.fx.harness.requests().len(), 1, "only the other turn ran");
 }

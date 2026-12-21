@@ -114,7 +114,7 @@ Once META is named, the flows already kept on the runtime stay listed and are sa
 
 **`fallbackOn: []`** runs: an empty list asks for no fall-through, which is what Helmsmith does. With `fallbackOn` unset, flow-spec falls through on its default set of failures; Helmsmith does not.
 
-This table says what Helmsmith runs once step agents come. Until then, a flow with an `agent` step, a `publish` step or an `approval` is refused before it starts: see [what the engine runs itself](#what-the-engine-runs-itself).
+A `publish` step with an action other than `push-and-open-pr` and `merge-pr` is refused before the run: "Publish steps other than push-and-open-pr are not run by this Helmsmith yet."
 
 ## Starting a run
 
@@ -132,15 +132,7 @@ Then the intent's **integration copies** are made, one in every repository of it
 
 ## What the engine runs itself
 
-The daemon runs the trigger, gates and transforms itself, at once, in the run. Every other step (agents, publish, approvals) goes to a **step runner**, which starts it and reports how it ended.
-
-This Helmsmith has no step runner yet, so a flow with one of these steps is refused before it starts, with its line:
-
-- "Agent steps are not run by this Helmsmith yet."
-- "Publish steps are not run by this Helmsmith yet."
-- "Approvals are not run by this Helmsmith yet."
-
-So today a run can hold triggers, gates and transforms; step agents come next.
+The daemon runs the trigger, gates, transforms and approvals itself, in the run. Agent and publish steps go to the daemon's **step runner**, which starts them and reports how they ended: see [agent steps](#agent-steps) and [publish steps](#publish-steps).
 
 ## How a step's exit is routed
 
@@ -228,6 +220,67 @@ It is refused, before anything is pushed:
 - when the base has commits `origin` has not got: "{name}'s branch {base} has commits that are not on origin. Push them first, so they are not published with the run's work.";
 - for a repository that is public (or may be), until you confirm, on every press: "This repository is public. The run's work will be visible to anyone. Confirm that before opening the pull request."
 
+## Agent steps
+
+Each agent step runs as a **step intent**: an intent of its own, made by the run without polish, titled "{role} · {the intent's title}", with its own slug and branch (`intent/<the intent's slug>--<the step>`). It is read-only for you: changing it answers "Made by the flow {id}. Change the flow, not this intent." Its copies are cut from the run's branch in every repository of the run, with no hook or filter of the repository run on them, and never in a sandbox. It is sent through the queue like any intent, so the queue's slots, limits and program holds apply to it.
+
+- **The model** is the first binding of `accepts` whose model the program offers here; else the step's start fails: "{step} accepts no model {program} offers here." `config.model` and `config.effort` are checked before the run.
+- **A repository with nested repositories** is refused at the step's start: "{step} cannot run here: {repository} holds a nested repository, so its work could not be merged."
+- **The time limit** counts only the agent's turns: never a wait in the queue, a program hold, a wait on you or a merge.
+
+## What a step agent is told
+
+- **The brief** says it is one of several agents working on parts of the intent, which step and part is its own, to commit on its branch in each repository it changes, and not to push or open a pull request: the flow merges its branch and delivers the work. The step's `systemPrompt` and its output contract are added.
+- **The first turn** is "Your part: {role}." with the step's input.
+- **Later turns** say why the step runs again: "Your last attempt at this step ended with {error}. Try again.", "Your work on this step was sent back." with the reason and the findings, or "The person asked for this step to be run again."
+- **Your guidance**, given at an approval, ends every later turn: "Guidance from the person: …".
+- **The `NEEDS YOU:` line.** An agent that needs you to decide something ends its message with one line that begins `NEEDS YOU:` and asks it.
+
+## When a step ends
+
+- **A turn's end.** When a turn ends, its last message is the step's output, unless its last line begins `NEEDS YOU:`: then the step waits on you, with the question as its item ("{step}'s agent asks for you in its chat." when the line is empty). Your answer in the agent's chat is its next turn, judged the same way.
+- **`AgentStopped`**: "{step}'s agent stopped before its part was done." (its turn died, or a restart cut it short) or "{step}'s agent was closed before its part was done." A turn the flow stops itself (Stop, a time limit, Run step again) ends with the line "The flow stopped this step." and leaves its agent open to you.
+- **Outputs.** A text output is cut at 256,000 characters, with a marker saying how many were left out; a JSON output is at most 1 MB ("{step}'s output is {n} bytes; a JSON output may be at most 1 MB."). The output is masked as all agent text is.
+- **Step done** ends the step with the agent's last reply, which is not judged by the `NEEDS YOU:` rule; it is refused while the agent's turn runs. **Run step again** stops the agent's turn and sends it the next one.
+- **Retries and send-backs** are new turns of the same agent, in the same copies. A new agent is made only when the step's agent was closed; it is told its part, its input and the attempt's line.
+
+## Merges
+
+A step's work is merged into the run's branch only once its success is accepted: its output checked by its contract, and, when it has an approval, approved.
+
+- **The merge** is a merge commit in every repository the step changed, with the message "flow {flow}: merge step {step}"; one merge at a time per repository; never a rebase.
+- **No program of the repository runs:** no hook, filter or merge driver, one its configuration names included; git's own text merge is used for every file. A branch with a nested repository is not merged.
+- **Only the run's own commits.** A commit `origin` has not got is the run's own unless another ref also reaches it: another local branch, a tag, the stash, or another remote's branch, or the reflog of a local branch or of the stash. Two things stay out of reach: a repository with reflogs turned off is checked by its refs alone, and a branch you deleted or a detached `HEAD` of yours is not seen.
+- **`MergeConflict`**: "{step} could not be merged into {branch} in {repository}: the same lines changed in another step." It is routed only by an error edge that names it, an error edge that names none, or `onError: continue`; otherwise the step waits on you, its output held, with two actions: ask the agent (`ask_agent`), which tells it "Merge {branch} into your branch in {repository}, resolve the conflicts, and commit.", and I merged it (`merged_by_me`), which checks the run's branch again ("{step}'s branch is not merged into {branch} in {repository} yet.").
+- **`MergeRefused`**: "{step}'s branch in {repository} holds commits that are not on origin and are not this run's own, so it was not merged.", "{repository} could not be merged without running its own programs, so {step} was not merged." or "{repository} has no git identity for the merge, so {step} was not merged." **Retry** from it merges again without a new turn.
+- **`onError: continue`** leaves the work on the step's branch: "{step}'s work was not merged: it stays on its own branch."
+- **A copy with changes, or a merge left unfinished,** holds the step on you: "{step} could not be merged into {branch} in {repository}: its integration copy has changes that are not committed." or "… a merge there was left unfinished."
+
+## Approvals
+
+A step with the `approval` tag waits on you once it succeeds ("Approve {step} of {flow}"), with its output, the role the tag names, the guidance fields it asks for, and its deadline, `slaMs` after it began to wait. An agent step's changed files are its branch against its base.
+
+- **Approve** merges an agent step's work and goes on; each guidance field is kept and given to later turns.
+- **Reject**, or the deadline ("No one decided within {hours} hours."), merges nothing: the run's branch is left as it was, and the work stays on the step's branch. The step's reject exit is routed with your guidance as its reason, or "The person turned this down." A later approval of the same step merges its earlier attempts' commits too.
+- **Guidance** names only the approval's fields ("{step} asks for no {field}."), and gives each required one ("{step} needs {field}.").
+- **Where Helmsmith differs from flow-spec:** the step's errors are routed by the step's own error edges; the reject counter is the step's own, so a gate with the tag shares one counter for its rejects and its approval's; a reject's reason is your guidance; a text output is cut as above, where flow-spec caps only the evidence it keeps.
+
+## Publish steps
+
+A `push-and-open-pr` step delivers the run's work as [a run's pull request](#a-runs-pull-request) does, while the run goes:
+
+- **The repository** is the one its `repo` names, else the only one the run changed; else it ends `PullRequestFailed`: "{step} names no repository, and this run changed more than one: {names}.", "{step} names {name}, which is not a repository of this run." or "{step} found no repository of this run with commits to deliver."
+- **Its output** is `{"prUrl": …, "prNumber": …, "branchName": …}`; a second publish of the same commit answers the pull request already open.
+- **`title`, `body`, `base`** replace the run's own; **`draft: false`** opens a pull request that is not a draft.
+- **A public repository** waits on you: approve publishes it, reject ends the step `PushRejected` ("You chose not to publish {repository}."). The question takes no guidance ("This question takes no guidance.").
+- **The run's own branches** are its branch and its step agents' branches: a commit only they hold is pushed; one another ref holds refuses the push (`PushRejected`).
+
+## The run's end
+
+- **`done`:** each step agent whose work is merged into the run's branch is closed, its chat ending with "Closed when the flow ended: its work is on {branch}.", and its clean copies removed (branches kept). An agent with work that is not merged stays open. Every step intent is resolved.
+- **`stopped`:** every step intent is resolved; every agent stays open.
+- **`failed`:** everything stays, so Retry can give a step another turn. When you resolve the run's intent, its step intents are resolved too, and the agents stay open.
+
 ## For people writing tools
 
 | Route | Answer |
@@ -252,7 +305,7 @@ A run's routes:
 | `POST /v1/flow-runs/{id}/retry` | `{"step": …}`: Retry from that step; answers the run. |
 | `POST /v1/flow-runs/{id}/steps/{step}/done`, `…/again` | **Step done** and **Run step again**; answer the run. |
 | `POST /v1/flow-runs/{id}/steps/{step}/merge` | `{"how": "ask_agent"}` or `"merged_by_me"`, for a step waiting on a merge. |
-| `POST /v1/flow-runs/{id}/steps/{step}/decision` | `{"decision": "approve"}` or `"reject"`, with `steering` (at most 4,000 characters), for an approval. |
+| `POST /v1/flow-runs/{id}/steps/{step}/decision` | `{"decision": "approve"}` or `"reject"`, with `steering` (at most 4,000 characters), for an approval or a publish step's public question (which takes none). |
 | `POST /v1/flow-runs/{id}/pull-request` | `{"repository": <a copy's name>, "public_acknowledged": true}` once the person confirmed; answers `{"url": …}`. |
 | `GET`, `PUT /v1/settings/flow-runs` | `{"agents_at_once": 1 to 16}`. |
 
@@ -262,8 +315,6 @@ The event `flows_changed` carries nothing: read `GET /v1/flows` again. It is pub
 
 ## What comes next
 
-- **Step agents:** each agent step runs as an agent of its own, on its own branch.
-- **Merges:** a step's work merged into the run's branch, with conflicts brought to you.
-- **Approvals and publish:** an approval waits on you, and a publish step opens the run's pull request.
-- **The run in the app:** the run tab, with its steps, what waits on you, and its actions.
-- **The editor:** flows made, changed and checked in the app, with the problems and the reasons a flow cannot run shown in place.
+- **Making flows in the app:** flows made, changed and checked in the app, with the problems and the reasons a flow cannot run shown in place.
+- **Running them in the app:** the run tab, with its steps, what waits on you, and its actions.
+- **Later:** scheduled flows, tool and script steps, subflows, loops, and flows that make new work.
