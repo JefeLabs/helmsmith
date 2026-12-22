@@ -967,6 +967,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
             "web/src/document/fixtures/**",
             "web/src/document/fixtures/contents.json",
         ),
+        (
+            "web/src/flow/fixtures/**",
+            "web/src/flow/fixtures/messages.json",
+        ),
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
         (
             "crates/daemons/runtime/src/api/**",

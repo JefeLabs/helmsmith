@@ -186,7 +186,7 @@ mod tests {
     use serde_json::json;
 
     /// One of each event and message, as the page's own tests read them.
-    const FIXTURE: &str = include_str!("../tests/fixtures/flow-page-messages.json");
+    const FIXTURE: &str = include_str!("../../../web/src/flow/fixtures/messages.json");
 
     /// Equal as JavaScript reads them: numbers by value, so `40` written
     /// back as `40.0` is the same.

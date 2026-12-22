@@ -77,6 +77,7 @@ extra-edges = [
 "tools/**/Cargo.toml" = ["contractgen", "helmsmith-web-host"]
 "web/src/document/csp.ts" = ["helmsmith-web-host"]
 "web/src/document/fixtures/**" = ["helmsmith-center-host"]
+"web/src/flow/fixtures/**" = ["helmsmith-protocol"]
 "web/src/generated/chat.ts" = ["contractgen"]
 "web/src/generated/wire.ts" = ["contractgen"]
 
