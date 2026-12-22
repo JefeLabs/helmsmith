@@ -186,6 +186,8 @@ pub enum AttachAnswer {
     Pipe,
     /// A refusal: the daemon's code, with its status.
     Refused(u16, &'static str),
+    /// A pipe whose input waits in one place, so a test that reads none makes the socket hang.
+    Hung,
     /// A flood: an empty replay, then `chunks` chunks of 16 KiB of output, then `the end`,
     /// each ready the moment it is asked for, as from a socket a fast shell keeps full.
     Flood(usize),
@@ -328,7 +330,9 @@ impl TerminalCommands for FakeTerminals {
         self.calls
             .borrow_mut()
             .push(TerminalCall::Attach(agent, terminal));
-        let answer = match self.attach_answers.borrow_mut().pop_front() {
+        let kind = self.attach_answers.borrow_mut().pop_front();
+        let hung = matches!(kind, Some(AttachAnswer::Hung));
+        let answer = match kind {
             Some(AttachAnswer::Refused(status, code)) => Err(refusal(status, code)),
             Some(AttachAnswer::Flood(chunks)) => {
                 let (input, sent) = TerminalInput::for_test();
@@ -348,9 +352,13 @@ impl TerminalCommands for FakeTerminals {
                     input,
                 })
             }
-            Some(AttachAnswer::Pipe) | None => {
+            Some(AttachAnswer::Pipe | AttachAnswer::Hung) | None => {
                 let (events, received) = unbounded();
-                let (input, sent) = TerminalInput::for_test();
+                let (input, sent) = if hung {
+                    TerminalInput::for_test_with(1)
+                } else {
+                    TerminalInput::for_test()
+                };
                 *self.events.borrow_mut() = Some(events);
                 *self.sent.borrow_mut() = Some(sent);
                 Ok(TerminalPipe {

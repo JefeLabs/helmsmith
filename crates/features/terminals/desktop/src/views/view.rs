@@ -5,7 +5,10 @@
 
 use std::time::{Duration, Instant};
 
-use futures::channel::mpsc::{unbounded, UnboundedSender};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use futures::channel::mpsc::{channel, Sender};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -100,6 +103,10 @@ pub fn terminal_cells_id(agent: AgentId, slot: u8) -> ElementId {
 /// above. The theme has no token for it.
 pub const TERMINAL_PADDING: Pixels = gpui_kit::px(8.);
 
+/// The writes that may wait for a terminal's socket in the view: a socket that hangs holds no
+/// more than these (and the client's own few).
+const INPUT_FRAMES_WAITING: usize = 64;
+
 /// The bytes of output fed in one turn, before the view draws once.
 const DRAIN_BYTES: usize = 256 * 1024;
 
@@ -184,8 +191,10 @@ enum Sent {
 
 /// The socket a view holds, while it holds one.
 struct Attached {
-    /// Where its writes go, in order.
-    queue: UnboundedSender<Sent>,
+    /// Where its writes go, in order: at most [`INPUT_FRAMES_WAITING`] wait.
+    queue: Sender<Sent>,
+    /// A size the full queue could not take: the writer sends it before its next frame.
+    pending_size: Rc<Cell<Option<TerminalSize>>>,
     _writer: Task<()>,
     _reader: Task<()>,
 }
@@ -218,6 +227,8 @@ pub struct TerminalView {
     sync_timer: Option<Task<()>>,
     /// Text the input method composes: drawn at the cursor, never sent.
     marked: Option<String>,
+    /// Input was dropped since the queue last took some.
+    dropping_input: bool,
     /// The grid has the keyboard.
     has_focus: bool,
     /// The clipboard writes of programs dropped so far.
@@ -289,6 +300,7 @@ impl TerminalView {
             link,
             sync_timer: None,
             marked: None,
+            dropping_input: false,
             has_focus: false,
             dropped_copies: 0,
             grid_bounds: None,
@@ -495,9 +507,17 @@ impl TerminalView {
         self.sync_timer = None;
         let generation = self.generation;
         let TerminalPipe { mut events, input } = pipe;
-        let (queue, mut sent) = unbounded::<Sent>();
+        let (queue, mut sent) = channel::<Sent>(INPUT_FRAMES_WAITING);
+        let pending_size: Rc<Cell<Option<TerminalSize>>> = Rc::default();
+        let waiting_size = pending_size.clone();
         let writer = cx.spawn(async move |_, _| {
             while let Some(next) = sent.next().await {
+                // A size the queue could not take goes first: a size is never lost.
+                if let Some(size) = waiting_size.take() {
+                    if input.resize(size).await.is_err() {
+                        return;
+                    }
+                }
                 let written = match next {
                     Sent::Write(bytes) => input.write(bytes).await,
                     Sent::Resize(size) => input.resize(size).await,
@@ -541,6 +561,7 @@ impl TerminalView {
         });
         self.attached = Some(Attached {
             queue,
+            pending_size,
             _writer: writer,
             _reader: reader,
         });
@@ -654,16 +675,48 @@ impl TerminalView {
         self.has_focus && shown && copied.text.len() <= MAX_COPY_BYTES
     }
 
-    /// Queues `bytes` for the terminal, after everything queued before.
-    pub fn write(&self, bytes: Vec<u8>) {
-        if let Some(attached) = &self.attached {
-            let _ = attached.queue.unbounded_send(Sent::Write(bytes));
+    /// Queues `bytes` for the terminal, after everything queued before. Past the queue's bound
+    /// (a socket that hangs), they are dropped whole, and the tab says so.
+    pub fn write(&mut self, bytes: Vec<u8>) {
+        if self.queue(bytes) {
+            if self.dropping_input {
+                // The queue took input again: what was lost is said no more.
+                self.dropping_input = false;
+                if self.notice == Some(INPUT_DROPPED) {
+                    self.notice = None;
+                }
+            }
+        } else if self.attached.is_some() && !self.dropping_input {
+            tracing::info!(agent = %self.agent, "input was dropped: the terminal's queue is full");
+            self.dropping_input = true;
+            self.notice = Some(INPUT_DROPPED);
         }
     }
 
+    /// Queues `bytes` that a later event makes again (motion and wheel reports): past the
+    /// queue's bound they are dropped first, and nothing is said.
+    fn write_quietly(&mut self, bytes: Vec<u8>) {
+        self.queue(bytes);
+    }
+
+    /// Whether the queue took `bytes`.
+    fn queue(&mut self, bytes: Vec<u8>) -> bool {
+        let Some(attached) = &mut self.attached else {
+            return false;
+        };
+        attached.queue.try_send(Sent::Write(bytes)).is_ok()
+    }
+
+    /// Queues a size; a full queue keeps it for the writer, so a size is never dropped.
     fn send_size(&mut self, size: GridSize) {
-        if let Some(attached) = &self.attached {
-            let _ = attached.queue.unbounded_send(Sent::Resize(wire_size(size)));
+        if let Some(attached) = &mut self.attached {
+            match attached.queue.try_send(Sent::Resize(wire_size(size))) {
+                Ok(()) => {}
+                Err(error) if error.is_full() => {
+                    attached.pending_size.set(Some(wire_size(size)));
+                }
+                Err(_) => return,
+            }
             self.sent_size = Some(size);
         }
     }
@@ -933,7 +986,7 @@ impl TerminalView {
     }
 
     fn report(
-        &self,
+        &mut self,
         button: TermButton,
         action: MouseAction,
         at: (u16, u16),
@@ -941,7 +994,10 @@ impl TerminalView {
     ) {
         let mode = self.screen.mode();
         if let Some(bytes) = encode_mouse(button, action, at, mouse_mods(modifiers), mode) {
-            self.write(bytes);
+            match action {
+                MouseAction::Drag | MouseAction::Move => self.write_quietly(bytes),
+                MouseAction::Press | MouseAction::Release => self.write(bytes),
+            }
         }
     }
 
@@ -1087,7 +1143,7 @@ impl TerminalView {
     fn send_wheel(&mut self) {
         let gathered = std::mem::take(&mut self.wheel_out);
         if !gathered.is_empty() {
-            self.write(gathered);
+            self.write_quietly(gathered);
         }
     }
 

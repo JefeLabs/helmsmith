@@ -118,7 +118,13 @@ impl SentFrames {
 impl TerminalInput {
     /// An input with no socket: what it sends waits in the [`SentFrames`] for a test to read.
     pub fn for_test() -> (Self, SentFrames) {
-        let (to, sent) = mpsc::channel(4096);
+        Self::for_test_with(4096)
+    }
+
+    /// [`Self::for_test`] whose frames wait in at most `capacity` places: a socket a test
+    /// can make hang by reading none.
+    pub fn for_test_with(capacity: usize) -> (Self, SentFrames) {
+        let (to, sent) = mpsc::channel(capacity);
         (Self { to }, SentFrames(sent))
     }
 }

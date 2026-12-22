@@ -12,21 +12,21 @@ use std::rc::Rc;
 
 use common::steps::{frame, label_of, with_window};
 use common::tab_groups::{open_tabs_shell_with, TabsShell};
-use common::terminals::FakeTerminals;
+use common::terminals::{AttachAnswer, FakeTerminals};
 use common::ui::agent;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
-    point, AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _,
+    point, px, AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _,
     KeyBinding, Modifiers, MouseButton, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
     TestAppContext,
 };
-use helmsmith_client::TerminalEvent;
+use helmsmith_client::{SentFrame, TerminalEvent};
 use helmsmith_desktop_app::app::model::{Action, CenterTab};
 use helmsmith_desktop_app::app::shell::{CloseActiveTab, ToggleAgentsPane};
 use helmsmith_desktop_app::app::terminals::keys::{Copy, Find, Paste};
 use helmsmith_desktop_app::app::terminals::search::FIND_COUNT_ID;
 use helmsmith_desktop_app::app::terminals::view::{
-    terminal_cells_id, terminal_grid_id, PASTE_TOO_LONG, TERMINAL_BAR_ID,
+    terminal_cells_id, terminal_grid_id, INPUT_DROPPED, PASTE_TOO_LONG, TERMINAL_BAR_ID,
 };
 use helmsmith_desktop_app::app::terminals::{cell_metrics, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
@@ -579,4 +579,120 @@ fn option_as_meta_leaves_a_composition_alone(cx: &mut TestAppContext) {
         typing.written().is_empty(),
         "a key while composing is the input method's"
     );
+}
+
+/// A shell holding Mercury with its first terminal open over a socket that hangs: its input
+/// waits in one place, which the test reads only when it says so.
+fn hung(cx: &mut TestAppContext) -> Typing {
+    let mercury = agent("Mercury");
+    let fake = Rc::new(FakeTerminals::default());
+    fake.answer_attach(AttachAnswer::Hung);
+    let options = ShellOptions {
+        terminal_commands: Some(fake.clone()),
+        ..Default::default()
+    };
+    let shell = open_tabs_shell_with(cx, options, (1200., 800.), &[&mercury], &[]);
+    shell.dispatch(
+        cx,
+        Action::OpenTerminal {
+            agent: mercury.id,
+            slot: 0,
+        },
+    );
+    let typing = Typing {
+        shell,
+        mercury,
+        fake,
+    };
+    typing.push(
+        cx,
+        TerminalEvent::Replay {
+            cut: false,
+            bytes: 0,
+        },
+    );
+    typing.focus(cx);
+    typing
+}
+
+/// Reads what the hung socket held, a frame at a time, letting the writer go on, until no more
+/// comes: every frame sent.
+fn unhang(cx: &mut TestAppContext, typing: &Typing) -> Vec<SentFrame> {
+    let mut all = Vec::new();
+    loop {
+        let sent = typing.fake.sent();
+        if sent.is_empty() {
+            return all;
+        }
+        all.extend(sent);
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn a_hung_socket_bounds_the_input_and_says_so(cx: &mut TestAppContext) {
+    let typing = hung(cx);
+    for _ in 0..250 {
+        typing.input(cx, "a");
+    }
+    assert_eq!(typing.notice(cx), Some(INPUT_DROPPED));
+    let sent = unhang(cx, &typing)
+        .into_iter()
+        .filter(|frame| matches!(frame, SentFrame::Input(_)))
+        .count();
+    assert!(
+        (60..=70).contains(&sent),
+        "at most the queue's 64 and the socket's few were kept: {sent}"
+    );
+    // Once the socket reads again, typing is sent and the notice goes.
+    typing.input(cx, "b");
+    assert_eq!(typing.notice(cx), None);
+    let after = unhang(cx, &typing);
+    assert_eq!(after, [SentFrame::Input(b"b".to_vec())]);
+}
+
+#[gpui_kit::test]
+fn a_resize_is_never_dropped(cx: &mut TestAppContext) {
+    let typing = hung(cx);
+    for _ in 0..100 {
+        typing.input(cx, "a");
+    }
+    cx.simulate_window_resize(
+        typing.shell.window.into(),
+        gpui_kit::size(px(900.), px(500.)),
+    );
+    frame(cx, typing.shell.window);
+    let sent = unhang(cx, &typing);
+    let sizes: Vec<_> = sent
+        .iter()
+        .filter_map(|frame| match frame {
+            SentFrame::Resize(size) => Some(*size),
+            SentFrame::Input(_) => None,
+        })
+        .collect();
+    let Some(last) = sizes.last() else {
+        panic!("the resize was sent: {sent:?}");
+    };
+    let view = typing.view(cx);
+    let shown = cx.read(|cx| view.read(cx).screen().size());
+    assert_eq!((last.cols, last.rows), (shown.cols, shown.rows));
+}
+
+#[gpui_kit::test]
+fn motion_reports_go_first_and_say_nothing(cx: &mut TestAppContext) {
+    let typing = hung(cx);
+    typing.output(cx, b"\x1b[?1003h\x1b[?1006h");
+    let (a, b) = (typing.cell(cx, 1, 0), typing.cell(cx, 2, 0));
+    typing.in_window(cx, |window, cx| {
+        for n in 0..200 {
+            window.pointer_move(if n % 2 == 0 { a } else { b }, None, cx);
+        }
+    });
+    assert_eq!(
+        typing.notice(cx),
+        None,
+        "a motion report dropped says nothing"
+    );
+    let sent = unhang(cx, &typing).len();
+    assert!(sent <= 70, "the motion waiting is bounded: {sent}");
 }
