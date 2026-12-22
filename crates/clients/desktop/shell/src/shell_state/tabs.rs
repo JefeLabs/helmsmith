@@ -120,9 +120,9 @@ impl TabsState {
         }
     }
 
-    /// The tab zoomed to fill the window, while a zoom is on.
+    /// The tab zoomed to fill the window, while a zoom is on; never a tab that is not open.
     pub fn zoomed(&self) -> Option<CenterTab> {
-        self.zoomed
+        self.zoomed.filter(|tab| self.tabs_list.contains(tab))
     }
 
     /// Zooms the active tab to fill the window, or ends the zoom on; nothing without an
@@ -568,9 +568,13 @@ impl TabsState {
                 Effect::CloseCenterTab(CenterTab::Document { id, .. }) => Some(id),
                 _ => None,
             };
-            // A closed terminal tab's kind is forgotten.
-            if let &Effect::CloseCenterTab(tab @ CenterTab::Terminal { .. }) = &effect {
+            if let &Effect::CloseCenterTab(tab) = &effect {
+                // A closed terminal tab's kind is forgotten, and a zoom on a closed tab ends,
+                // however it closed: by the person, its agent leaving, or a failed open.
                 self.terminal_kinds.remove(&tab);
+                if self.zoomed == Some(tab) {
+                    self.zoomed = None;
+                }
             }
             let handled = self
                 .tabs
@@ -687,10 +691,6 @@ impl TabsState {
         };
         self.tabs_list.remove(index);
         effects.push(Effect::CloseCenterTab(id));
-        // Closing the zoomed tab ends the zoom.
-        if self.zoomed == Some(id) {
-            self.zoomed = None;
-        }
         if self.active_tab == Some(id) {
             let next = self.neighbour(index);
             self.active_tab = next;

@@ -25,6 +25,7 @@ use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::model::{Action, CenterTab};
 use helmsmith_desktop_app::app::shell::LEFT_PANE_ID;
 use helmsmith_desktop_app::app::terminals::{TerminalPanel, TerminalView};
+use helmsmith_desktop_app::app::views::agents::agent_row_id;
 use helmsmith_desktop_app::app::views::chat::COMPOSER_INPUT_ID;
 use helmsmith_desktop_app::app::views::rail::RAIL_ID;
 use helmsmith_desktop_app::app::views::settings::SETTINGS_TITLE_ID;
@@ -351,4 +352,68 @@ fn a_zoom_is_never_saved(cx: &mut TestAppContext) {
     assert_eq!(zoomed(cx, &again), None, "a restart starts unzoomed");
     assert!(again.try_bounds(cx, LEFT_PANE_ID).is_some());
     assert!(again.try_bounds(cx, RAIL_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn the_keys_still_work_after_zooming_from_the_agents_pane(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    let row = agent_row_id(scene.mercury.id);
+    with_window(cx, scene.shell.window, |window, cx| {
+        window.activate_window();
+        window.click(row.clone(), cx);
+    });
+    frame(cx, scene.shell.window);
+    let in_row = with_window(cx, scene.shell.window, |window, _| {
+        window.find(agent_row_id(scene.mercury.id)).focused()
+    });
+    assert_eq!(in_row, Some(true), "the keyboard is in the row");
+    scene.press(cx, ZOOM_KEY);
+    assert!(
+        scene.zoomed(cx).is_some(),
+        "the key zooms from an agent's row"
+    );
+    scene.press(cx, ZOOM_KEY);
+    assert_eq!(
+        scene.zoomed(cx),
+        None,
+        "and again restores, the row hidden meanwhile"
+    );
+
+    with_window(cx, scene.shell.window, |window, cx| window.click(row, cx));
+    frame(cx, scene.shell.window);
+    scene.press(cx, ZOOM_KEY);
+    assert!(scene.zoomed(cx).is_some());
+    scene.press(cx, "escape");
+    assert_eq!(scene.zoomed(cx), None, "Escape restores too");
+}
+
+#[gpui_kit::test]
+fn the_zoomed_tab_s_agent_leaving_restores(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.focus_mercury(cx);
+    scene.press(cx, ZOOM_KEY);
+    assert!(scene.zoomed(cx).is_some());
+    scene.shell.dispatch(
+        cx,
+        Action::Snapshot {
+            agents: vec![scene.venus.clone()],
+            repos: Vec::new(),
+            latest_seq: 2,
+        },
+    );
+    assert_eq!(scene.zoomed(cx), None);
+    for drawn in [LEFT_PANE_ID, RAIL_ID, SETTINGS_TITLE_ID] {
+        assert!(scene.drawn(cx, drawn), "{drawn} is drawn again");
+    }
+    // Mercury coming back is not zoomed again.
+    scene.shell.dispatch(
+        cx,
+        Action::Snapshot {
+            agents: vec![scene.mercury.clone(), scene.venus.clone()],
+            repos: Vec::new(),
+            latest_seq: 3,
+        },
+    );
+    scene.shell.dispatch(cx, Action::OpenTab(scene.mercury.id));
+    assert_eq!(scene.zoomed(cx), None);
 }
