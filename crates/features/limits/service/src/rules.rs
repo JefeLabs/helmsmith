@@ -1630,14 +1630,20 @@ mod tests {
             })
             .and_then(|plugin| plugin.manifest.provides().agent.clone())
             .unwrap();
-        for model in agent.models.iter().map(|model| model.id.as_str()) {
+        for (model, label) in agent
+            .models
+            .iter()
+            .map(|model| (model.id.as_str(), model.label.as_str()))
+        {
             let family = agy_model_family(model).unwrap();
             let of: Vec<&str> = groups
                 .iter()
                 .map(String::as_str)
                 .filter(|group| of_family(&format!("{group}.weekly"), family))
                 .collect();
-            let wanted = if model.starts_with("claude-") {
+            // By agy's own label, not by the id the rule reads: agy put
+            // its Claude models in the Claude group, and the rest in Gemini's.
+            let wanted = if label.starts_with("Claude ") {
                 "claude_and_gpt_models"
             } else {
                 "gemini_models"

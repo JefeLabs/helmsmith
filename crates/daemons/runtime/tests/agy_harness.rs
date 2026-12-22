@@ -988,8 +988,8 @@ async fn a_model_agy_does_not_know_fails_a_turn_and_a_pass_with_the_daemons_sent
         matches!((refused, failed), (Some(refused), Some(failed)) if refused < failed),
         "{got:?}"
     );
-    // A polish pass fails with the same sentence, as a failure the program
-    // hold does not count (no refusal of the sign-in).
+    // A polish pass fails with its own sentence, as a plain failure (no
+    // refusal of the sign-in).
     let mut pass = structured_req(&env);
     pass.model = Some(UNKNOWN_MODEL.into());
     let got = structured(&env, pass).await;

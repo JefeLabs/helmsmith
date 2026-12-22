@@ -2927,10 +2927,13 @@ const UNKNOWN_AGY_MODEL: &str = "gemini-3.8-flash-low";
 const UNKNOWN_AGY_MODEL_TEXT: &str = "Agent process failed: agy does not know the model gemini-3.8-flash-low. Choose another where this agent's model is set: on the agent, on the operation or flow step that started it, or for agy in Agent defaults.";
 
 /// An agy stand-in that refuses [`UNKNOWN_AGY_MODEL`] as agy does, before
-/// any turn, and answers any other model with a hello.
+/// any turn, and answers any other model with a hello: as agy 1.5.30 did
+/// (a result line too), or, given `words` (a file), on stderr alone with
+/// those words, as agy 1.6.1 does.
 #[cfg(unix)]
-fn agy_refusing_the_unknown_model(dir: &Path) -> PathBuf {
-    let refuses = [("FAKE_AGY_REFUSE_MODEL", UNKNOWN_AGY_MODEL)];
+fn agy_refusing_the_unknown_model(dir: &Path, words: Option<&str>) -> PathBuf {
+    let mut refuses = vec![("FAKE_AGY_REFUSE_MODEL", UNKNOWN_AGY_MODEL)];
+    refuses.extend(words.map(|words| ("FAKE_AGY_REFUSE_MODEL_WORDS", words)));
     agy_stand_in(dir, "agy_stream_hello.jsonl", &refuses)
 }
 
@@ -2945,14 +2948,29 @@ async fn last_chat_text(client: &helmsmith_client::Client, id: AgentId) -> Strin
 }
 
 /// An agy agent whose own model agy does not know ends its turn at once, its
-/// chat saying which model and where to choose another; agy is not held, and
-/// the next turn, on agy's default, runs.
+/// chat saying which model and where to choose another, and the next turn,
+/// on agy's default, runs. As agy 1.5.30 refused (a result line too) and as
+/// agy 1.6.1 does (its words and its list of models on stderr alone). That
+/// agy is not held is no news here (a failure on an agent's own model was
+/// never counted); the Agent-defaults test below shows it.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agy_agents_own_model_agy_does_not_know_fails_its_turn_and_says_so() {
+    let on_stderr = helmsmith_test_support::agy_fixture("agy_model_refused_1_6_1.stderr");
+    let on_stderr = on_stderr.to_string_lossy().into_owned();
+    for words in [None, Some(on_stderr.as_str())] {
+        own_unknown_agy_model(words).await;
+    }
+}
+
+/// [`an_agy_agents_own_model_agy_does_not_know_fails_its_turn_and_says_so`],
+/// with agy's refusal on stderr alone, from the file `words`, when it is
+/// given.
+#[cfg(unix)]
+async fn own_unknown_agy_model(words: Option<&str>) {
     use helmsmith_protocol::agent::AgentPatch;
-    let tmp = tempfile::tempdir().unwrap();
-    let agy = agy_refusing_the_unknown_model(tmp.path());
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("makes a folder: {e}"));
+    let agy = agy_refusing_the_unknown_model(tmp.path(), words);
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
     let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
     let patch = |model: Option<&str>| AgentPatch {
@@ -2968,11 +2986,10 @@ async fn an_agy_agents_own_model_agy_does_not_know_fails_its_turn_and_says_so() 
         assert_eq!(
             last_chat_text(&client, agent.id).await,
             UNKNOWN_AGY_MODEL_TEXT,
-            "log:\n{}",
+            "{words:?}; log:\n{}",
             daemon.log_text()
         );
     }
-    until_agys_hold(&client, &daemon, None).await;
 
     client
         .patch_agent(agent.id, &patch(None))
@@ -3007,9 +3024,7 @@ async fn an_unknown_agy_model_in_agent_defaults_never_holds_agy() {
 #[cfg(unix)]
 async fn unknown_agy_model_in_agent_defaults(words: Option<&str>) {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("makes a folder: {e}"));
-    let mut refuses = vec![("FAKE_AGY_REFUSE_MODEL", UNKNOWN_AGY_MODEL)];
-    refuses.extend(words.map(|words| ("FAKE_AGY_REFUSE_MODEL_WORDS", words)));
-    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &refuses);
+    let agy = agy_refusing_the_unknown_model(tmp.path(), words);
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
     let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
     let set_model = |model: Option<&str>| {
@@ -3037,8 +3052,7 @@ async fn unknown_agy_model_in_agent_defaults(words: Option<&str>) {
             daemon.log_text()
         );
     }
-    until_agys_hold(&client, &daemon, None).await;
-
+    // Three turns ran: before, the third was refused (409, agy held).
     set_model(Some("gemini-4-carbon-low")).await;
     let ended = send_turn(&client, &daemon, agent.id, "hi").await;
     assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
