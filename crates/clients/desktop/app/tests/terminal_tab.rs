@@ -24,7 +24,8 @@ use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::link::LinkError;
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::terminals::view::{
-    terminal_cells_id, terminal_grid_id, TerminalState, FLOW_STEP, NEW_TERMINAL_ID, REPLACED,
+    terminal_cells_id, terminal_grid_id, TerminalState, FLOW_STEP, NEW_SHELL_ID, NEW_SIDEKICK_ID,
+    NEW_TERMINAL_ID, REPLACED, SIDEKICK_GONE, SIDEKICK_NOT_READY, SIDEKICK_STARTING,
     TERMINAL_BAR_ID, TERMINAL_PADDING,
 };
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalPanel, TerminalView};
@@ -72,6 +73,14 @@ impl Scene {
             agent: self.mercury.id,
             slot,
             kind: TerminalKind::Shell,
+        }
+    }
+
+    fn opens_sidekick(&self, slot: u8) -> Action {
+        Action::OpenTerminal {
+            agent: self.mercury.id,
+            slot,
+            kind: TerminalKind::Sidekick,
         }
     }
 
@@ -135,6 +144,25 @@ impl Scene {
     /// Whether the `+` of the shown terminal is drawn disabled.
     fn plus_disabled(&self, cx: &mut TestAppContext) -> bool {
         common::steps::disabled(cx, self.shell.window, NEW_TERMINAL_ID)
+    }
+
+    /// Opens the `+` menu of the shown terminal and chooses `item`.
+    fn choose_new(&self, cx: &mut TestAppContext, item: &'static str) {
+        common::steps::click(cx, self.shell.window, NEW_TERMINAL_ID);
+        common::steps::click(cx, self.shell.window, item);
+    }
+
+    /// Presses `key` in terminal tab `slot`'s grid.
+    fn press(&self, cx: &mut TestAppContext, slot: u8, key: &str) {
+        let view = self.view(cx, slot);
+        let pressed = cx.update_window(self.shell.window.into(), |_, window, cx| {
+            view.read(cx).focus_handle(cx).focus(window, cx);
+            window.press(key, cx);
+        });
+        if let Err(e) = pressed {
+            panic!("the shell's window: {e}");
+        }
+        frame(cx, self.shell.window);
     }
 
     /// The bar's text as the last frame drew it.
@@ -703,13 +731,24 @@ fn saved_with_a_terminal(
     agent: &Agent,
     fake: &Rc<FakeTerminals>,
 ) -> (TabsShell, TerminalId) {
+    saved_with(cx, home, agent, fake, TerminalKind::Shell)
+}
+
+/// [`saved_with_a_terminal`], the tab running `kind`.
+fn saved_with(
+    cx: &mut TestAppContext,
+    home: &Path,
+    agent: &Agent,
+    fake: &Rc<FakeTerminals>,
+    kind: TerminalKind,
+) -> (TabsShell, TerminalId) {
     let shell = open_over(cx, home, agent, fake);
     shell.dispatch(
         cx,
         Action::OpenTerminal {
             agent: agent.id,
             slot: 0,
-            kind: TerminalKind::Shell,
+            kind,
         },
     );
     shell.dispatch(cx, Action::OpenTab(agent.id));
@@ -742,7 +781,7 @@ fn plus_opens_a_second_terminal_up_to_four(cx: &mut TestAppContext) {
     scene.open_terminal(cx);
     for _ in 0..3 {
         assert!(!scene.plus_disabled(cx), "+ is enabled below four");
-        common::steps::click(cx, scene.shell.window, NEW_TERMINAL_ID);
+        scene.choose_new(cx, NEW_SHELL_ID);
     }
     assert_eq!(
         scene.shell.text(cx),
@@ -752,7 +791,7 @@ fn plus_opens_a_second_terminal_up_to_four(cx: &mut TestAppContext) {
     assert!(scene.plus_disabled(cx), "+ is disabled at four");
     scene.shell.dispatch(cx, Action::CloseTab(scene.tab(1)));
     assert!(!scene.plus_disabled(cx), "a slot is free again");
-    common::steps::click(cx, scene.shell.window, NEW_TERMINAL_ID);
+    scene.choose_new(cx, NEW_SHELL_ID);
     assert_eq!(
         scene.shell.text(cx),
         "[Terminal · Mercury,Terminal 3 · Mercury,Terminal 4 · Mercury,Terminal 2 · Mercury*]",
@@ -810,4 +849,82 @@ fn the_text_keeps_off_the_tab_s_edges(cx: &mut TestAppContext) {
     assert_eq!(cells.left() - grid.left(), TERMINAL_PADDING);
     assert_eq!(grid.right() - cells.right(), TERMINAL_PADDING);
     assert!(cells.top() > grid.top(), "room above the first line");
+}
+
+#[gpui_kit::test]
+fn the_plus_menu_opens_a_shell_or_a_sidekick(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    scene.choose_new(cx, NEW_SIDEKICK_ID);
+    assert_eq!(
+        scene.shell.text(cx),
+        "[Terminal · Mercury,Sidekick · Mercury*]"
+    );
+    scene.choose_new(cx, NEW_SHELL_ID);
+    assert_eq!(
+        scene.shell.text(cx),
+        "[Terminal · Mercury,Sidekick · Mercury,Terminal 3 · Mercury*]"
+    );
+    use TerminalKind::{Shell, Sidekick};
+    assert_eq!(scene.fake.open_kinds(), [Shell, Sidekick, Shell]);
+    scene.choose_new(cx, NEW_SIDEKICK_ID);
+    assert!(scene.plus_disabled(cx), "a sidekick counts among the four");
+}
+
+#[gpui_kit::test]
+fn a_starting_sidekick_says_so(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.shell.dispatch(cx, scene.opens_sidekick(0));
+    assert_eq!(scene.state(cx), TerminalState::Starting);
+    assert_eq!(scene.bar(cx).as_deref(), Some(SIDEKICK_STARTING));
+}
+
+#[gpui_kit::test]
+fn a_refused_sidekick_says_claude_code_is_not_ready(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.fake.refuse_open(409, "sidekick_unavailable");
+    scene.shell.dispatch(cx, scene.opens_sidekick(0));
+    assert_eq!(scene.state(cx), TerminalState::Failed(SIDEKICK_NOT_READY));
+    assert_eq!(scene.bar(cx).as_deref(), Some(SIDEKICK_NOT_READY));
+    assert!(scene.fake.attaches().is_empty());
+}
+
+#[gpui_kit::test]
+fn an_ended_sidekick_starts_again_on_enter_as_a_sidekick(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.shell.dispatch(cx, scene.opens_sidekick(0));
+    scene.replay(cx, 0);
+    scene.push(cx, Ok(TerminalEvent::Ended { code: Some(2) }));
+    assert_eq!(
+        scene.bar(cx).as_deref(),
+        Some("The sidekick ended (exit 2). Press Enter to start a new one.")
+    );
+    scene.press(cx, 0, "enter");
+    use TerminalKind::Sidekick;
+    assert_eq!(scene.fake.open_kinds(), [Sidekick, Sidekick]);
+    assert_eq!(scene.state(cx), TerminalState::Starting);
+}
+
+#[gpui_kit::test]
+fn a_restored_gone_sidekick_waits_for_enter(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
+    let fake = Rc::new(FakeTerminals::default());
+    let mercury = agent("Mercury");
+    let (shell, gone) = saved_with(cx, home.path(), &mercury, &fake, TerminalKind::Sidekick);
+    close(cx, shell);
+    let fake = Rc::new(FakeTerminals::default());
+    fake.answer_attach(AttachAnswer::Refused(404, "terminal_not_found"));
+    let again = open_over(cx, home.path(), &mercury, &fake);
+    assert_eq!(fake.attaches(), [(mercury.id, gone)]);
+    let scene = Scene {
+        shell: again,
+        mercury,
+        fake,
+    };
+    scene.shell.dispatch(cx, scene.opens(0));
+    assert_eq!(scene.state(cx), TerminalState::Failed(SIDEKICK_GONE));
+    assert_eq!(scene.bar(cx).as_deref(), Some(SIDEKICK_GONE));
+    assert!(scene.fake.opens().is_empty(), "no session starts unasked");
+    scene.press(cx, 0, "enter");
+    assert_eq!(scene.fake.open_kinds(), [TerminalKind::Sidekick]);
 }

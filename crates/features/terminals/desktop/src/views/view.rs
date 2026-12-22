@@ -13,6 +13,8 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,6 +31,7 @@ use helmsmith_desktop::link::LinkError;
 use helmsmith_desktop::model::{Action, CenterTab, Connection};
 use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
 use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, Region};
+use helmsmith_desktop::views::overlay;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use helmsmith_protocol::terminal::{MAX_FRAME_BYTES, MAX_TERMINALS_PER_AGENT};
@@ -50,6 +53,13 @@ use crate::search::{count_text, FindBar};
 
 /// While it waits for its terminal.
 pub const STARTING: &str = "Starting the terminal…";
+/// While a sidekick waits for its terminal.
+pub const SIDEKICK_STARTING: &str = "Starting Claude Code…";
+/// A restored sidekick whose terminal had ended: a new one starts only when asked, since a new
+/// Claude Code session is a cost.
+pub const SIDEKICK_GONE: &str = "The earlier sidekick had ended. Press Enter to start a new one.";
+/// A sidekick refused because the runtime's Claude Code is not ready (`sidekick_unavailable`).
+pub const SIDEKICK_NOT_READY: &str = "Claude Code is not ready on this runtime.";
 /// While the link is lost.
 pub const RECONNECTING: &str = "Reconnecting…";
 /// Another window took the terminal.
@@ -86,6 +96,12 @@ pub const USE_HERE_ID: &str = "terminal-use-here";
 pub const NEW_TERMINAL_ID: &str = "terminal-new";
 /// The `+` button's tooltip.
 pub const NEW_TERMINAL: &str = "New terminal";
+/// The `+` menu's item that opens a shell, and its text.
+pub const NEW_SHELL_ID: &str = "terminal-new-shell";
+pub const NEW_SHELL: &str = "New shell";
+/// The `+` menu's item that opens a sidekick, and its text.
+pub const NEW_SIDEKICK_ID: &str = "terminal-new-sidekick";
+pub const NEW_SIDEKICK: &str = "Sidekick: Claude Code here";
 /// The `+` button's tooltip at the cap.
 pub const AT_MOST_FOUR: &str = "An agent has at most 4 terminals.";
 
@@ -122,16 +138,21 @@ const RETRY_WAITS: [Duration; 3] = [
 ];
 
 /// The terminal's text when the shell ended.
-fn ended_text(code: Option<i32>) -> String {
+fn ended_text(kind: TerminalKind, code: Option<i32>) -> String {
+    let what = match kind {
+        TerminalKind::Shell => "shell",
+        TerminalKind::Sidekick => "sidekick",
+    };
     match code {
-        Some(code) => format!("The shell ended (exit {code}). Press Enter to start a new one."),
-        None => "The shell ended. Press Enter to start a new one.".to_owned(),
+        Some(code) => format!("The {what} ended (exit {code}). Press Enter to start a new one."),
+        None => format!("The {what} ended. Press Enter to start a new one."),
     }
 }
 
 /// The sentence for a refusal of `open` or `attach`, by its code.
 pub fn refusal_text(code: &str) -> &'static str {
     match code {
+        "sidekick_unavailable" => SIDEKICK_NOT_READY,
         "terminal_limit" => TOO_MANY,
         "terminal_folder_gone" => FOLDER_GONE,
         "terminal_flow_step" => FLOW_STEP,
@@ -344,10 +365,13 @@ impl TerminalView {
     /// nothing to say.
     pub fn bar_text(&self) -> Option<SharedString> {
         match &self.state {
-            TerminalState::Starting => Some(STARTING.into()),
+            TerminalState::Starting => Some(match self.kind {
+                TerminalKind::Shell => STARTING.into(),
+                TerminalKind::Sidekick => SIDEKICK_STARTING.into(),
+            }),
             TerminalState::Reconnecting => Some(RECONNECTING.into()),
             TerminalState::TakenOver => Some(TAKEN_OVER.into()),
-            TerminalState::Ended { code } => Some(ended_text(*code).into()),
+            TerminalState::Ended { code } => Some(ended_text(self.kind, *code).into()),
             TerminalState::Failed(text) => Some((*text).into()),
             // A link under the pointer with the link key held says where it goes before a
             // click opens it.
@@ -479,6 +503,12 @@ impl TerminalView {
         }
         match attached {
             Ok(pipe) => self.hold(pipe, cx),
+            // A sidekick is not started again unasked: a new Claude Code session is a cost.
+            Err(error) if is_gone(&error) && self.kind == TerminalKind::Sidekick => {
+                tracing::info!(agent = %self.agent, "the sidekick had ended; waiting for Enter");
+                self.terminal = None;
+                self.set_state(TerminalState::Failed(SIDEKICK_GONE), cx);
+            }
             Err(error) if is_gone(&error) => {
                 tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
                 self.terminal = None;
@@ -1247,7 +1277,7 @@ impl TerminalView {
         let text = self.bar_text();
         let next = self.next_slot(cx);
         let (agent, services) = (self.agent, self.services.clone());
-        let new = Button::new(NEW_TERMINAL_ID)
+        let plus = Button::new(NEW_TERMINAL_ID)
             .icon(IconName::Plus)
             .ghost()
             .xsmall()
@@ -1256,14 +1286,25 @@ impl TerminalView {
                 NEW_TERMINAL
             } else {
                 AT_MOST_FOUR
-            })
-            .on_click(move |_, _, cx| {
-                if let Some(slot) = next {
-                    let kind = TerminalKind::Shell;
-                    let open = Action::OpenTerminal { agent, slot, kind };
-                    ShellDispatcher::dispatch(&services, open, cx);
-                }
             });
+        // The menu opens a shell or a sidekick in the lowest free slot; at four, the `+` is
+        // disabled and opens no menu.
+        let new = overlay::dropdown_menu(plus, move |menu, _, _| {
+            let Some(slot) = next else {
+                return menu;
+            };
+            let item = |id: &'static str, text: &'static str, kind: TerminalKind| {
+                let services = services.clone();
+                PopupMenuItem::element(move |_, _| Label::new(text).id(id)).on_click(
+                    move |_, _, cx| {
+                        let open = Action::OpenTerminal { agent, slot, kind };
+                        ShellDispatcher::dispatch(&services, open, cx);
+                    },
+                )
+            };
+            menu.item(item(NEW_SHELL_ID, NEW_SHELL, TerminalKind::Shell))
+                .item(item(NEW_SIDEKICK_ID, NEW_SIDEKICK, TerminalKind::Sidekick))
+        });
         h_flex()
             .id(TERMINAL_BAR_ID)
             .test_support()

@@ -110,12 +110,13 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _, WindowExt as _};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     container_query, div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context,
@@ -306,6 +307,14 @@ pub fn agent_name_id(id: AgentId) -> ElementId {
 pub fn agent_program_id(id: AgentId) -> ElementId {
     ElementId::Name(format!("agent-program-{id}").into())
 }
+
+/// Element id of the mark an agent's expanded row shows while one of its sidekicks is open.
+pub fn agent_sidekick_mark_id(id: AgentId) -> ElementId {
+    ElementId::Name(format!("agent-sidekick-{id}").into())
+}
+
+/// The sidekick mark's tooltip.
+pub const SIDEKICK_OPEN: &str = "Sidekick open";
 
 /// Element id of `mark` on an agent's expanded row.
 pub fn agent_mark_id(id: AgentId, mark: AgentMark) -> ElementId {
@@ -788,6 +797,9 @@ impl AgentsPane {
         };
         let ring = paint.ring;
         let hover = paint.hover;
+        // This window's tabs: another window's sidekick is not shown.
+        let sidekick = self.services.tabs.read(cx).has_sidekick(id);
+        let muted = paint.muted_foreground;
         h_flex()
             .id(agent_row_id(id))
             .role(Role::ListBoxOption)
@@ -844,6 +856,19 @@ impl AgentsPane {
                             ),
                     ),
             )
+            .when(sidekick, |this| {
+                this.child(
+                    div()
+                        .id(agent_sidekick_mark_id(id))
+                        .test_support()
+                        .aria_label(SIDEKICK_OPEN)
+                        .flex_none()
+                        .child(Icon::new(KitIcon::Bot).xsmall().text_color(muted))
+                        .tooltip(|window, cx| {
+                            Tooltip::element(|_, _| Label::new(SIDEKICK_OPEN)).build(window, cx)
+                        }),
+                )
+            })
             .context_menu(self.close_menu(id, row.name, cx))
     }
 
