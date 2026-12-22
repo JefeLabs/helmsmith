@@ -6,8 +6,9 @@ use std::convert::Infallible;
 use axum::body::Bytes;
 use serde_json::json;
 
-use super::agents::{chat_stream, ChatStream, LAGGED};
+use super::agents::{chat_stream, ChatStream};
 use crate::ui_stream::Chunk;
+use helmsmith_chat_adapters::LAGGED;
 use helmsmith_kernel::events::{DeltaHub, DeltaRx, DELTA_CAPACITY};
 use helmsmith_protocol::agent::{ChatMessage, TurnMode};
 use helmsmith_protocol::chat::{ChatFrame, LiveKind, TurnError, TurnOutcome};

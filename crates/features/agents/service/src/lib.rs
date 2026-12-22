@@ -703,7 +703,8 @@ mod sign_in_sessions;
 mod turn;
 mod turn_parts;
 pub mod turn_watch;
-pub mod ui_stream;
+/// The AI SDK stream's encoder, where the daemon has always found it.
+pub use helmsmith_chat_adapters::ai_sdk as ui_stream;
 pub mod working_copies;
 
 /// The agents', the messages' and the working copies' rows in the daemon's

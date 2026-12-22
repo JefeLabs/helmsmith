@@ -13,6 +13,8 @@ const CARDS_FIXTURE = fileURLToPath(
   new URL("../../crates/daemons/runtime/tests/fixtures/ui_stream_cards_golden.sse", import.meta.url),
 );
 const CHAT_GOLDEN = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/chat_golden.jsonl", import.meta.url));
+const fixture = (name: string) =>
+  fileURLToPath(new URL(`../../crates/daemons/runtime/tests/fixtures/${name}`, import.meta.url));
 const WIRE_GOLDEN = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/wire_golden.json", import.meta.url));
 
 /** Reads an SSE golden through the app's own transport and the SDK's reader, as the app does. */
@@ -83,6 +85,40 @@ describe("wire contract with the Rust encoder", () => {
     expect(card.data.rev).toBe(1);
     expect(card.data.part.status).toBe("completed");
     expect(last!.parts.some((p) => p.type === "data-thinking")).toBe(false);
+  });
+
+  it("the SDK's own reader takes the stopped golden with no error", async () => {
+    const { errors, last } = await readGolden(fixture("ui_stream_stopped_golden.sse"));
+    expect(errors).toEqual([]);
+    const texts = last!.parts.filter((p) => p.type === "text");
+    expect(texts.map((p) => (p as { text: string }).text)).toEqual(["Reading the"]);
+  });
+
+  it("the SDK's own reader keeps a cut thought's tail in its reasoning", async () => {
+    const path = fixture("ui_stream_cut_thought_golden.sse");
+    const joined = readFileSync(path, "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith("data: {"))
+      .map((l) => JSON.parse(l.slice(6)) as { type: string; delta?: string })
+      .filter((c) => c.type === "reasoning-delta")
+      .map((c) => c.delta)
+      .join("");
+    const { errors, last } = await readGolden(path);
+    expect(errors).toEqual([]);
+    const reasoning = last!.parts.filter((p) => p.type === "reasoning");
+    expect(reasoning).toHaveLength(1);
+    expect((reasoning[0] as { text: string }).text).toBe(joined);
+  });
+
+  it("the SDK's own reader keeps one data part of every kind in the coverage golden", async () => {
+    const { errors, last } = await readGolden(fixture("ui_stream_coverage_golden.sse"));
+    expect(errors).toEqual([]);
+    const parts = last!.parts.filter((p) => p.type !== "step-start");
+    expect(parts.filter((p) => p.type === "text")).toHaveLength(1);
+    expect(parts.filter((p) => p.type === "reasoning")).toHaveLength(1);
+    const cards = parts.filter((p) => p.type === "data-part") as Array<{ data: { kind: string } }>;
+    const want = CHAT_PART_KINDS.filter((k) => k !== "text" && k !== "thought");
+    expect(cards.map((c) => c.data.kind)).toEqual([...want, "unknown"]);
   });
 
   it("validates golden JSON fixtures generated from Rust wire types", () => {
