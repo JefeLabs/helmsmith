@@ -91,10 +91,11 @@ A `code_tour`'s `tour.json` is checked, not read into a body: `{"steps": [{"repo
 
 ## The routes
 
-- **`GET /v1/artifacts?intent=<id>`** or **`?group=<id>`** (exactly one) answers the artifacts, newest first, at most 1000.
+- **`GET /v1/artifacts?intent=<id>`** or **`?group=<id>`** (exactly one) answers the artifacts, newest first, at most 1000, each **without its body**.
+- **`GET /v1/artifacts/{id}`** answers one artifact with its body. `404 artifact_not_found`.
 - **`GET /v1/artifacts/{id}/files/{name}`** answers one file's bytes. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` and `Cache-Control: no-store`, and HTML is sent as a download (`Content-Disposition: attachment`), so no artifact runs as a page of the daemon. `404 artifact_not_found` or `file_not_found`.
 - **`POST /v1/artifacts`** takes `multipart/form-data`: the `manifest` part first, the manifest's fields and the artifact's `intent` (and its `group`, which must be the intent's), then one part per listed file, named exactly as listed. It needs an intent. Any refusal refuses the whole request: `422 bad_manifest` with the first problem, `422 invalid` for its owner, `413 too_large` past a limit. It answers `201` with the artifact.
-- Every artifact kept publishes **`artifact_added`**, without its body; a client reads the body from the list.
+- Every artifact kept publishes **`artifact_added`**, without its body; a client reads the body from `GET /v1/artifacts/{id}`.
 - A runtime whose daemon could not open its artifacts runs without them: every route answers `503 artifacts_unavailable`, "The artifacts could not be read on this runtime.", and nothing is filed.
 
 ## In the data folder

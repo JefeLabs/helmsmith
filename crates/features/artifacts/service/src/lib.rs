@@ -837,7 +837,9 @@ impl ArtifactsService {
         Ok(self.inner.intents.group_of(intent).await?)
     }
 
-    /// The artifacts of the query's intent or group, newest first.
+    /// The artifacts of the query's intent or group, newest first, each
+    /// without its body: one review's body may hold hundreds of findings,
+    /// so a body is read from [`ArtifactsService::get`].
     ///
     /// # Errors
     ///
@@ -853,11 +855,14 @@ impl ArtifactsService {
             .inner
             .store
             .artifacts_of(&query, MAX_LIST_LIMIT)
-            .await?;
+            .await?
+            .iter()
+            .map(Artifact::for_event)
+            .collect();
         Ok(Artifacts { artifacts })
     }
 
-    /// The artifact `id`.
+    /// The artifact `id`, with its body.
     ///
     /// # Errors
     ///

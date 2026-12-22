@@ -1,6 +1,6 @@
 //! Artifact endpoints.
 
-use helmsmith_protocol::artifacts::{Artifacts, ArtifactsQuery};
+use helmsmith_protocol::artifacts::{Artifact, Artifacts, ArtifactsQuery};
 use helmsmith_protocol::ids::ArtifactId;
 
 use super::Client;
@@ -11,7 +11,7 @@ pub const FILE_ANSWER_MAX: usize = 64 * 1024 * 1024;
 
 impl Client {
     /// The artifacts of an intent or of a group, newest first, each without
-    /// its files' bytes.
+    /// its body or its files' bytes: [`Client::artifact`] reads a body.
     ///
     /// # Errors
     /// `ClientError` with the daemon's 422 `invalid` (not exactly one of
@@ -27,6 +27,17 @@ impl Client {
             params.push(("group", group.as_str()));
         }
         let url = self.segments_url("/v1/artifacts", &[], &params)?;
+        self.fetch_read(self.http.get(url)).await
+    }
+
+    /// One artifact, with its body.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `artifact_not_found`, 503
+    /// `artifacts_unavailable`, or the client's own.
+    pub async fn artifact(&self, id: ArtifactId) -> Result<Artifact, ClientError> {
+        let id = id.to_string();
+        let url = self.segments_url("/v1/artifacts", &[&id], &[])?;
         self.fetch_read(self.http.get(url)).await
     }
 

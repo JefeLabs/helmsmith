@@ -139,6 +139,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/artifacts/{id}"
+    },
+    {
+      "method": "GET",
       "path": "/v1/artifacts/{id}/files/{name}"
     },
     {
@@ -4781,7 +4785,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "The answer of `GET /v1/artifacts`, newest first.",
+      "description": "The answer of `GET /v1/artifacts`, newest first, each without its body.",
       "properties": {
         "artifacts": {
           "items": {
@@ -12409,7 +12413,7 @@
               "type": "object"
             },
             {
-              "description": "An artifact was kept: filed from an agent's folder, added through the\nroute or made by the daemon. It carries the artifact without its body,\nwhich `GET /v1/artifacts` gives.",
+              "description": "An artifact was kept: filed from an agent's folder, added through the\nroute or made by the daemon. It carries the artifact without its body,\nwhich `GET /v1/artifacts/{id}` gives.",
               "properties": {
                 "data": {
                   "$ref": "#/$defs/Artifact"
@@ -21672,7 +21676,7 @@
           "type": "object"
         },
         {
-          "description": "An artifact was kept: filed from an agent's folder, added through the\nroute or made by the daemon. It carries the artifact without its body,\nwhich `GET /v1/artifacts` gives.",
+          "description": "An artifact was kept: filed from an agent's folder, added through the\nroute or made by the daemon. It carries the artifact without its body,\nwhich `GET /v1/artifacts/{id}` gives.",
           "properties": {
             "data": {
               "$ref": "#/$defs/Artifact"

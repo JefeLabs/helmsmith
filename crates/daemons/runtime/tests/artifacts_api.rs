@@ -805,7 +805,14 @@ async fn every_added_artifact_publishes_artifact_added() {
         body["id"].as_str().unwrap_or_default()
     );
     assert_eq!(added.body, None);
-    assert_eq!(fx.listed(intent).await[0]["body"]["type"], "check");
+    assert_eq!(fx.listed(intent).await[0]["body"], Value::Null);
+    let (_, one) = fx
+        .get_json(&format!(
+            "/v1/artifacts/{}",
+            body["id"].as_str().unwrap_or_default()
+        ))
+        .await;
+    assert_eq!(one["body"]["type"], "check");
 }
 
 #[tokio::test]
@@ -832,7 +839,63 @@ async fn a_review_posted_with_findings_md_carries_its_findings() {
     assert_eq!(review["findings"][0]["path"], "src/a.rs");
     assert_eq!(review["findings"][0]["line"], 7);
     assert_eq!(review["unread_lines"], 1);
-    assert_eq!(fx.listed(intent).await[0]["body"], body["body"]);
+    let (_, one) = fx
+        .get_json(&format!(
+            "/v1/artifacts/{}",
+            body["id"].as_str().unwrap_or_default()
+        ))
+        .await;
+    assert_eq!(one["body"], body["body"]);
+}
+
+/// A list answers headers only: 40 reviews of 500 long findings each list
+/// in a few KiB, and each body comes from the artifact's own route.
+#[tokio::test]
+async fn a_list_of_large_reviews_stays_far_below_the_answer_cap() {
+    let fx = Fx::new(StorageLimits::default()).await;
+    let intent = fx.intent().await;
+    let findings: String = (0..500)
+        .map(|i| format!("- [note] src/a.rs:{}: {}\n", i + 1, "x".repeat(990)))
+        .collect();
+    let mut ids = Vec::new();
+    for _ in 0..40 {
+        let (status, body) = fx
+            .post(&[
+                (
+                    "manifest",
+                    &manifest("review", &["findings.md"], Some(intent)),
+                ),
+                ("findings.md", findings.as_bytes()),
+            ])
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        ids.push(body["id"].as_str().unwrap_or_default().to_owned());
+    }
+    let (status, _, bytes) = fx.get(&format!("/v1/artifacts?intent={intent}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        bytes.len() < 256 * 1024,
+        "the list is {} bytes",
+        bytes.len()
+    );
+    let listed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(listed["artifacts"].as_array().map(Vec::len), Some(40));
+    assert!(listed["artifacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .all(|a| a["body"].is_null()));
+    let (status, one) = fx.get_json(&format!("/v1/artifacts/{}", ids[0])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        one["body"]["data"]["findings"].as_array().map(Vec::len),
+        Some(500)
+    );
+    let (status, missing) = fx
+        .get_json(&format!("/v1/artifacts/{}", uuid::Uuid::new_v4()))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(code(&missing), "artifact_not_found");
 }
 
 #[tokio::test]

@@ -457,8 +457,9 @@ pub struct Artifact {
 }
 
 impl Artifact {
-    /// The artifact as `artifact_added` carries it: without its body, which
-    /// can hold hundreds of findings; a client reads it from the list.
+    /// The artifact as `artifact_added` and the list carry it: without its
+    /// body, which can hold hundreds of findings; a client reads it from
+    /// `GET /v1/artifacts/{id}`.
     #[must_use]
     pub fn for_event(&self) -> Artifact {
         Artifact {
@@ -468,7 +469,7 @@ impl Artifact {
     }
 }
 
-/// The answer of `GET /v1/artifacts`, newest first.
+/// The answer of `GET /v1/artifacts`, newest first, each without its body.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Artifacts {

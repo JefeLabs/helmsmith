@@ -106,8 +106,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 30: the skill packs: GET and PUT /v1/skill-packs, POST
 /// /v1/skill-packs/fetch and /v1/skill-packs/tags, the event
 /// skill_packs_updated.
-/// 31: the artifacts: GET and POST /v1/artifacts, GET
-/// /v1/artifacts/{id}/files/{name}, the errors bad_manifest, too_large,
+/// 31: the artifacts: GET and POST /v1/artifacts (a list of headers), GET
+/// /v1/artifacts/{id} and /v1/artifacts/{id}/files/{name}, the errors bad_manifest, too_large,
 /// artifact_not_found, file_not_found and artifacts_unavailable, the event
 /// artifact_added.
 pub const PROTOCOL: u32 = 31;

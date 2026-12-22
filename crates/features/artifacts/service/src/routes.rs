@@ -1,5 +1,6 @@
-//! The artifacts' routes: an intent's or a group's list, one file of an
-//! artifact with fixed safety headers, and an upload.
+//! The artifacts' routes: an intent's or a group's list (headers only), one
+//! artifact with its body, one file of an artifact with fixed safety
+//! headers, and an upload.
 //!
 //! An upload is read in the handler, each file checked as it streams into
 //! a staging folder; the commit then runs detached, so a client that gives
@@ -27,7 +28,9 @@ use helmsmith_protocol::artifacts::{
 use helmsmith_protocol::ids::ArtifactId;
 use tokio::io::AsyncReadExt;
 
-use crate::{ArtifactHeader, ArtifactsService, Committed, IntentGroup, Owner, Staging};
+use crate::{
+    ArtifactHeader, ArtifactsError, ArtifactsService, Committed, IntentGroup, Owner, Staging,
+};
 
 /// The upload's limit where the service could not open: the router's own.
 const NO_SERVICE_BODY_LIMIT: usize = 1024 * 1024;
@@ -57,6 +60,7 @@ pub fn routes(state: ArtifactRoutes) -> Router {
                 .post(add_artifact)
                 .layer(DefaultBodyLimit::max(upload_limit(&state))),
         )
+        .route("/v1/artifacts/{id}", get(one_artifact))
         .route("/v1/artifacts/{id}/files/{name}", get(artifact_file))
         .with_state(state)
 }
@@ -108,6 +112,20 @@ async fn list_artifacts(
     let artifacts = service(&s)?;
     let query: ArtifactsQuery = query(&uri)?;
     Ok(Json(artifacts.list(query).await?))
+}
+
+/// One artifact, with its body.
+async fn one_artifact(
+    State(s): State<ArtifactRoutes>,
+    ApiPath(id): ApiPath<String>,
+) -> Result<Json<Artifact>, ApiError> {
+    let artifacts = service(&s)?;
+    let id: ArtifactId = path_id(&id, "artifact")?;
+    let artifact = artifacts
+        .get(id)
+        .await?
+        .ok_or(ArtifactsError::NotFound("artifact_not_found"))?;
+    Ok(Json(artifact))
 }
 
 /// One file's bytes, streamed. Every answer is never sniffed, runs as no

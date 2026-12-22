@@ -82,7 +82,7 @@ pub enum EventKind {
     SkillPacksUpdated {},
     /// An artifact was kept: filed from an agent's folder, added through the
     /// route or made by the daemon. It carries the artifact without its body,
-    /// which `GET /v1/artifacts` gives.
+    /// which `GET /v1/artifacts/{id}` gives.
     ArtifactAdded(Artifact),
     /// A run of a plugin's action was proposed, or changed: its state, its
     /// plan, its approval or how it ended. It carries the run without its
