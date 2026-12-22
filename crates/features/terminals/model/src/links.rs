@@ -10,7 +10,7 @@ const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?'];
 fn url_pattern() -> Option<&'static Regex> {
     static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
     PATTERN
-        .get_or_init(|| Regex::new(r#"https?://[^\s<>"'`]+"#).ok())
+        .get_or_init(|| Regex::new(r#"(?i)https?://[^\s<>"'`]+"#).ok())
         .as_ref()
 }
 

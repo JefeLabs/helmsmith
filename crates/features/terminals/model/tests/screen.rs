@@ -459,3 +459,30 @@ fn the_size_offset_and_cursor_are_read_without_a_frame() {
     assert_eq!(screen.display_offset(), screen.frame().display_offset);
     assert_eq!(screen.cursor(), screen.frame().cursor);
 }
+
+#[test]
+fn only_web_links_open_whatever_their_case_or_kind() {
+    let mut screen = screen(60, 6);
+    screen.feed(b"HTTPS://EXAMPLE.COM/UP\r\n");
+    assert_eq!(
+        screen.link_at(GridPoint { line: 0, col: 3 }).as_deref(),
+        Some("HTTPS://EXAMPLE.COM/UP")
+    );
+    for (line, target) in [
+        (1, "javascript:alert(1)"),
+        (2, "vscode://file/x"),
+        (3, "x-man-page://ls"),
+    ] {
+        screen.feed(format!("\x1b]8;;{target}\x1b\\here\x1b]8;;\x1b\\\r\n").as_bytes());
+        assert_eq!(
+            screen.link_at(GridPoint { line, col: 1 }),
+            None,
+            "{target} never opens"
+        );
+    }
+    screen.feed(b"\x1b]8;;HTTPS://example.com/b\x1b\\here\x1b]8;;\x1b\\");
+    assert_eq!(
+        screen.link_at(GridPoint { line: 4, col: 1 }).as_deref(),
+        Some("HTTPS://example.com/b")
+    );
+}
