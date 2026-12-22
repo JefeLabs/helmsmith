@@ -1,22 +1,31 @@
 //! Terminal tabs as the shell's tests open them: a stand-in panel put where the center keeps
 //! the terminal tabs, titled as the strip titles a terminal, saving itself as the app's
-//! terminal panel does, and recording what made it and how often it was closed.
+//! terminal panel does, and recording what made it and how often it was closed; and
+//! [`FakeTerminals`], the app's own terminal tab's commands with no daemon.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+
+use futures::channel::mpsc::{unbounded, UnboundedSender};
+use futures::future::LocalBoxFuture;
+use futures::{FutureExt as _, StreamExt as _};
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::{
     div, App, AppContext as _, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
     SharedString, TestAppContext, Window,
 };
+use helmsmith_client::{ClientError, SentFrame, SentFrames, TerminalEvent, TerminalInput};
 use helmsmith_desktop_app::app::desktop_model::center_tabs::terminal_title;
+use helmsmith_desktop_app::app::link::LinkError;
 use helmsmith_desktop_app::app::registry::{
     SavedTerminal, TabPane, TerminalTabs, TerminalTabsInfo,
 };
+use helmsmith_desktop_app::app::terminals::{PipeError, TerminalCommands, TerminalPipe};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
+use helmsmith_protocol::terminal::{Terminal, TerminalSize};
 use serde_json::json;
 
 use super::tab_groups::TabsShell;
@@ -161,4 +170,185 @@ pub fn stand_in_terminals(
 ) -> Rc<Recorded> {
     let slot = cx.read(|cx| shell.shell.read(cx).center_panel().read(cx).terminal_tabs());
     stand_in_terminals_at(&slot, agents)
+}
+
+/// What a terminal tab asked of the fake, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalCall {
+    Open(AgentId, TerminalSize),
+    Attach(AgentId, TerminalId),
+    Close(AgentId, TerminalId),
+}
+
+/// The answer the fake gives an attach.
+pub enum AttachAnswer {
+    /// A pipe whose events the test pushes.
+    Pipe,
+    /// A refusal: the daemon's code, with its status.
+    Refused(u16, &'static str),
+}
+
+/// A terminal's commands with no daemon: it records each call, answers an open with a new
+/// terminal (or the refusal queued), and an attach with a pipe whose events the test pushes and
+/// whose input the test reads.
+#[derive(Default)]
+pub struct FakeTerminals {
+    calls: RefCell<Vec<TerminalCall>>,
+    open_answers: RefCell<VecDeque<Result<(), (u16, &'static str)>>>,
+    attach_answers: RefCell<VecDeque<AttachAnswer>>,
+    /// The events of the last pipe given, to push.
+    events: RefCell<Option<UnboundedSender<Result<TerminalEvent, PipeError>>>>,
+    /// The input of the last pipe given, to read.
+    sent: RefCell<Option<SentFrames>>,
+}
+
+impl FakeTerminals {
+    pub fn calls(&self) -> Vec<TerminalCall> {
+        self.calls.borrow().clone()
+    }
+
+    /// The opens asked, in order.
+    pub fn opens(&self) -> Vec<(AgentId, TerminalSize)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                TerminalCall::Open(agent, size) => Some((agent, size)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The attaches asked, in order.
+    pub fn attaches(&self) -> Vec<(AgentId, TerminalId)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                TerminalCall::Attach(agent, id) => Some((agent, id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The closes asked, in order.
+    pub fn closes(&self) -> Vec<(AgentId, TerminalId)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                TerminalCall::Close(agent, id) => Some((agent, id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The next open is refused with `status` and `code`.
+    pub fn refuse_open(&self, status: u16, code: &'static str) {
+        self.open_answers
+            .borrow_mut()
+            .push_back(Err((status, code)));
+    }
+
+    /// The next attach answers `answer`.
+    pub fn answer_attach(&self, answer: AttachAnswer) {
+        self.attach_answers.borrow_mut().push_back(answer);
+    }
+
+    /// Pushes `event` on the last pipe given.
+    pub fn push(&self, event: Result<TerminalEvent, PipeError>) {
+        let events = self.events.borrow();
+        let Some(events) = events.as_ref() else {
+            panic!("no pipe was given");
+        };
+        let _ = events.unbounded_send(event);
+    }
+
+    /// Ends the last pipe's events with no word of why.
+    pub fn end_events(&self) {
+        self.events.borrow_mut().take();
+    }
+
+    /// What the last pipe's input sent since the last read, in order.
+    pub fn sent(&self) -> Vec<SentFrame> {
+        self.sent
+            .borrow_mut()
+            .as_mut()
+            .map(SentFrames::drain)
+            .unwrap_or_default()
+    }
+
+    /// The bytes the last pipe's input sent since the last read, each write on its own.
+    pub fn written(&self) -> Vec<Vec<u8>> {
+        self.sent()
+            .into_iter()
+            .filter_map(|frame| match frame {
+                SentFrame::Input(bytes) => Some(bytes),
+                SentFrame::Resize(_) => None,
+            })
+            .collect()
+    }
+}
+
+fn refusal(status: u16, code: &str) -> LinkError {
+    LinkError::Client(ClientError::Api {
+        status,
+        code: code.to_owned(),
+        message: String::new(),
+    })
+}
+
+impl TerminalCommands for FakeTerminals {
+    fn open(
+        &self,
+        agent: AgentId,
+        size: TerminalSize,
+    ) -> LocalBoxFuture<'static, Result<Terminal, LinkError>> {
+        self.calls
+            .borrow_mut()
+            .push(TerminalCall::Open(agent, size));
+        let answer = match self.open_answers.borrow_mut().pop_front() {
+            Some(Err((status, code))) => Err(refusal(status, code)),
+            Some(Ok(())) | None => Ok(Terminal {
+                id: TerminalId::new(),
+                agent_id: agent,
+                size,
+                created_at: chrono::Utc::now(),
+                attached: false,
+            }),
+        };
+        futures::future::ready(answer).boxed_local()
+    }
+
+    fn attach(
+        &self,
+        agent: AgentId,
+        terminal: TerminalId,
+    ) -> LocalBoxFuture<'static, Result<TerminalPipe, LinkError>> {
+        self.calls
+            .borrow_mut()
+            .push(TerminalCall::Attach(agent, terminal));
+        let answer = match self.attach_answers.borrow_mut().pop_front() {
+            Some(AttachAnswer::Refused(status, code)) => Err(refusal(status, code)),
+            Some(AttachAnswer::Pipe) | None => {
+                let (events, received) = unbounded();
+                let (input, sent) = TerminalInput::for_test();
+                *self.events.borrow_mut() = Some(events);
+                *self.sent.borrow_mut() = Some(sent);
+                Ok(TerminalPipe {
+                    events: received.boxed_local(),
+                    input,
+                })
+            }
+        };
+        futures::future::ready(answer).boxed_local()
+    }
+
+    fn close(
+        &self,
+        agent: AgentId,
+        terminal: TerminalId,
+    ) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        self.calls
+            .borrow_mut()
+            .push(TerminalCall::Close(agent, terminal));
+        futures::future::ready(Ok(())).boxed_local()
+    }
 }

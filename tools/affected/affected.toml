@@ -52,7 +52,6 @@ extra-edges = [
 
     # desktop track
     ["helmsmith-desktop-app", "helmsmith-desktop-app"],
-    ["helmsmith-terminals-model", "helmsmith-terminals-model"],
     ["helmsmith-web-host", "helmsmith-web-host"],
 ]
 

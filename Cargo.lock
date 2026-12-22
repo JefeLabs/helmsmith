@@ -4741,6 +4741,7 @@ dependencies = [
  "helmsmith-secrets-model",
  "helmsmith-sign-ins-desktop",
  "helmsmith-sign-ins-model",
+ "helmsmith-terminals-desktop",
  "helmsmith-test-support",
  "helmsmith-theme",
  "helmsmith-web-host",
@@ -5785,6 +5786,23 @@ dependencies = [
 [[package]]
 name = "helmsmith-ssh-options"
 version = "0.1.0"
+
+[[package]]
+name = "helmsmith-terminals-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "helmsmith-terminals-model",
+ "helmsmith-theme",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "helmsmith-terminals-model"

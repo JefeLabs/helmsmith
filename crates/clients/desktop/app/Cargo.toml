@@ -47,6 +47,8 @@ helmsmith-repositories-desktop.workspace = true
 helmsmith-secrets-desktop.workspace = true
 helmsmith-sign-ins-desktop.workspace = true
 helmsmith-workspaces-desktop.workspace = true
+# An agent's terminal tab.
+helmsmith-terminals-desktop.workspace = true
 helmsmith-protocol.workspace = true
 # The design tokens a test's shell options may name (`ShellOptions::theme_set`).
 helmsmith-theme.workspace = true
@@ -71,6 +73,7 @@ test-support = [
     "helmsmith-secrets-desktop/test-support",
     "helmsmith-sign-ins-desktop/test-support",
     "helmsmith-workspaces-desktop/test-support",
+    "helmsmith-terminals-desktop/test-support",
 ]
 
 [dev-dependencies]

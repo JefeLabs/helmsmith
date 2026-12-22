@@ -14,6 +14,8 @@ pub use api::{
     TerminalSocket, ICON_TIMEOUT, LONG_OP_TOTAL_TIMEOUT, MAX_ANSWER_BYTES, MAX_MESSAGE_PAGES,
     MESSAGE_PAGE, MUTATION_TIMEOUT, READ_TIMEOUT, REPLY_SILENCE, TERMINAL_SILENCE,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use api::{SentFrame, SentFrames};
 pub use ensure::{
     ensure_daemon, ensure_daemon_with, stop_daemon, EnsureError, SpawnOptions, UNKNOWN_VERSION,
 };

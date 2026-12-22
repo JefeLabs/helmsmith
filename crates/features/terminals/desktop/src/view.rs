@@ -1,0 +1,787 @@
+//! A terminal tab's screen and its link: the emulator, the socket on the daemon's terminal,
+//! the one queue its input goes through, and the states a person sees.
+//!
+//! The log holds counts and codes only: never a byte of input or output, a size or a path.
+
+use std::time::{Duration, Instant};
+
+use futures::channel::mpsc::{unbounded, UnboundedSender};
+use futures::{FutureExt as _, StreamExt as _};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{h_flex, v_flex, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    canvas, div, App, Bounds, ClipboardItem, Context, ElementId, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window,
+};
+use helmsmith_client::{ClientError, TerminalEvent, TerminalStreamError};
+use helmsmith_desktop::link::LinkError;
+use helmsmith_desktop::model::{Action, CenterTab, Connection};
+use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
+use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, token_paint, Region};
+use helmsmith_protocol::ids::{AgentId, TerminalId};
+use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_terminals_model::{grid_size_for, Copied, GridSize, Palette, Rgb, Screen};
+use helmsmith_theme::tokens::Appearance;
+
+use crate::link::{PipeError, TerminalCommandsOf as _, TerminalPipe};
+use crate::metrics::{cell_metrics, CellMetrics};
+
+/// While it waits for its terminal.
+pub const STARTING: &str = "Starting the terminal…";
+/// While the link is lost.
+pub const RECONNECTING: &str = "Reconnecting…";
+/// Another window took the terminal.
+pub const TAKEN_OVER: &str = "This terminal is open in another window.";
+/// The button that takes it back.
+pub const USE_HERE: &str = "Use here";
+/// A terminal that had ended was replaced.
+pub const REPLACED: &str = "The earlier terminal had ended. This is a new one.";
+/// The daemon dropped input.
+pub const INPUT_DROPPED: &str = "Some input was not sent: the shell is not reading it.";
+/// The runtime has too many terminals.
+pub const TOO_MANY: &str = "This runtime has too many terminals open. Close one and try again.";
+/// The agent's folder is gone.
+pub const FOLDER_GONE: &str = "The agent's folder is gone.";
+/// A flow run's step agent.
+pub const FLOW_STEP: &str =
+    "A flow run's step agent has no terminal: a commit made there would stop the run's publish.";
+/// Any other refusal.
+pub const COULD_NOT_START: &str = "The terminal could not start.";
+
+/// Element id of the bar above a terminal's grid.
+pub const TERMINAL_BAR_ID: &str = "terminal-bar";
+/// Element id of the bar's `Use here`.
+pub const USE_HERE_ID: &str = "terminal-use-here";
+
+/// Element id of agent `agent`'s terminal `slot`'s grid.
+pub fn terminal_grid_id(agent: AgentId, slot: u8) -> ElementId {
+    ElementId::Name(format!("terminal-grid-{agent}-{slot}").into())
+}
+
+/// The bytes of output fed before the view draws once.
+const DRAIN_BYTES: usize = 1024 * 1024;
+
+/// The waits before each reattach while connected: then every 5 s.
+const RETRY_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+];
+
+/// The terminal's text when the shell ended.
+fn ended_text(code: Option<i32>) -> String {
+    match code {
+        Some(code) => format!("The shell ended (exit {code}). Press Enter to start a new one."),
+        None => "The shell ended. Press Enter to start a new one.".to_owned(),
+    }
+}
+
+/// The sentence for a refusal of `open` or `attach`, by its code.
+pub fn refusal_text(code: &str) -> &'static str {
+    match code {
+        "terminal_limit" => TOO_MANY,
+        "terminal_folder_gone" => FOLDER_GONE,
+        "terminal_flow_step" => FLOW_STEP,
+        _ => COULD_NOT_START,
+    }
+}
+
+/// The daemon's refusal code in `error`, if the daemon answered.
+fn refusal_code(error: &LinkError) -> Option<&str> {
+    match error {
+        LinkError::Client(ClientError::Api { code, .. }) => Some(code),
+        _ => None,
+    }
+}
+
+/// Where a terminal tab is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalState {
+    /// Waiting for its terminal.
+    Starting,
+    /// Attached.
+    Live,
+    /// The link is lost; it attaches again when it can.
+    Reconnecting,
+    /// Another window has the terminal.
+    TakenOver,
+    /// The shell ended.
+    Ended { code: Option<i32> },
+    /// The daemon refused it.
+    Failed(&'static str),
+}
+
+/// What goes to the terminal, in order.
+enum Sent {
+    Write(Vec<u8>),
+    Resize(TerminalSize),
+}
+
+/// The socket a view holds, while it holds one.
+struct Attached {
+    /// Where its writes go, in order.
+    queue: UnboundedSender<Sent>,
+    _writer: Task<()>,
+    _reader: Task<()>,
+}
+
+pub struct TerminalView {
+    agent: AgentId,
+    slot: u8,
+    services: ShellServices,
+    screen: Screen,
+    state: TerminalState,
+    terminal: Option<TerminalId>,
+    notice: Option<&'static str>,
+    metrics: Option<CellMetrics>,
+    /// The grid size last measured, at least 1 x 1.
+    measured: Option<GridSize>,
+    /// The size last given to the terminal.
+    sent_size: Option<GridSize>,
+    /// The replayed bytes still to come.
+    replay_left: u64,
+    /// Each socket gets a number; events of an older one are dropped.
+    generation: u64,
+    attached: Option<Attached>,
+    /// An open or an attach in flight.
+    busy: Option<Task<()>>,
+    retry: Option<Task<()>>,
+    retries: usize,
+    sync_timer: Option<Task<()>>,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl TerminalView {
+    /// Agent `agent`'s terminal `slot`: attached to `saved` at once, else a new terminal once
+    /// it has a size.
+    pub fn new(
+        agent: AgentId,
+        slot: u8,
+        saved: Option<TerminalId>,
+        services: ShellServices,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = vec![
+            cx.observe(&services.connection, |this, _, cx| {
+                this.connection_changed(cx)
+            }),
+            cx.observe(&services.appearance, |this, _, cx| {
+                let palette = palette(&this.services, cx);
+                this.screen.set_palette(palette);
+                cx.notify();
+            }),
+        ];
+        let palette = palette(&services, cx);
+        let mut this = Self {
+            agent,
+            slot,
+            services,
+            screen: Screen::new(GridSize { cols: 80, rows: 24 }, palette),
+            state: TerminalState::Starting,
+            terminal: saved,
+            notice: None,
+            metrics: None,
+            measured: None,
+            sent_size: None,
+            replay_left: 0,
+            generation: 0,
+            attached: None,
+            busy: None,
+            retry: None,
+            retries: 0,
+            sync_timer: None,
+            focus: cx.focus_handle(),
+            _subscriptions: subscriptions,
+        };
+        if let Some(terminal) = saved {
+            this.reattach(terminal, cx);
+        }
+        this
+    }
+
+    pub fn state(&self) -> &TerminalState {
+        &self.state
+    }
+
+    pub fn terminal(&self) -> Option<TerminalId> {
+        self.terminal
+    }
+
+    pub fn notice(&self) -> Option<&'static str> {
+        self.notice
+    }
+
+    /// The text of the bar above the grid: the state's, else the notice; none while live with
+    /// nothing to say.
+    pub fn bar_text(&self) -> Option<SharedString> {
+        match &self.state {
+            TerminalState::Starting => Some(STARTING.into()),
+            TerminalState::Reconnecting => Some(RECONNECTING.into()),
+            TerminalState::TakenOver => Some(TAKEN_OVER.into()),
+            TerminalState::Ended { code } => Some(ended_text(*code).into()),
+            TerminalState::Failed(text) => Some((*text).into()),
+            TerminalState::Live => self.notice.map(SharedString::from),
+        }
+    }
+
+    /// For tests: the screen's text, one line per row, right-trimmed.
+    pub fn screen_text(&self) -> String {
+        let frame = self.screen.frame();
+        let lines: Vec<String> = frame
+            .rows
+            .iter()
+            .map(|row| {
+                let line: String = row
+                    .iter()
+                    .filter(|cell| !cell.style.spacer)
+                    .map(|cell| {
+                        let mut text = cell.ch.to_string();
+                        if let Some(extra) = &cell.extra {
+                            text.push_str(extra);
+                        }
+                        text
+                    })
+                    .collect();
+                line.trim_end().to_owned()
+            })
+            .collect();
+        lines.join("\n")
+    }
+
+    /// The screen, for drawing and for the input handlers.
+    pub fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    /// The tab this view is.
+    pub fn tab(&self) -> CenterTab {
+        CenterTab::Terminal {
+            agent: self.agent,
+            slot: self.slot,
+        }
+    }
+
+    fn set_state(&mut self, state: TerminalState, cx: &mut Context<Self>) {
+        if self.state != state {
+            tracing::debug!(agent = %self.agent, state = state_name(&state), "terminal state");
+            self.state = state;
+        }
+        cx.notify();
+    }
+
+    /// Opens a new terminal of the size measured, then attaches to it; nothing until the grid
+    /// has a size, or while an open is in flight.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        let Some(size) = self.measured else {
+            return;
+        };
+        if self.busy.is_some() {
+            return;
+        }
+        let commands = self.services.connection.read(cx).terminal_commands();
+        let Some(opening) = commands.map(|commands| commands.open(self.agent, wire_size(size)))
+        else {
+            self.lost(cx);
+            return;
+        };
+        self.set_state(TerminalState::Starting, cx);
+        self.busy = Some(cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                this.opened(opened, size, cx);
+            });
+        }));
+    }
+
+    fn opened(
+        &mut self,
+        opened: Result<Terminal, LinkError>,
+        size: GridSize,
+        cx: &mut Context<Self>,
+    ) {
+        match opened {
+            Ok(terminal) => {
+                tracing::info!(agent = %self.agent, terminal_id = %terminal.id, "terminal opened");
+                self.terminal = Some(terminal.id);
+                // The size it opened with is the size it has.
+                self.sent_size = Some(size);
+                self.reattach(terminal.id, cx);
+            }
+            Err(error) => self.refused(&error, cx),
+        }
+    }
+
+    /// Attaches to `terminal`, letting any socket before go.
+    pub fn reattach(&mut self, terminal: TerminalId, cx: &mut Context<Self>) {
+        self.attached = None;
+        self.retry = None;
+        let commands = self.services.connection.read(cx).terminal_commands();
+        let Some(attaching) = commands.map(|commands| commands.attach(self.agent, terminal)) else {
+            self.lost(cx);
+            return;
+        };
+        if self.state != TerminalState::Reconnecting && self.state != TerminalState::TakenOver {
+            self.set_state(TerminalState::Starting, cx);
+        }
+        self.busy = Some(cx.spawn(async move |this, cx| {
+            let attached = attaching.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                this.attached(terminal, attached, cx);
+            });
+        }));
+    }
+
+    fn attached(
+        &mut self,
+        terminal: TerminalId,
+        attached: Result<TerminalPipe, LinkError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal != Some(terminal) {
+            return;
+        }
+        match attached {
+            Ok(pipe) => self.hold(pipe, cx),
+            Err(error) if refusal_code(&error) == Some("terminal_not_found") => {
+                tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
+                self.terminal = None;
+                self.notice = Some(REPLACED);
+                self.start(cx);
+            }
+            Err(error) if refusal_code(&error).is_some() => self.refused(&error, cx),
+            Err(error) => {
+                tracing::warn!(agent = %self.agent, error = %error.logged(), "cannot attach a terminal");
+                self.lost(cx);
+            }
+        }
+    }
+
+    fn refused(&mut self, error: &LinkError, cx: &mut Context<Self>) {
+        match refusal_code(error) {
+            Some(code) => {
+                tracing::warn!(agent = %self.agent, code = %helmsmith_protocol::text::line(code, 64), "a terminal was refused");
+                self.set_state(TerminalState::Failed(refusal_text(code)), cx);
+            }
+            None => {
+                tracing::warn!(agent = %self.agent, error = %error.logged(), "cannot open a terminal");
+                self.lost(cx);
+            }
+        }
+    }
+
+    /// Holds `pipe`: its events read into the screen, its input fed from one queue in order.
+    fn hold(&mut self, pipe: TerminalPipe, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.retries = 0;
+        let generation = self.generation;
+        let TerminalPipe { mut events, input } = pipe;
+        let (queue, mut sent) = unbounded::<Sent>();
+        let writer = cx.spawn(async move |_, _| {
+            while let Some(next) = sent.next().await {
+                let written = match next {
+                    Sent::Write(bytes) => input.write(bytes).await,
+                    Sent::Resize(size) => input.resize(size).await,
+                };
+                if written.is_err() {
+                    return;
+                }
+            }
+        });
+        let reader = cx.spawn(async move |this, cx| {
+            while let Some(first) = events.next().await {
+                let mut bytes = event_bytes(&first);
+                let mut batch = vec![first];
+                while bytes < DRAIN_BYTES {
+                    match events.next().now_or_never() {
+                        Some(Some(event)) => {
+                            bytes += event_bytes(&event);
+                            batch.push(event);
+                        }
+                        _ => break,
+                    }
+                }
+                if this
+                    .update(cx, |this, cx| this.on_events(generation, batch, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            // A socket that ends with no word of why: lost.
+            let _ = this.update(cx, |this, cx| {
+                if this.generation == generation && this.attached.is_some() {
+                    this.lost(cx);
+                }
+            });
+        });
+        self.attached = Some(Attached {
+            queue,
+            _writer: writer,
+            _reader: reader,
+        });
+        // A saved terminal's size, or one changed while away, is given now.
+        if let Some(size) = self.measured.filter(|size| Some(*size) != self.sent_size) {
+            self.send_size(size);
+        }
+    }
+
+    /// Applies a batch of events in order, then draws once.
+    pub fn on_events(
+        &mut self,
+        generation: u64,
+        batch: Vec<Result<TerminalEvent, PipeError>>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation || self.attached.is_none() {
+            return;
+        }
+        for event in batch {
+            if !self.apply(event, cx) {
+                break;
+            }
+        }
+        self.arm_sync_timer(cx);
+        cx.notify();
+    }
+
+    /// Applies one event; whether the socket goes on.
+    fn apply(&mut self, event: Result<TerminalEvent, PipeError>, cx: &mut Context<Self>) -> bool {
+        match event {
+            Ok(TerminalEvent::Replay { bytes, .. }) => {
+                self.screen.reset();
+                self.replay_left = bytes;
+                if bytes == 0 {
+                    self.screen.end_replay();
+                }
+                self.state = TerminalState::Live;
+            }
+            Ok(TerminalEvent::Bytes(bytes)) => self.feed(&bytes, cx),
+            Ok(TerminalEvent::InputDropped { .. }) => self.notice = Some(INPUT_DROPPED),
+            Ok(TerminalEvent::Ended { code }) => {
+                tracing::info!(agent = %self.agent, code = ?code, "the shell ended");
+                self.attached = None;
+                self.state = TerminalState::Ended { code };
+                return false;
+            }
+            Err(PipeError::Stream(TerminalStreamError::TakenOver)) => {
+                tracing::info!(agent = %self.agent, "the terminal was taken over");
+                self.attached = None;
+                self.state = TerminalState::TakenOver;
+                return false;
+            }
+            Err(error) => {
+                tracing::warn!(agent = %self.agent, error = %error.logged(), "a terminal's socket ended");
+                self.lost(cx);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Feeds output: the replay's part drawn with no answer, the rest live.
+    fn feed(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        let replayed = usize::try_from(self.replay_left)
+            .unwrap_or(usize::MAX)
+            .min(bytes.len());
+        let (old, live) = bytes.split_at(replayed);
+        if !old.is_empty() {
+            self.screen.feed_replay(old);
+            self.replay_left -= old.len() as u64;
+            if self.replay_left == 0 {
+                self.screen.end_replay();
+            }
+        }
+        if !live.is_empty() {
+            self.screen.feed(live);
+            self.answer(cx);
+        }
+    }
+
+    /// Sends what the terminal asked to answer, and puts what a program copied on the
+    /// clipboard.
+    fn answer(&mut self, cx: &mut Context<Self>) {
+        let replies = self.screen.take_replies();
+        if !replies.is_empty() {
+            self.write(replies);
+        }
+        if let Some(copied) = self.screen.take_copied() {
+            copy(copied, cx);
+        }
+    }
+
+    /// Queues `bytes` for the terminal, after everything queued before.
+    pub fn write(&self, bytes: Vec<u8>) {
+        if let Some(attached) = &self.attached {
+            let _ = attached.queue.unbounded_send(Sent::Write(bytes));
+        }
+    }
+
+    fn send_size(&mut self, size: GridSize) {
+        if let Some(attached) = &self.attached {
+            let _ = attached.queue.unbounded_send(Sent::Resize(wire_size(size)));
+            self.sent_size = Some(size);
+        }
+    }
+
+    /// After a drain, while a synchronized update is open, one timer draws it at its deadline.
+    fn arm_sync_timer(&mut self, cx: &mut Context<Self>) {
+        if self.sync_timer.is_some() {
+            return;
+        }
+        let Some(deadline) = self.screen.sync_deadline() else {
+            return;
+        };
+        let wait = deadline.saturating_duration_since(Instant::now());
+        self.sync_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.sync_timer = None;
+                if this.screen.sync_deadline().is_some() {
+                    this.screen.flush_sync();
+                    this.answer(cx);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// The link is lost: the socket goes, and the tab attaches again when it can.
+    fn lost(&mut self, cx: &mut Context<Self>) {
+        self.attached = None;
+        if self.state == TerminalState::TakenOver
+            || matches!(self.state, TerminalState::Ended { .. })
+        {
+            return;
+        }
+        self.set_state(TerminalState::Reconnecting, cx);
+        self.schedule_retry(cx);
+    }
+
+    /// Tries again after a wait, while connected: 1 s, 2 s, then every 5 s.
+    fn schedule_retry(&mut self, cx: &mut Context<Self>) {
+        let wait = RETRY_WAITS[self.retries.min(RETRY_WAITS.len() - 1)];
+        self.retries += 1;
+        self.retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.retry = None;
+                let connected =
+                    this.services.connection.read(cx).connection() == Connection::Connected;
+                if this.state == TerminalState::Reconnecting && connected {
+                    this.again(cx);
+                }
+            });
+        }));
+    }
+
+    /// Attaches again to the terminal it had, or opens one when it had none.
+    fn again(&mut self, cx: &mut Context<Self>) {
+        match self.terminal {
+            Some(terminal) => self.reattach(terminal, cx),
+            None => self.start(cx),
+        }
+    }
+
+    /// The link changed: a link that is reconnecting drops a live socket, since a hung one
+    /// never errors; once connected again, the tab attaches again.
+    fn connection_changed(&mut self, cx: &mut Context<Self>) {
+        match self.services.connection.read(cx).connection() {
+            Connection::Reconnecting if self.attached.is_some() => {
+                tracing::info!(agent = %self.agent, "the link is reconnecting; letting the terminal's socket go");
+                self.attached = None;
+                self.set_state(TerminalState::Reconnecting, cx);
+            }
+            Connection::Connected
+                if self.state == TerminalState::Reconnecting && self.busy.is_none() =>
+            {
+                self.again(cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// The grid was laid out at `bounds`: its size is measured, a new terminal opens once it
+    /// has one, and a changed size goes to the terminal. A size of 0 sends nothing.
+    fn measure(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let metrics = cell_metrics(window, cx);
+        self.metrics = Some(metrics);
+        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let (cell_w, cell_h) = (f32::from(metrics.width), f32::from(metrics.height));
+        if width < cell_w || height < cell_h || cell_w <= 0.0 || cell_h <= 0.0 {
+            return;
+        }
+        let size = grid_size_for(width, height, cell_w, cell_h);
+        if self.measured == Some(size) {
+            return;
+        }
+        self.measured = Some(size);
+        self.screen.resize(size, metrics.whole_pixels());
+        if self.terminal.is_none() && self.state == TerminalState::Starting {
+            self.start(cx);
+        } else if self.sent_size != Some(size) {
+            self.send_size(size);
+        }
+    }
+
+    /// `Enter` in an ended terminal starts a new one in the same tab.
+    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if matches!(self.state, TerminalState::Ended { .. }) && event.keystroke.key == "enter" {
+            self.terminal = None;
+            self.notice = None;
+            self.set_state(TerminalState::Starting, cx);
+            self.start(cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// `Use here`: takes the terminal back from the other window.
+    fn use_here(&mut self, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.terminal {
+            self.reattach(terminal, cx);
+        }
+    }
+}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let native = self.services.appearance.read(cx).native_theme();
+        let (surface, _) = region_paint(native, Region::Center, cx);
+        let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
+        let taken = self.state == TerminalState::TakenOver;
+        let bar = self.bar_text().map(|text| {
+            h_flex()
+                .id(TERMINAL_BAR_ID)
+                .test_support()
+                .aria_label(text.clone())
+                .flex_none()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .text_color(muted)
+                .child(div().flex_1().min_w_0().truncate().child(text))
+                .when(taken, |bar| {
+                    bar.child(
+                        Button::new(USE_HERE_ID)
+                            .label(USE_HERE)
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| this.use_here(cx))),
+                    )
+                })
+        });
+        let view = cx.entity().downgrade();
+        let grid = canvas(
+            move |bounds, window, cx| {
+                let _ = view.update(cx, |this, cx| this.measure(bounds, window, cx));
+            },
+            |_, (), _, _| {},
+        )
+        .size_full();
+        v_flex().size_full().bg(surface).children(bar).child(
+            div()
+                .id(terminal_grid_id(self.agent, self.slot))
+                .test_support()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    this.key_down(event, cx);
+                }))
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(grid),
+        )
+    }
+}
+
+/// The name of `state` for the log.
+fn state_name(state: &TerminalState) -> &'static str {
+    match state {
+        TerminalState::Starting => "starting",
+        TerminalState::Live => "live",
+        TerminalState::Reconnecting => "reconnecting",
+        TerminalState::TakenOver => "taken over",
+        TerminalState::Ended { .. } => "ended",
+        TerminalState::Failed(_) => "failed",
+    }
+}
+
+/// The bytes an event carries, for the drain's limit.
+fn event_bytes(event: &Result<TerminalEvent, PipeError>) -> usize {
+    match event {
+        Ok(TerminalEvent::Bytes(bytes)) => bytes.len(),
+        _ => 0,
+    }
+}
+
+fn wire_size(size: GridSize) -> TerminalSize {
+    TerminalSize {
+        cols: size.cols,
+        rows: size.rows,
+    }
+}
+
+/// Puts what a program copied on the clipboard: the primary selection when it named it, on
+/// Linux.
+fn copy(copied: Copied, cx: &mut App) {
+    let item = ClipboardItem::new_string(copied.text);
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if copied.primary {
+        cx.write_to_primary(item);
+        return;
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    let _ = copied.primary;
+    cx.write_to_clipboard(item);
+}
+
+/// The terminal's colours from the theme: the center's surface and text, `primary` for the
+/// cursor and `selection`, and the light or dark 16.
+pub fn palette(services: &ShellServices, cx: &App) -> Palette {
+    let native = services.appearance.read(cx).native_theme();
+    let (background, foreground) = region_paint(native, Region::Center, cx);
+    let cursor = token_paint(native, "primary", cx);
+    let selection = token_paint(native, "selection", cx);
+    let dark = native.is_none_or(|native| native.appearance == Appearance::Dark);
+    let rgb = |color: gpui_kit::Hsla| {
+        let rgba = color.to_rgb();
+        let channel = |value: f32| {
+            let value = (value * 255.0).round().clamp(0.0, 255.0);
+            // In 0..=255 just above.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let channel = value as u8;
+            channel
+        };
+        Rgb(channel(rgba.r), channel(rgba.g), channel(rgba.b))
+    };
+    Palette::for_theme(
+        dark,
+        rgb(foreground),
+        rgb(background),
+        rgb(cursor),
+        rgb(selection),
+    )
+}
+
+/// Makes `tab` the active tab: a press anywhere in the panel does it.
+pub fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
+    if services.tabs.read(cx).active_tab() == Some(tab) {
+        return;
+    }
+    if let CenterTab::Terminal { agent, slot } = tab {
+        ShellDispatcher::dispatch(services, Action::OpenTerminal { agent, slot }, cx);
+    }
+}

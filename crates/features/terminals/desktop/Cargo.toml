@@ -1,0 +1,28 @@
+[package]
+name = "helmsmith-terminals-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The terminals feature's desktop part: an agent's terminal tab. It names no other
+# feature: only the shell, the desktop model, the client and the terminal's own model.
+[dependencies]
+futures.workspace = true
+gpui-kit.workspace = true
+helmsmith-client.workspace = true
+helmsmith-desktop.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-terminals-model.workspace = true
+helmsmith-theme.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[features]
+# The shell link's test support, and the client's input with no socket.
+test-support = ["helmsmith-desktop/test-support", "helmsmith-client/test-support"]
