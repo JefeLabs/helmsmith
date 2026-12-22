@@ -23,6 +23,7 @@ pub mod layout_store;
 pub mod link;
 pub mod model;
 pub mod notifier;
+pub mod pages;
 pub mod registry;
 pub mod remote_runner;
 pub mod settings;

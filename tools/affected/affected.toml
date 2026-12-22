@@ -52,14 +52,18 @@ extra-edges = [
 
     # desktop track
     ["helmsmith-desktop-app", "helmsmith-desktop-app"],
+    ["helmsmith-web-host", "helmsmith-web-host"],
 ]
 
 [readers]
 # shared
 # contractgen's tests read every path package's manifest and sources for
-# routes, wherever the package sits.
+# routes, wherever the package sits; helmsmith-web-host's read every manifest
+# for its lints. The root manifest needs no entry: a change to it asks for
+# the full check, but for one that only names crates, whose own manifests
+# these entries match.
 "crates/**/*.rs" = ["contractgen"]
-"crates/**/Cargo.toml" = ["contractgen"]
+"crates/**/Cargo.toml" = ["contractgen", "helmsmith-web-host"]
 "design/generated/**" = ["themegen"]
 "design/tokens/**" = ["helmsmith-protocol", "helmsmith-theme", "themegen"]
 "docs/*.md" = ["helmsmith-desktop-app"]
@@ -67,10 +71,12 @@ extra-edges = [
 "platform/harness/flow-spec/schema/**" = ["helmsmith-flow-spec"]
 "plugins/**/*.rs" = ["contractgen"]
 "plugins/**/*.svg" = ["helmsmith-plugin-host"]
-"plugins/**/Cargo.toml" = ["contractgen"]
+"plugins/**/Cargo.toml" = ["contractgen", "helmsmith-web-host"]
 "plugins/*/plugin.toml" = ["helmsmith-plugins-tool"]
 "tools/**/*.rs" = ["contractgen"]
-"tools/**/Cargo.toml" = ["contractgen"]
+"tools/**/Cargo.toml" = ["contractgen", "helmsmith-web-host"]
+"web/src/document/csp.ts" = ["helmsmith-web-host"]
+"web/src/document/fixtures/**" = ["helmsmith-center-host"]
 "web/src/generated/chat.ts" = ["contractgen"]
 "web/src/generated/wire.ts" = ["contractgen"]
 

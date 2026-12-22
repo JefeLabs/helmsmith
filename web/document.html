@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Document</title>
+    <script vite-ignore src="/theme-bootstrap.js"></script>
+  </head>
+  <body class="flex h-screen flex-col overflow-hidden">
+    <div id="notes" class="flex-none px-4 py-2 text-sm" hidden></div>
+    <div id="editor" class="relative min-h-0 flex-1">
+      <div id="file" class="absolute inset-0" hidden></div>
+      <div id="diff" class="absolute inset-0" hidden></div>
+    </div>
+    <script type="module" src="/src/document/main.ts"></script>
+  </body>
+</html>

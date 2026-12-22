@@ -54,6 +54,7 @@ members = [
     "crates/clients/desktop/model",
     "crates/clients/desktop/shell",
     "crates/clients/desktop/theme",
+    "crates/clients/desktop/web-host",
     "crates/features/agents/model",
     "crates/features/agents/desktop",
     "crates/features/feedback/model",
@@ -190,6 +191,9 @@ wasmtime = { version = "=51.0.0", default-features = false, features = ["async",
 wasmtime-wasi = { version = "=51.0.0", default-features = false, features = ["p2"] }
 wasmtime-wasi-io = "=51.0.0"
 wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
+# The system's web view for document tabs (crates/clients/desktop/web-host), macOS only there.
+# Default features only: never `devtools`, which would put Web Inspector in a release build.
+wry = "0.58.2"
 # Window capture for feedback (crates/clients/desktop/capture). Pinned exactly: its platform
 # capture code changes between releases; upgrade on purpose.
 xcap = "=0.9.10"
@@ -274,6 +278,7 @@ helmsmith-sign-ins-desktop = { path = "crates/features/sign-ins/desktop" }
 helmsmith-workspaces-desktop = { path = "crates/features/workspaces/desktop" }
 helmsmith-ssh-options = { path = "crates/providers/runtime/ssh-options" }
 helmsmith-theme = { path = "crates/clients/desktop/theme" }
+helmsmith-web-host = { path = "crates/clients/desktop/web-host" }
 
 # Image work (decoding, drawing the annotated PNG, thumbnails, encoding) is
 # unusably slow unoptimized: these few packages are built optimized in debug

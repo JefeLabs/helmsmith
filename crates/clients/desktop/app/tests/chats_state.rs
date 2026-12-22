@@ -34,7 +34,7 @@ use helmsmith_desktop_app::accessors::AgentsOf;
 use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::app::chat_vm::{ChatItem, Transcript, GO_AHEAD_TEXT};
 use helmsmith_desktop_app::app::link::{AgentCommands, LinkError, ReplyChunks};
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::shell_state::{ChatNotice, ChatsEvent, ChatsState};
 use helmsmith_desktop_app::app::tabs::SharedHost;
@@ -268,7 +268,7 @@ impl Chats {
     }
 
     fn close_tab(&self, cx: &mut TestAppContext, id: AgentId) {
-        self.act(cx, Action::CloseTab(id));
+        self.act(cx, Action::CloseTab(CenterTab::Chat(id)));
     }
 
     /// An event of `kind`, after every event before it.

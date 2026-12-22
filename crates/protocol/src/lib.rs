@@ -102,7 +102,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 1.0 events); the parts approval, ask, step and task, and a kind read but
 /// never written; a chat message's part typed by its kind in the schema; the
 /// chat frames.
-pub const PROTOCOL: u32 = 28;
+/// 29: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
+pub const PROTOCOL: u32 = 29;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

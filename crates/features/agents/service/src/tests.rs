@@ -4254,6 +4254,46 @@ mod quiet_window {
     }
 
     #[tokio::test]
+    async fn a_turn_s_masker_is_kept_for_reads() {
+        let fx = fixture(vec![a_turn()]).await;
+        let source = CountingSource::default();
+        let svc = fx.svc_with(
+            Arc::new(fx.harness.clone()),
+            fx.svc.limits(),
+            None,
+            Some(Arc::new(source.clone())),
+        );
+        let agent = svc.create_agent(fx.repo.id).await.unwrap();
+        let mut rx = fx.live();
+        svc.send_message(agent.id, "hi".into()).await.unwrap();
+        until_turn_ends(&mut rx, agent.id).await;
+        until_released(&svc, agent.id).await;
+        assert_eq!(source.counts().0, 1);
+        let open = fx.store.get_agent(agent.id).await.unwrap().unwrap();
+        svc.masker_of(&open).await.unwrap();
+        assert_eq!(source.counts().0, 1, "the turn's masker was kept");
+        assert_eq!(svc.kept_maskers(), 1);
+        svc.close_agent(agent.id).await.unwrap();
+        assert_eq!(svc.kept_maskers(), 0, "a closed agent keeps none");
+    }
+
+    #[tokio::test]
+    async fn a_read_before_any_turn_resolves_once_and_keeps_it() {
+        let fx = fixture(vec![]).await;
+        let source = CountingSource::default();
+        let svc = fx.svc_with(
+            Arc::new(fx.harness.clone()),
+            fx.svc.limits(),
+            None,
+            Some(Arc::new(source.clone())),
+        );
+        let agent = svc.create_agent(fx.repo.id).await.unwrap();
+        svc.masker_of(&agent).await.unwrap();
+        svc.masker_of(&agent).await.unwrap();
+        assert_eq!(source.counts().0, 1);
+    }
+
+    #[tokio::test]
     async fn the_window_never_counts_as_a_running_turn() {
         let fx = fixture(vec![]).await;
         let a = agent_of(&fx, CLAUDE).await;

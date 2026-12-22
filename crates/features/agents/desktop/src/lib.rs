@@ -9,7 +9,7 @@
 //! name them (`crate::registry`, `crate::chat_vm`, ...).
 
 use helmsmith_agents_model::{
-    agent_card_vm, agent_rows_vm, agent_tools_vm, chat_vm, working_copies_vm,
+    agent_card_vm, agent_rows_vm, agent_tools_vm, chat_vm, document_vm, working_copies_vm,
 };
 use helmsmith_desktop::{app_state, model, registry, shell, theme_adapter, view_models};
 use helmsmith_desktop_model::{workspace_vm, workspaces};
@@ -37,6 +37,7 @@ pub mod views {
     pub mod agents;
     pub mod chat;
     pub mod chat_panel;
+    pub mod document_panel;
 
     /// Its Settings parts, beside the shell's and the groups Agent defaults
     /// draws.

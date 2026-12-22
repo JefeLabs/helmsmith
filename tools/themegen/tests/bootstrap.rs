@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use helmsmith_test_support::node::node_program;
 use helmsmith_theme::tokens::ThemeSet;
 use themegen::bootstrap::render_bootstrap;
 
@@ -21,11 +22,11 @@ fn bootstrap_behaves_in_node() {
     let script = dir.path().join("bootstrap.js");
     std::fs::write(&script, render_bootstrap(ThemeSet::embedded())).unwrap();
     let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bootstrap_check.mjs");
-    let out = Command::new("node")
+    let out = Command::new(node_program())
         .arg(&check)
         .arg(&script)
         .output()
-        .expect("node must be installed to run bootstrap_check.mjs");
+        .expect("node could not be run");
     assert!(
         out.status.success(),
         "node check failed ({}):\nstdout:\n{}\nstderr:\n{}",

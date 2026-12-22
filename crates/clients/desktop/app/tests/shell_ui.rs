@@ -30,7 +30,7 @@ use helmsmith_desktop_app::app::layout_store::{
     MIN_LEFT_PANE_WIDTH,
 };
 use helmsmith_desktop_app::app::link::{LinkConfig, LinkFailure};
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::{
     Shell, ShellOptions, LEFT_PANE_ID, LEFT_PANE_RESIZE_ID, SETTINGS_PANEL,
 };
@@ -242,7 +242,7 @@ fn clicking_a_tab_activates_it(cx: &mut TestAppContext) {
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     assert_eq!(
         state.read_with(cx, |state, _| state.model().active_tab()),
-        Some(venus.id)
+        Some(CenterTab::Chat(venus.id))
     );
 
     cx.update_window(window.into(), |_, window, cx| {
@@ -252,8 +252,14 @@ fn clicking_a_tab_activates_it(cx: &mut TestAppContext) {
     .unwrap();
 
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().active_tab(), Some(mercury.id));
-        assert_eq!(state.model().tabs(), [mercury.id, venus.id]);
+        assert_eq!(
+            state.model().active_tab(),
+            Some(CenterTab::Chat(mercury.id))
+        );
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(mercury.id), CenterTab::Chat(venus.id)]
+        );
     });
 }
 

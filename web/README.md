@@ -1,6 +1,9 @@
 # Helmsmith web
 
-Chat web app (Vite, React 19, TypeScript, Tailwind v4) shown in the desktop app's center tabs.
+Two pages for the desktop app's center tabs (Vite, TypeScript, Tailwind v4):
+
+- `index.html`: the chat (React 19).
+- `document.html`: a read-only viewer of one file, or of one file's diff, with Monaco (see "The document page").
 
 ```
 npm install
@@ -8,7 +11,8 @@ npm run dev         # dev server
 npm test            # vitest (jsdom); does not build
 npm run typecheck
 npm run build       # outputs dist/
-npm run test:build  # build, then assert dist/index.html and built CSS
+npm run test:build  # build, then assert both built pages and the built CSS
+npm run build:live  # the throughput test's page alone, into live/dist (see below)
 npm run lint:colors # cargo themegen lint (no literal colors in web source)
 ```
 
@@ -39,3 +43,23 @@ Inject these at document start through an embedder API (CEF's renderer context-c
 The built page does not load from `file://` (absolute `/assets` paths and module scripts). Serve it from a custom scheme origin or an HTTP origin.
 
 The page makes one harmless `script-src eval` CSP report at load (a dependency's capability probe).
+
+## The document page
+
+`document.html` and `src/document/`. It asks for nothing but its own document, and holds no route to the daemon:
+
+- The host sets `window.__SMITH_THEME__` and `window.__SMITH_BRIDGE__ = { ready() }` before the page's script runs. The page calls `ready()` once, when it can take a document.
+- The host then calls `window.__helmsmithOnEvent({ type: "document", data })`, where `data` is a `DocumentContent` (`src/document/view.ts`). Any other event is ignored.
+- A theme change is `window.__helmsmithApplyTheme(state)`, as for the chat. The editor's colours are `--center-pane-hex` and `--center-pane-foreground-hex`, which `themegen` writes: Monaco takes no `oklch()`.
+
+Its policy is the one line of `src/document/csp.ts`. The built page's `<meta>` carries it, and the desktop app sends the same text as a header with every file, so the editor's worker is held to it too. No script is inline: the theme bootstrap is `/theme-bootstrap.js`. Styles may be, since Monaco writes its own `<style>` elements.
+
+Monaco is pinned and bundled, with its licence beside the pages; only the editor, its icon font and the languages' colouring are taken, no language service.
+
+## The throughput page
+
+`live/` is a measure, not a page of the app: it is built apart, into `live/dist`, and uPlot is a development dependency. The desktop's bare window streams made-up ticks into it and into a native view, side by side:
+
+```
+cargo run --release -p helmsmith-web-host --example bare -- --live 5000
+```

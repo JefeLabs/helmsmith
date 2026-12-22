@@ -427,6 +427,14 @@ impl Masker {
         self.values.is_empty()
     }
 
+    /// The length in bytes of the longest value replaced (as matched, without
+    /// its line break at the end); 0 when nothing is. A read cut at some
+    /// length reads this much more, so a value that starts before the cut is
+    /// read whole and masked.
+    pub fn longest(&self) -> usize {
+        self.max_len
+    }
+
     /// Every exact occurrence of a value replaced by `[NAME]`; and in a
     /// failure's stderr tail, the tail's rules too (the module's doc).
     pub fn mask(&self, text: &str) -> String {
@@ -1444,6 +1452,16 @@ mod tests {
                 .map(|(name, value)| ((*name).to_owned(), Secret::new(*value)))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn longest_is_the_longest_value_masked() {
+        let token = format!("{}\n", "t".repeat(40));
+        let both = Masker::new(&env_of(&[("TOKEN", &token), ("KEY", &"k".repeat(12))]));
+        assert_eq!(both.longest(), 40);
+        let short = Masker::new(&env_of(&[("SHORT", "7-bytes")]));
+        assert_eq!(short.longest(), 0);
+        assert_eq!(Masker::new(&AgentEnv::default()).longest(), 0);
     }
 
     fn text(text: &str) -> HarnessEvent {

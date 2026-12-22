@@ -24,10 +24,11 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use helmsmith_center_host::{
-    CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect, TabEvent, TabId, TabSpec,
+    CenterTabHost, ExternalUrl, HostError, PageActivated, PageBoot, PixelRect, TabEvent, TabId,
+    TabSpec,
 };
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
@@ -110,6 +111,41 @@ pub struct Engine {
 struct EngineInner {
     meta: RefCell<EngineMeta>,
     host: RefCell<Option<Box<dyn CenterTabHost>>>,
+    /// Whom to tell of a page that took the pointer or the keyboard: each shell's own hook,
+    /// with that shell's tabs, by which the host's id is told as the shell's.
+    activations: Activations,
+}
+
+/// Each shell's hook for its pages' activation, and its tabs: (the shell's id, the engine's).
+type Activations = Rc<RefCell<Vec<(Weak<RefCell<Vec<(TabId, TabId)>>>, Rc<dyn Fn(TabId)>)>>>;
+
+/// Tells the shell whose tab the host knows by `engine_id` that its page was activated, by
+/// the shell's own id; nothing when no shell has it.
+fn route_activation(activations: &Activations, engine_id: TabId) {
+    let shells: Vec<_> = activations.borrow().clone();
+    let owner = shells.iter().find_map(|(open, activated)| {
+        let open = open.upgrade()?;
+        let shell = open
+            .borrow()
+            .iter()
+            .find(|(_, engine)| *engine == engine_id)
+            .map(|(shell, _)| *shell)?;
+        Some((shell, Rc::clone(activated)))
+    });
+    match owner {
+        Some((shell, activated)) => {
+            tracing::debug!(
+                engine_tab = engine_id.0,
+                tab = shell.0,
+                "the engine routed a page's activation to its shell"
+            );
+            activated(shell);
+        }
+        None => tracing::debug!(
+            engine_tab = engine_id.0,
+            "a page's activation names no shell's tab"
+        ),
+    }
 }
 
 struct EngineMeta {
@@ -245,8 +281,13 @@ fn drain_pending(inner: &EngineInner, host: &mut dyn CenterTabHost) {
 }
 
 impl Engine {
-    pub fn new(host: Box<dyn CenterTabHost>) -> Self {
+    pub fn new(mut host: Box<dyn CenterTabHost>) -> Self {
         let native_hide = host.supports_native_hide();
+        let activations: Activations = Rc::default();
+        let routed = Rc::clone(&activations);
+        host.on_page_activated(Box::new(move |engine_id| {
+            route_activation(&routed, engine_id);
+        }));
         Self {
             inner: Rc::new(EngineInner {
                 meta: RefCell::new(EngineMeta {
@@ -261,6 +302,7 @@ impl Engine {
                     pending: VecDeque::new(),
                 }),
                 host: RefCell::new(Some(host)),
+                activations,
             }),
         }
     }
@@ -335,7 +377,7 @@ impl Engine {
     pub fn shell_host(&self) -> ShellTabs {
         ShellTabs {
             engine: self.clone(),
-            open: Vec::new(),
+            open: Rc::default(),
         }
     }
 
@@ -446,13 +488,14 @@ impl Engine {
 pub struct ShellTabs {
     engine: Engine,
     /// This shell's tabs open on the engine, oldest first: (the shell's id,
-    /// the engine's id).
-    open: Vec<(TabId, TabId)>,
+    /// the engine's id). Shared with the engine's routing of a page's activation.
+    open: Rc<RefCell<Vec<(TabId, TabId)>>>,
 }
 
 impl ShellTabs {
     fn engine_id(&self, id: TabId) -> Option<TabId> {
         self.open
+            .borrow()
             .iter()
             .find(|(shell, _)| *shell == id)
             .map(|(_, engine)| *engine)
@@ -495,15 +538,20 @@ impl CenterTabHost for ShellTabs {
         for op in ops {
             self.engine.dispatch_op(op);
         }
-        self.open.push((shells, id));
+        self.open.borrow_mut().push((shells, id));
         Ok(())
     }
 
     fn close(&mut self, id: TabId) {
-        let Some(at) = self.open.iter().position(|(shell, _)| *shell == id) else {
+        let at = self
+            .open
+            .borrow()
+            .iter()
+            .position(|(shell, _)| *shell == id);
+        let Some(at) = at else {
             return;
         };
-        let (_, engine_id) = self.open.remove(at);
+        let (_, engine_id) = self.open.borrow_mut().remove(at);
         self.engine.inner.meta.borrow_mut().open_tabs -= 1;
         self.engine.with_host(QueuedHostOp::Close(engine_id));
     }
@@ -545,12 +593,19 @@ impl CenterTabHost for ShellTabs {
     }
 
     fn shutdown(&mut self) {
-        let open = std::mem::take(&mut self.open);
+        let open = std::mem::take(&mut *self.open.borrow_mut());
         tracing::debug!(tabs = open.len(), "closing a shell's tabs on the engine");
         self.engine.inner.meta.borrow_mut().open_tabs -= open.len();
         for (_, engine_id) in open {
             self.engine.with_host(QueuedHostOp::Close(engine_id));
         }
+    }
+
+    /// Kept by the engine, which tells this shell of a page of its own, by its own id.
+    fn on_page_activated(&mut self, activated: PageActivated) {
+        let mut shells = self.engine.inner.activations.borrow_mut();
+        shells.retain(|(open, _)| open.strong_count() > 0);
+        shells.push((Rc::downgrade(&self.open), Rc::from(activated)));
     }
 }
 

@@ -78,6 +78,24 @@ fn every_token_in_every_theme_block() {
 }
 
 #[test]
+fn each_theme_gives_the_page_its_editor_colours_as_hex() {
+    let set = ThemeSet::embedded();
+    let css = render_css(set);
+    assert!(!set.themes.is_empty());
+    for theme in &set.themes {
+        let block = block(&css, &format!("[data-theme=\"{}\"]", theme.id));
+        for token in ["center-pane", "center-pane-foreground"] {
+            let hex = theme.colors[token].to_srgb().unwrap().hex();
+            assert!(
+                block.contains(&format!("  --{token}-hex: {hex};\n")),
+                "{} lacks {token} as {hex}",
+                theme.id
+            );
+        }
+    }
+}
+
+#[test]
 fn deterministic() {
     let set = ThemeSet::embedded();
     assert_eq!(render_css(set), render_css(set));

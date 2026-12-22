@@ -15,16 +15,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use helmsmith_center_host::{
-    external_target, page_boot, CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect,
-    TabEvent, TabId, TabKind, TabSpec,
+    external_target, page_boot, CenterTabHost, ExternalUrl, HostError, PageActivated, PageBoot,
+    PixelRect, TabEvent, TabId, TabKind, TabSpec,
 };
 use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
 
-use crate::model::Effect;
+use crate::desktop_model::center_tabs::document_title;
+use crate::model::{CenterTab, Effect};
 
 /// The product's page origin: the custom scheme that serves the built web
 /// page (`web/dist`).
@@ -105,7 +107,7 @@ impl DaemonIdentity {
 /// One tab the host has open.
 #[derive(Debug)]
 struct OpenTab {
-    agent: AgentId,
+    tab: CenterTab,
     id: TabId,
     daemon: DaemonIdentity,
 }
@@ -127,7 +129,7 @@ pub struct TabManager<H: CenterTabHost> {
     next_id: u64,
     /// In the order they were opened (a re-open keeps the place).
     open: Vec<OpenTab>,
-    shown: Option<AgentId>,
+    shown: Option<CenterTab>,
     /// The host was shut down: it gets no further call.
     shut_down: bool,
 }
@@ -165,18 +167,31 @@ impl<H: CenterTabHost> TabManager<H> {
         &self.page_origin
     }
 
-    /// The host's id for `agent`'s tab, while it is open.
-    pub fn tab_id(&self, agent: AgentId) -> Option<TabId> {
-        self.find(agent).map(|tab| tab.id)
+    /// The host's id for tab `tab`, while it is open.
+    pub fn tab_id(&self, tab: CenterTab) -> Option<TabId> {
+        self.find(tab).map(|open| open.id)
     }
 
-    /// The agents whose tabs are open, in the order they were opened.
-    pub fn open_agents(&self) -> Vec<AgentId> {
-        self.open.iter().map(|tab| tab.agent).collect()
+    /// The open tab the host knows by `id`.
+    pub fn tab_for(&self, id: TabId) -> Option<CenterTab> {
+        self.open
+            .iter()
+            .find(|open| open.id == id)
+            .map(|open| open.tab)
     }
 
-    /// The agent whose tab the host shows.
-    pub fn shown(&self) -> Option<AgentId> {
+    /// Tells the host whom to tell when a tab's page takes the pointer or the keyboard.
+    pub fn on_page_activated(&mut self, activated: PageActivated) {
+        self.host.on_page_activated(activated);
+    }
+
+    /// The open tabs, in the order they were opened.
+    pub fn open_tabs(&self) -> Vec<CenterTab> {
+        self.open.iter().map(|open| open.tab).collect()
+    }
+
+    /// The tab the host shows.
+    pub fn shown(&self) -> Option<CenterTab> {
         self.shown
     }
 
@@ -201,8 +216,8 @@ impl<H: CenterTabHost> TabManager<H> {
     /// Carries out one model effect.
     ///
     /// - `OpenCenterTab`: needs `agent` (the model's record of that agent)
-    ///   and `conn` (the daemon's port and token), else `UnknownAgent` or
-    ///   `NotConnected` with no host call. Boots the page with the theme in
+    ///   and `conn` (the daemon's port and token), and for a document tab its
+    ///   `document`, else `UnknownAgent` or `NotConnected` with no host call. Boots the page with the theme in
     ///   effect, then opens, positions (when a rectangle is known) and shows
     ///   the tab. A tab already open is only shown. On an error nothing is
     ///   recorded: the caller must drop the tab from its model.
@@ -217,9 +232,10 @@ impl<H: CenterTabHost> TabManager<H> {
         effect: Effect,
         agent: Option<&Agent>,
         conn: Option<(u16, &DaemonToken)>,
+        document: Option<&DocumentRef>,
     ) -> Result<(), TabError> {
         match effect {
-            Effect::OpenCenterTab(id) => self.open_and_show(id, agent, conn),
+            Effect::OpenCenterTab(id) => self.open_and_show(id, agent, conn, document),
             Effect::FocusCenterTab(id) => {
                 self.show(id);
                 Ok(())
@@ -271,11 +287,13 @@ impl<H: CenterTabHost> TabManager<H> {
         &mut self,
         conn: Option<(u16, &DaemonToken)>,
         agents: &dyn Fn(AgentId) -> Option<Agent>,
-    ) -> Vec<(AgentId, TabError)> {
+    ) -> Vec<(CenterTab, TabError)> {
         let Some((port, token)) = conn else {
             return Vec::new();
         };
-        if self.open.iter().all(|tab| tab.daemon.is(port, token)) {
+        // A document's page holds no token: it is left as it is.
+        let stays = |open: &OpenTab| !open.tab.is_chat() || open.daemon.is(port, token);
+        if self.open.iter().all(stays) {
             return Vec::new();
         }
         tracing::debug!(port, "the daemon changed; re-opening the chat tabs");
@@ -283,23 +301,23 @@ impl<H: CenterTabHost> TabManager<H> {
         let mut failed = Vec::new();
         let mut kept = Vec::with_capacity(self.open.len());
         for tab in std::mem::take(&mut self.open) {
-            if tab.daemon.is(port, token) {
+            if stays(&tab) {
                 kept.push(tab);
                 continue;
             }
-            let reopened = match agents(tab.agent) {
-                Some(agent) => self.open_tab(&agent, port, token),
+            let reopened = match agents(tab.tab.agent()) {
+                Some(agent) => self.open_tab(tab.tab, &agent, None, port, token),
                 None => Err(TabError::UnknownAgent),
             };
             self.host.close(tab.id);
             match reopened {
                 Ok(new) => kept.push(new),
-                Err(error) => failed.push((tab.agent, error)),
+                Err(error) => failed.push((tab.tab, error)),
             }
         }
         self.open = kept;
-        if let Some(agent) = shown {
-            self.show(agent);
+        if let Some(tab) = shown {
+            self.show(tab);
         }
         failed
     }
@@ -319,68 +337,82 @@ impl<H: CenterTabHost> TabManager<H> {
         }
     }
 
-    /// Delivers a filtered daemon event to `agent`'s open chat tab, if any.
-    pub fn push_event(&mut self, agent: AgentId, event: &TabEvent) {
+    /// Delivers a filtered daemon event to open tab `tab`, if it is.
+    pub fn push_event(&mut self, tab: CenterTab, event: &TabEvent) {
         if self.shut_down {
             return;
         }
-        if let Some(id) = self.tab_id(agent) {
+        if let Some(id) = self.tab_id(tab) {
             self.host.push_event(id, event);
         }
     }
 
-    fn find(&self, agent: AgentId) -> Option<&OpenTab> {
-        self.open.iter().find(|tab| tab.agent == agent)
+    fn find(&self, tab: CenterTab) -> Option<&OpenTab> {
+        self.open.iter().find(|open| open.tab == tab)
     }
 
     fn open_and_show(
         &mut self,
-        id: AgentId,
+        tab: CenterTab,
         agent: Option<&Agent>,
         conn: Option<(u16, &DaemonToken)>,
+        document: Option<&DocumentRef>,
     ) -> Result<(), TabError> {
-        if self.find(id).is_some() {
-            self.show(id);
+        if self.find(tab).is_some() {
+            self.show(tab);
             return Ok(());
         }
         let (port, token) = conn.ok_or(TabError::NotConnected)?;
         let agent = agent
-            .filter(|agent| agent.id == id)
+            .filter(|agent| agent.id == tab.agent())
             .ok_or(TabError::UnknownAgent)?;
-        let tab = self.open_tab(agent, port, token)?;
-        self.open.push(tab);
-        self.show(id);
+        let open = self.open_tab(tab, agent, document, port, token)?;
+        self.open.push(open);
+        self.show(tab);
         Ok(())
     }
 
-    /// Boots and opens a page for `agent`, positioned when a rectangle is
-    /// known; not shown and not recorded.
+    /// Boots and opens a page for tab `tab` of `agent` (a document tab's showing
+    /// `document`), positioned when a rectangle is known; not shown and not recorded.
     fn open_tab(
         &mut self,
+        tab: CenterTab,
         agent: &Agent,
+        document: Option<&DocumentRef>,
         port: u16,
         token: &DaemonToken,
     ) -> Result<OpenTab, TabError> {
         if self.shut_down {
             return Err(HostError::Engine("the web engine has shut down".into()).into());
         }
+        let agent_id = agent.id.to_string();
+        let (kind, title) = match tab {
+            CenterTab::Chat(_) => (TabKind::Chat { agent_id }, agent.name.clone()),
+            CenterTab::Document { .. } => {
+                // A document tab is opened only with its document.
+                let document = document.ok_or(TabError::UnknownAgent)?;
+                let title = document_title(document);
+                let document = document.clone();
+                (TabKind::Document { agent_id, document }, title)
+            }
+        };
         let id = TabId(self.next_id);
         self.next_id += 1;
-        let spec = TabSpec {
-            id,
-            kind: TabKind::Chat {
-                agent_id: agent.id.to_string(),
-            },
-            title: agent.name.clone(),
-        };
+        let spec = TabSpec { id, kind, title };
         let boot = page_boot(&spec, port, token.expose(), &self.theme, &self.page_origin)?;
-        tracing::debug!(tab = id.0, agent = %agent.id, page_url = boot.page_url(), "opening a chat tab");
+        tracing::debug!(
+            tab = id.0,
+            kind = spec.kind.name(),
+            agent = %agent.id,
+            page_url = boot.page_url(),
+            "opening a tab"
+        );
         self.host.open(spec, boot)?;
         if let Some(rect) = self.bounds {
             self.host.set_bounds(rect);
         }
         Ok(OpenTab {
-            agent: agent.id,
+            tab,
             id,
             daemon: DaemonIdentity {
                 port,
@@ -389,20 +421,20 @@ impl<H: CenterTabHost> TabManager<H> {
         })
     }
 
-    fn show(&mut self, agent: AgentId) {
-        if let Some(id) = self.tab_id(agent) {
+    fn show(&mut self, tab: CenterTab) {
+        if let Some(id) = self.tab_id(tab) {
             self.host.show(id);
-            self.shown = Some(agent);
+            self.shown = Some(tab);
         }
     }
 
-    fn close(&mut self, agent: AgentId) {
-        let Some(at) = self.open.iter().position(|tab| tab.agent == agent) else {
+    fn close(&mut self, tab: CenterTab) {
+        let Some(at) = self.open.iter().position(|open| open.tab == tab) else {
             return;
         };
-        let tab = self.open.remove(at);
-        self.host.close(tab.id);
-        if self.shown == Some(agent) {
+        let open = self.open.remove(at);
+        self.host.close(open.id);
+        if self.shown == Some(tab) {
             self.shown = None;
         }
     }
@@ -423,10 +455,10 @@ impl CenterTabHost for PlaceholderHost {
     }
 
     fn open(&mut self, spec: TabSpec, boot: PageBoot) -> Result<(), HostError> {
-        let TabKind::Chat { agent_id } = &spec.kind;
         tracing::debug!(
             tab = spec.id.0,
-            agent = %agent_id,
+            kind = spec.kind.name(),
+            agent = %spec.kind.agent_id(),
             page_url = boot.page_url(),
             host_script = boot.redacted_host_script(),
             "placeholder host: open"
@@ -465,6 +497,7 @@ impl CenterTabHost for PlaceholderHost {
             TabEvent::AgentUpdated(_) => "agent updated",
             TabEvent::MessageAppended(_) => "message appended",
             TabEvent::AgentClosed { .. } => "agent closed",
+            TabEvent::Document(_) => "document",
         };
         tracing::debug!(tab = id.0, kind, "placeholder host: push_event");
     }
@@ -529,5 +562,8 @@ impl<H: CenterTabHost> CenterTabHost for SharedHost<H> {
     }
     fn shutdown(&mut self) {
         self.0.borrow_mut().shutdown()
+    }
+    fn on_page_activated(&mut self, activated: PageActivated) {
+        self.0.borrow_mut().on_page_activated(activated)
     }
 }

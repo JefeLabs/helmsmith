@@ -42,7 +42,7 @@ use helmsmith_desktop_app::app::intent_vm::{intent_state_label, kind_label};
 use helmsmith_desktop_app::app::layout_store::MIN_WINDOW_SIZE;
 use helmsmith_desktop_app::app::link::AgentToolCommandsOf;
 use helmsmith_desktop_app::app::link::LinkError;
-use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
 use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_desktop_app::app::shell::{
@@ -67,8 +67,8 @@ use helmsmith_desktop_app::app::views::rail::{
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use helmsmith_protocol::agent_files::{
-    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
-    FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, DocumentRef, EntryKind,
+    FolderEntry, FolderListing,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, RepoId};
@@ -973,8 +973,8 @@ fn a_shown_tool_stays_and_says_why_when_the_agent_changes(cx: &mut TestAppContex
         "Mars's repository has no source control"
     );
 
-    w.dispatch(cx, Action::CloseTab(w.mars.id));
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mars.id)));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.rail_active(cx), Some(changed), "the panel stays");
     assert_eq!(
         w.text_of(cx, CHANGED_FILES_SENTENCE_ID).as_deref(),
@@ -1008,8 +1008,8 @@ fn a_muted_tool_s_button_still_closes_its_own_shown_panel(cx: &mut TestAppContex
 
     // Muted with no agent at all.
     w.click(cx, files.element_id());
-    w.dispatch(cx, Action::CloseTab(w.mars.id));
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mars.id)));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.rail_active(cx), Some(files), "the panel stays");
     assert_eq!(w.tooltip(cx, files.element_id()).as_deref(), Some(NO_AGENT));
     w.click(cx, files.element_id());
@@ -1030,7 +1030,7 @@ fn a_muted_tool_whose_panel_is_shown_keeps_its_tile(cx: &mut TestAppContext) {
     );
 
     // Every tab closed: Files is muted, and its panel is still shown.
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.tooltip(cx, files.element_id()).as_deref(), Some(NO_AGENT));
     assert_eq!(w.rail_active(cx), Some(files), "the panel stays");
     assert_eq!(
@@ -1179,15 +1179,50 @@ fn opening_a_folder_reads_it_and_draws_its_entries_beneath_it(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn clicking_a_file_selects_it_and_reads_nothing(cx: &mut TestAppContext) {
+fn clicking_a_file_selects_it_and_reads_no_folder(cx: &mut TestAppContext) {
     let w = World::open(cx);
     w.show_files(cx, &w.mercury, root());
-    let calls = w.tools.calls();
+    let calls = w.files_calls();
 
     w.click(cx, row(1));
     assert_eq!(w.row_flags(cx, 1).0, Some(true), "Cargo.toml is selected");
     assert_eq!(w.row_flags(cx, 0).0, Some(false));
-    assert_eq!(w.tools.calls(), calls, "no new read");
+    assert_eq!(w.files_calls(), calls, "no new folder read");
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_file_opens_its_tab(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+
+    w.click(cx, row(1));
+    assert_eq!(w.tabs().text(cx), "[Mercury,Cargo.toml*]");
+    assert_eq!(
+        w.tools.calls().last(),
+        Some(&ToolCall::File(w.mercury.id, "Cargo.toml".into())),
+        "the document reads its file"
+    );
+    assert_eq!(
+        w.row_flags(cx, 1).0,
+        Some(true),
+        "Cargo.toml stays selected"
+    );
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_folder_opens_no_tab(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+
+    w.click(cx, row(0));
+    assert_eq!(w.tabs().text(cx), "[Mercury*]");
+    assert!(
+        !w.tools
+            .calls()
+            .iter()
+            .any(|call| matches!(call, ToolCall::File(..))),
+        "no file is read"
+    );
 }
 
 #[gpui_kit::test]
@@ -1410,7 +1445,7 @@ fn the_tree_is_drawn_only_while_files_applies_to_its_agent(cx: &mut TestAppConte
     w.show_files(cx, &w.mercury, root());
     assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
 
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.rows(cx), Vec::<String>::new(), "no agent, no tree");
 
     // Shown on the same agent again: read again, the tree held drawn until the answer.
@@ -1693,7 +1728,7 @@ fn a_changes_answer_for_the_previous_agent_is_dropped(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_click_selects_a_changed_file_and_reads_nothing(cx: &mut TestAppContext) {
+fn a_click_selects_a_changed_file_and_reads_no_changes(cx: &mut TestAppContext) {
     let w = World::open(cx);
     // One path deleted and added again: two rows, each selected on its own.
     let twice = changes(vec![
@@ -1701,7 +1736,7 @@ fn a_click_selects_a_changed_file_and_reads_nothing(cx: &mut TestAppContext) {
         changed("src/a.rs", ChangeStatus::Added, Some((2, 0)), false),
     ]);
     w.show_changed(cx, &w.mercury, twice);
-    let calls = w.tools.calls();
+    let calls = w.changes_calls();
     let selected = |cx: &mut TestAppContext| -> Vec<Option<bool>> {
         w.with_window(cx, |window, _| {
             (0..2)
@@ -1715,7 +1750,30 @@ fn a_click_selects_a_changed_file_and_reads_nothing(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), [Some(false), Some(true)]);
     w.click(cx, changed_row(0));
     assert_eq!(selected(cx), [Some(true), Some(false)]);
-    assert_eq!(w.tools.calls(), calls, "no new read");
+    assert_eq!(w.changes_calls(), calls, "no new changes read");
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_changed_file_opens_its_diff(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let renamed = ChangedFile {
+        from: Some("src/old.rs".into()),
+        ..changed("src/new.rs", ChangeStatus::Renamed, Some((1, 1)), false)
+    };
+    w.show_changed(cx, &w.mercury, changes(vec![renamed]));
+
+    w.click(cx, changed_row(0));
+    assert_eq!(w.tabs().text(cx), "[Mercury,new.rs (diff)*]");
+    let diff = DocumentRef::Diff {
+        copy: "repo".into(),
+        path: "src/new.rs".into(),
+        from: Some("src/old.rs".into()),
+    };
+    assert_eq!(
+        w.tools.calls().last(),
+        Some(&ToolCall::Diff(w.mercury.id, diff)),
+        "the document reads the diff, with the old path"
+    );
 }
 
 #[gpui_kit::test]

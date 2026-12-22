@@ -8,6 +8,7 @@ use gpui_kit::App;
 
 pub mod app;
 pub mod options;
+pub mod pages;
 pub mod register;
 
 /// The accessors of the states a shell's services hold for the features,

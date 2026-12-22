@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Throughput</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        font: 13px -apple-system, sans-serif;
+        color: black;
+        background: white;
+      }
+      #line {
+        flex: none;
+        height: 260px;
+      }
+      #table {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        height: 32px;
+        padding: 0 8px;
+        text-align: left;
+      }
+      th {
+        position: sticky;
+        top: 0;
+        background: whitesmoke;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="line"></div>
+    <div id="table">
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Last</th>
+            <th>Change</th>
+            <th>Updates</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

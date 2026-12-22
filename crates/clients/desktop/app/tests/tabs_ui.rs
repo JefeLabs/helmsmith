@@ -26,7 +26,7 @@ use helmsmith_center_host::{
     TabKind, TabSpec,
 };
 use helmsmith_desktop_app::accessors::AgentsOf;
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
 use helmsmith_desktop_app::app::shell_state::{ConnectionInfoSource, ShellState};
 use helmsmith_desktop_app::app::tabs::SharedHost;
@@ -206,8 +206,9 @@ fn center_rect(cx: &mut TestAppContext, h: &Harness) -> PixelRect {
 }
 
 fn tabs(cx: &mut TestAppContext, h: &Harness) -> Vec<helmsmith_protocol::ids::AgentId> {
-    h.state
-        .read_with(cx, |state, _| state.model().tabs().to_vec())
+    h.state.read_with(cx, |state, _| {
+        state.model().tabs().iter().map(|tab| tab.agent()).collect()
+    })
 }
 
 /// The text of the chat notification, if one is showing.
@@ -361,7 +362,7 @@ fn switching_tabs_shows_the_chosen_one_and_closing_the_active_shows_its_neighbou
 
     // Closing the active Mercury: Venus, after it, becomes active and shown.
     let before = h.count();
-    dispatch(cx, &h, Action::CloseTab(mercury.id));
+    dispatch(cx, &h, Action::CloseTab(CenterTab::Chat(mercury.id)));
     assert_eq!(
         h.calls_since(before),
         vec![HostCall::Close(m_id), HostCall::Show(v_id)]
@@ -575,7 +576,7 @@ fn a_failed_open_keeps_the_other_tab_active_and_shown(cx: &mut TestAppContext) {
     assert_eq!(tabs(cx, &h), [mercury.id]);
     assert_eq!(
         h.state.read_with(cx, |state, _| state.model().active_tab()),
-        Some(mercury.id)
+        Some(CenterTab::Chat(mercury.id))
     );
     // The model's rollback focuses Mercury again; the host still shows it.
     assert_eq!(h.calls_since(before), vec![HostCall::Show(m_id)]);
@@ -798,7 +799,7 @@ fn the_default_placeholder_host_opens_tabs(cx: &mut TestAppContext) {
     frame(cx, window);
     assert_eq!(
         state.read_with(cx, |state, _| state.model().tabs().to_vec()),
-        [mercury.id]
+        [CenterTab::Chat(mercury.id)]
     );
     assert_eq!(state.read_with(cx, |state, _| state.status_message()), None);
 }
@@ -943,7 +944,11 @@ fn a_failed_open_gives_the_focus_back_to_the_tab_that_had_it(cx: &mut TestAppCon
     let (active, selected) = h.state.read_with(cx, |state, _| {
         (state.model().active_tab(), state.model().selected())
     });
-    assert_eq!(active, Some(a.id), "the tab that was active");
+    assert_eq!(
+        active,
+        Some(CenterTab::Chat(a.id)),
+        "the tab that was active"
+    );
     assert_eq!(selected, Some(a.id), "the row that was selected");
     assert_eq!(h.calls_since(before), vec![HostCall::Show(a_id)]);
 }
@@ -1105,7 +1110,7 @@ fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContex
 
     // The model would show Ceres, opened before Venus; Venus's group shows Mercury, the tab
     // before it there, and one more show makes Mercury active.
-    dispatch(cx, &h, Action::CloseTab(venus.id));
+    dispatch(cx, &h, Action::CloseTab(CenterTab::Chat(venus.id)));
     assert_eq!(area_text(cx, &h), "H([Mercury*] | [Ceres*])");
     assert_eq!(
         h.calls_since(before),
@@ -1117,7 +1122,7 @@ fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContex
     );
     assert_eq!(
         h.state.read_with(cx, |state, _| state.model().active_tab()),
-        Some(mercury.id)
+        Some(CenterTab::Chat(mercury.id))
     );
 }
 

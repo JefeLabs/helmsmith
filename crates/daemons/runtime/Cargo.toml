@@ -179,6 +179,11 @@ path = "tests/agent_files.rs"
 required-features = ["test-util"]
 
 [[test]]
+name = "agent_documents"
+path = "tests/agent_documents.rs"
+required-features = ["test-util"]
+
+[[test]]
 name = "agent_files_env"
 path = "tests/agent_files_env.rs"
 required-features = ["test-util"]

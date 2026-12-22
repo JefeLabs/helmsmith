@@ -6,7 +6,8 @@
 //! content lands. It edits nothing itself: every click goes to [`TabStripActions`].
 //!
 //! [`TabsAreaSkin`] is the tabs' area's skin: gpui-component's own for the area and its splits,
-//! and the strip for every group.
+//! and the strip for every group, which takes a tab dropped over a page too
+//! ([`DropsOverPages`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,7 +20,9 @@ use gpui_kit::component::dock::{
     DockArea, DockAreaRenderer, DockPlacement, DockSkin, DragPanel, DropIndicator, NodeId, PaneRef,
     PanelId, TabGroupContext, TabGroupRenderer,
 };
+use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     h_flex, ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _,
 };
@@ -30,13 +33,15 @@ use gpui_kit::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     WeakEntity, Window,
 };
-use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::native::NativeTheme;
 
+use crate::desktop_model::center_tabs::{document_hover, document_title};
+use crate::model::CenterTab;
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::view_models::{tab_title, LeftPaneMode};
 use crate::views::overlay::dropdown_menu;
+use crate::views::page_drop::DropsOverPages;
 
 /// The widest a tab is drawn; a longer title is cut short with an ellipsis,
 /// so one long agent name never pushes the other tabs off the strip.
@@ -63,24 +68,24 @@ pub const ALL_TABS: &str = "All tabs in this group";
 /// Element id of the mark that shows where a tab dropped on a group's content lands.
 pub const DROP_INDICATOR_ID: &str = "drop-indicator";
 
-/// Element id of `agent`'s tab.
-pub fn tab_id(agent: AgentId) -> ElementId {
-    ElementId::Name(format!("tab-{agent}").into())
+/// Element id of tab `tab`; a chat's is named by its agent, as it always was.
+pub fn tab_id(tab: impl Into<CenterTab>) -> ElementId {
+    ElementId::Name(format!("tab-{}", tab.into().element_key()).into())
 }
 
-/// Element id of the title in `agent`'s tab.
-pub fn tab_title_id(agent: AgentId) -> ElementId {
-    ElementId::Name(format!("tab-title-{agent}").into())
+/// Element id of the title in tab `tab`.
+pub fn tab_title_id(tab: impl Into<CenterTab>) -> ElementId {
+    ElementId::Name(format!("tab-title-{}", tab.into().element_key()).into())
 }
 
-/// Element id of the agent's colour along the top of `agent`'s tab.
-pub fn tab_accent_id(agent: AgentId) -> ElementId {
-    ElementId::Name(format!("tab-accent-{agent}").into())
+/// Element id of the agent's colour along the top of tab `tab`.
+pub fn tab_accent_id(tab: impl Into<CenterTab>) -> ElementId {
+    ElementId::Name(format!("tab-accent-{}", tab.into().element_key()).into())
 }
 
-/// Element id of the close button of `agent`'s tab.
-pub fn close_button_id(agent: AgentId) -> ElementId {
-    ElementId::Name(format!("close-tab-{agent}").into())
+/// Element id of the close button of tab `tab`.
+pub fn close_button_id(tab: impl Into<CenterTab>) -> ElementId {
+    ElementId::Name(format!("close-tab-{}", tab.into().element_key()).into())
 }
 
 /// Element id of the strip of the group `group`.
@@ -103,14 +108,14 @@ pub fn split_button_id(group: NodeId) -> ElementId {
     ("split-right", group.as_u64()).into()
 }
 
-/// An action on one agent's tab.
-pub type TabAction = Rc<dyn Fn(AgentId, &mut Window, &mut App)>;
-/// A split of a group: the group's shown agent, and the group.
-pub type SplitAction = Rc<dyn Fn(AgentId, NodeId, &mut Window, &mut App)>;
+/// An action on one tab.
+pub type TabAction = Rc<dyn Fn(CenterTab, &mut Window, &mut App)>;
+/// A split of a group: the group's shown tab, and the group.
+pub type SplitAction = Rc<dyn Fn(CenterTab, NodeId, &mut Window, &mut App)>;
 /// An action on the window, such as the agents toggle.
 pub type WindowAction = Rc<dyn Fn(&mut Window, &mut App)>;
-/// A drag of one agent's tab that has started.
-pub type DragAction = Rc<dyn Fn(AgentId, &mut App)>;
+/// A drag of one tab that has started.
+pub type DragAction = Rc<dyn Fn(CenterTab, &mut App)>;
 
 /// What the strip asks of the app. The strip edits nothing itself.
 #[derive(Clone)]
@@ -131,8 +136,10 @@ pub struct TabStripActions {
 struct TabItem {
     /// Its place in its group.
     ix: usize,
-    agent: AgentId,
+    tab: CenterTab,
     title: SharedString,
+    /// A document's path, shown as the tab is hovered.
+    hover: Option<SharedString>,
     /// The agent's colour; `None` only if no theme is known.
     accent: Option<Hsla>,
 }
@@ -178,33 +185,33 @@ impl Paint {
 }
 
 /// Our [`TabGroupRenderer`]. One strip draws every group of its area.
-/// The agent of the tab whose panel is the one given, while the area holds it.
-pub type AgentOf = Rc<dyn Fn(PanelId) -> Option<AgentId>>;
+/// The tab whose panel is the one given, while the area holds it.
+pub type TabOf = Rc<dyn Fn(PanelId) -> Option<CenterTab>>;
 
 pub struct TabStrip {
     area: WeakEntity<DockArea>,
     services: ShellServices,
     actions: TabStripActions,
-    /// Each tab's agent, by its panel.
-    agent_of: AgentOf,
+    /// Each tab, by its panel.
+    tab_of: TabOf,
     /// Each group's scroll, by its node. A group whose node changes starts unscrolled.
     scrolls: RefCell<HashMap<u64, GroupScroll>>,
 }
 
 impl TabStrip {
     /// The strip of `area`'s groups, reading their agents and colours from `services`, each
-    /// tab's agent read from `agent_of` by the tab's panel.
+    /// tab read from `tab_of` by the tab's panel.
     pub fn reading(
         area: WeakEntity<DockArea>,
         services: ShellServices,
         actions: TabStripActions,
-        agent_of: AgentOf,
+        tab_of: TabOf,
     ) -> Self {
         Self {
             area,
             services,
             actions,
-            agent_of,
+            tab_of,
             scrolls: RefCell::default(),
         }
     }
@@ -259,15 +266,29 @@ impl TabStrip {
             .iter()
             .enumerate()
             .filter_map(|(ix, panel)| {
-                let agent = (self.agent_of)(panel.panel_id(cx))?;
-                let known = tabs.agent(agent, cx);
+                let tab = (self.tab_of)(panel.panel_id(cx))?;
+                let known = tabs.agent(tab.agent(), cx);
+                let (title, hover) = match tab {
+                    CenterTab::Chat(_) => (
+                        known
+                            .as_ref()
+                            .map(|agent| tab_title(agent).into())
+                            .unwrap_or_default(),
+                        None,
+                    ),
+                    CenterTab::Document { id, .. } => match tabs.document(id) {
+                        Some(document) => (
+                            document_title(document).into(),
+                            Some(document_hover(document).into()),
+                        ),
+                        None => (SharedString::default(), None),
+                    },
+                };
                 Some(TabItem {
                     ix,
-                    agent,
-                    title: known
-                        .as_ref()
-                        .map(|agent| tab_title(agent).into())
-                        .unwrap_or_default(),
+                    tab,
+                    title,
+                    hover,
                     accent: known
                         .zip(native)
                         .map(|(agent, native)| srgb_to_hsla(agent_accent(native, agent.color.h))),
@@ -294,8 +315,9 @@ impl TabStrip {
     ) -> impl IntoElement {
         let TabItem {
             ix,
-            agent,
+            tab: key,
             title,
+            hover,
             accent,
         } = item;
         let shown = ix == group.active_ix();
@@ -305,7 +327,7 @@ impl TabStrip {
         let drag = group.drag_panel(ix, cx).filter(|_| group.is_draggable());
         let target = group.clone();
         h_flex()
-            .id(tab_id(agent))
+            .id(tab_id(key))
             .role(Role::Tab)
             .aria_label(title.clone())
             .aria_selected(shown)
@@ -319,17 +341,23 @@ impl TabStrip {
             .text_sm()
             .text_color(foreground)
             .when(shown, |tab| tab.bg(paint.shown.0))
+            .when_some(hover, |tab, hover| {
+                tab.tooltip(move |window, cx| {
+                    let hover = hover.clone();
+                    Tooltip::element(move |_, _| Label::new(hover.clone())).build(window, cx)
+                })
+            })
             .when_some(accent, |tab, accent| {
                 let accent = if shown {
                     accent
                 } else {
                     accent.opacity(TAB_ACCENT_FADED)
                 };
-                tab.child(accent_border(agent, accent))
+                tab.child(accent_border(key, accent))
             })
             .child(
                 div()
-                    .id(tab_title_id(agent))
+                    .id(tab_title_id(key))
                     .test_support()
                     .min_w_0()
                     // The toolkit's tab sets its text's line this tight, so a title fits
@@ -338,11 +366,11 @@ impl TabStrip {
                     .truncate()
                     .child(title.clone()),
             )
-            .child(self.close_button(agent, &title, foreground))
-            .on_click(move |_, window, cx| select(agent, window, cx))
+            .child(self.close_button(key, &title, foreground))
+            .on_click(move |_, window, cx| select(key, window, cx))
             .when_some(drag, |tab, drag| {
                 tab.on_drag(drag, move |drag, offset, _, cx| {
-                    started(agent, cx);
+                    started(key, cx);
                     drag.set_drag_offset(offset);
                     cx.new(|_| drag.clone())
                 })
@@ -355,12 +383,12 @@ impl TabStrip {
             .test_support()
     }
 
-    /// The close button of `agent`'s tab. Its hover text and its label are `Close` and the
+    /// The close button of tab `tab`. Its hover text and its label are `Close` and the
     /// tab's title; a click closes the tab and selects nothing.
-    fn close_button(&self, agent: AgentId, title: &SharedString, foreground: Hsla) -> Button {
+    fn close_button(&self, tab: CenterTab, title: &SharedString, foreground: Hsla) -> Button {
         let label: SharedString = format!("Close {title}").into();
         let close = self.actions.close.clone();
-        Button::new(close_button_id(agent))
+        Button::new(close_button_id(tab))
             .icon(Icon::new(IconName::Close).text_color(foreground))
             .ghost()
             .xsmall()
@@ -370,16 +398,16 @@ impl TabStrip {
             .on_click(move |_, window, cx| {
                 // The tab under the button must not also be selected.
                 cx.stop_propagation();
-                close(agent, window, cx);
+                close(tab, window, cx);
             })
     }
 
     /// The button that lists every tab of the group by title, for tabs scrolled out of view:
     /// picking one selects it.
     fn list_button(&self, node: NodeId, tabs: &[TabItem], foreground: Hsla) -> impl IntoElement {
-        let listed: Rc<[(AgentId, SharedString)]> = tabs
+        let listed: Rc<[(CenterTab, SharedString)]> = tabs
             .iter()
-            .map(|tab| (tab.agent, tab.title.clone()))
+            .map(|item| (item.tab, item.title.clone()))
             .collect();
         let select = self.actions.select.clone();
         let button = Button::new(list_button_id(node))
@@ -392,11 +420,11 @@ impl TabStrip {
         div()
             .flex_none()
             .child(dropdown_menu(button, move |menu, _, _| {
-                listed.iter().fold(menu, |menu, (agent, title)| {
-                    let (select, agent) = (select.clone(), *agent);
+                listed.iter().fold(menu, |menu, (tab, title)| {
+                    let (select, tab) = (select.clone(), *tab);
                     menu.item(
                         PopupMenuItem::new(title.clone())
-                            .on_click(move |_, window, cx| select(agent, window, cx)),
+                            .on_click(move |_, window, cx| select(tab, window, cx)),
                     )
                 })
             }))
@@ -408,7 +436,7 @@ impl TabStrip {
     fn split_button(
         &self,
         group: &TabGroupContext,
-        shown: Option<AgentId>,
+        shown: Option<CenterTab>,
         foreground: Hsla,
     ) -> impl IntoElement {
         let node = group.node();
@@ -428,8 +456,8 @@ impl TabStrip {
                 })
                 .accessibility_label(SPLIT_RIGHT)
                 .on_click(move |_, window, cx| {
-                    if let Some(agent) = shown {
-                        split(agent, node, window, cx);
+                    if let Some(tab) = shown {
+                        split(tab, node, window, cx);
                     }
                 }),
         )
@@ -483,10 +511,10 @@ pub(crate) fn empty_strip(
         .child(agents_toggle(services, toggle, foreground, cx))
 }
 
-/// The agent's colour, `accent`, along the top of `agent`'s tab.
-fn accent_border(agent: AgentId, accent: Hsla) -> impl IntoElement {
+/// The agent's colour, `accent`, along the top of tab `tab`.
+fn accent_border(tab: CenterTab, accent: Hsla) -> impl IntoElement {
     div()
-        .id(tab_accent_id(agent))
+        .id(tab_accent_id(tab))
         .test_support()
         .absolute()
         .top_0()
@@ -551,7 +579,7 @@ impl TabGroupRenderer for TabStrip {
         let items = self.items(group, cx);
         // The tabs are the row's first children, in the order of `items`.
         let shown_at = items.iter().position(|item| item.ix == group.active_ix());
-        let shown = shown_at.and_then(|at| items.get(at)).map(|item| item.agent);
+        let shown = shown_at.and_then(|at| items.get(at)).map(|item| item.tab);
         let (scroll, overflow) = self.scroll(node, shown_at, &live);
         let list = overflow.then(|| self.list_button(node, &items, paint.strip.1));
         let tabs: Vec<_> = items
@@ -660,7 +688,7 @@ impl DockAreaRenderer for TabsAreaSkin {
     }
 
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
-        self.strip.clone()
+        DropsOverPages::new(self.strip.clone())
     }
 }
 

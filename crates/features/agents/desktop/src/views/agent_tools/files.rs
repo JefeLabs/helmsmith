@@ -8,8 +8,8 @@
 //! reads it belongs to (a generation, moved on by each read of the whole tree and when the
 //! panel stops reading); an answer of another agent or an earlier round is dropped, and so
 //! is one of a folder read again meanwhile (only the newest read of each folder lands), so
-//! a late answer never replaces what is drawn. A click on a file or a link selects it and
-//! reads nothing. The log holds counts and codes only: never a path, a name or an id.
+//! a late answer never replaces what is drawn. A click on a file selects it and opens it in a
+//! document tab; one on a link selects it and reads nothing. The log holds counts and codes only: never a path, a name or an id.
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,7 +23,7 @@ use gpui_kit::{
     Task, TestSupportExt as _, Window,
 };
 use helmsmith_client::ClientError;
-use helmsmith_protocol::agent_files::{EntryKind, FolderListing};
+use helmsmith_protocol::agent_files::{DocumentRef, EntryKind, FolderListing};
 use helmsmith_protocol::ids::AgentId;
 
 use super::{drawn_agent, follow_on, panel, refresh_button, seen, Follows, FrameIds, RowPaint};
@@ -33,8 +33,9 @@ use crate::agent_tools_vm::{
     TreeLine, COPY_FOLDER, FOLDER_CUT, READ_FAILED,
 };
 use crate::link::LinkError;
+use crate::model::Action;
 use crate::shell::FILES_PANEL;
-use crate::shell_state::ShellServices;
+use crate::shell_state::{ShellDispatcher, ShellServices};
 
 const IDS: FrameIds = FrameIds {
     title: FILES_TITLE_ID,
@@ -204,8 +205,8 @@ impl FilesPanel {
         }
     }
 
-    /// A click on the line of `path`: a folder opens (and is read) or closes; a file or a
-    /// link is selected.
+    /// A click on the line of `path`: a folder opens (and is read) or closes; a file is
+    /// selected and opens in a document tab of its own; a link is selected.
     fn click(&mut self, path: String, kind: EntryKind, cx: &mut Context<Self>) {
         match kind {
             EntryKind::Folder if self.open.contains(&path) => self.close(&path),
@@ -213,7 +214,15 @@ impl FilesPanel {
                 self.open.insert(path.clone());
                 self.read_folder(path, cx);
             }
-            EntryKind::File | EntryKind::Link => self.selected = Some(path),
+            EntryKind::File => {
+                self.selected = Some(path.clone());
+                if let Some(agent) = self.agent {
+                    let document = DocumentRef::File { path };
+                    let open = Action::OpenDocument { agent, document };
+                    ShellDispatcher::dispatch(&self.services, open, cx);
+                }
+            }
+            EntryKind::Link => self.selected = Some(path),
         }
         cx.notify();
     }

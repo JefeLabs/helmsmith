@@ -52,6 +52,12 @@ helmsmith-protocol.workspace = true
 helmsmith-theme.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# The document tabs' kind, which a page is found by.
+helmsmith-center-host.workspace = true
+
+# The system web view that draws the document tabs' pages.
+[target.'cfg(target_os = "macos")'.dependencies]
+helmsmith-web-host.workspace = true
 
 [features]
 # The test hooks of the shell, the desktop model and each feature's desktop
@@ -85,6 +91,9 @@ helmsmith-desktop-app = { path = ".", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 helmsmith-capture.workspace = true
 helmsmith-center-host.workspace = true
+# What holds a web page (`tests/page_edits.rs`), tested here, where the toolkit's test support is
+# on already: in the web host's own tests it would be built into its bare window too.
+helmsmith-web-host.workspace = true
 helmsmith-client.workspace = true
 helmsmith-runtime-ssh.workspace = true
 helmsmith-theme.workspace = true
