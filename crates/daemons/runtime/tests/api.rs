@@ -4978,11 +4978,16 @@ async fn ag_ui_body_over_1_mib_is_413() {
     assert!(list(&fx, agent.id).await.is_empty());
 }
 
+/// A tripwire, as design 7.1 asks: nothing a daemon's turn writes carries
+/// its token, so the two streams must not either. Its positive control is a
+/// third turn whose reply says the token's text: the check finds it there,
+/// so it reads the whole stream and can fail.
 #[tokio::test]
 async fn ag_ui_and_chat_hold_no_token() {
     let harness = FakeHarness::scripted(vec![
         vec![text("One."), completed()],
         vec![text("Two."), completed()],
+        vec![text(&format!("Said: {TOKEN}")), completed()],
     ]);
     let fx = fixture(harness, 1024).await;
     let agent = fx.create_agent(&fx.add_repo().await).await;
@@ -4992,6 +4997,11 @@ async fn ag_ui_and_chat_hold_no_token() {
     for stream in [&chat, &ag_ui] {
         assert!(!stream.contains(TOKEN), "a stream holds the daemon's token");
     }
+    let control = chat_body(post_ag_ui(&fx, agent.id, run_input(agent.id, "three")).await).await;
+    assert!(
+        control.contains(TOKEN),
+        "the check does not see a reply's text"
+    );
 }
 
 #[tokio::test]
