@@ -428,6 +428,60 @@ async fn a_fetch_that_ends_after_the_pin_changed_leaves_the_new_pin_alone() {
     assert_eq!(rows[0].failure, None);
 }
 
+/// A copy already at `<pack>/<commit>`, as an earlier fetch left it, holding `kept.txt`.
+fn earlier_copy(fx: &Fx, commit: &str) -> PathBuf {
+    let folder = fx.pack_dir().join(commit);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("kept.txt"), "earlier").unwrap();
+    folder
+}
+
+#[tokio::test]
+async fn a_fetch_the_store_refuses_puts_the_earlier_copy_back() {
+    let fx = Fx::new("shop-pack").await;
+    let commit = fx.commit("first");
+    let service = fx.open().await;
+    service.put(vec![fx.choice(&commit)]).await.unwrap();
+    let folder = earlier_copy(&fx, &commit);
+    let count = fx.tmp.path().join("fetches");
+    let release = fx.tmp.path().join("release");
+    let git = waiting_git(fx.tmp.path(), &count, &release);
+    with_git_program(git, async {
+        let release = Release(release.clone());
+        service.answer(fetch(&fx.address(), &commit)).await.unwrap();
+        // The row stops being the answered one while git runs: the store refuses the end.
+        sqlx::query("UPDATE skill_packs SET answered_commit = NULL")
+            .execute(fx.store.writer())
+            .await
+            .unwrap();
+        drop(release);
+        settled(&service).await
+    })
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(folder.join("kept.txt")).unwrap(),
+        "earlier",
+        "the earlier copy was not kept"
+    );
+    assert!(!folder.join("skills").exists(), "the refused copy stayed");
+    assert!(fx.leftovers().is_empty(), "{:?}", fx.leftovers());
+}
+
+#[tokio::test]
+async fn a_fetch_the_store_takes_replaces_the_earlier_copy() {
+    let fx = Fx::new("shop-pack").await;
+    let commit = fx.commit("first");
+    let service = fx.open().await;
+    service.put(vec![fx.choice(&commit)]).await.unwrap();
+    let folder = earlier_copy(&fx, &commit);
+    service.answer(fetch(&fx.address(), &commit)).await.unwrap();
+    let status = settled(&service).await;
+    assert_eq!(status.state, SkillPackState::Ready);
+    assert!(!folder.join("kept.txt").exists());
+    assert!(folder.join("skills/tdd/SKILL.md").is_file());
+    assert!(fx.leftovers().is_empty(), "{:?}", fx.leftovers());
+}
+
 #[tokio::test]
 async fn an_answer_for_a_pin_not_in_the_list_or_off_is_not_approved() {
     let fx = Fx::new("shop-pack").await;

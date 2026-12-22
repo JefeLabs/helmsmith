@@ -153,7 +153,10 @@ impl SkillPacksService {
 
     /// Under the writes' lock: drops `fetched` when the list no longer holds
     /// `pin` (its pack, commit and address), else renames a checkout into
-    /// `<pack>/<commit>` and records the end. Answers whether it recorded.
+    /// `<pack>/<commit>` and records the end. A copy already there is moved
+    /// aside first, and removed only once the store has taken the end; when
+    /// the store refuses it, the new copy goes and the old one is put back,
+    /// so a turn using it keeps it. Answers whether it recorded.
     async fn record(&self, pin: &SkillPackPin, fetched: Result<PathBuf, String>) -> bool {
         let rows = self.inner.store.skill_pack_rows().await.unwrap_or_default();
         let still = rows.iter().any(|row| {
@@ -166,30 +169,39 @@ impl SkillPacksService {
             }
             return false;
         }
+        let folder = self.folder(&pin.pack, &pin.commit);
+        let mut aside = None;
         let end = match fetched {
-            Ok(checkout) => {
-                let folder = self.folder(&pin.pack, &pin.commit);
-                remove_entry(&folder).await;
-                match tokio::fs::rename(&checkout, &folder).await {
-                    Ok(()) => Ok(Utc::now()),
-                    Err(_) => {
-                        remove_tree(&checkout).await;
-                        Err(not_kept(&pin.pack))
-                    }
+            Ok(checkout) => match put_in_place(&checkout, &folder).await {
+                Ok(old) => {
+                    aside = old;
+                    Ok(Utc::now())
                 }
-            }
+                Err(()) => {
+                    remove_tree(&checkout).await;
+                    Err(not_kept(&pin.pack))
+                }
+            },
             Err(sentence) => Err(sentence),
         };
         let fetched = end.is_ok();
-        match self.inner.store.end_skill_pack_fetch(pin, end).await {
-            Ok(true) => true,
-            Ok(false) | Err(_) => {
-                if fetched {
-                    remove_entry(&self.folder(&pin.pack, &pin.commit)).await;
+        let taken = matches!(
+            self.inner.store.end_skill_pack_fetch(pin, end).await,
+            Ok(true)
+        );
+        if fetched && !taken {
+            remove_entry(&folder).await;
+            if let Some(old) = &aside {
+                if tokio::fs::rename(old, &folder).await.is_err() {
+                    tracing::warn!(pack = %pin.pack, "a skill pack's earlier copy could not be put back");
                 }
-                false
             }
         }
+        if let Some(old) = &aside {
+            // Gone already when it was put back.
+            remove_entry(old).await;
+        }
+        taken
     }
 
     /// The tags at `address` a pin can take, newest version first. git runs
@@ -392,6 +404,29 @@ async fn real_folder(folder: &Path, with_parents: bool) -> std::io::Result<()> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// Renames `checkout` to `folder`, first moving what is at `folder` aside
+/// to a `.fetch-*-old` name beside it; answers that name, if anything was
+/// moved. On a failure, what was moved is put back.
+async fn put_in_place(checkout: &Path, folder: &Path) -> Result<Option<PathBuf>, ()> {
+    let Some(pack_dir) = folder.parent() else {
+        return Err(());
+    };
+    let aside = if tokio::fs::symlink_metadata(folder).await.is_ok() {
+        let old = pack_dir.join(format!("{IN_PROGRESS}{}-old", uuid::Uuid::new_v4()));
+        tokio::fs::rename(folder, &old).await.map_err(|_| ())?;
+        Some(old)
+    } else {
+        None
+    };
+    if tokio::fs::rename(checkout, folder).await.is_err() {
+        if let Some(old) = &aside {
+            let _ = tokio::fs::rename(old, folder).await;
+        }
+        return Err(());
+    }
+    Ok(aside)
 }
 
 /// Removes a folder the service made, with what is in it. A link in it is
