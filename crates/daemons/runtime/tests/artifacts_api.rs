@@ -809,6 +809,33 @@ async fn every_added_artifact_publishes_artifact_added() {
 }
 
 #[tokio::test]
+async fn a_review_posted_with_findings_md_carries_its_findings() {
+    let fx = Fx::new(StorageLimits::default()).await;
+    let intent = fx.intent().await;
+    let (status, body) = fx
+        .post(&[
+            (
+                "manifest",
+                &manifest("review", &["findings.md"], Some(intent)),
+            ),
+            (
+                "findings.md",
+                b"- [blocking] src/a.rs:7: unchecked input\n- [minor] a nit\n- [bad] x\n",
+            ),
+        ])
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["body"]["type"], "review");
+    let review = &body["body"]["data"];
+    assert_eq!(review["findings"].as_array().map(Vec::len), Some(2));
+    assert_eq!(review["findings"][0]["severity"], "blocking");
+    assert_eq!(review["findings"][0]["path"], "src/a.rs");
+    assert_eq!(review["findings"][0]["line"], 7);
+    assert_eq!(review["unread_lines"], 1);
+    assert_eq!(fx.listed(intent).await[0]["body"], body["body"]);
+}
+
+#[tokio::test]
 async fn without_the_service_the_routes_answer_503() {
     let fx = Fx::without_service().await;
     let intent = fx.intent().await;

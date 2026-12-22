@@ -756,3 +756,26 @@ async fn the_listener_never_keeps_the_daemon_from_its_idle_exit() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
+
+#[tokio::test]
+async fn a_bare_findings_md_is_a_review_with_its_findings() {
+    let w = World::new().await;
+    let agent = w.stored(AgentState::Idle).await;
+    write(
+        &folder(&agent).join("findings.md"),
+        "# Review of the flow list\n\
+         - [major] src/flows/store.rs:42: the lock is held across an await\n\
+         - [note] fine otherwise\n\
+         - [urgent] not a severity\n",
+    );
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed.len(), 1);
+    assert_eq!(filed[0].kind, ArtifactKind::Review);
+    assert_eq!(filed[0].title, "Review of the flow list");
+    let Some(helmsmith_protocol::artifacts::ArtifactBody::Review(review)) = &filed[0].body else {
+        panic!("no findings in {:?}", filed[0].body);
+    };
+    assert_eq!(review.findings.len(), 2);
+    assert_eq!(review.findings[0].line, Some(42));
+    assert_eq!(review.unread_lines, 1);
+}

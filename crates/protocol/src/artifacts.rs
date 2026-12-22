@@ -939,6 +939,101 @@ pub fn must_hold(kind: ArtifactKind, files: &[ArtifactFile]) -> Result<(), Strin
     }
 }
 
+/// The most findings one review keeps; the rest are counted.
+pub const MAX_FINDINGS: usize = 500;
+
+/// The longest path of a finding, in characters.
+const FINDING_PATH_MAX_CHARS: usize = 500;
+
+/// The highest line a finding names.
+const FINDING_LINE_MAX: u32 = 10_000_000;
+
+/// The longest text of a finding kept, in characters.
+const FINDING_TEXT_MAX_CHARS: usize = 1000;
+
+/// A severity's word, in any case.
+fn severity_of(word: &str) -> Option<Severity> {
+    match word.to_ascii_lowercase().as_str() {
+        "blocking" => Some(Severity::Blocking),
+        "major" => Some(Severity::Major),
+        "minor" => Some(Severity::Minor),
+        "note" => Some(Severity::Note),
+        _ => None,
+    }
+}
+
+/// `rest` as `<path>:<line>: <text>`: the path with no white space, at most
+/// 500 characters, and the line from 1 to 10,000,000.
+fn placed(rest: &str) -> Option<(&str, u32, &str)> {
+    let (path, after) = rest.split_once(':')?;
+    let (line, text) = after.split_once(": ")?;
+    let path_ok = !path.is_empty()
+        && path.chars().count() <= FINDING_PATH_MAX_CHARS
+        && !path.chars().any(char::is_whitespace);
+    let line: u32 = line
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| line.parse().ok())
+        .flatten()?;
+    (path_ok && (1..=FINDING_LINE_MAX).contains(&line)).then_some((path, line, text))
+}
+
+/// One finding line, after its leading spaces: `- [<severity>] <path>:<line>:
+/// <text>` or `- [<severity>] <text>`, `*` for `-` too.
+fn finding_of(line: &str) -> Option<Finding> {
+    let inner = line
+        .strip_prefix("- [")
+        .or_else(|| line.strip_prefix("* ["))?;
+    let (word, rest) = inner.split_once(']')?;
+    let severity = severity_of(word)?;
+    let rest = rest.strip_prefix(' ')?.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let (path, line, text) = match placed(rest) {
+        Some((path, line, text)) => (Some(path.to_owned()), Some(line), text.trim()),
+        None => (None, None, rest),
+    };
+    if text.is_empty() {
+        return None;
+    }
+    Some(Finding {
+        severity,
+        path,
+        line,
+        text: text.chars().take(FINDING_TEXT_MAX_CHARS).collect(),
+    })
+}
+
+/// A review's findings, read from its `findings.md`: each line, after its
+/// leading spaces, of the form `- [<severity>] <path>:<line>: <text>` or
+/// `- [<severity>] <text>` (`*` for `-` too), the severity one of
+/// `blocking`, `major`, `minor` and `note` in any case. A bracketed bullet
+/// that does not read so is counted in `unread_lines`; every other line is
+/// ignored. Past [`MAX_FINDINGS`], the rest are counted in `more`.
+#[must_use]
+pub fn parse_findings(text: &str) -> ReviewFindings {
+    let mut findings = Vec::new();
+    let mut unread_lines = 0u32;
+    let mut more = 0u32;
+    for line in text.lines() {
+        let line = line.trim_start();
+        if !(line.starts_with("- [") || line.starts_with("* [")) {
+            continue;
+        }
+        match finding_of(line) {
+            Some(_) if findings.len() == MAX_FINDINGS => more = more.saturating_add(1),
+            Some(finding) => findings.push(finding),
+            None => unread_lines = unread_lines.saturating_add(1),
+        }
+    }
+    ReviewFindings {
+        findings,
+        unread_lines,
+        more,
+    }
+}
+
 /// The shape `result.json` is read as.
 #[derive(Deserialize)]
 struct GivenCheckResult {
@@ -1369,6 +1464,68 @@ mod tests {
         assert_eq!(est_usd(Some(0.004)).as_deref(), Some("0.00"));
         assert_eq!(est_usd(None), None);
         assert_eq!(est_usd(Some(f64::NAN)), None);
+    }
+
+    #[test]
+    fn each_severity_with_and_without_a_place() {
+        let f = parse_findings(
+            "## Findings\n- [blocking] src/flows/store.rs:42: the lock is held across an await\n\
+             - [MAJOR] no test for a closed bus\n* [minor] web/src/a.ts:7: unused import\n- [note] fine otherwise\n",
+        );
+        assert_eq!(f.findings.len(), 4);
+        assert_eq!(
+            f.findings[0],
+            Finding {
+                severity: Severity::Blocking,
+                path: Some("src/flows/store.rs".into()),
+                line: Some(42),
+                text: "the lock is held across an await".into()
+            }
+        );
+        assert_eq!(
+            (f.findings[1].severity, f.findings[1].path.as_deref()),
+            (Severity::Major, None)
+        );
+        assert_eq!(
+            (f.findings[2].path.as_deref(), f.findings[2].line),
+            (Some("web/src/a.ts"), Some(7))
+        );
+        assert_eq!(f.findings[3].severity, Severity::Note);
+        assert_eq!((f.unread_lines, f.more), (0, 0));
+    }
+
+    #[test]
+    fn a_bracketed_line_that_does_not_parse_is_counted_not_kept() {
+        let f = parse_findings(
+            "- [urgent] x\n- [major]\n- plain bullet\nSome prose [major] here.\n```\n- [major] in a fence counts too\n```\n",
+        );
+        assert_eq!((f.findings.len(), f.unread_lines), (1, 2));
+    }
+
+    #[test]
+    fn past_500_findings_the_rest_are_counted_in_more() {
+        let text: String = (0..503).map(|i| format!("- [note] f{i}\n")).collect();
+        let f = parse_findings(&text);
+        assert_eq!((f.findings.len(), f.more), (500, 3));
+    }
+
+    #[test]
+    fn a_long_finding_is_cut_on_a_character_boundary() {
+        let f = parse_findings(&format!("- [minor] {}", "é".repeat(1500)));
+        assert_eq!(f.findings[0].text.chars().count(), 1000);
+    }
+
+    #[test]
+    fn a_place_is_a_path_with_no_space_and_a_line_in_range() {
+        let f = parse_findings(
+            "- [major] a b.rs:3: spaced path\n- [major] a.rs:0: line zero\n- [major] note: not a place\n  - [minor] a.rs:10000000: the last line\n",
+        );
+        assert_eq!(f.findings.len(), 4);
+        assert!(f.findings[..3]
+            .iter()
+            .all(|x| x.path.is_none() && x.line.is_none()));
+        assert_eq!(f.findings[2].text, "note: not a place");
+        assert_eq!(f.findings[3].line, Some(10_000_000));
     }
 
     #[test]

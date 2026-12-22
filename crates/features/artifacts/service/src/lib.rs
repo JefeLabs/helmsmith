@@ -35,9 +35,9 @@ use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_protocol::artifacts::{
     check_code_tour, check_title_step_criterion, is_file_name, must_hold, parse_check_result,
-    Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, Artifacts, ArtifactsQuery,
-    FileRefusal, MadeBy, MediaClass, RefusedFile, ARTIFACT_MAX_BYTES, BODY_READ_MAX,
-    FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
+    parse_findings, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, Artifacts,
+    ArtifactsQuery, FileRefusal, MadeBy, MediaClass, RefusedFile, ARTIFACT_MAX_BYTES,
+    BODY_READ_MAX, FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
 };
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, ArtifactId, GroupId, IntentId};
@@ -396,6 +396,14 @@ fn body_of(kind: ArtifactKind, staging: &Staging) -> Result<Option<ArtifactBody>
             let bytes = read_body(staging, "tour.json")?;
             check_code_tour(&bytes).map_err(refused)?;
             Ok(None)
+        }
+        ArtifactKind::Review => {
+            // A longer file is read to its first MiB, never whole.
+            let bytes = staging
+                .read_kept("findings.md", BODY_READ_MAX)
+                .map_err(|_| ArtifactsError::Io("read a staged file"))?;
+            let findings = parse_findings(&String::from_utf8_lossy(&bytes));
+            Ok(Some(ArtifactBody::Review(findings)))
         }
         ArtifactKind::Spending => {
             let bytes = read_body(staging, "spending.json")?;
