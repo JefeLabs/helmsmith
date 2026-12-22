@@ -88,6 +88,38 @@ else
   ok "the stand-in gh was run $(grep -c . "$CHECK/gh-runs") times, every time with --version"
 fi
 
+echo "--- make-dmg"
+bash "$R/make-dmg.sh" "$APP" '0.1.0/../x' "$S/dmg-bad" > "$S/dmg-bad.out" 2>&1
+code=$?
+if [ "$code" -eq 1 ]; then ok "make-dmg refuses 0.1.0/../x"; else bad "make-dmg with 0.1.0/../x exits $code"; fi
+bash "$R/make-dmg.sh" "$APP" 0.1.0-test.1 "$S/dmg" > "$S/dmg.out" 2>&1
+code=$?
+DMG="$S/dmg/Helmsmith-0.1.0-test.1-arm64.dmg"
+if [ "$code" -eq 0 ] && [ "$(tail -n 1 "$S/dmg.out")" = "$DMG" ] && [ -f "$DMG" ]; then
+  ok "make-dmg exits 0 and prints the dmg last"
+else
+  bad "make-dmg exits $code"; sed 's/^/     /' "$S/dmg.out"
+fi
+if [ -f "$DMG.sha256" ] && [ "$(awk '{print $2}' "$DMG.sha256")" = "Helmsmith-0.1.0-test.1-arm64.dmg" ] && (cd "$S/dmg" && shasum -a 256 -c "Helmsmith-0.1.0-test.1-arm64.dmg.sha256" >/dev/null); then
+  ok "the .sha256 names the file only and matches"
+else
+  bad "the .sha256 is missing, names a folder, or does not match"
+fi
+MNT="$S/mnt"
+mkdir -p "$MNT"
+if hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" > "$S/attach.out" 2>&1; then
+  if [ -d "$MNT/Helmsmith.app" ]; then ok "the image holds Helmsmith.app"; else bad "the image has no Helmsmith.app"; fi
+  if [ -L "$MNT/Applications" ] && [ "$(readlink "$MNT/Applications")" = /Applications ]; then
+    ok "Applications is a link to /Applications"
+  else
+    bad "Applications is not a link to /Applications"
+  fi
+  if codesign --verify --deep --strict "$MNT/Helmsmith.app"; then ok "the app in the image verifies"; else bad "the app in the image does not verify"; fi
+  hdiutil detach "$MNT" > "$S/detach.out" 2>&1 || hdiutil detach -force "$MNT" >> "$S/detach.out" 2>&1 || bad "the image would not detach"
+else
+  bad "hdiutil attach failed"; sed 's/^/     /' "$S/attach.out"
+fi
+
 echo "--- bundle-check fails a dev bundle under --dist"
 bash "$R/bundle-macos.sh" "$CLONE" release "$S/dev" > "$S/dev.out" 2>&1
 code=$?
