@@ -111,7 +111,7 @@ async fn open(
 ) -> Result<(StatusCode, Json<Terminal>), ApiError> {
     let terminals = s.terminals().map_err(ServiceError::from)?;
     let id = agent_id(&id)?;
-    let OpenTerminalRequest { size } = read_body(&body, || {
+    let OpenTerminalRequest { size, .. } = read_body(&body, || {
         ApiError::bad_request("the body is a terminal's size: {\"size\": {\"cols\", \"rows\"}}")
     })?;
     let routes = s.clone();

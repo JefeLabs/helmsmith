@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures::{Sink, SinkExt as _, Stream, StreamExt as _};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{
-    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalList, TerminalServerFrame,
-    TerminalSize, CLOSE_TAKEN_OVER, MAX_FRAME_BYTES,
+    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalKind, TerminalList,
+    TerminalServerFrame, TerminalSize, CLOSE_TAKEN_OVER, MAX_FRAME_BYTES,
 };
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -158,7 +158,7 @@ pub enum TerminalEvent {
 }
 
 impl Client {
-    /// Starts a terminal for the agent: `POST /v1/agents/{id}/terminals`.
+    /// Starts a terminal of `kind` for the agent: `POST /v1/agents/{id}/terminals`.
     ///
     /// # Errors
     ///
@@ -170,9 +170,10 @@ impl Client {
         &self,
         agent: AgentId,
         size: TerminalSize,
+        kind: TerminalKind,
     ) -> Result<Terminal, ClientError> {
         let url = self.url(&format!("/v1/agents/{agent}/terminals"));
-        let body = OpenTerminalRequest { size };
+        let body = OpenTerminalRequest { size, kind };
         self.fetch_mutation(self.http.post(url).json(&body)).await
     }
 

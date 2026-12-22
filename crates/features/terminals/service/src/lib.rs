@@ -30,7 +30,8 @@ use futures::future::{join_all, BoxFuture};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{
-    Terminal, TerminalSize, MAX_TERMINALS, MAX_TERMINALS_PER_AGENT, MAX_TERMINAL_SIDE, REPLAY_BYTES,
+    Terminal, TerminalKind, TerminalSize, MAX_TERMINALS, MAX_TERMINALS_PER_AGENT,
+    MAX_TERMINAL_SIDE, REPLAY_BYTES,
 };
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{mpsc, oneshot};
@@ -145,6 +146,7 @@ impl Entry {
             size: self.input.size(),
             created_at: self.created_at,
             attached: self.input.attached(),
+            kind: TerminalKind::Shell,
         }
     }
 }

@@ -25,7 +25,7 @@ use helmsmith_desktop_app::app::registry::{
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalCommands, TerminalPipe};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use serde_json::json;
 
 use super::tab_groups::TabsShell;
@@ -317,6 +317,7 @@ impl TerminalCommands for FakeTerminals {
                 size,
                 created_at: chrono::Utc::now(),
                 attached: false,
+                kind: TerminalKind::Shell,
             }),
         };
         futures::future::ready(answer).boxed_local()
