@@ -144,9 +144,11 @@ jobs:
         # Consumes .changeset/*.md, bumps package versions, writes
         # changelogs. Committed here but pushed only AFTER a successful
         # publish — if publish fails, nothing lands on main and next
-        # Sunday's run starts clean.
+        # Sunday's run starts clean. The test reads find's output rather
+        # than piping into `grep -q`: under pipefail, grep exiting early
+        # can fail find with SIGPIPE and wrongly skip versioning.
         run: |
-          if find .changeset -name '*.md' ! -name 'README.md' | grep -q .; then
+          if [ -n "$(find .changeset -name '*.md' ! -name 'README.md' -print -quit)" ]; then
             pnpm changeset version
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
