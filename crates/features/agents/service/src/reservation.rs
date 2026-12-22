@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
+use helmsmith_protocol::chat::ChatFrame;
 use helmsmith_protocol::event::EventKind;
-use helmsmith_protocol::ids::{AgentId, RepoId};
+use helmsmith_protocol::ids::{AgentId, MessageId, RepoId};
 
 use crate::{Inner, ServiceError};
 
@@ -51,14 +52,28 @@ impl Reservation {
         Ok(())
     }
 
-    /// Releases the reservation and publishes `kind` under the same lock, so a
-    /// new reservation of this agent or its folder (and everything it
-    /// publishes) comes after `kind`.
-    pub(crate) fn release_with(mut self, kind: EventKind) {
+    /// A turn's release: releases, and publishes `kind` on the bus then
+    /// `end` on the hub under the turn `turn`, all under the reservations'
+    /// lock. So a new reservation of this agent or its folder (and
+    /// everything it publishes) comes after both, and the turn's end is on
+    /// the hub before the agent reads as free.
+    pub(crate) fn release_turn(mut self, kind: EventKind, turn: MessageId, end: ChatFrame) {
         self.armed = false;
         let mut reserved = self.inner.reserved();
         reserved.release(self.id, self.folder);
         self.inner.bus.publish(kind);
+        #[cfg(test)]
+        tests::pause_before_the_end();
+        self.inner.deltas.publish(self.id, Some(turn), end);
+    }
+
+    /// The release of a turn whose end state could not be stored: releases
+    /// and publishes only `end` on the hub, under the reservations' lock.
+    pub(crate) fn release_turn_ending(mut self, turn: MessageId, end: ChatFrame) {
+        self.armed = false;
+        let mut reserved = self.inner.reserved();
+        reserved.release(self.id, self.folder);
+        self.inner.deltas.publish(self.id, Some(turn), end);
     }
 }
 
@@ -66,6 +81,73 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         if self.armed {
             self.inner.reserved().release(self.id, self.folder);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use helmsmith_agent_run::fake::FakeHarness;
+    use helmsmith_protocol::chat::{ChatFrame, TurnOutcome};
+    use helmsmith_protocol::event::EventKind;
+    use helmsmith_protocol::ids::MessageId;
+
+    use crate::fixtures::{agents_only_users, fixture_with, NEVER_QUIET};
+    use crate::reservation::Slot;
+
+    thread_local! {
+        /// How long a turn's release waits, on this thread, between freeing
+        /// the slot and publishing the end: a test widens that window so a
+        /// release that published outside the lock is seen every run.
+        static END_PAUSE: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+    }
+
+    /// The pause a test set on this thread, if any.
+    pub(super) fn pause_before_the_end() {
+        let pause = END_PAUSE.with(std::cell::Cell::get);
+        if !pause.is_zero() {
+            std::thread::sleep(pause);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_s_end_is_published_before_its_slot_is_free() {
+        let fx = fixture_with(
+            FakeHarness::scripted(vec![]),
+            NEVER_QUIET,
+            agents_only_users,
+        )
+        .await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+        let turn = MessageId::new();
+        // The release below runs on this thread: between freeing the slot
+        // and publishing the end it waits 100 ms, so the watcher would read
+        // the slot free with no end on the hub unless the lock covers both.
+        END_PAUSE.with(|pause| pause.set(Duration::from_millis(100)));
+        for _ in 0..3 {
+            let reservation = fx.svc.reserve(agent.id, Slot::Turn).unwrap();
+            let mut drx = fx.deltas(agent.id);
+            let svc = fx.svc.clone();
+            let id = agent.id;
+            // Another thread watches the slot; the first time it reads free,
+            // the end must already be on the hub it subscribed to before.
+            let watcher = std::thread::spawn(move || {
+                while svc.turn_in_flight(id) {
+                    std::hint::spin_loop();
+                }
+                drx.try_recv().map(|delta| delta.frame)
+            });
+            std::thread::sleep(Duration::from_millis(1));
+            let end = ChatFrame::TurnEnded {
+                turn,
+                outcome: TurnOutcome::Completed,
+                error: None,
+            };
+            reservation.release_turn(EventKind::AgentClosed { agent_id: id }, turn, end.clone());
+            let seen = watcher.join().unwrap();
+            assert_eq!(seen.ok(), Some(end));
         }
     }
 }

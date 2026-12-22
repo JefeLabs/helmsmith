@@ -2232,7 +2232,7 @@ impl Fx {
 #[tokio::test]
 async fn a_spent_gemini_window_holds_an_agy_intent_and_not_a_codex_one() {
     let (f, _plugins) = fx_with_programs().await;
-    f.set_agy_model("gemini-3.8-flash-medium").await;
+    f.set_agy_model("gemini-helium-medium").await;
     f.store
         .save_plan_window(&gemini_spent())
         .await
@@ -2275,7 +2275,7 @@ async fn a_plan_reading_with_room_releases_a_held_agy_intent_by_itself() {
     if let Some(handle) = f.program_handle.take() {
         handle.shutdown().await;
     }
-    f.set_agy_model("gemini-3.8-flash-medium").await;
+    f.set_agy_model("gemini-helium-medium").await;
     f.store
         .save_plan_window(&gemini_spent())
         .await
@@ -2314,7 +2314,7 @@ async fn a_plan_reading_with_room_releases_a_held_agy_intent_by_itself() {
 #[tokio::test]
 async fn a_spent_gemini_window_holds_agy_on_its_login_and_not_on_a_key() {
     let (f, _plugins) = fx_with_programs().await;
-    f.set_agy_model("gemini-3.8-flash-medium").await;
+    f.set_agy_model("gemini-helium-medium").await;
     f.store
         .save_plan_window(&gemini_spent())
         .await

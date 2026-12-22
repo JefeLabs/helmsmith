@@ -16,8 +16,8 @@
 use std::io;
 
 use helmsmith_protocol::parts::{
-    ContentBlock, Diff, DiffsFolded, FilePatch, Location, Notice, Part, PlanPart, ResourceLink,
-    Thought, TodoList, ToolCall, ToolCallContent,
+    Approval, ApprovalSubject, Ask, ContentBlock, Diff, DiffsFolded, FilePatch, Location, Notice,
+    Part, PlanPart, ResourceLink, StepPart, TaskPart, Thought, TodoList, ToolCall, ToolCallContent,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -44,7 +44,8 @@ pub const PLAN_MAX: usize = 64 * 1024;
 pub const TODO_ENTRIES_MAX: usize = 100;
 /// A to-do entry's `content`.
 pub const TODO_ENTRY_MAX: usize = 1024;
-/// A tool call's title.
+/// A tool call's title, and the titles, summaries, questions and notes of
+/// an approval, an ask, a flow step and a task.
 pub const TITLE_MAX: usize = 1024;
 /// The locations a tool call keeps.
 pub const LOCATIONS_MAX: usize = 20;
@@ -55,8 +56,9 @@ pub const LINK_FIELD_MAX: usize = 1024;
 pub const THOUGHT_MAX: usize = 64 * 1024;
 /// A whole part.
 pub const PART_MAX: usize = 128 * 1024;
-/// A tool call's `toolCallId` and `_meta.tool`, a plan's `planId` and a
-/// to-do list's `_meta.sessionId`.
+/// A tool call's `toolCallId` and `_meta.tool`, a plan's `planId`, a
+/// to-do list's `_meta.sessionId`, and an approval's plan digest and a flow
+/// step's name and kind.
 pub const ID_MAX: usize = 256;
 /// Every path.
 pub const PATH_MAX: usize = 4_096;
@@ -97,6 +99,10 @@ pub fn bound(part: Part) -> Option<Part> {
         Part::Todo(list) => Part::Todo(bound_todo(list)),
         Part::Artifact(link) => Part::Artifact(bound_link(link)?),
         Part::Notice(notice) => Part::Notice(bound_notice(notice)),
+        Part::Approval(approval) => Part::Approval(bound_approval(approval)),
+        Part::Ask(ask) => Part::Ask(bound_ask(ask)),
+        Part::Step(step) => Part::Step(bound_step(step)),
+        Part::Task(task) => Part::Task(bound_task(task)),
     })
 }
 
@@ -299,6 +305,39 @@ fn bound_link(mut link: ResourceLink) -> Option<ResourceLink> {
 pub(crate) fn bound_notice(mut notice: Notice) -> Notice {
     ellipsize(&mut notice.title, NOTICE_MAX);
     notice
+}
+
+fn bound_approval(mut approval: Approval) -> Approval {
+    match &mut approval.subject {
+        ApprovalSubject::ActionRun { plan_digest, .. } => {
+            if let Some(digest) = plan_digest {
+                ellipsize(digest, ID_MAX);
+            }
+        }
+        ApprovalSubject::FlowStep { step, .. } => ellipsize(step, ID_MAX),
+    }
+    ellipsize(&mut approval.title, TITLE_MAX);
+    ellipsize(&mut approval.summary, TITLE_MAX);
+    approval
+}
+
+fn bound_ask(mut ask: Ask) -> Ask {
+    ellipsize(&mut ask.question, TITLE_MAX);
+    ask
+}
+
+fn bound_step(mut step: StepPart) -> StepPart {
+    ellipsize(&mut step.step, ID_MAX);
+    ellipsize(&mut step.kind, ID_MAX);
+    if let Some(note) = &mut step.note {
+        ellipsize(note, TITLE_MAX);
+    }
+    step
+}
+
+fn bound_task(mut task: TaskPart) -> TaskPart {
+    ellipsize(&mut task.title, TITLE_MAX);
+    task
 }
 
 fn bound_tool_call(mut call: ToolCall) -> ToolCall {
@@ -631,13 +670,15 @@ impl io::Write for ByteCount {
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_protocol::ids::{ActionRunId, FlowRunId};
     use helmsmith_protocol::parts::{
-        EntryMeta, EntryStatus, FoldMeta, PlanEntry, PlanForm, Priority, TodoCounts, TodoMeta,
-        ToolKind, ToolStatus,
+        ApprovalSubject, EntryMeta, EntryStatus, FoldMeta, PlanEntry, PlanForm, Priority,
+        TodoCounts, TodoMeta, ToolKind, ToolStatus,
     };
     use serde_json::json;
 
-    use super::super::fixtures::{call, file_patch, link, notice};
+    use super::super::fixtures::{approval, ask, call, file_patch, link, notice, step, task};
+    use super::super::fold::FOLDED_MAX;
     use super::*;
 
     // Parts to bound, every path under `/work/`.
@@ -1442,5 +1483,66 @@ mod tests {
                 text_item("after"),
             ]
         );
+    }
+
+    #[test]
+    fn each_new_part_at_its_bounds_fits_a_folded_part() {
+        let long = |bytes: usize| "x".repeat(bytes);
+        let mut flow_approval = approval();
+        flow_approval.subject = ApprovalSubject::FlowStep {
+            run_id: FlowRunId(uuid::Uuid::from_u128(1)),
+            step: long(1024),
+        };
+        let mut run_approval = approval();
+        run_approval.subject = ApprovalSubject::ActionRun {
+            id: ActionRunId(uuid::Uuid::from_u128(2)),
+            plan_digest: Some(long(1024)),
+        };
+        let mut longest = Vec::new();
+        for mut each in [flow_approval, run_approval] {
+            each.title = long(2048);
+            each.summary = long(2048);
+            each.deadline = Some(chrono::Utc::now());
+            longest.push(Part::Approval(each));
+        }
+        let mut question = ask();
+        question.question = long(2048);
+        longest.push(Part::Ask(question));
+        let mut flow_step = step();
+        flow_step.step = long(1024);
+        flow_step.kind = long(1024);
+        flow_step.note = Some(long(2048));
+        longest.push(Part::Step(flow_step));
+        let mut intent = task();
+        intent.title = long(2048);
+        longest.push(Part::Task(intent));
+        for part in longest {
+            let kind = part.kind().as_str();
+            let bounded = bound(part).expect("kept");
+            let size = written_size(&bounded.to_value().unwrap());
+            assert!(size <= FOLDED_MAX, "{kind}: {size}");
+            match bounded {
+                Part::Approval(approval) => {
+                    assert!(written_len(&approval.title) <= TITLE_MAX);
+                    assert!(written_len(&approval.summary) <= TITLE_MAX);
+                    match approval.subject {
+                        ApprovalSubject::ActionRun { plan_digest, .. } => {
+                            assert!(written_len(&plan_digest.unwrap()) <= ID_MAX);
+                        }
+                        ApprovalSubject::FlowStep { step, .. } => {
+                            assert!(written_len(&step) <= ID_MAX);
+                        }
+                    }
+                }
+                Part::Ask(ask) => assert!(written_len(&ask.question) <= TITLE_MAX),
+                Part::Step(step) => {
+                    assert!(written_len(&step.step) <= ID_MAX);
+                    assert!(written_len(&step.kind) <= ID_MAX);
+                    assert!(written_len(&step.note.unwrap()) <= TITLE_MAX);
+                }
+                Part::Task(task) => assert!(written_len(&task.title) <= TITLE_MAX),
+                other => panic!("not a new part: {other:?}"),
+            }
+        }
     }
 }

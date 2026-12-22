@@ -17,6 +17,7 @@
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,6 +32,7 @@ use helmsmith_protocol::agent::{
     next_agent_name, next_color, AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage,
     Isolation, Repo, Role, INVALID_ISOLATION, PLANETS,
 };
+use helmsmith_protocol::chat::{ChatFrame, TurnError, TurnOutcome};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId, MessageId, RepoId};
 use helmsmith_protocol::limits::{RateLimitReading, TurnUsage};
@@ -161,6 +163,11 @@ pub(crate) struct Inner {
     pub(crate) git_lock_waits: std::sync::atomic::AtomicUsize,
     /// By agent, the masker its file reads use ([`AgentService::masker_of`]).
     pub(crate) maskers: KeptMaskers,
+    /// Each agent's row lock ([`AgentService::row_lock`]). An entry is never
+    /// removed: an agent's id is never reused, and a removal would let two
+    /// tasks hold two different locks for one agent. Never held across an
+    /// `.await`.
+    pub(crate) row_locks: std::sync::Mutex<HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// By agent, the masker of its latest turn, or the one a file read resolved before any turn:
@@ -309,6 +316,21 @@ impl TurnEnd {
             TurnEnd::Dead => AgentState::Dead,
         }
     }
+
+    /// The frame that ends the turn `turn` on the hub: `completed`,
+    /// `stopped`, or `failed` with its fixed code and sentence.
+    pub(crate) fn frame(&self, turn: MessageId) -> ChatFrame {
+        let (outcome, error) = match self {
+            TurnEnd::Done => (TurnOutcome::Completed, None),
+            TurnEnd::Stopped => (TurnOutcome::Stopped, None),
+            TurnEnd::Dead => (TurnOutcome::Failed, Some(TurnError::turn_failed())),
+        };
+        ChatFrame::TurnEnded {
+            turn,
+            outcome,
+            error,
+        }
+    }
 }
 
 /// Records what a turn reports for the limits through the monitor, when one
@@ -384,6 +406,8 @@ pub(crate) struct ReplyText {
 pub(crate) struct Pushed {
     pub(crate) id: MessageId,
     pub(crate) text: String,
+    /// The id is new: this is the text's first push.
+    pub(crate) started: bool,
 }
 
 impl Reply {
@@ -408,9 +432,11 @@ impl Reply {
             return None;
         }
         let start = std::mem::replace(&mut self.given, self.pending.len());
+        let started = self.id.is_none();
         Some(Pushed {
             id: *self.id.get_or_insert_with(MessageId::new),
             text: self.pending[start..].to_owned(),
+            started,
         })
     }
 
@@ -435,6 +461,116 @@ impl Reply {
 #[derive(Clone)]
 pub struct AgentService {
     inner: Arc<Inner>,
+}
+
+/// How a row written under the row lock changed: published as
+/// `MessageAppended` or `MessageUpdated`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowChange {
+    Appended,
+    Updated,
+}
+
+/// Proof that an agent's row lock is held ([`AgentService::row_lock`]).
+pub(crate) struct RowGuard {
+    agent: AgentId,
+    _held: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl AgentService {
+    /// Agent `agent`'s row lock: a row's write and its publish happen under
+    /// it, so the rows of one agent reach the bus and the hub in the order
+    /// they were written. The lock is cloned out of the map under the map's
+    /// `std` lock, which is dropped before the agent's lock is awaited. Not
+    /// reentrant: a task that holds a [`RowGuard`] never asks for another,
+    /// so it never calls [`Self::store_row`] or anything that does.
+    pub(crate) async fn row_lock(&self, agent: AgentId) -> RowGuard {
+        let lock = Arc::clone(
+            self.inner
+                .row_locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(agent)
+                .or_default(),
+        );
+        RowGuard {
+            agent,
+            _held: lock.lock_owned().await,
+        }
+    }
+
+    /// Publishes `row` under the held lock: `MessageAppended` or
+    /// `MessageUpdated` on the bus, then the row as a `part` frame on the
+    /// hub under `turn`.
+    pub(crate) fn publish_row(
+        &self,
+        guard: &RowGuard,
+        turn: Option<MessageId>,
+        change: RowChange,
+        row: &ChatMessage,
+    ) {
+        let kind = match change {
+            RowChange::Appended => EventKind::MessageAppended(row.clone()),
+            RowChange::Updated => EventKind::MessageUpdated(row.clone()),
+        };
+        self.inner.bus.publish(kind);
+        let frame = ChatFrame::Part {
+            message: Box::new(row.clone()),
+        };
+        self.inner.deltas.publish(guard.agent, turn, frame);
+    }
+
+    /// Takes agent `agent`'s row lock, runs `write` (one store call that
+    /// answers the row it wrote, or `None` when there was none), and
+    /// publishes the row ([`Self::publish_row`]) before the lock is let go.
+    ///
+    /// # Errors
+    /// The write's store error; nothing is published then.
+    pub(crate) async fn store_row<F, Fut>(
+        &self,
+        agent: AgentId,
+        turn: Option<MessageId>,
+        change: RowChange,
+        write: F,
+    ) -> Result<Option<ChatMessage>, ServiceError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<ChatMessage>, StoreError>>,
+    {
+        let guard = self.row_lock(agent).await;
+        let row = write().await?;
+        if let Some(row) = &row {
+            self.publish_row(&guard, turn, change, row);
+        }
+        Ok(row)
+    }
+
+    /// As [`Self::store_row`] for a write that always answers its row: an
+    /// insert.
+    ///
+    /// # Errors
+    /// The write's store error.
+    pub(crate) async fn store_new_row<F, Fut>(
+        &self,
+        agent: AgentId,
+        turn: Option<MessageId>,
+        write: F,
+    ) -> Result<ChatMessage, ServiceError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<ChatMessage, StoreError>>,
+    {
+        let stored = self
+            .store_row(agent, turn, RowChange::Appended, || async {
+                write().await.map(Some)
+            })
+            .await?;
+        stored.ok_or_else(|| {
+            ServiceError::Store(StoreError::Corrupt(
+                "an inserted row was not given back".to_owned(),
+            ))
+        })
+    }
 }
 
 impl AgentService {
@@ -467,6 +603,7 @@ impl AgentService {
                 turn_stops: std::sync::Mutex::default(),
                 git_lock_waits: std::sync::atomic::AtomicUsize::new(0),
                 maskers: KeptMaskers::default(),
+                row_locks: std::sync::Mutex::default(),
             }),
         }
     }
@@ -644,7 +781,8 @@ mod sign_in_sessions;
 mod turn;
 mod turn_parts;
 pub mod turn_watch;
-pub mod ui_stream;
+/// The AI SDK stream's encoder, where the daemon has always found it.
+pub use helmsmith_chat_adapters::ai_sdk as ui_stream;
 pub mod working_copies;
 
 /// The agents', the messages' and the working copies' rows in the daemon's

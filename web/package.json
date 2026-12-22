@@ -23,6 +23,7 @@
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
+    "@ag-ui/client": "1.0.6",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",

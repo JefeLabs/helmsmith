@@ -1,0 +1,18 @@
+data: {"type":"start","messageId":"msg_cut_thought"}
+
+data: {"type":"start-step"}
+
+data: {"type":"reasoning-start","id":"m1"}
+
+data: {"type":"reasoning-delta","id":"m1","delta":"Thinking it through"}
+
+data: {"type":"reasoning-delta","id":"m1","delta":"\n[… 12 bytes cut …]"}
+
+data: {"type":"reasoning-end","id":"m1"}
+
+data: {"type":"finish-step"}
+
+data: {"type":"finish"}
+
+data: [DONE]
+

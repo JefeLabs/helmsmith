@@ -98,8 +98,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// terminal_unavailable, terminal_flow_step, terminal_folder_gone,
 /// terminal_limit, terminal_not_found, invalid_terminal_size,
 /// terminal_not_started and terminals_unavailable.
-/// 28: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
-pub const PROTOCOL: u32 = 28;
+/// 28: the chat protocol: POST /v1/agents/{id}/chat/ag-ui (a turn as AG-UI
+/// 1.0 events); the parts approval, ask, step and task, and a kind read but
+/// never written; a chat message's part typed by its kind in the schema; the
+/// chat frames.
+/// 29: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
+pub const PROTOCOL: u32 = 29;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -109,6 +113,7 @@ pub(crate) mod schema_helpers;
 pub mod action;
 pub mod agent;
 pub mod agent_files;
+pub mod chat;
 pub mod daemon;
 pub mod env;
 pub mod event;

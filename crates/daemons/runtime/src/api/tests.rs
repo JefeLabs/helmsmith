@@ -1053,6 +1053,7 @@ mod every_route {
         ("GET", "/v1/agents/x/pull-request"),
         ("POST", "/v1/agents/x/pull-request"),
         ("POST", "/v1/agents/x/chat"),
+        ("POST", "/v1/agents/x/chat/ag-ui"),
         ("POST", "/v1/intents"),
         ("GET", "/v1/intents"),
         ("POST", "/v1/intents/from-record"),
