@@ -220,6 +220,8 @@ pub struct TerminalView {
     hovered_link: Option<(u16, std::ops::Range<u16>)>,
     /// A wheel's turn not yet a whole line.
     wheel_rest: f32,
+    /// The wheel's reports or keys this frame gathered, sent at the next.
+    wheel_out: Vec<u8>,
     find: Option<FindBar>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -281,6 +283,7 @@ impl TerminalView {
             selecting: false,
             hovered_link: None,
             wheel_rest: 0.0,
+            wheel_out: Vec::new(),
             find: None,
             focus,
             _subscriptions: subscriptions,
@@ -1012,17 +1015,36 @@ impl TerminalView {
             } else {
                 TermButton::WheelDown
             };
-            for _ in 0..lines.unsigned_abs() {
-                self.report(button, MouseAction::Press, at, &event.modifiers);
+            let mode = self.screen.mode();
+            let mods = mouse_mods(&event.modifiers);
+            if let Some(report) = encode_mouse(button, MouseAction::Press, at, mods, mode) {
+                let reports = report.repeat(usize::try_from(lines.unsigned_abs()).unwrap_or(0));
+                self.wheel_out(reports, cx);
             }
             return;
         }
         match wheel_as_keys(lines, self.screen.mode()) {
-            Some(keys) => self.write(keys),
+            Some(keys) => self.wheel_out(keys, cx),
             None => {
                 self.screen.scroll_lines(lines);
                 cx.notify();
             }
+        }
+    }
+
+    /// Keeps a wheel's reports or keys for the next frame, which sends all a frame gathered as
+    /// one write, of at most a frame's bytes: a fast wheel never fills the shell's input.
+    fn wheel_out(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        let room = MAX_FRAME_BYTES.saturating_sub(self.wheel_out.len());
+        self.wheel_out.extend(bytes.into_iter().take(room));
+        cx.notify();
+    }
+
+    /// Sends what the wheel gathered since the last frame, as one write.
+    fn send_wheel(&mut self) {
+        let gathered = std::mem::take(&mut self.wheel_out);
+        if !gathered.is_empty() {
+            self.write(gathered);
         }
     }
 
@@ -1172,6 +1194,7 @@ impl TerminalView {
             move |bounds, window, cx| {
                 view.update(cx, |this, cx| {
                     this.measure(bounds, window, cx);
+                    this.send_wheel();
                     let metrics = this.metrics?;
                     let focused = this.focus.is_focused(window);
                     let marked = this.marked.clone();

@@ -17,7 +17,8 @@ use common::ui::agent;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
     point, AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _,
-    KeyBinding, Modifiers, MouseButton, Pixels, Point, ScrollDelta, TestAppContext,
+    KeyBinding, Modifiers, MouseButton, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
+    TestAppContext,
 };
 use helmsmith_client::TerminalEvent;
 use helmsmith_desktop_app::app::model::{Action, CenterTab};
@@ -458,4 +459,29 @@ fn the_wheel_scrolls_the_scrollback(cx: &mut TestAppContext) {
     assert!(typing.written().is_empty());
     typing.input(cx, "a");
     assert_eq!(typing.display_offset(cx), 0);
+}
+
+#[gpui_kit::test]
+fn a_frame_s_wheel_reports_go_as_one_write(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"\x1b[?1000h\x1b[?1006h");
+    let at = typing.cell(cx, 0, 0);
+    // Three turns before the next frame, as a fast wheel gives them.
+    typing.in_window(cx, |window, cx| {
+        for _ in 0..3 {
+            let turn = ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Lines(point(0., 1.)),
+                ..ScrollEvent::default()
+            };
+            window.dispatch_event(PlatformInput::Scroll(turn), cx);
+        }
+    });
+    let written = typing.fake.written();
+    assert_eq!(written.len(), 1, "one write for the frame");
+    assert_eq!(
+        written[0],
+        b"\x1b[<64;1;1M".repeat(9),
+        "three lines a turn, three turns"
+    );
 }
