@@ -13,6 +13,7 @@
  */
 import dagre from '@dagrejs/dagre';
 import type { FlowDef, Edge as SpecEdge, TaskStep } from '@helmsmith/flow-spec';
+import { DEFAULT_ADAPTER } from './agent-model.ts';
 
 export const NODE_WIDTH = 208;
 export const NODE_HEIGHT = 76;
@@ -100,7 +101,11 @@ function layoutPositions(flow: FlowDef): Map<string, { x: number; y: number }> {
 }
 
 /** Fresh minimal step for palette drops, unique-id'd against the flow. */
-export function newStep(kind: TaskStep['kind'], existing: readonly TaskStep[]): TaskStep {
+export function newStep(
+  kind: TaskStep['kind'],
+  existing: readonly TaskStep[],
+  adapter: string = DEFAULT_ADAPTER,
+): TaskStep {
   let n = 1;
   let id = kind === 'trigger' ? 'trigger' : `${kind}-${n}`;
   const ids = new Set(existing.map((s) => s.id));
@@ -110,7 +115,7 @@ export function newStep(kind: TaskStep['kind'], existing: readonly TaskStep[]): 
   }
   const config: Record<TaskStep['kind'], unknown> = {
     trigger: { kind: 'manual' },
-    agent: { agent: { id, role: 'Agent', adapter: 'claude-sdk' } },
+    agent: { agent: { id, role: 'Agent', adapter } },
     tool: { toolId: 'core:tools:jq' },
     script: { language: 'bash', source: 'true' },
     transform: { expression: { kind: 'jsonpath', path: '$.output' } },

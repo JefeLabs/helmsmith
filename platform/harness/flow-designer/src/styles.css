@@ -166,7 +166,8 @@
 }
 .input,
 .select,
-textarea.json {
+textarea.json,
+textarea.prose {
   width: 100%;
   background: var(--flow-canvas-bg);
   border: 1px solid var(--flow-border);
@@ -177,10 +178,41 @@ textarea.json {
   padding: 6px 8px;
   outline: none;
 }
+textarea.prose {
+  font-family: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
 .input:focus,
 .select:focus,
-textarea.json:focus {
+textarea.json:focus,
+textarea.prose:focus {
   border-color: var(--flow-accent);
+}
+.agent-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.agent-row {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.agent-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.agent-note {
+  font-size: 11px;
+  color: var(--flow-text-dim);
+}
+.field-problem {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--flow-error);
 }
 textarea.json.invalid {
   border-color: var(--flow-error);

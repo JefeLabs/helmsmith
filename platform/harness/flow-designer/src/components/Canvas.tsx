@@ -61,6 +61,7 @@ export function Canvas({
   onSelect,
   onConnect,
   onRecordPoint,
+  onDelete,
 }: {
   nodes: DesignerNode[];
   edges: DesignerEdge[];
@@ -68,16 +69,16 @@ export function Canvas({
   onSelect: (sel: { type: 'node' | 'edge'; id: string } | null) => void;
   onConnect: (connection: Connection) => void;
   /** History hook: called with the PRE-mutation state still current —
-   *  once per drag (at drag-start) and before canvas-native removals.
-   *  Selection churn never records. */
+   *  once per drag (at drag-start). Selection churn never records. */
   onRecordPoint: () => void;
+  /** Backspace or Delete on the selection, told once with all of it. */
+  onDelete: (nodeIds: string[], edgeIds: string[]) => void;
 }) {
   const dragActive = useRef(false);
   const rfEdges = useMemo(() => decorateEdges(edges), [edges]);
 
   const handleNodesChange = useCallback<OnNodesChange<DesignerNode>>(
     (changes) => {
-      if (changes.getByType('remove').length > 0) onRecordPoint();
       const moves = changes.getByType('position');
       const dragging = moves.some((c) => c.dragging === true);
       if (dragging && !dragActive.current) {
@@ -93,10 +94,9 @@ export function Canvas({
   );
   const handleEdgesChange = useCallback<OnEdgesChange<DesignerEdge>>(
     (changes) => {
-      if (changes.getByType('remove').length > 0) onRecordPoint();
       onGraphChange(nodes, changes.applyTo(edges));
     },
-    [nodes, edges, onGraphChange, onRecordPoint],
+    [nodes, edges, onGraphChange],
   );
 
   return (
@@ -107,6 +107,16 @@ export function Canvas({
       onNodesChange={handleNodesChange}
       onEdgesChange={handleEdgesChange}
       onConnect={onConnect}
+      // The canvas would report the steps and their connections as two
+      // changes, each made from the graph before the other. The designer
+      // removes both at once instead, and the canvas removes nothing.
+      onBeforeDelete={async (removed) => {
+        onDelete(
+          removed.nodes.map((n) => n.id),
+          removed.edges.map((e) => e.id),
+        );
+        return false;
+      }}
       onNodeClick={(_ev, node) => onSelect({ type: 'node', id: node.id })}
       onEdgeClick={(_ev, edge) => onSelect({ type: 'edge', id: edge.id })}
       onPaneClick={() => onSelect(null)}

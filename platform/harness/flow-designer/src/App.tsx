@@ -2,6 +2,7 @@ import type { Catalog, FlowDef, Edge as SpecEdge, TaskStep } from '@helmsmith/fl
 import { validateUnifiedCatalog } from '@helmsmith/flow-spec';
 import type { Connection } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type AgentProgram, DEFAULT_ADAPTER } from './agent-model.ts';
 import {
   loadServerCatalog,
   loadServerLayout,
@@ -13,6 +14,7 @@ import { BottomPanel } from './components/BottomPanel.tsx';
 import { Canvas } from './components/Canvas.tsx';
 import { PropertyPanel } from './components/PropertyPanel.tsx';
 import { SubflowPreview } from './components/SubflowPreview.tsx';
+import { renamedStep, renameProblem, withoutElements } from './edit-model.ts';
 import type { DesignerEdge, DesignerNode } from './graph-model.ts';
 import { flowToGraph, graphToFlow, newStep } from './graph-model.ts';
 import { emptyHistory, type History, recorded, redone, undone } from './history.ts';
@@ -62,6 +64,10 @@ export interface FlowDesignerProps {
   /** Told the positions, by flow id, each time a flow's arrangement
    *  changes; never for the arrangement a flow opened with. */
   onLayoutChange?: (layouts: LayoutMap) => void;
+  /** The programs an agent step may run on. The agent form then offers
+   *  these, and a new agent step takes the first. Without it the program
+   *  is typed, and a new agent step takes 'claude-sdk'. */
+  agentPrograms?: readonly AgentProgram[];
 }
 
 type LayoutStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -89,6 +95,7 @@ export function FlowDesigner({
   singleFlow = false,
   initialLayouts,
   onLayoutChange,
+  agentPrograms,
 }: FlowDesignerProps = {}) {
   // The host's latest callback, so the storage chosen at mount never
   // calls a stale one.
@@ -221,6 +228,7 @@ export function FlowDesigner({
       const step = newStep(
         kind,
         nodes.map((n) => n.data.step),
+        agentPrograms?.[0]?.adapter ?? DEFAULT_ADAPTER,
       );
       recordPoint();
       const maxX = nodes.reduce((m, n) => Math.max(m, n.position.x), 0);
@@ -233,7 +241,7 @@ export function FlowDesigner({
       commitGraph([...nodes, node], edges);
       setSelection({ type: 'node', id: step.id });
     },
-    [nodes, edges, commitGraph, recordPoint],
+    [nodes, edges, commitGraph, recordPoint, agentPrograms],
   );
 
   const onConnect = useCallback(
@@ -268,19 +276,14 @@ export function FlowDesigner({
   );
 
   const renameStep = useCallback(
-    (id: string, nextId: string) => {
+    (id: string, nextId: string): string | null => {
+      const problem = renameProblem({ nodes, edges }, id, nextId);
+      if (problem) return problem;
       recordPoint();
-      commitGraph(
-        nodes.map((n) =>
-          n.id === id ? { ...n, id: nextId, data: { step: { ...n.data.step, id: nextId } } } : n,
-        ),
-        edges.map((e) => ({
-          ...e,
-          source: e.source === id ? nextId : e.source,
-          target: e.target === id ? nextId : e.target,
-        })),
-      );
+      const next = renamedStep({ nodes, edges }, id, nextId);
+      commitGraph(next.nodes, next.edges);
       setSelection({ type: 'node', id: nextId });
+      return null;
     },
     [nodes, edges, commitGraph, recordPoint],
   );
@@ -298,22 +301,24 @@ export function FlowDesigner({
     [nodes, edges, commitGraph, recordPoint],
   );
 
+  /** The one way anything leaves the graph: one undo entry, and never a
+   *  connection to a step that is gone. */
+  const deleteElements = useCallback(
+    (nodeIds: readonly string[], edgeIds: readonly string[]) => {
+      if (nodeIds.length === 0 && edgeIds.length === 0) return;
+      recordPoint();
+      const next = withoutElements({ nodes, edges }, new Set(nodeIds), new Set(edgeIds));
+      commitGraph(next.nodes, next.edges);
+      setSelection(null);
+    },
+    [nodes, edges, commitGraph, recordPoint],
+  );
+
   const deleteSelection = useCallback(() => {
     if (!selection) return;
-    recordPoint();
-    if (selection.type === 'node') {
-      commitGraph(
-        nodes.filter((n) => n.id !== selection.id),
-        edges.filter((e) => e.source !== selection.id && e.target !== selection.id),
-      );
-    } else {
-      commitGraph(
-        nodes,
-        edges.filter((e) => e.id !== selection.id),
-      );
-    }
-    setSelection(null);
-  }, [selection, nodes, edges, commitGraph, recordPoint]);
+    if (selection.type === 'node') deleteElements([selection.id], []);
+    else deleteElements([], [selection.id]);
+  }, [selection, deleteElements]);
 
   const relayout = useCallback(() => {
     if (!currentFlow) return;
@@ -611,6 +616,7 @@ export function FlowDesigner({
             onSelect={setSelection}
             onConnect={onConnect}
             onRecordPoint={recordPoint}
+            onDelete={deleteElements}
           />
           {selectedSubflow && (
             <SubflowPreview
@@ -632,6 +638,7 @@ export function FlowDesigner({
             onRenameStep={renameStep}
             onUpdateEdge={updateEdge}
             onDeleteSelection={deleteSelection}
+            agentPrograms={agentPrograms}
           />
         </aside>
       </div>
