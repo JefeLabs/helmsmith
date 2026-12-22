@@ -2404,8 +2404,6 @@ mod settings_pane {
         assert_eq!(SettingsSection::Limits.as_str(), "limits");
         assert_eq!(SettingsSection::Appearance.title(), "Appearance");
         assert_eq!(SettingsSection::AgentDefaults.title(), "Agent defaults");
-        assert_eq!(SettingsSection::SkillPacks.title(), "Skill packs");
-        assert_eq!(SettingsSection::SkillPacks.as_str(), "skill_packs");
         assert_eq!(SettingsSection::SignIns.title(), "Sign-ins");
         assert_eq!(SettingsSection::Secrets.title(), "Secrets");
         assert_eq!(SettingsSection::Repositories.title(), "Source repositories");
@@ -2437,6 +2435,12 @@ mod settings_pane {
         for (ix, section) in SettingsSection::ALL.into_iter().enumerate() {
             assert_eq!(section.index(), ix);
         }
+    }
+
+    #[test]
+    fn the_skill_packs_section_has_its_title_and_name() {
+        assert_eq!(SettingsSection::SkillPacks.title(), "Skill packs");
+        assert_eq!(SettingsSection::SkillPacks.as_str(), "skill_packs");
     }
 
     #[test]

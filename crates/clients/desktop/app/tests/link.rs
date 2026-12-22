@@ -122,6 +122,19 @@ type Loads = (
     SecretsOverview,
 );
 
+/// The next actions are the programs' status, then the skill packs' list, as
+/// a connect reads them.
+async fn programs_then_skill_packs(rx: &mut Receiver<Action>) {
+    assert!(matches!(
+        next(rx, "programs status").await,
+        Action::ProgramsLoaded(_)
+    ));
+    assert!(matches!(
+        next(rx, "skill packs").await,
+        Action::SkillPacksLoaded(_)
+    ));
+}
+
 /// What follows a snapshot: the intent list, the agent defaults, the feedback
 /// settings, the limits status, the plugins and their tools, the secrets
 /// overview, the sign-ins overview, the programs status, the skill packs,
@@ -162,14 +175,7 @@ async fn loads_then_connected(rx: &mut Receiver<Action>) -> Loads {
         }
         other => panic!("expected the sign-ins overview, got {other:?}"),
     }
-    assert!(matches!(
-        next(rx, "programs status").await,
-        Action::ProgramsLoaded(_)
-    ));
-    assert!(matches!(
-        next(rx, "skill packs").await,
-        Action::SkillPacksLoaded(_)
-    ));
+    programs_then_skill_packs(rx).await;
     assert_eq!(
         next(rx, "the daemon's host").await,
         Action::DaemonHostLoaded(Some(HostInfo::this_machine()))
@@ -1486,14 +1492,7 @@ async fn loads_then_connected_on(rx: &mut Receiver<Action>, path: Option<PathInU
     ] {
         next(rx, what).await;
     }
-    assert!(matches!(
-        next(rx, "programs status").await,
-        Action::ProgramsLoaded(_)
-    ));
-    assert!(matches!(
-        next(rx, "skill packs").await,
-        Action::SkillPacksLoaded(_)
-    ));
+    programs_then_skill_packs(rx).await;
     assert!(matches!(
         next(rx, "the daemon's host").await,
         Action::DaemonHostLoaded(Some(_))
