@@ -54,6 +54,9 @@ use helmsmith_runtime::lifecycle::{
     remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
 use helmsmith_runtime::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
+use helmsmith_runtime::live::own::own_sources;
+use helmsmith_runtime::live::{LiveService, Registry};
+use helmsmith_runtime::live_inputs::DaemonLiveInputs;
 use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
 use helmsmith_runtime::move_home;
 use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
@@ -752,6 +755,20 @@ async fn run(
     )
     .await;
     let terminals = start_terminals(terminals, &store, &bus, &tasks)?;
+    // The live sources read CPU and memory through a probe of their own:
+    // a second reader of the limits monitor's would shorten the span of
+    // the mean that holds the queue.
+    let live = LiveService::new(
+        Registry::new(own_sources(
+            Arc::new(DaemonLiveInputs {
+                store: store.clone(),
+                limits: Some(limits.clone()),
+            }),
+            bus.clone(),
+            Arc::new(SysinfoProbe::new()),
+        )),
+        tasks.clone(),
+    );
     let state = AppState {
         service: service.clone(),
         intents,
@@ -768,6 +785,7 @@ async fn run(
         flows: Some(flows),
         flow_runs: Some(flow_runs),
         terminals: Some(terminals.clone()),
+        live: Some(live),
         skill_packs,
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),

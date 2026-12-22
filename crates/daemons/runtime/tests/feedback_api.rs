@@ -191,6 +191,7 @@ async fn fixture_with(opts: Opts) -> Fx {
         flows: None,
         flow_runs: None,
         terminals: None,
+        live: None,
         skill_packs: None,
         tasks,
         token: Arc::from(TOKEN),

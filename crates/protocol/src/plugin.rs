@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::ActionInfo;
 use crate::ids::{AgentId, IntentId};
+use crate::live::SourceDecl;
 use crate::monitor::Monitor;
 use crate::prompt_operation::PromptOperation;
 
@@ -261,6 +262,9 @@ pub struct Catalog {
     /// An older client ignores them.
     #[serde(default)]
     pub operations: Vec<PromptOperation>,
+    /// The live sources of this daemon. An older client ignores them.
+    #[serde(default)]
+    pub live_sources: Vec<SourceDecl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

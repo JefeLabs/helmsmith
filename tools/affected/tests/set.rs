@@ -785,7 +785,7 @@ fn a_built_folder_reads_the_same_whether_or_not_it_was_built() {
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 16] = [
+const NOT_READS: [(&str, &str, &str); 17] = [
     (
         "crates/clients/desktop/app/src/main.rs",
         "web",
@@ -850,6 +850,11 @@ const NOT_READS: [(&str, &str, &str); 16] = [
         "crates/daemons/runtime/tests/daemon_process.rs",
         "tools/affected/tests/run_end_to_end.rs",
         "named by the cleared-environment scan, which every check runs (always)",
+    ),
+    (
+        "crates/contracts/plugin-protocol/src/manifest.rs",
+        "apps",
+        "a plugin id near a reserved one, in a manifest test",
     ),
     (
         "tools/contractgen/src/lib.rs",
@@ -1023,6 +1028,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         (
             "crates/features/isolation/service/src/routes/**",
             "crates/features/isolation/service/src/routes/container_image.rs",
+        ),
+        (
+            "crates/features/live/service/src/routes/**",
+            "crates/features/live/service/src/routes/live.rs",
         ),
         (
             "crates/features/monitors/service/src/routes/**",

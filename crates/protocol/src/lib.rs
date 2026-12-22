@@ -106,7 +106,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 30: the skill packs: GET and PUT /v1/skill-packs, POST
 /// /v1/skill-packs/fetch and /v1/skill-packs/tags, the event
 /// skill_packs_updated.
-pub const PROTOCOL: u32 = 30;
+/// 31: live data: the socket GET /v1/live, its frames (subscribe,
+/// unsubscribe, reset, batch, state) and codes, the error live_unavailable,
+/// and the catalog's live_sources.
+pub const PROTOCOL: u32 = 31;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -128,6 +131,7 @@ pub mod icon;
 pub mod ids;
 pub mod intent;
 pub mod limits;
+pub mod live;
 pub mod monitor;
 pub mod overrides;
 pub mod palette;

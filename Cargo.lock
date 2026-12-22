@@ -4642,11 +4642,13 @@ dependencies = [
 name = "helmsmith-client"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "flate2",
  "fs2",
  "futures",
  "helmsmith-contracts",
+ "helmsmith-live-window",
  "helmsmith-plugins-tool",
  "helmsmith-protocol",
  "helmsmith-runtime-ssh",
@@ -5149,6 +5151,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-live-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "futures",
+ "helmsmith-kernel",
+ "helmsmith-live-service",
+ "helmsmith-live-window",
+ "helmsmith-protocol",
+ "serde",
+ "serde_json",
+ "socket2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-live-window"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "helmsmith-monitors-desktop"
 version = "0.1.0"
 dependencies = [
@@ -5609,6 +5641,7 @@ dependencies = [
  "helmsmith-isolation-strands-box",
  "helmsmith-kernel",
  "helmsmith-limits-service",
+ "helmsmith-live-service",
  "helmsmith-monitors-service",
  "helmsmith-operations-service",
  "helmsmith-plugin-fixture",
