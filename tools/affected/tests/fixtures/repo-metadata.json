@@ -4242,6 +4242,12 @@
       ]
     },
     {
+      "name": "helmsmith-terminals-model",
+      "manifest_path": "/path/to/repo/crates/features/terminals/model/Cargo.toml",
+      "features": {},
+      "dependencies": []
+    },
+    {
       "name": "helmsmith-workspaces-desktop",
       "manifest_path": "/path/to/repo/crates/features/workspaces/desktop/Cargo.toml",
       "features": {
