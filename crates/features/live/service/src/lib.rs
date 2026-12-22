@@ -1,6 +1,10 @@
 //! The live feature of the daemon: the registry of live sources, one feed per
 //! source with numbered updates, and views that keep a query's window over a
 //! feed with a waiting batch for each subscription.
+//!
+//! Feeds and views run on the daemon's task scope, so a held subscription
+//! keeps the daemon from its idle exit, and so does a feed's minute of linger
+//! after the last one: a subscriber is a person looking.
 
 pub mod feeds;
 pub mod own;
