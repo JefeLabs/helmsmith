@@ -145,6 +145,9 @@ struct Walking {
     folders: usize,
     /// The sub-folders past [`MAX_FOLDERS`].
     skipped: usize,
+    /// The candidates left for a later turn's end, past the budget or the
+    /// room.
+    waiting: usize,
     added: Vec<Artifact>,
 }
 
@@ -169,11 +172,24 @@ impl Drop for Clears {
     }
 }
 
+/// The runtime's room for a candidate.
+enum Room {
+    /// The room left, which the candidate fits.
+    Left(u64),
+    /// Some room is left, but not enough for the candidate.
+    Short,
+    /// None is left, or it could not be read.
+    Full,
+}
+
 /// What filing one artifact came to.
 enum Filed {
     Added(Box<Artifact>),
     Unchanged,
+    /// Refused for what it holds: not looked at again until it changes.
     Refused,
+    /// Not kept for a reason of the daemon's: tried again next time.
+    Failed,
 }
 
 /// The entries of `folder`, at most [`MAX_DIR_ENTRIES`], each with its
@@ -281,8 +297,10 @@ fn scan(worktree: &Path) -> Scan {
 
 /// What `name` in `dir` is on disk, never through a link: its size, its
 /// modified time, its file number and its links, added to `digest`.
-/// Answers its size; nothing for a name not there.
-fn fingerprint_file(dir: &OwnedFd, name: &str, digest: &mut Sha256) -> u64 {
+/// Answers the bytes a copy of it may read: its size when it is a regular
+/// file with one link and within `file_bytes`, else nothing, since staging
+/// refuses it before reading.
+fn fingerprint_file(dir: &OwnedFd, name: &str, file_bytes: u64, digest: &mut Sha256) -> u64 {
     digest.update((name.len() as u64).to_le_bytes());
     digest.update(name.as_bytes());
     match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -293,7 +311,14 @@ fn fingerprint_file(dir: &OwnedFd, name: &str, digest: &mut Sha256) -> u64 {
             digest.update(stat.st_mtime_nsec.to_le_bytes());
             digest.update(stat.st_ino.to_le_bytes());
             digest.update(u64::from(stat.st_nlink).to_le_bytes());
-            size
+            let copied = FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+                && stat.st_nlink == 1
+                && size <= file_bytes;
+            if copied {
+                size
+            } else {
+                0
+            }
         }
         Err(_) => {
             digest.update([0]);
@@ -305,12 +330,16 @@ fn fingerprint_file(dir: &OwnedFd, name: &str, digest: &mut Sha256) -> u64 {
 /// Looks at one candidate without reading its files: its key, its
 /// fingerprint and its size, and for a sub-folder its checked manifest.
 /// `None` for a sub-folder that is not an artifact. It blocks.
-fn survey(folder: &OwnedFd, candidate: Candidate) -> Result<Option<Survey>, &'static str> {
+fn survey(
+    folder: &OwnedFd,
+    candidate: Candidate,
+    file_bytes: u64,
+) -> Result<Option<Survey>, &'static str> {
     let mut digest = Sha256::new();
     match candidate {
         Candidate::Doc(document) => {
             digest.update(b"doc");
-            let bytes = fingerprint_file(folder, document.0, &mut digest);
+            let bytes = fingerprint_file(folder, document.0, file_bytes, &mut digest);
             Ok(Some(Survey {
                 key: SourceKey::Doc(document.0.to_owned()),
                 fingerprint: digest.finalize().into(),
@@ -333,7 +362,7 @@ fn survey(folder: &OwnedFd, candidate: Candidate) -> Result<Option<Survey>, &'st
             digest.update(Sha256::digest(&manifest));
             let mut bytes = 0u64;
             for file in checked.files() {
-                bytes = bytes.saturating_add(fingerprint_file(&sub, file, &mut digest));
+                bytes = bytes.saturating_add(fingerprint_file(&sub, file, file_bytes, &mut digest));
             }
             Ok(Some(Survey {
                 key: SourceKey::Folder(name),
@@ -347,8 +376,15 @@ fn survey(folder: &OwnedFd, candidate: Candidate) -> Result<Option<Survey>, &'st
 
 /// What staging one artifact came to, and the bytes it read.
 struct Staged {
-    prepared: Result<Prepared, &'static str>,
+    prepared: Result<Prepared, NotStaged>,
     read: u64,
+}
+
+/// Why an artifact was not staged, and whether that is for its content,
+/// which is then not looked at again until it changes.
+struct NotStaged {
+    why: &'static str,
+    for_content: bool,
 }
 
 /// Stages one surveyed artifact within `limits`, whose artifact limit is
@@ -366,7 +402,10 @@ fn stage(
         Ok(staging) => staging,
         Err(_) => {
             return Staged {
-                prepared: Err("a staging folder could not be made"),
+                prepared: Err(NotStaged {
+                    why: "a staging folder could not be made",
+                    for_content: false,
+                }),
                 read: 0,
             }
         }
@@ -381,7 +420,10 @@ fn stage(
                 let read = staging.read_bytes();
                 staging.discard();
                 return Staged {
-                    prepared: Err("its document was refused"),
+                    prepared: Err(NotStaged {
+                        why: "its document was refused",
+                        for_content: true,
+                    }),
                     read,
                 };
             }
@@ -407,7 +449,10 @@ fn stage(
     if staging.refused_as(FileRefusal::ArtifactTooLarge) {
         staging.discard();
         return Staged {
-            prepared: Err("it no longer fits this turn's end"),
+            prepared: Err(NotStaged {
+                why: "it no longer fits this turn's end",
+                for_content: false,
+            }),
             read,
         };
     }
@@ -474,6 +519,7 @@ impl ArtifactsService {
             spent: 0,
             folders: 0,
             skipped: 0,
+            waiting: 0,
             added: Vec::new(),
         };
         for candidate in scan.candidates {
@@ -483,6 +529,13 @@ impl ArtifactsService {
         }
         if walk.skipped > 0 {
             log_note(id, &Note::SkippedFolders(walk.skipped));
+        }
+        if walk.waiting > 0 {
+            tracing::info!(
+                agent_id = %id,
+                waiting = walk.waiting,
+                "a filing's budget was spent; the rest waits for the next turn's end"
+            );
         }
         walk.added
     }
@@ -497,7 +550,9 @@ impl ArtifactsService {
             return true;
         }
         let folder = Arc::clone(&walk.folder);
-        let surveyed = tokio::task::spawn_blocking(move || survey(&folder, candidate)).await;
+        let file_bytes = self.inner.limits.file_bytes;
+        let surveyed =
+            tokio::task::spawn_blocking(move || survey(&folder, candidate, file_bytes)).await;
         let survey = match surveyed {
             Ok(Ok(Some(survey))) => survey,
             Ok(Ok(None)) | Err(_) => return true,
@@ -513,15 +568,28 @@ impl ArtifactsService {
         if self.fingerprint_of(&remembered) == Some(survey.fingerprint) {
             return true;
         }
-        if walk.spent.saturating_add(survey.bytes) > self.inner.limits.artifact_bytes {
-            tracing::info!(
-                agent_id = %walk.id,
-                "a filing's budget was spent; the rest waits for the next turn's end"
+        let budget = self.inner.limits.artifact_bytes;
+        if survey.bytes > budget {
+            // It can never fit: refused, and not looked at again until it
+            // changes.
+            log_note(
+                walk.id,
+                &Note::NotFiled("it is larger than an artifact may be"),
             );
-            return false;
+            self.remember(remembered, survey.fingerprint);
+            return true;
         }
-        let Some(room) = self.room_for(walk.id, survey.bytes).await else {
-            return false;
+        if walk.spent.saturating_add(survey.bytes) > budget {
+            walk.waiting += 1;
+            return true;
+        }
+        let room = match self.room_for(walk.id, survey.bytes).await {
+            Room::Left(room) => room,
+            Room::Short => {
+                walk.waiting += 1;
+                return true;
+            }
+            Room::Full => return false,
         };
         self.note_staged();
         let folder = Arc::clone(&walk.folder);
@@ -542,8 +610,11 @@ impl ArtifactsService {
         walk.spent = walk.spent.saturating_add(read);
         let prepared = match prepared {
             Ok(prepared) => prepared,
-            Err(why) => {
+            Err(NotStaged { why, for_content }) => {
                 log_note(walk.id, &Note::NotFiled(why));
+                if for_content {
+                    self.remember(remembered, survey.fingerprint);
+                }
                 return true;
             }
         };
@@ -552,32 +623,32 @@ impl ArtifactsService {
                 self.remember(remembered, survey.fingerprint);
                 walk.added.push(*artifact);
             }
-            Filed::Unchanged => self.remember(remembered, survey.fingerprint),
-            Filed::Refused => {}
+            Filed::Unchanged | Filed::Refused => self.remember(remembered, survey.fingerprint),
+            Filed::Failed => {}
         }
         true
     }
 
-    /// The runtime's room left, when it holds `bytes` more; at its limit
-    /// the filing stops with the commit's own refusal, copying nothing.
-    async fn room_for(&self, id: AgentId, bytes: u64) -> Option<u64> {
+    /// The runtime's room for `bytes` more. At its limit the filing stops
+    /// with the commit's own refusal, copying nothing; with some room left
+    /// that `bytes` does not fit, the candidate waits and smaller ones go on.
+    async fn room_for(&self, id: AgentId, bytes: u64) -> Room {
         let total = match self.inner.store.reader().acquire().await {
             Ok(mut reader) => total_bytes_in(&mut reader).await,
             Err(e) => Err(StoreError::from(e)),
         };
         let limit = self.inner.limits.total_bytes;
         match total {
-            Ok(total) if total < limit && total.saturating_add(bytes) <= limit => {
-                Some(limit - total)
-            }
-            Ok(_) => {
+            Ok(total) if total >= limit => {
                 let e = ArtifactsError::NoRoom(RUNTIME_FULL);
                 tracing::warn!(agent_id = %id, class = e.class(), "{e}");
-                None
+                Room::Full
             }
+            Ok(total) if total.saturating_add(bytes) > limit => Room::Short,
+            Ok(total) => Room::Left(limit - total),
             Err(e) => {
                 tracing::warn!(agent_id = %id, class = e.class(), "the artifacts' room could not be read");
-                None
+                Room::Full
             }
         }
     }
@@ -671,7 +742,7 @@ impl ArtifactsService {
             }
             Err(e) => {
                 tracing::warn!(agent_id = %id, class = e.class(), "an artifact could not be kept");
-                Filed::Refused
+                Filed::Failed
             }
         }
     }

@@ -954,3 +954,74 @@ async fn a_file_that_grows_during_the_copy_stops_at_the_budget() {
         .sum();
     assert!(kept <= 100, "{kept} bytes kept past a budget of 100");
 }
+
+fn small_budget() -> StorageLimits {
+    StorageLimits {
+        file_bytes: 1024,
+        artifact_bytes: 128,
+        owner_bytes: 8192,
+        total_bytes: 16384,
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_first_artifact_does_not_block_a_small_second_one() {
+    let w = world_with(small_budget()).await;
+    let agent = w.stored(AgentState::Idle).await;
+    write(&folder(&agent).join("design.md"), &"d".repeat(500));
+    write(&folder(&agent).join("plan.md"), "# Plan\n");
+    let (log, _capturing) = Log::capture();
+    let filed = w.service.file_from(&agent).await;
+    let kinds: Vec<ArtifactKind> = filed.iter().map(|a| a.kind).collect();
+    assert_eq!(kinds, [ArtifactKind::Plan]);
+    assert_eq!(log.lines("an artifact folder was not filed").len(), 1);
+}
+
+#[tokio::test]
+async fn a_candidate_past_the_budget_s_rest_lets_a_smaller_one_through() {
+    let w = world_with(small_budget()).await;
+    let agent = w.stored(AgentState::Idle).await;
+    for (name, extra) in [("a", 90), ("b", 90), ("c", 0)] {
+        let dir = folder(&agent).join(name);
+        write(
+            &dir.join("plan.md"),
+            &format!("# Plan {name}\n{}", "x".repeat(extra)),
+        );
+        manifest(&dir, "plan", &["plan.md"]);
+    }
+    let titles: Vec<String> = w
+        .service
+        .file_from(&agent)
+        .await
+        .into_iter()
+        .map(|a| a.title)
+        .collect();
+    assert_eq!(titles, ["Flow list", "Flow list"]);
+    assert_eq!(
+        w.service.staged_count(),
+        2,
+        "b, past the budget, was staged"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_candidate_is_not_copied_again_next_turn() {
+    let w = World::new().await;
+    let agent = w.stored(AgentState::Idle).await;
+    // A design that lacks its design.md is refused at its commit.
+    let bad = folder(&agent).join("bad");
+    write(&bad.join("notes.md"), "notes");
+    manifest(&bad, "design", &["notes.md"]);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    assert_eq!(w.service.staged_count(), 1);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    assert_eq!(
+        w.service.staged_count(),
+        1,
+        "the refused folder was copied again"
+    );
+    // Once it changes, it is looked at again.
+    write(&bad.join("design.md"), "# Design\n");
+    manifest(&bad, "design", &["notes.md", "design.md"]);
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+}
