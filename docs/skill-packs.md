@@ -42,15 +42,11 @@ A runtime whose daemon is older than skill packs is asked nothing; its info area
 
 ## Hooks, MCP and LSP servers
 
-A pack's hooks are code. Ask and Plan turns run with every hook off. Agent turns, which already change files, run a pack's hooks. Plan turns run with no MCP server but the turn's own.
-
-<!-- TODO(R-M5c): say what the real run saw of a pack's MCP and LSP servers in Plan and Agent turns. -->
+A pack's hooks are code. Ask and Plan turns run with every hook off. Agent turns, which already change files, run a pack's hooks. Plan turns start none of a pack's MCP or LSP servers, and run with no MCP server but the turn's own. Whether a pack's MCP and LSP servers start in Agent turns has not been observed.
 
 ## The empty data folder
 
-Claude Code may leave an empty folder for a plugin in the sign-in's configuration folder. After the last turn running on that configuration folder ends, the daemon removes the folders that appeared during those turns and are still empty, with a plain `rmdir`. It never removes anything else.
-
-<!-- TODO(R-M5c): the folder's name, as the real run saw it. -->
+Claude Code leaves an empty folder for each pack, `plugins/data/<pack>-inline`, in the sign-in's configuration folder; it is the only thing a pack writes there. After the last turn running on that configuration folder ends, the daemon removes the `-inline` folders that appeared during those turns and are still empty, with a plain `rmdir`. It never removes anything else.
 
 ## In Settings
 
