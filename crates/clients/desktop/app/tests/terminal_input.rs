@@ -26,7 +26,7 @@ use helmsmith_desktop_app::app::shell::{CloseActiveTab, ToggleAgentsPane};
 use helmsmith_desktop_app::app::terminals::keys::{Copy, Find, Paste};
 use helmsmith_desktop_app::app::terminals::search::FIND_COUNT_ID;
 use helmsmith_desktop_app::app::terminals::view::{
-    terminal_cells_id, terminal_grid_id, PASTE_TOO_LONG,
+    terminal_cells_id, terminal_grid_id, PASTE_TOO_LONG, TERMINAL_BAR_ID,
 };
 use helmsmith_desktop_app::app::terminals::{cell_metrics, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
@@ -484,4 +484,20 @@ fn a_frame_s_wheel_reports_go_as_one_write(cx: &mut TestAppContext) {
         b"\x1b[<64;1;1M".repeat(9),
         "three lines a turn, three turns"
     );
+}
+
+#[gpui_kit::test]
+fn a_link_says_where_it_goes_before_a_click_opens_it(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"\x1b]8;;https://example.com/b\x1b\\here\x1b]8;;\x1b\\");
+    let over = typing.cell(cx, 1, 0);
+    let bar = |cx: &mut TestAppContext| label_of(cx, typing.shell.window, TERMINAL_BAR_ID);
+    typing.in_window(cx, |window, cx| window.pointer_move(over, None, cx));
+    assert_eq!(bar(cx), None, "not without the link key");
+    typing.in_window(cx, |window, cx| {
+        window.change_modifiers(link_key(), cx);
+        window.pointer_move(over, None, cx);
+    });
+    assert_eq!(bar(cx).as_deref(), Some("https://example.com/b"));
+    assert_eq!(cx.opened_url(), None, "shown, not opened");
 }

@@ -166,6 +166,16 @@ pub enum TerminalState {
     Failed(&'static str),
 }
 
+/// The link under the pointer while the link key is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HoveredLink {
+    /// Its shown line.
+    line: u16,
+    cols: std::ops::Range<u16>,
+    /// Where it goes.
+    target: SharedString,
+}
+
 /// What goes to the terminal, in order.
 enum Sent {
     Write(Vec<u8>),
@@ -217,7 +227,7 @@ pub struct TerminalView {
     /// A press that selects is held.
     selecting: bool,
     /// The link under the pointer while the link key is held: its shown line and columns.
-    hovered_link: Option<(u16, std::ops::Range<u16>)>,
+    hovered_link: Option<HoveredLink>,
     /// A wheel's turn not yet a whole line.
     wheel_rest: f32,
     /// The wheel's reports or keys this frame gathered, sent at the next.
@@ -315,7 +325,12 @@ impl TerminalView {
             TerminalState::TakenOver => Some(TAKEN_OVER.into()),
             TerminalState::Ended { code } => Some(ended_text(*code).into()),
             TerminalState::Failed(text) => Some((*text).into()),
-            TerminalState::Live => self.notice.map(SharedString::from),
+            // A link under the pointer with the link key held says where it goes before a
+            // click opens it.
+            TerminalState::Live => match &self.hovered_link {
+                Some(link) => Some(link.target.clone()),
+                None => self.notice.map(SharedString::from),
+            },
         }
     }
 
@@ -956,7 +971,11 @@ impl TerminalView {
         let hovered = link_key(&event.modifiers)
             .then(|| self.screen.link_span(self.grid_point(at)))
             .flatten()
-            .map(|(_, cols)| (at.1, cols));
+            .map(|(target, cols)| HoveredLink {
+                line: at.1,
+                cols,
+                target: target.into(),
+            });
         if hovered != self.hovered_link {
             self.hovered_link = hovered;
             cx.notify();
@@ -1198,7 +1217,10 @@ impl TerminalView {
                     let metrics = this.metrics?;
                     let focused = this.focus.is_focused(window);
                     let marked = this.marked.clone();
-                    let link = this.hovered_link.clone();
+                    let link = this
+                        .hovered_link
+                        .as_ref()
+                        .map(|link| (link.line, link.cols.clone()));
                     Some((
                         this.screen.frame(),
                         metrics,
