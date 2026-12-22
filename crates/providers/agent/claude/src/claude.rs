@@ -34,6 +34,7 @@ use tokio::process::{Child, Command};
 
 use super::claude_cards::{Cards, TurnFacts};
 use super::claude_parser::{parse_value, ParseError};
+use super::plugin_data;
 
 /// Claude Code's sign-in rule alone, from the built constant: what
 /// [`ClaudeCodeHarness::new`] is given, for the tests that make a harness by
@@ -735,12 +736,20 @@ impl Harness for ClaudeCodeHarness {
             cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
         }
         let lines = reader_of(&req, &cmd);
-        // The turn's settings file stays until the program has been reaped.
-        let keep = req
-            .copies
-            .keep
-            .take()
-            .map(|file| Box::new(file) as Box<dyn Send + Sync>);
+        // The turn's settings file stays until the program has been reaped,
+        // and a turn given packs watches its configuration folder until then
+        // ([`plugin_data`]).
+        let file = req.copies.keep.take();
+        let watch = line
+            .iter()
+            .any(|arg| arg == "--plugin-dir")
+            .then(|| config_folder_of(&cmd))
+            .flatten()
+            .map(|config| plugin_data::watch(&config));
+        let keep = match (file, watch) {
+            (None, None) => None,
+            (file, watch) => Some(Box::new((file, watch)) as Box<dyn Send + Sync>),
+        };
         let child = run::spawn(cmd, &req.cwd, WORD).await?;
         let events = run::turn_events(child, req.prompt, lines, WORD, keep);
         Ok(said_by_the_daemon(events, line, version))
