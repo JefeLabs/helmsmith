@@ -31,6 +31,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::agents::rows::agents::isolation_agents;
+use crate::artifacts::ArtifactsService;
 use crate::events::{BusError, DeltaHub, EventBus, Subscription};
 use crate::feedback::FeedbackService;
 use crate::flows::FlowsService;
@@ -81,6 +82,9 @@ pub struct AppState {
     /// The skill packs; routes answer `503 skill_packs_unavailable` where it
     /// is `None`.
     pub skill_packs: Option<SkillPacksService>,
+    /// The artifacts; routes answer `503 artifacts_unavailable` where it is
+    /// `None`.
+    pub artifacts: Option<ArtifactsService>,
     pub tasks: TaskScope,
     pub token: Arc<str>,
     /// Identifies this daemon process; see `lifecycle::generate_instance_id`.
@@ -133,6 +137,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router {
         .merge(secrets::routes(SecretRoutes::from_ref(state)))
         .merge(sign_ins::routes(SignInRoutes::from_ref(state)))
         .merge(skill_packs::routes(SkillPackRoutes::from_ref(state)))
+        .merge(artifacts::routes(ArtifactRoutes::from_ref(state)))
         .merge(monitors::routes(MonitorRoutes::from_ref(state)))
         .merge(flows::routes(FlowRoutes::from_ref(state)))
         .merge(flow_runs::routes(FlowRunRoutes::from_ref(state)))
@@ -206,6 +211,15 @@ impl FromRef<AppState> for SignInRoutes {
         Self {
             sign_ins: s.sign_ins.clone(),
             sessions: Arc::new(AgentServiceSessions(s.service.clone())),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for ArtifactRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            artifacts: s.artifacts.clone(),
             tasks: s.tasks.clone(),
         }
     }
@@ -461,6 +475,7 @@ mod events;
 mod gathered;
 use helmsmith_agents_service::routes::terminals::{self, TerminalRoutes};
 use helmsmith_agents_service::routes::{agent_files, agents};
+use helmsmith_artifacts_service::routes::{self as artifacts, ArtifactRoutes};
 use helmsmith_feedback_service::routes::feedback;
 use helmsmith_flows_service::routes::flows::{self, FlowRoutes};
 use helmsmith_flows_service::routes::runs::{self as flow_runs, FlowRunRoutes};

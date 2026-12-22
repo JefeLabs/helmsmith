@@ -1227,6 +1227,7 @@ mod every_route {
             flow_runs: None,
             terminals: None,
             skill_packs: None,
+            artifacts: None,
             tasks,
             token: Arc::from(TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

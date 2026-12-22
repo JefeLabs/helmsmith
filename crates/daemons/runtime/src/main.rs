@@ -38,6 +38,7 @@ use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_protocol::skill_packs::{default_choices, AddressRule};
 use helmsmith_runtime::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
 use helmsmith_runtime::api::{https_router, router, AppState};
+use helmsmith_runtime::artifacts::{ArtifactsConfig, ArtifactsService, StorageLimits};
 use helmsmith_runtime::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
 use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
 use helmsmith_runtime::events::{BusError, DeltaHub, EventBus};
@@ -47,6 +48,7 @@ use helmsmith_runtime::flows::runs::{FlowRuns, RunParts};
 use helmsmith_runtime::flows::steps::{FlowStepRunner, StepParts};
 use helmsmith_runtime::flows::{FlowsParts, FlowsService};
 use helmsmith_runtime::git;
+use helmsmith_runtime::intent_groups::RuntimeIntentGroups;
 use helmsmith_runtime::intents::rows::intents::repository_users;
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
 use helmsmith_runtime::lifecycle::{
@@ -672,6 +674,8 @@ async fn run(
     // failed, so the user can retry them. Must precede the scheduler.
     let recovered = intents.recover().await?;
     tracing::info!(count = recovered, "recovered intents left polishing");
+    // The artifacts sit below intents: the daemon answers an intent's group.
+    let artifacts = open_artifacts(&store, paths, &bus, &tasks).await;
     // Calls of prompt-based operations the last daemon left starting are
     // settled by what was made; then the records folders of finished calls
     // go, and each call's goes when its agent is closed.
@@ -769,12 +773,18 @@ async fn run(
         flow_runs: Some(flow_runs),
         terminals: Some(terminals.clone()),
         skill_packs,
+        artifacts: artifacts.clone(),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),
         ws_clients: Arc::clone(&ws_clients),
         started_at: Instant::now(),
     };
+    // Once the state is made, the listener files what open agents left and
+    // each turn's end after it.
+    if let Some(artifacts) = &artifacts {
+        artifacts.follow();
+    }
     let info = DaemonInfo {
         pid: std::process::id(),
         port,
@@ -891,6 +901,37 @@ async fn settle_a_moved_home(store: &Store, paths: &Paths, engine: &ContainerEng
         folders.kept = true;
     }
     folders
+}
+
+/// The artifacts, within the default limits. Where their folder or rows
+/// cannot be read, the daemon starts without them: their routes answer 503
+/// and nothing is filed. Only the failure's kind is logged, never a path.
+async fn open_artifacts(
+    store: &Store,
+    paths: &Paths,
+    bus: &EventBus,
+    tasks: &TaskScope,
+) -> Option<ArtifactsService> {
+    let config = ArtifactsConfig {
+        store: store.clone(),
+        paths: paths.clone(),
+        bus: bus.clone(),
+        tasks: tasks.clone(),
+        intents: Arc::new(RuntimeIntentGroups {
+            store: store.clone(),
+        }),
+        limits: StorageLimits::default(),
+    };
+    match ArtifactsService::open(config).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            tracing::warn!(
+                kind = e.class(),
+                "the artifacts could not be read; the daemon runs without them"
+            );
+            None
+        }
+    }
 }
 
 /// The skill packs, with the default catalogue and https addresses only.

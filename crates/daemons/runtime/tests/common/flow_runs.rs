@@ -414,6 +414,7 @@ pub async fn state_with_runs(s: &StartWorld) -> helmsmith_runtime::api::AppState
         flow_runs: Some(s.runs.clone()),
         terminals: None,
         skill_packs: None,
+        artifacts: None,
         tasks: s.tasks.clone(),
         token: Arc::from(crate::flows_support::TOKEN),
         instance_id: Arc::from("0123456789abcdef"),

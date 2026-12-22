@@ -5621,6 +5621,7 @@ dependencies = [
  "helmsmith-agent-claude",
  "helmsmith-agent-run",
  "helmsmith-agents-service",
+ "helmsmith-artifacts-service",
  "helmsmith-client",
  "helmsmith-contracts",
  "helmsmith-feedback-service",

@@ -131,6 +131,18 @@
     },
     {
       "method": "GET",
+      "path": "/v1/artifacts"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/artifacts/{id}/files/{name}"
+    },
+    {
+      "method": "GET",
       "path": "/v1/catalog"
     },
     {
@@ -2780,6 +2792,39 @@
       "title": "AgentSandbox",
       "type": "object"
     },
+    "AgentSpending": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What one agent spent over the period.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "counted_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "est_usd": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "counted_tokens"
+      ],
+      "title": "AgentSpending",
+      "type": "object"
+    },
     "AgentState": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "enum": [
@@ -3318,6 +3363,1477 @@
         }
       },
       "title": "ApproveRun",
+      "type": "object"
+    },
+    "Artifact": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "AgentSpending": {
+          "description": "What one agent spent over the period.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "est_usd": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "counted_tokens"
+          ],
+          "type": "object"
+        },
+        "ArtifactBody": {
+          "description": "What the daemon read from an artifact's files.",
+          "oneOf": [
+            {
+              "description": "A `check_result`'s `result.json`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/CheckResult"
+                },
+                "type": {
+                  "const": "check",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `review`'s findings, read from `findings.md`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/ReviewFindings"
+                },
+                "type": {
+                  "const": "review",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `spending` report.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/SpendingReport"
+                },
+                "type": {
+                  "const": "spending",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ArtifactFile": {
+          "description": "One kept file of an artifact.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "media": {
+              "$ref": "#/$defs/Media"
+            },
+            "name": {
+              "type": "string"
+            },
+            "stored": {
+              "$ref": "#/$defs/Stored"
+            }
+          },
+          "required": [
+            "name",
+            "media",
+            "bytes",
+            "stored"
+          ],
+          "type": "object"
+        },
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
+        "ArtifactKind": {
+          "description": "What an artifact is.",
+          "enum": [
+            "design",
+            "plan",
+            "review",
+            "review_summary",
+            "check_result",
+            "decision",
+            "spending",
+            "architecture_diagram",
+            "code_tour",
+            "visual_comparison",
+            "performance_report",
+            "walkthrough"
+          ],
+          "type": "string"
+        },
+        "ArtifactSource": {
+          "description": "How an artifact was made.",
+          "oneOf": [
+            {
+              "const": "folder",
+              "description": "Filed from an agent's `.artifacts/` folder at the end of its turn.",
+              "type": "string"
+            },
+            {
+              "const": "route",
+              "description": "Added through `POST /v1/artifacts` by a holder of the runtime's token.",
+              "type": "string"
+            },
+            {
+              "const": "daemon",
+              "description": "Made by the daemon itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckResult": {
+          "description": "A check's command, its exit code and what it said.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "exit": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "exit",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "Finding": {
+          "description": "One finding of a review.",
+          "properties": {
+            "line": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "text"
+          ],
+          "type": "object"
+        },
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "MadeBy": {
+          "description": "Who made an artifact.",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            }
+          },
+          "type": "object"
+        },
+        "Media": {
+          "description": "A file's type, on the wire as its MIME type. It comes from the file's\nname, and its bytes must match it. SVG is never kept: a file opened as\nSVG runs script.",
+          "enum": [
+            "text/markdown",
+            "text/plain",
+            "application/json",
+            "text/vnd.mermaid",
+            "text/html",
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "video/mp4",
+            "video/webm"
+          ],
+          "type": "string"
+        },
+        "PeriodUsage": {
+          "description": "The runs of one period, from `from` to `to`.",
+          "properties": {
+            "cache_creation_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cache_read_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cost_usd": {
+              "description": "`None` when no run of the period reported a cost.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "input_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "output_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "counted_tokens",
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_tokens",
+            "cache_read_tokens",
+            "runs"
+          ],
+          "type": "object"
+        },
+        "RefusedFile": {
+          "description": "A listed file that was not kept, and why.",
+          "properties": {
+            "name": {
+              "description": "Its name, cleaned and cut ([`shown_name`]).",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "why"
+          ],
+          "type": "object"
+        },
+        "ReviewFindings": {
+          "description": "A review's findings.",
+          "properties": {
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/Finding"
+              },
+              "type": "array"
+            },
+            "more": {
+              "description": "Findings past the most kept, counted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unread_lines": {
+              "description": "Bracketed bullet lines that did not read as a finding.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "findings",
+            "unread_lines",
+            "more"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "description": "How much a finding matters.",
+          "enum": [
+            "blocking",
+            "major",
+            "minor",
+            "note"
+          ],
+          "type": "string"
+        },
+        "SpendingReport": {
+          "description": "What an owner's agents spent over a period.",
+          "properties": {
+            "by_agent": {
+              "items": {
+                "$ref": "#/$defs/AgentSpending"
+              },
+              "type": "array"
+            },
+            "est_usd": {
+              "default": null,
+              "description": "The programs' own estimate in dollars, two decimals; `None` when no\nrun reported one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "$ref": "#/$defs/PeriodUsage"
+            }
+          },
+          "required": [
+            "usage",
+            "by_agent"
+          ],
+          "type": "object"
+        },
+        "Stored": {
+          "description": "Where a file's bytes are kept.",
+          "oneOf": [
+            {
+              "const": "data",
+              "description": "In the runtime's data folder.",
+              "type": "string"
+            },
+            {
+              "const": "meta",
+              "description": "In a repository's records.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An artifact: its manifest, as the daemon keeps it.",
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactBody"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "criterion": {
+          "default": null,
+          "description": "The acceptance criterion it shows, `<slug>/AC-<n>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ArtifactFile"
+          },
+          "type": "array"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "$ref": "#/$defs/ArtifactId"
+        },
+        "intent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactKind"
+        },
+        "made_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "made_by": {
+          "$ref": "#/$defs/MadeBy"
+        },
+        "made_from": {
+          "$ref": "#/$defs/ArtifactSource"
+        },
+        "refused": {
+          "items": {
+            "$ref": "#/$defs/RefusedFile"
+          },
+          "type": "array"
+        },
+        "step": {
+          "default": null,
+          "description": "The step of a plan it belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supersedes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The artifact of the same owner and origin this one replaces."
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "made_by",
+        "made_at",
+        "title",
+        "files",
+        "refused",
+        "made_from"
+      ],
+      "title": "Artifact",
+      "type": "object"
+    },
+    "ArtifactBody": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "AgentSpending": {
+          "description": "What one agent spent over the period.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "est_usd": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "counted_tokens"
+          ],
+          "type": "object"
+        },
+        "CheckResult": {
+          "description": "A check's command, its exit code and what it said.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "exit": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "exit",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "Finding": {
+          "description": "One finding of a review.",
+          "properties": {
+            "line": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "text"
+          ],
+          "type": "object"
+        },
+        "PeriodUsage": {
+          "description": "The runs of one period, from `from` to `to`.",
+          "properties": {
+            "cache_creation_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cache_read_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cost_usd": {
+              "description": "`None` when no run of the period reported a cost.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "input_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "output_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "counted_tokens",
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_tokens",
+            "cache_read_tokens",
+            "runs"
+          ],
+          "type": "object"
+        },
+        "ReviewFindings": {
+          "description": "A review's findings.",
+          "properties": {
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/Finding"
+              },
+              "type": "array"
+            },
+            "more": {
+              "description": "Findings past the most kept, counted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unread_lines": {
+              "description": "Bracketed bullet lines that did not read as a finding.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "findings",
+            "unread_lines",
+            "more"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "description": "How much a finding matters.",
+          "enum": [
+            "blocking",
+            "major",
+            "minor",
+            "note"
+          ],
+          "type": "string"
+        },
+        "SpendingReport": {
+          "description": "What an owner's agents spent over a period.",
+          "properties": {
+            "by_agent": {
+              "items": {
+                "$ref": "#/$defs/AgentSpending"
+              },
+              "type": "array"
+            },
+            "est_usd": {
+              "default": null,
+              "description": "The programs' own estimate in dollars, two decimals; `None` when no\nrun reported one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "$ref": "#/$defs/PeriodUsage"
+            }
+          },
+          "required": [
+            "usage",
+            "by_agent"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What the daemon read from an artifact's files.",
+      "oneOf": [
+        {
+          "description": "A `check_result`'s `result.json`.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/CheckResult"
+            },
+            "type": {
+              "const": "check",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A `review`'s findings, read from `findings.md`.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/ReviewFindings"
+            },
+            "type": {
+              "const": "review",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A `spending` report.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/SpendingReport"
+            },
+            "type": {
+              "const": "spending",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "ArtifactBody"
+    },
+    "ArtifactFile": {
+      "$defs": {
+        "Media": {
+          "description": "A file's type, on the wire as its MIME type. It comes from the file's\nname, and its bytes must match it. SVG is never kept: a file opened as\nSVG runs script.",
+          "enum": [
+            "text/markdown",
+            "text/plain",
+            "application/json",
+            "text/vnd.mermaid",
+            "text/html",
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "video/mp4",
+            "video/webm"
+          ],
+          "type": "string"
+        },
+        "Stored": {
+          "description": "Where a file's bytes are kept.",
+          "oneOf": [
+            {
+              "const": "data",
+              "description": "In the runtime's data folder.",
+              "type": "string"
+            },
+            {
+              "const": "meta",
+              "description": "In a repository's records.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One kept file of an artifact.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "media": {
+          "$ref": "#/$defs/Media"
+        },
+        "name": {
+          "type": "string"
+        },
+        "stored": {
+          "$ref": "#/$defs/Stored"
+        }
+      },
+      "required": [
+        "name",
+        "media",
+        "bytes",
+        "stored"
+      ],
+      "title": "ArtifactFile",
+      "type": "object"
+    },
+    "ArtifactKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an artifact is.",
+      "enum": [
+        "design",
+        "plan",
+        "review",
+        "review_summary",
+        "check_result",
+        "decision",
+        "spending",
+        "architecture_diagram",
+        "code_tour",
+        "visual_comparison",
+        "performance_report",
+        "walkthrough"
+      ],
+      "title": "ArtifactKind",
+      "type": "string"
+    },
+    "ArtifactSource": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "How an artifact was made.",
+      "oneOf": [
+        {
+          "const": "folder",
+          "description": "Filed from an agent's `.artifacts/` folder at the end of its turn.",
+          "type": "string"
+        },
+        {
+          "const": "route",
+          "description": "Added through `POST /v1/artifacts` by a holder of the runtime's token.",
+          "type": "string"
+        },
+        {
+          "const": "daemon",
+          "description": "Made by the daemon itself.",
+          "type": "string"
+        }
+      ],
+      "title": "ArtifactSource"
+    },
+    "Artifacts": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "AgentSpending": {
+          "description": "What one agent spent over the period.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "est_usd": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "counted_tokens"
+          ],
+          "type": "object"
+        },
+        "Artifact": {
+          "description": "An artifact: its manifest, as the daemon keeps it.",
+          "properties": {
+            "body": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArtifactBody"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "criterion": {
+              "default": null,
+              "description": "The acceptance criterion it shows, `<slug>/AC-<n>`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/ArtifactFile"
+              },
+              "type": "array"
+            },
+            "group": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "id": {
+              "$ref": "#/$defs/ArtifactId"
+            },
+            "intent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "kind": {
+              "$ref": "#/$defs/ArtifactKind"
+            },
+            "made_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "made_by": {
+              "$ref": "#/$defs/MadeBy"
+            },
+            "made_from": {
+              "$ref": "#/$defs/ArtifactSource"
+            },
+            "refused": {
+              "items": {
+                "$ref": "#/$defs/RefusedFile"
+              },
+              "type": "array"
+            },
+            "step": {
+              "default": null,
+              "description": "The step of a plan it belongs to.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "supersedes": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArtifactId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The artifact of the same owner and origin this one replaces."
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "made_by",
+            "made_at",
+            "title",
+            "files",
+            "refused",
+            "made_from"
+          ],
+          "type": "object"
+        },
+        "ArtifactBody": {
+          "description": "What the daemon read from an artifact's files.",
+          "oneOf": [
+            {
+              "description": "A `check_result`'s `result.json`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/CheckResult"
+                },
+                "type": {
+                  "const": "check",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `review`'s findings, read from `findings.md`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/ReviewFindings"
+                },
+                "type": {
+                  "const": "review",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `spending` report.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/SpendingReport"
+                },
+                "type": {
+                  "const": "spending",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ArtifactFile": {
+          "description": "One kept file of an artifact.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "media": {
+              "$ref": "#/$defs/Media"
+            },
+            "name": {
+              "type": "string"
+            },
+            "stored": {
+              "$ref": "#/$defs/Stored"
+            }
+          },
+          "required": [
+            "name",
+            "media",
+            "bytes",
+            "stored"
+          ],
+          "type": "object"
+        },
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
+        "ArtifactKind": {
+          "description": "What an artifact is.",
+          "enum": [
+            "design",
+            "plan",
+            "review",
+            "review_summary",
+            "check_result",
+            "decision",
+            "spending",
+            "architecture_diagram",
+            "code_tour",
+            "visual_comparison",
+            "performance_report",
+            "walkthrough"
+          ],
+          "type": "string"
+        },
+        "ArtifactSource": {
+          "description": "How an artifact was made.",
+          "oneOf": [
+            {
+              "const": "folder",
+              "description": "Filed from an agent's `.artifacts/` folder at the end of its turn.",
+              "type": "string"
+            },
+            {
+              "const": "route",
+              "description": "Added through `POST /v1/artifacts` by a holder of the runtime's token.",
+              "type": "string"
+            },
+            {
+              "const": "daemon",
+              "description": "Made by the daemon itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckResult": {
+          "description": "A check's command, its exit code and what it said.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "exit": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "exit",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "Finding": {
+          "description": "One finding of a review.",
+          "properties": {
+            "line": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "text"
+          ],
+          "type": "object"
+        },
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "MadeBy": {
+          "description": "Who made an artifact.",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            }
+          },
+          "type": "object"
+        },
+        "Media": {
+          "description": "A file's type, on the wire as its MIME type. It comes from the file's\nname, and its bytes must match it. SVG is never kept: a file opened as\nSVG runs script.",
+          "enum": [
+            "text/markdown",
+            "text/plain",
+            "application/json",
+            "text/vnd.mermaid",
+            "text/html",
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "video/mp4",
+            "video/webm"
+          ],
+          "type": "string"
+        },
+        "PeriodUsage": {
+          "description": "The runs of one period, from `from` to `to`.",
+          "properties": {
+            "cache_creation_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cache_read_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cost_usd": {
+              "description": "`None` when no run of the period reported a cost.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "input_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "output_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "counted_tokens",
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_tokens",
+            "cache_read_tokens",
+            "runs"
+          ],
+          "type": "object"
+        },
+        "RefusedFile": {
+          "description": "A listed file that was not kept, and why.",
+          "properties": {
+            "name": {
+              "description": "Its name, cleaned and cut ([`shown_name`]).",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "why"
+          ],
+          "type": "object"
+        },
+        "ReviewFindings": {
+          "description": "A review's findings.",
+          "properties": {
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/Finding"
+              },
+              "type": "array"
+            },
+            "more": {
+              "description": "Findings past the most kept, counted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unread_lines": {
+              "description": "Bracketed bullet lines that did not read as a finding.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "findings",
+            "unread_lines",
+            "more"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "description": "How much a finding matters.",
+          "enum": [
+            "blocking",
+            "major",
+            "minor",
+            "note"
+          ],
+          "type": "string"
+        },
+        "SpendingReport": {
+          "description": "What an owner's agents spent over a period.",
+          "properties": {
+            "by_agent": {
+              "items": {
+                "$ref": "#/$defs/AgentSpending"
+              },
+              "type": "array"
+            },
+            "est_usd": {
+              "default": null,
+              "description": "The programs' own estimate in dollars, two decimals; `None` when no\nrun reported one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "$ref": "#/$defs/PeriodUsage"
+            }
+          },
+          "required": [
+            "usage",
+            "by_agent"
+          ],
+          "type": "object"
+        },
+        "Stored": {
+          "description": "Where a file's bytes are kept.",
+          "oneOf": [
+            {
+              "const": "data",
+              "description": "In the runtime's data folder.",
+              "type": "string"
+            },
+            {
+              "const": "meta",
+              "description": "In a repository's records.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The answer of `GET /v1/artifacts`, newest first.",
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/Artifact"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "artifacts"
+      ],
+      "title": "Artifacts",
+      "type": "object"
+    },
+    "ArtifactsQuery": {
+      "$defs": {
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The query of `GET /v1/artifacts`: exactly one of the two.",
+      "properties": {
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "intent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ArtifactsQuery",
       "type": "object"
     },
     "Ask": {
@@ -7674,6 +9190,29 @@
       "title": "CheckRequest",
       "type": "object"
     },
+    "CheckResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A check's command, its exit code and what it said.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "exit": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "exit",
+        "summary"
+      ],
+      "title": "CheckResult",
+      "type": "object"
+    },
     "CloseAgentRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Body of `POST /v1/agents/{id}/close`; an empty body is `{}`.",
@@ -9297,6 +10836,31 @@
           ],
           "type": "object"
         },
+        "AgentSpending": {
+          "description": "What one agent spent over the period.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "est_usd": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "counted_tokens"
+          ],
+          "type": "object"
+        },
         "AgentState": {
           "enum": [
             "idle",
@@ -9602,6 +11166,238 @@
             "fields"
           ],
           "type": "object"
+        },
+        "Artifact": {
+          "description": "An artifact: its manifest, as the daemon keeps it.",
+          "properties": {
+            "body": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArtifactBody"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "criterion": {
+              "default": null,
+              "description": "The acceptance criterion it shows, `<slug>/AC-<n>`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/ArtifactFile"
+              },
+              "type": "array"
+            },
+            "group": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "id": {
+              "$ref": "#/$defs/ArtifactId"
+            },
+            "intent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "kind": {
+              "$ref": "#/$defs/ArtifactKind"
+            },
+            "made_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "made_by": {
+              "$ref": "#/$defs/MadeBy"
+            },
+            "made_from": {
+              "$ref": "#/$defs/ArtifactSource"
+            },
+            "refused": {
+              "items": {
+                "$ref": "#/$defs/RefusedFile"
+              },
+              "type": "array"
+            },
+            "step": {
+              "default": null,
+              "description": "The step of a plan it belongs to.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "supersedes": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArtifactId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The artifact of the same owner and origin this one replaces."
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "made_by",
+            "made_at",
+            "title",
+            "files",
+            "refused",
+            "made_from"
+          ],
+          "type": "object"
+        },
+        "ArtifactBody": {
+          "description": "What the daemon read from an artifact's files.",
+          "oneOf": [
+            {
+              "description": "A `check_result`'s `result.json`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/CheckResult"
+                },
+                "type": {
+                  "const": "check",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `review`'s findings, read from `findings.md`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/ReviewFindings"
+                },
+                "type": {
+                  "const": "review",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `spending` report.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/SpendingReport"
+                },
+                "type": {
+                  "const": "spending",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ArtifactFile": {
+          "description": "One kept file of an artifact.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "media": {
+              "$ref": "#/$defs/Media"
+            },
+            "name": {
+              "type": "string"
+            },
+            "stored": {
+              "$ref": "#/$defs/Stored"
+            }
+          },
+          "required": [
+            "name",
+            "media",
+            "bytes",
+            "stored"
+          ],
+          "type": "object"
+        },
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
+        "ArtifactKind": {
+          "description": "What an artifact is.",
+          "enum": [
+            "design",
+            "plan",
+            "review",
+            "review_summary",
+            "check_result",
+            "decision",
+            "spending",
+            "architecture_diagram",
+            "code_tour",
+            "visual_comparison",
+            "performance_report",
+            "walkthrough"
+          ],
+          "type": "string"
+        },
+        "ArtifactSource": {
+          "description": "How an artifact was made.",
+          "oneOf": [
+            {
+              "const": "folder",
+              "description": "Filed from an agent's `.artifacts/` folder at the end of its turn.",
+              "type": "string"
+            },
+            {
+              "const": "route",
+              "description": "Added through `POST /v1/artifacts` by a holder of the runtime's token.",
+              "type": "string"
+            },
+            {
+              "const": "daemon",
+              "description": "Made by the daemon itself.",
+              "type": "string"
+            }
+          ]
         },
         "Ask": {
           "description": "A question from the agent, answered by an ordinary message.",
@@ -10010,6 +11806,27 @@
             "role",
             "text",
             "created_at"
+          ],
+          "type": "object"
+        },
+        "CheckResult": {
+          "description": "A check's command, its exit code and what it said.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "exit": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "exit",
+            "summary"
           ],
           "type": "object"
         },
@@ -10592,6 +12409,23 @@
               "type": "object"
             },
             {
+              "description": "An artifact was kept: filed from an agent's folder, added through the\nroute or made by the daemon. It carries the artifact without its body,\nwhich `GET /v1/artifacts` gives.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/Artifact"
+                },
+                "type": {
+                  "const": "artifact_added",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
               "description": "A run of a plugin's action was proposed, or changed: its state, its\nplan, its approval or how it ended. It carries the run without its\ninputs, which only `GET /v1/action-runs/{id}` gives.",
               "properties": {
                 "data": {
@@ -10901,6 +12735,38 @@
           ],
           "type": "object"
         },
+        "Finding": {
+          "description": "One finding of a review.",
+          "properties": {
+            "line": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "text"
+          ],
+          "type": "object"
+        },
         "FlowRun": {
           "description": "`GET /v1/flow-runs/{id}`: a run. `nodes` is every step's full output,\nsent only when asked for (`?nodes=1`).",
           "properties": {
@@ -11138,6 +13004,10 @@
             "more"
           ],
           "type": "object"
+        },
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
         },
         "Hold": {
           "description": "A limit crossed now. On the wire: `{\"kind\": \"<snake_case hold>\", ...}`.",
@@ -11889,6 +13759,41 @@
             "disks"
           ],
           "type": "object"
+        },
+        "MadeBy": {
+          "description": "Who made an artifact.",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            }
+          },
+          "type": "object"
+        },
+        "Media": {
+          "description": "A file's type, on the wire as its MIME type. It comes from the file's\nname, and its bytes must match it. SVG is never kept: a file opened as\nSVG runs script.",
+          "enum": [
+            "text/markdown",
+            "text/plain",
+            "application/json",
+            "text/vnd.mermaid",
+            "text/html",
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "video/mp4",
+            "video/webm"
+          ],
+          "type": "string"
         },
         "MemoryReading": {
           "description": "Memory a program can still get, and the machine's memory, in bytes.",
@@ -13076,6 +14981,23 @@
           ],
           "type": "object"
         },
+        "RefusedFile": {
+          "description": "A listed file that was not kept, and why.",
+          "properties": {
+            "name": {
+              "description": "Its name, cleaned and cut ([`shown_name`]).",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "why"
+          ],
+          "type": "object"
+        },
         "RepoId": {
           "description": "Identifies a registered repository.",
           "type": "string"
@@ -13210,6 +15132,35 @@
             "last_ok_at",
             "next_due_at",
             "syncing"
+          ],
+          "type": "object"
+        },
+        "ReviewFindings": {
+          "description": "A review's findings.",
+          "properties": {
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/Finding"
+              },
+              "type": "array"
+            },
+            "more": {
+              "description": "Findings past the most kept, counted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unread_lines": {
+              "description": "Bracketed bullet lines that did not read as a finding.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "findings",
+            "unread_lines",
+            "more"
           ],
           "type": "object"
         },
@@ -13540,6 +15491,16 @@
           ],
           "type": "object"
         },
+        "Severity": {
+          "description": "How much a finding matters.",
+          "enum": [
+            "blocking",
+            "major",
+            "minor",
+            "note"
+          ],
+          "type": "string"
+        },
         "SortInfo": {
           "description": "A sort: a field key, `title` or `updated_at`, and `asc` or `desc`.",
           "properties": {
@@ -13553,6 +15514,33 @@
           "required": [
             "by",
             "dir"
+          ],
+          "type": "object"
+        },
+        "SpendingReport": {
+          "description": "What an owner's agents spent over a period.",
+          "properties": {
+            "by_agent": {
+              "items": {
+                "$ref": "#/$defs/AgentSpending"
+              },
+              "type": "array"
+            },
+            "est_usd": {
+              "default": null,
+              "description": "The programs' own estimate in dollars, two decimals; `None` when no\nrun reported one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "$ref": "#/$defs/PeriodUsage"
+            }
+          },
+          "required": [
+            "usage",
+            "by_agent"
           ],
           "type": "object"
         },
@@ -13663,6 +15651,21 @@
             "not_reached"
           ],
           "type": "string"
+        },
+        "Stored": {
+          "description": "Where a file's bytes are kept.",
+          "oneOf": [
+            {
+              "const": "data",
+              "description": "In the runtime's data folder.",
+              "type": "string"
+            },
+            {
+              "const": "meta",
+              "description": "In a repository's records.",
+              "type": "string"
+            }
+          ]
         },
         "SubAgent": {
           "description": "What a sub-agent's call did.",
@@ -14585,6 +16588,31 @@
           ],
           "type": "object"
         },
+        "AgentSpending": {
+          "description": "What one agent spent over the period.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "est_usd": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "counted_tokens"
+          ],
+          "type": "object"
+        },
         "AgentState": {
           "enum": [
             "idle",
@@ -14890,6 +16918,238 @@
             "fields"
           ],
           "type": "object"
+        },
+        "Artifact": {
+          "description": "An artifact: its manifest, as the daemon keeps it.",
+          "properties": {
+            "body": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArtifactBody"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "criterion": {
+              "default": null,
+              "description": "The acceptance criterion it shows, `<slug>/AC-<n>`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/ArtifactFile"
+              },
+              "type": "array"
+            },
+            "group": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "id": {
+              "$ref": "#/$defs/ArtifactId"
+            },
+            "intent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "kind": {
+              "$ref": "#/$defs/ArtifactKind"
+            },
+            "made_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "made_by": {
+              "$ref": "#/$defs/MadeBy"
+            },
+            "made_from": {
+              "$ref": "#/$defs/ArtifactSource"
+            },
+            "refused": {
+              "items": {
+                "$ref": "#/$defs/RefusedFile"
+              },
+              "type": "array"
+            },
+            "step": {
+              "default": null,
+              "description": "The step of a plan it belongs to.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "supersedes": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArtifactId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The artifact of the same owner and origin this one replaces."
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "made_by",
+            "made_at",
+            "title",
+            "files",
+            "refused",
+            "made_from"
+          ],
+          "type": "object"
+        },
+        "ArtifactBody": {
+          "description": "What the daemon read from an artifact's files.",
+          "oneOf": [
+            {
+              "description": "A `check_result`'s `result.json`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/CheckResult"
+                },
+                "type": {
+                  "const": "check",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `review`'s findings, read from `findings.md`.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/ReviewFindings"
+                },
+                "type": {
+                  "const": "review",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A `spending` report.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/SpendingReport"
+                },
+                "type": {
+                  "const": "spending",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ArtifactFile": {
+          "description": "One kept file of an artifact.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "media": {
+              "$ref": "#/$defs/Media"
+            },
+            "name": {
+              "type": "string"
+            },
+            "stored": {
+              "$ref": "#/$defs/Stored"
+            }
+          },
+          "required": [
+            "name",
+            "media",
+            "bytes",
+            "stored"
+          ],
+          "type": "object"
+        },
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
+        "ArtifactKind": {
+          "description": "What an artifact is.",
+          "enum": [
+            "design",
+            "plan",
+            "review",
+            "review_summary",
+            "check_result",
+            "decision",
+            "spending",
+            "architecture_diagram",
+            "code_tour",
+            "visual_comparison",
+            "performance_report",
+            "walkthrough"
+          ],
+          "type": "string"
+        },
+        "ArtifactSource": {
+          "description": "How an artifact was made.",
+          "oneOf": [
+            {
+              "const": "folder",
+              "description": "Filed from an agent's `.artifacts/` folder at the end of its turn.",
+              "type": "string"
+            },
+            {
+              "const": "route",
+              "description": "Added through `POST /v1/artifacts` by a holder of the runtime's token.",
+              "type": "string"
+            },
+            {
+              "const": "daemon",
+              "description": "Made by the daemon itself.",
+              "type": "string"
+            }
+          ]
         },
         "Ask": {
           "description": "A question from the agent, answered by an ordinary message.",
@@ -15298,6 +17558,27 @@
             "role",
             "text",
             "created_at"
+          ],
+          "type": "object"
+        },
+        "CheckResult": {
+          "description": "A check's command, its exit code and what it said.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "exit": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "exit",
+            "summary"
           ],
           "type": "object"
         },
@@ -15744,6 +18025,38 @@
           ],
           "type": "object"
         },
+        "Finding": {
+          "description": "One finding of a review.",
+          "properties": {
+            "line": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "text"
+          ],
+          "type": "object"
+        },
         "FlowRun": {
           "description": "`GET /v1/flow-runs/{id}`: a run. `nodes` is every step's full output,\nsent only when asked for (`?nodes=1`).",
           "properties": {
@@ -15981,6 +18294,10 @@
             "more"
           ],
           "type": "object"
+        },
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
         },
         "Hold": {
           "description": "A limit crossed now. On the wire: `{\"kind\": \"<snake_case hold>\", ...}`.",
@@ -16732,6 +19049,41 @@
             "disks"
           ],
           "type": "object"
+        },
+        "MadeBy": {
+          "description": "Who made an artifact.",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            }
+          },
+          "type": "object"
+        },
+        "Media": {
+          "description": "A file's type, on the wire as its MIME type. It comes from the file's\nname, and its bytes must match it. SVG is never kept: a file opened as\nSVG runs script.",
+          "enum": [
+            "text/markdown",
+            "text/plain",
+            "application/json",
+            "text/vnd.mermaid",
+            "text/html",
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "video/mp4",
+            "video/webm"
+          ],
+          "type": "string"
         },
         "MemoryReading": {
           "description": "Memory a program can still get, and the machine's memory, in bytes.",
@@ -17919,6 +20271,23 @@
           ],
           "type": "object"
         },
+        "RefusedFile": {
+          "description": "A listed file that was not kept, and why.",
+          "properties": {
+            "name": {
+              "description": "Its name, cleaned and cut ([`shown_name`]).",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "why"
+          ],
+          "type": "object"
+        },
         "RepoId": {
           "description": "Identifies a registered repository.",
           "type": "string"
@@ -18053,6 +20422,35 @@
             "last_ok_at",
             "next_due_at",
             "syncing"
+          ],
+          "type": "object"
+        },
+        "ReviewFindings": {
+          "description": "A review's findings.",
+          "properties": {
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/Finding"
+              },
+              "type": "array"
+            },
+            "more": {
+              "description": "Findings past the most kept, counted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unread_lines": {
+              "description": "Bracketed bullet lines that did not read as a finding.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "findings",
+            "unread_lines",
+            "more"
           ],
           "type": "object"
         },
@@ -18383,6 +20781,16 @@
           ],
           "type": "object"
         },
+        "Severity": {
+          "description": "How much a finding matters.",
+          "enum": [
+            "blocking",
+            "major",
+            "minor",
+            "note"
+          ],
+          "type": "string"
+        },
         "SortInfo": {
           "description": "A sort: a field key, `title` or `updated_at`, and `asc` or `desc`.",
           "properties": {
@@ -18396,6 +20804,33 @@
           "required": [
             "by",
             "dir"
+          ],
+          "type": "object"
+        },
+        "SpendingReport": {
+          "description": "What an owner's agents spent over a period.",
+          "properties": {
+            "by_agent": {
+              "items": {
+                "$ref": "#/$defs/AgentSpending"
+              },
+              "type": "array"
+            },
+            "est_usd": {
+              "default": null,
+              "description": "The programs' own estimate in dollars, two decimals; `None` when no\nrun reported one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "$ref": "#/$defs/PeriodUsage"
+            }
+          },
+          "required": [
+            "usage",
+            "by_agent"
           ],
           "type": "object"
         },
@@ -18506,6 +20941,21 @@
             "not_reached"
           ],
           "type": "string"
+        },
+        "Stored": {
+          "description": "Where a file's bytes are kept.",
+          "oneOf": [
+            {
+              "const": "data",
+              "description": "In the runtime's data folder.",
+              "type": "string"
+            },
+            {
+              "const": "meta",
+              "description": "In a repository's records.",
+              "type": "string"
+            }
+          ]
         },
         "SubAgent": {
           "description": "What a sub-agent's call did.",
@@ -19212,6 +21662,23 @@
             },
             "type": {
               "const": "skill_packs_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An artifact was kept: filed from an agent's folder, added through the\nroute or made by the daemon. It carries the artifact without its body,\nwhich `GET /v1/artifacts` gives.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/Artifact"
+            },
+            "type": {
+              "const": "artifact_added",
               "type": "string"
             }
           },
@@ -20778,6 +23245,52 @@
       ],
       "title": "FileText"
     },
+    "Finding": {
+      "$defs": {
+        "Severity": {
+          "description": "How much a finding matters.",
+          "enum": [
+            "blocking",
+            "major",
+            "minor",
+            "note"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One finding of a review.",
+      "properties": {
+        "line": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "text"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
     "FlowErrorBody": {
       "$defs": {
         "FlowNotRun": {
@@ -22026,6 +24539,73 @@
         "truncated"
       ],
       "title": "FolderListing",
+      "type": "object"
+    },
+    "GivenFile": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A file a manifest lists; any other field of the entry is ignored.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "GivenFile",
+      "type": "object"
+    },
+    "GivenManifest": {
+      "$defs": {
+        "GivenFile": {
+          "description": "A file a manifest lists; any other field of the entry is ignored.",
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an agent's `manifest.json`, or the route's manifest part, says.\nUnknown fields are ignored, and so is every fact only the daemon says.",
+      "properties": {
+        "criterion": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/GivenFile"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "step": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "files"
+      ],
+      "title": "GivenManifest",
       "type": "object"
     },
     "Health": {
@@ -25157,6 +27737,51 @@
       "title": "LiveKind",
       "type": "string"
     },
+    "MadeBy": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Who made an artifact.",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+        }
+      },
+      "title": "MadeBy",
+      "type": "object"
+    },
+    "Media": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A file's type, on the wire as its MIME type. It comes from the file's\nname, and its bytes must match it. SVG is never kept: a file opened as\nSVG runs script.",
+      "enum": [
+        "text/markdown",
+        "text/plain",
+        "application/json",
+        "text/vnd.mermaid",
+        "text/html",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "video/mp4",
+        "video/webm"
+      ],
+      "title": "Media",
+      "type": "string"
+    },
     "Monitor": {
       "$defs": {
         "AlertLevel": {
@@ -25516,6 +28141,89 @@
         }
       },
       "title": "Mute",
+      "type": "object"
+    },
+    "NewArtifact": {
+      "$defs": {
+        "GivenFile": {
+          "description": "A file a manifest lists; any other field of the entry is ignored.",
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The manifest part of `POST /v1/artifacts`.",
+      "properties": {
+        "criterion": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/GivenFile"
+          },
+          "type": "array"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "intent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "type": "string"
+        },
+        "step": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "files"
+      ],
+      "title": "NewArtifact",
       "type": "object"
     },
     "NewMonitor": {
@@ -29434,6 +32142,25 @@
       "title": "RecordSummary",
       "type": "object"
     },
+    "RefusedFile": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A listed file that was not kept, and why.",
+      "properties": {
+        "name": {
+          "description": "Its name, cleaned and cut ([`shown_name`]).",
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "why"
+      ],
+      "title": "RefusedFile",
+      "type": "object"
+    },
     "Repo": {
       "$defs": {
         "RepoId": {
@@ -29836,6 +32563,81 @@
         }
       ],
       "title": "ReviewAction"
+    },
+    "ReviewFindings": {
+      "$defs": {
+        "Finding": {
+          "description": "One finding of a review.",
+          "properties": {
+            "line": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "text"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "description": "How much a finding matters.",
+          "enum": [
+            "blocking",
+            "major",
+            "minor",
+            "note"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A review's findings.",
+      "properties": {
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "Findings past the most kept, counted.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unread_lines": {
+          "description": "Bracketed bullet lines that did not read as a finding.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "findings",
+        "unread_lines",
+        "more"
+      ],
+      "title": "ReviewFindings",
+      "type": "object"
     },
     "Role": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -31663,6 +34465,18 @@
       "title": "SetSourceControlRequest",
       "type": "object"
     },
+    "Severity": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "How much a finding matters.",
+      "enum": [
+        "blocking",
+        "major",
+        "minor",
+        "note"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
     "ShapeRecords": {
       "$defs": {
         "LeftOut": {
@@ -32779,6 +35593,128 @@
       "title": "SkillPacks",
       "type": "object"
     },
+    "SpendingReport": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "AgentSpending": {
+          "description": "What one agent spent over the period.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "est_usd": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "counted_tokens"
+          ],
+          "type": "object"
+        },
+        "PeriodUsage": {
+          "description": "The runs of one period, from `from` to `to`.",
+          "properties": {
+            "cache_creation_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cache_read_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cost_usd": {
+              "description": "`None` when no run of the period reported a cost.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "counted_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "input_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "output_tokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "counted_tokens",
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_tokens",
+            "cache_read_tokens",
+            "runs"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an owner's agents spent over a period.",
+      "properties": {
+        "by_agent": {
+          "items": {
+            "$ref": "#/$defs/AgentSpending"
+          },
+          "type": "array"
+        },
+        "est_usd": {
+          "default": null,
+          "description": "The programs' own estimate in dollars, two decimals; `None` when no\nrun reported one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/PeriodUsage"
+        }
+      },
+      "required": [
+        "usage",
+        "by_agent"
+      ],
+      "title": "SpendingReport",
+      "type": "object"
+    },
     "StartFlowRunRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -32966,6 +35902,23 @@
       ],
       "title": "StepPart",
       "type": "object"
+    },
+    "Stored": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where a file's bytes are kept.",
+      "oneOf": [
+        {
+          "const": "data",
+          "description": "In the runtime's data folder.",
+          "type": "string"
+        },
+        {
+          "const": "meta",
+          "description": "In a repository's records.",
+          "type": "string"
+        }
+      ],
+      "title": "Stored"
     },
     "TaskPart": {
       "$defs": {

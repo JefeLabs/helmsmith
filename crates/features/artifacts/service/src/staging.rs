@@ -12,6 +12,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
+use futures::{Stream, StreamExt};
 use helmsmith_protocol::artifacts::{
     check_json, is_file_name, media_matches, shown_name, ArtifactFile, FileRefusal, Media,
     MediaClass, RefusedFile, Stored, TextCheck,
@@ -264,34 +265,52 @@ impl Staging {
         name: &str,
         from: R,
     ) -> Result<(), FileRefusal> {
-        let copied = self.copy_async(name, from).await;
+        let chunks = futures::stream::try_unfold(from, |mut from| async move {
+            let mut chunk = vec![0; CHUNK];
+            let n = from.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok::<_, io::Error>(None);
+            }
+            chunk.truncate(n);
+            Ok(Some((chunk, from)))
+        });
+        self.add_stream(name, chunks).await
+    }
+
+    /// Copies the chunks of `chunks` in as `name`, as [`Staging::add_file`]
+    /// does. A failed chunk refuses the file as unreadable.
+    ///
+    /// # Errors
+    ///
+    /// Why the file was refused.
+    pub async fn add_stream<B: AsRef<[u8]>, E>(
+        &mut self,
+        name: &str,
+        chunks: impl Stream<Item = Result<B, E>>,
+    ) -> Result<(), FileRefusal> {
+        let copied = self.copy_stream(name, chunks).await;
         if let Err(why) = copied {
             self.refuse(name, why);
         }
         copied
     }
 
-    async fn copy_async<R: AsyncRead + Unpin>(
+    async fn copy_stream<B: AsRef<[u8]>, E>(
         &mut self,
         name: &str,
-        mut from: R,
+        chunks: impl Stream<Item = Result<B, E>>,
     ) -> Result<(), FileRefusal> {
         let mut incoming = self.begin(name)?;
         let media = incoming.media;
         let mut target = tokio::fs::File::from_std(self.create_file(name)?);
-        let mut chunk = vec![0; CHUNK];
         let copied = async {
-            loop {
-                let n = from
-                    .read(&mut chunk)
-                    .await
-                    .map_err(|_| FileRefusal::Unreadable)?;
-                if n == 0 {
-                    break;
-                }
-                incoming.take(&chunk[..n], &self.limits, self.total)?;
+            let mut chunks = std::pin::pin!(chunks);
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk.map_err(|_| FileRefusal::Unreadable)?;
+                let bytes = chunk.as_ref();
+                incoming.take(bytes, &self.limits, self.total)?;
                 target
-                    .write_all(&chunk[..n])
+                    .write_all(bytes)
                     .await
                     .map_err(|_| FileRefusal::Unreadable)?;
             }

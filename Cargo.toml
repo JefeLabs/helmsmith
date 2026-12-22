@@ -239,6 +239,7 @@ helmsmith-agent-agy = { path = "crates/providers/agent/agy" }
 helmsmith-agents-service = { path = "crates/features/agents/service" }
 helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
 helmsmith-agent-run = { path = "crates/providers/agent/run" }
+helmsmith-artifacts-service = { path = "crates/features/artifacts/service" }
 helmsmith-feedback-service = { path = "crates/features/feedback/service" }
 helmsmith-flows-service = { path = "crates/features/flows/service" }
 helmsmith-intents-service = { path = "crates/features/intents/service" }

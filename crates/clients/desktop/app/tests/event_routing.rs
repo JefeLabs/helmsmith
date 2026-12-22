@@ -34,7 +34,11 @@ use helmsmith_desktop_app::app::shell_state::{
     HostsEvent, ShellDispatcher, ShellServices, ShellState, WorkspaceAgentsEvent,
 };
 use helmsmith_protocol::agent::{Agent, Role};
+use helmsmith_protocol::artifacts::{
+    Artifact, ArtifactFile, ArtifactKind, ArtifactSource, MadeBy, Media, Stored,
+};
 use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::ArtifactId;
 use helmsmith_protocol::intent::{Intent, IntentState, Phase};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::prompt_operation::CallState;
@@ -63,6 +67,31 @@ const LIMITS: &str = r#"{
 
 fn limits() -> LimitsStatus {
     serde_json::from_str(LIMITS).unwrap_or_else(|e| panic!("LIMITS is a status: {e}"))
+}
+
+/// An artifact, made up.
+fn artifact() -> Artifact {
+    Artifact {
+        id: ArtifactId::new(),
+        kind: ArtifactKind::Design,
+        group: None,
+        intent: None,
+        step: None,
+        criterion: None,
+        made_by: MadeBy { agent: None },
+        made_at: Utc::now(),
+        title: "Flow list".into(),
+        files: vec![ArtifactFile {
+            name: "design.md".into(),
+            media: Media::Markdown,
+            bytes: 12,
+            stored: Stored::Data,
+        }],
+        refused: Vec::new(),
+        supersedes: None,
+        body: None,
+        made_from: ArtifactSource::Route,
+    }
 }
 
 fn event(seq: u64, kind: EventKind) -> Action {
@@ -163,6 +192,7 @@ impl Seed {
             EventKind::LimitsUpdated(limits()),
             EventKind::SecretsUpdated {},
             EventKind::SkillPacksUpdated {},
+            EventKind::ArtifactAdded(artifact()),
             EventKind::ActionRunUpdated(proposed(2, "i-2")),
             EventKind::ProgramsUpdated {},
             EventKind::AlertRaised(alert(2, "m1")),
@@ -229,6 +259,7 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::OperationCallUpdated(_) => PLUGINS,
         EventKind::SecretsUpdated {}
         | EventKind::SkillPacksUpdated {}
+        | EventKind::ArtifactAdded(_)
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
         | EventKind::FlowsChanged {}

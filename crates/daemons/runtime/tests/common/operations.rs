@@ -1083,6 +1083,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         flow_runs: None,
         terminals: None,
         skill_packs: None,
+        artifacts: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("test-instance"),

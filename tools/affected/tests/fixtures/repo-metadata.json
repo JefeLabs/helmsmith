@@ -618,6 +618,14 @@
           "path": "/path/to/repo/crates/features/agents/service"
         },
         {
+          "name": "helmsmith-artifacts-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/artifacts/service"
+        },
+        {
           "name": "helmsmith-contracts",
           "rename": null,
           "kind": null,
@@ -2004,6 +2012,57 @@
       ]
     },
     {
+      "name": "helmsmith-artifacts-service",
+      "manifest_path": "/path/to/repo/crates/features/artifacts/service/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-agents-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-feedback-service",
       "manifest_path": "/path/to/repo/crates/features/feedback/service/Cargo.toml",
       "features": {
@@ -2658,57 +2717,6 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/providers/context/host"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-artifacts-service",
-      "manifest_path": "/path/to/repo/crates/features/artifacts/service/Cargo.toml",
-      "features": {},
-      "dependencies": [
-        {
-          "name": "helmsmith-agents-service",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/features/agents/service"
-        },
-        {
-          "name": "helmsmith-kernel",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/kernel"
-        },
-        {
-          "name": "helmsmith-protocol",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/protocol"
-        },
-        {
-          "name": "helmsmith-agents-service",
-          "rename": null,
-          "kind": "dev",
-          "features": [
-            "test-util"
-          ],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/features/agents/service"
-        },
-        {
-          "name": "helmsmith-kernel",
-          "rename": null,
-          "kind": "dev",
-          "features": [
-            "test-util"
-          ],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/kernel"
         }
       ]
     },

@@ -12,6 +12,7 @@
 //! [`IntentGroups`], which the runtime fills.
 
 mod filing;
+pub mod routes;
 mod rows;
 mod staging;
 
@@ -24,9 +25,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use axum::http::StatusCode;
 use chrono::Utc;
 use helmsmith_kernel::events::EventBus;
-use helmsmith_kernel::http::MAX_LIST_LIMIT;
+use helmsmith_kernel::http::{ApiError, MAX_LIST_LIMIT};
 use helmsmith_kernel::paths::{ensure_private_real_dir, Paths};
 use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_kernel::tasks::TaskScope;
@@ -36,6 +38,7 @@ use helmsmith_protocol::artifacts::{
     FileRefusal, MadeBy, MediaClass, RefusedFile, ARTIFACT_MAX_BYTES, BODY_READ_MAX,
     FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
 };
+use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, ArtifactId, GroupId, IntentId};
 use rustix::fs::{Mode, OFlags};
 use sha2::{Digest, Sha256};
@@ -307,6 +310,42 @@ impl ArtifactsError {
     }
 }
 
+impl From<ArtifactsError> for ApiError {
+    fn from(e: ArtifactsError) -> Self {
+        match e {
+            ArtifactsError::Invalid(sentence) => {
+                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid", sentence)
+            }
+            ArtifactsError::BadManifest(sentence) => {
+                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "bad_manifest", sentence)
+            }
+            ArtifactsError::TooLarge(sentence) => {
+                ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", sentence)
+            }
+            ArtifactsError::NoRoom(sentence) => {
+                ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", sentence)
+            }
+            ArtifactsError::NotFound(code) => {
+                let sentence = if code == "artifact_not_found" {
+                    "No such artifact."
+                } else {
+                    "No such file of this artifact."
+                };
+                ApiError::new(StatusCode::NOT_FOUND, code, sentence)
+            }
+            ArtifactsError::Store(e) => ApiError::from(e),
+            ArtifactsError::Io(what) => {
+                tracing::warn!(what, "an artifacts request failed on a file");
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "io_error",
+                    "The artifacts could not be read or written.",
+                )
+            }
+        }
+    }
+}
+
 /// An artifact's content hash: its kind, title, step and criterion, and
 /// each kept file's name and digest, each part with its length.
 fn content_hash(header: &ArtifactHeader, staging: &Staging) -> String {
@@ -549,6 +588,9 @@ impl ArtifactsService {
             return Err(StoreError::from(e).into());
         }
         self.finish_drops(dropped);
+        self.inner
+            .bus
+            .publish(EventKind::ArtifactAdded(artifact.for_event()));
         Ok(Committed::Added(artifact))
     }
 
@@ -616,6 +658,15 @@ impl ArtifactsService {
                 );
             }
         }
+    }
+
+    /// The group of `intent`, as the runtime knows it.
+    ///
+    /// # Errors
+    ///
+    /// [`ArtifactsError::Store`] when it cannot be read.
+    pub(crate) async fn group_of(&self, intent: IntentId) -> Result<IntentGroup, ArtifactsError> {
+        Ok(self.inner.intents.group_of(intent).await?)
     }
 
     /// The artifacts of the query's intent or group, newest first.

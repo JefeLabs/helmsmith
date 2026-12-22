@@ -443,6 +443,18 @@ pub struct Artifact {
     pub made_from: ArtifactSource,
 }
 
+impl Artifact {
+    /// The artifact as `artifact_added` carries it: without its body, which
+    /// can hold hundreds of findings; a client reads it from the list.
+    #[must_use]
+    pub fn for_event(&self) -> Artifact {
+        Artifact {
+            body: None,
+            ..self.clone()
+        }
+    }
+}
+
 /// The answer of `GET /v1/artifacts`, newest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
