@@ -186,6 +186,14 @@
           "path": "/path/to/repo/crates/contracts/providers"
         },
         {
+          "name": "helmsmith-live-window",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/live-window"
+        },
+        {
           "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
