@@ -67,9 +67,9 @@ pub struct TerminalConfig {
 pub enum Launch {
     /// The shell, as a login shell.
     Shell,
-    /// A sidekick: [`TerminalConfig::sidekick`], with `env` (the program's own sign-in
-    /// variables, as a turn of it gets them) over the shell's environment. Never logged: the
-    /// values are secrets.
+    /// A sidekick: [`TerminalConfig::sidekick`], with `env` as its whole environment: the
+    /// shell's ([`TerminalService::process_env`]) made a turn's of Claude Code, with its
+    /// sign-in. Never logged: the values are secrets.
     Sidekick { env: Vec<(OsString, OsString)> },
 }
 
@@ -222,6 +222,12 @@ impl TerminalService {
             counts: Arc::default(),
             stopping: AtomicBool::new(false),
         }))
+    }
+
+    /// What a shell is given: the daemon's environment without its own variables, read once
+    /// at its start. A sidekick's environment is made from it.
+    pub fn process_env(&self) -> Vec<(OsString, OsString)> {
+        self.0.config.env.clone()
     }
 
     /// Starts a shell in `folder`, for `agent`, on the current tokio runtime.

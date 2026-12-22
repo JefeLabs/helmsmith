@@ -25,6 +25,7 @@ use helmsmith_terminals_service::{socket, Launch, TerminalError, TerminalService
 use super::agent_files::AgentIntents;
 use crate::error::TerminalRefusal;
 use crate::{AgentService, ServiceError};
+use helmsmith_kernel::child_env::agent_process_env;
 use helmsmith_kernel::http::{
     agent_id, detached, path_id, read_body, ApiBytes, ApiError, ApiPath, ApiWs,
 };
@@ -69,22 +70,28 @@ impl TerminalRoutes {
         }
     }
 
-    /// What a terminal of `kind` runs. A sidekick gets the runtime's Claude Code sign-in, as
-    /// a turn of it would; one that is held or cannot be resolved refuses it with
-    /// `sidekick_unavailable`, whose sentence names no sign-in.
-    async fn launch(&self, kind: TerminalKind) -> Result<Launch, TerminalRefusal> {
+    /// What a terminal of `kind` runs. A sidekick's environment is a Claude Code turn's
+    /// (`agent_process_env`) made from the shell's: its sign-in, with an inherited sign-in of
+    /// Claude Code's left out when one is assigned, and no other program's. A sign-in that is
+    /// held or cannot be resolved refuses it with `sidekick_unavailable`, whose sentence names
+    /// no sign-in.
+    async fn launch(
+        &self,
+        terminals: &TerminalService,
+        kind: TerminalKind,
+    ) -> Result<Launch, TerminalRefusal> {
         match kind {
             TerminalKind::Shell => Ok(Launch::Shell),
             TerminalKind::Sidekick => {
-                let env = self
+                let program = AgentProgram::ClaudeCode;
+                let given = self
                     .service
-                    .agent_env(AgentProgram::ClaudeCode)
+                    .agent_env(program)
                     .await
                     .map_err(|_| TerminalError::SidekickUnavailable)?;
-                let env = env
-                    .iter()
-                    .map(|(name, value)| (name.into(), value.expose().into()))
-                    .collect();
+                let rules = self.service.programs().map(|programs| programs.rules());
+                let rules = rules.as_deref().cloned().unwrap_or_default();
+                let env = agent_process_env(terminals.process_env(), &given, program, &rules, &[]);
                 Ok(Launch::Sidekick { env })
             }
         }
@@ -100,7 +107,7 @@ impl TerminalRoutes {
         kind: TerminalKind,
     ) -> Result<Terminal, ServiceError> {
         let agent = self.agent(id).await?;
-        let launch = self.launch(kind).await?;
+        let launch = self.launch(terminals, kind).await?;
         let opened = terminals
             .open(id, &agent.worktree_path, size, &launch)
             .map_err(TerminalRefusal::from)?;

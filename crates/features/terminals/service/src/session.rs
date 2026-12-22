@@ -432,19 +432,18 @@ pub(crate) fn open_pty(size: TerminalSize) -> Result<PtyPair, io::ErrorKind> {
         .map_err(|e| kind_of(&e))
 }
 
-/// What `launch` runs in `folder`: the shell of `config` as a login shell, or a sidekick's
-/// program with no argument (a fresh session), with the configured environment and, for a
-/// sidekick, its own variables over it; nothing else. The caller has seen that `folder` is
-/// one, and that a sidekick has a program.
+/// What `launch` runs in `folder`: the shell of `config` as a login shell with the configured
+/// environment, or a sidekick's program with no argument (a fresh session) with its own;
+/// nothing else. The caller has seen that `folder` is one, and that a sidekick has a program.
 fn command(config: &TerminalConfig, folder: &Path, launch: &Launch) -> CommandBuilder {
     // The system's own shell goes into the folder first, and only there becomes the program:
     // a folder that is gone by then ends it with its own code. Given a folder that is not
     // there, `portable-pty` would start in the person's home without a word.
-    let (program, script, extra): (&Path, String, &[(OsString, OsString)]) = match launch {
+    let (program, script, env): (&Path, String, &[(OsString, OsString)]) = match launch {
         Launch::Shell => (
             &config.shell,
             format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\" -l"),
-            &[],
+            &config.env,
         ),
         Launch::Sidekick { env } => (
             config.sidekick.as_deref().unwrap_or(&config.shell),
@@ -457,7 +456,7 @@ fn command(config: &TerminalConfig, folder: &Path, launch: &Launch) -> CommandBu
     command.args([program.as_os_str(), folder.as_os_str()]);
     // A builder starts from this process's own environment.
     command.env_clear();
-    for (name, value) in config.env.iter().chain(extra) {
+    for (name, value) in env {
         command.env(name, value);
     }
     command.env("SHELL", &config.shell);

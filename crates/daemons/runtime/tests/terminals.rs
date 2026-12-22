@@ -117,6 +117,13 @@ impl World {
         } else {
             fake_claude().to_owned()
         };
+        // A sidekick's world: the person's own Claude Code key inherited, which an assigned
+        // sign-in leaves out of a sidekick as it does of a turn.
+        let inherited: Vec<(OsString, OsString)> = if sidekick {
+            vec![("ANTHROPIC_API_KEY".into(), "inherited-key".into())]
+        } else {
+            Vec::new()
+        };
         let mut args: Vec<OsString> = vec![
             "--claude-bin".into(),
             claude.into(),
@@ -136,7 +143,10 @@ impl World {
                 ),
                 ("HELMSMITH_GIT_TOKEN".into(), "canary-token".into()),
                 (SIGN_IN.into(), "/scratch/claude-config".into()),
-            ],
+            ]
+            .into_iter()
+            .chain(inherited)
+            .collect(),
         });
         let deadline = Instant::now() + READY_PATIENCE;
         let client = loop {
@@ -350,6 +360,14 @@ async fn a_sidekick_runs_claude_code_in_the_agent_s_folder_with_its_sign_in() {
     let folder = format!("sidekick:{}\r\n", folder.display());
     assert!(text.contains(&folder), "it runs in the agent's folder");
     assert!(text.contains("CLAUDE_CONFIG_DIR="), "its sign-in");
+    assert!(
+        !text.contains("inherited-key"),
+        "an inherited Claude Code key, with a sign-in assigned"
+    );
+    assert!(
+        text.contains("MISE_NOT_FOUND_AUTO_INSTALL=false"),
+        "a turn's"
+    );
     assert!(!text.contains("canary"), "a daemon's secret reached it");
     assert!(
         !text.contains("HELMSMITH_"),
@@ -370,10 +388,17 @@ async fn a_sidekick_runs_claude_code_in_the_agent_s_folder_with_its_sign_in() {
     );
     let log = world.home.log();
     assert!(log.contains("kind=\"sidekick\"") || log.contains("kind=sidekick"));
-    assert!(
-        !log.contains("hello-marker"),
-        "the log holds what was typed"
-    );
+    let claude = world.home.scratch().join("claude");
+    let folder = world.agent.worktree_path.to_str().unwrap();
+    for (what, text) in [
+        ("what was typed", "hello-marker"),
+        ("the sign-in's variable", "CLAUDE_CONFIG_DIR"),
+        ("the sign-in's value", "/scratch/claude-config"),
+        ("Claude Code's path", claude.to_str().unwrap()),
+        ("the agent's folder", folder),
+    ] {
+        assert!(!log.contains(text), "the log holds {what}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -388,6 +413,12 @@ async fn a_sign_in_that_cannot_be_resolved_refuses_a_sidekick() {
     );
     assert!(world.list().await.is_empty(), "nothing was started");
     assert_eq!(world.open().await.kind, TerminalKind::Shell);
+    let log = world.home.log();
+    assert!(!log.is_empty(), "the daemon logged");
+    assert!(
+        !log.contains("SIDEKICK_TEST_NOT_SET"),
+        "the log names the variable"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

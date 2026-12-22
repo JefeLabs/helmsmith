@@ -584,11 +584,12 @@ async fn no_terminal_opens_once_the_daemon_stops() {
     assert!(world.service.list(agent).is_empty());
 }
 
-/// A sidekick's variables: what the runtime's Claude Code sign-in resolves to.
-fn sign_in() -> Launch {
-    Launch::Sidekick {
-        env: vec![("CLAUDE_CONFIG_DIR".into(), "/scratch/claude-config".into())],
-    }
+/// A sidekick's environment: the shell's, with what the runtime's Claude Code sign-in
+/// resolves to.
+fn sign_in(world: &World) -> Launch {
+    let mut env = world.service.process_env();
+    env.push(("CLAUDE_CONFIG_DIR".into(), "/scratch/claude-config".into()));
+    Launch::Sidekick { env }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -597,7 +598,7 @@ async fn a_sidekick_runs_its_program_in_the_folder_with_its_sign_in() {
     let agent = AgentId::new();
     let opened = world
         .service
-        .open(agent, &world.folder(), SIZE, &sign_in())
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
         .unwrap();
     assert_eq!(opened.kind, TerminalKind::Sidekick);
     let text = world.ring_with(agent, opened.id, "ready").await;
@@ -617,7 +618,7 @@ async fn a_shell_never_gets_the_sidekick_s_sign_in() {
     let agent = AgentId::new();
     world
         .service
-        .open(agent, &world.folder(), SIZE, &sign_in())
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
         .unwrap();
     let shell = world.open(agent);
     world.write(agent, shell, "done\r");
@@ -631,7 +632,7 @@ async fn a_daemon_with_no_sidekick_program_refuses_one() {
     let world = World::new(ECHO);
     let refused = world
         .service
-        .open(AgentId::new(), &world.folder(), SIZE, &sign_in())
+        .open(AgentId::new(), &world.folder(), SIZE, &sign_in(&world))
         .unwrap_err();
     assert_eq!(refused, TerminalError::SidekickUnavailable);
     assert_eq!(refused.code(), "sidekick_unavailable");
@@ -646,11 +647,11 @@ async fn a_sidekick_counts_against_the_agent_s_four() {
     }
     world
         .service
-        .open(agent, &world.folder(), SIZE, &sign_in())
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
         .unwrap();
     let refused = world
         .service
-        .open(agent, &world.folder(), SIZE, &sign_in())
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
         .unwrap_err();
     assert_eq!(refused, TerminalError::AgentLimit);
 }
