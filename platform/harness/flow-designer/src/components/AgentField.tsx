@@ -5,9 +5,12 @@ import {
   EFFORTS,
   editableAgent,
   hiddenSettings,
+  type SkillPack,
+  skillPacksOf,
   withCurrent,
   withInstructions,
   withSetting,
+  withSkillPacks,
 } from '../agent-model.ts';
 import { CommitInput } from './ExpressionField.tsx';
 import { JsonField } from './JsonField.tsx';
@@ -21,15 +24,18 @@ import { JsonField } from './JsonField.tsx';
 export function AgentField({
   config,
   programs,
+  skillPacks,
   onApply,
 }: {
   config: TaskStep['config'];
   programs?: readonly AgentProgram[];
+  skillPacks?: readonly SkillPack[];
   onApply: (config: TaskStep['config']) => void;
 }) {
   const [mode, setMode] = useState<'visual' | 'json'>('visual');
   const id = useId();
   const agent = editableAgent(config);
+  const hidden = agent ? hiddenSettings(agent, (skillPacks?.length ?? 0) > 0) : [];
   const visual = mode === 'visual' && agent !== null;
   const apply = (next: AgentDef) => onApply({ ...config, agent: next } as TaskStep['config']);
 
@@ -143,14 +149,63 @@ export function AgentField({
               onCommit={(text) => apply(withInstructions(agent, text))}
             />
           </div>
-          {hiddenSettings(agent).length > 0 && (
+          {skillPacks && skillPacks.length > 0 && (
+            <SkillPacks
+              offered={skillPacks}
+              chosen={skillPacksOf(agent)}
+              onChange={(packs) => apply(withSkillPacks(agent, packs))}
+            />
+          )}
+          {hidden.length > 0 && (
             <p className="agent-note">
-              Also set, in {'{ } json'}: {hiddenSettings(agent).join(', ')}
+              Also set, in {'{ } json'}: {hidden.join(', ')}
             </p>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+/** The skill packs of one agent: the host's own choice, or a list. A pack
+ *  the flow names and the host does not offer stays listed. */
+function SkillPacks({
+  offered,
+  chosen,
+  onChange,
+}: {
+  offered: readonly SkillPack[];
+  chosen: readonly string[] | undefined;
+  onChange: (packs: readonly string[] | undefined) => void;
+}) {
+  const names = [...new Set([...offered.map((p) => p.name), ...(chosen ?? [])])];
+  const label = (name: string) =>
+    offered.find((p) => p.name === name)?.label ?? `${name} (not offered here)`;
+  return (
+    <fieldset className="agent-row">
+      <legend className="field-label">skill packs</legend>
+      <label className="agent-check">
+        <input
+          type="checkbox"
+          checked={chosen === undefined}
+          onChange={(e) => onChange(e.target.checked ? undefined : offered.map((p) => p.name))}
+        />
+        same as the workspace
+      </label>
+      {chosen !== undefined &&
+        names.map((name) => (
+          <label key={name} className="agent-check nested">
+            <input
+              type="checkbox"
+              checked={chosen.includes(name)}
+              onChange={(e) =>
+                onChange(names.filter((n) => (n === name ? e.target.checked : chosen.includes(n))))
+              }
+            />
+            {label(name)}
+          </label>
+        ))}
+    </fieldset>
   );
 }
 

@@ -7,7 +7,7 @@ import type {
   TriggerConfig,
 } from '@helmsmith/flow-spec';
 import { useState } from 'react';
-import type { AgentProgram } from '../agent-model.ts';
+import type { AgentProgram, SkillPack } from '../agent-model.ts';
 import type { DesignerEdge, DesignerNode } from '../graph-model.ts';
 import { kindColor } from '../kinds.ts';
 import { AgentField } from './AgentField.tsx';
@@ -34,6 +34,7 @@ export function PropertyPanel({
   onUpdateEdge,
   onDeleteSelection,
   agentPrograms,
+  skillPacks,
 }: {
   selection: { type: 'node' | 'edge'; id: string } | null;
   nodes: DesignerNode[];
@@ -45,6 +46,8 @@ export function PropertyPanel({
   onDeleteSelection: () => void;
   /** The programs an agent step may run on, when the host names them. */
   agentPrograms?: readonly AgentProgram[];
+  /** The skill packs an agent step may name, when the host offers some. */
+  skillPacks?: readonly SkillPack[];
 }) {
   if (!selection) {
     return (
@@ -109,6 +112,7 @@ export function PropertyPanel({
             key={`agent:${step.id}`}
             config={step.config}
             programs={agentPrograms}
+            skillPacks={skillPacks}
             onApply={(config) => onUpdateStep(step.id, { ...step, config })}
           />
         ) : (

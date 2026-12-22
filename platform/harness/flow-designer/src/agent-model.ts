@@ -14,6 +14,14 @@ export interface AgentProgram {
   label: string;
 }
 
+/** A bundle of skills the host can give an agent. */
+export interface SkillPack {
+  /** The name written to the flow, e.g. `superpowers`. */
+  name: string;
+  /** What the person reads. */
+  label: string;
+}
+
 /** The adapter of a new agent step when the host names no programs. */
 export const DEFAULT_ADAPTER = 'claude-sdk';
 
@@ -37,6 +45,9 @@ export function editableAgent(config: unknown): AgentDef | null {
   if (agent.config !== undefined) {
     if (!isRecord(agent.config)) return null;
     if (!textOrAbsent(agent.config.model) || !textOrAbsent(agent.config.effort)) return null;
+    const packs = agent.config.skillPacks;
+    if (packs !== undefined && !(Array.isArray(packs) && packs.every((p) => typeof p === 'string')))
+      return null;
   }
   return agent as unknown as AgentDef;
 }
@@ -56,12 +67,27 @@ export function withSetting(agent: AgentDef, key: 'model' | 'effort', value: str
   return Object.keys(next).length === 0 ? rest : { ...agent, config: next };
 }
 
-/** What the agent holds that the form does not show, by name. */
-export function hiddenSettings(agent: AgentDef): string[] {
+/** The packs this agent names; undefined when it leaves them to the
+ *  host, which is not the same as an empty list: that is none. */
+export function skillPacksOf(agent: AgentDef): readonly string[] | undefined {
+  return agent.config?.skillPacks as readonly string[] | undefined;
+}
+
+/** The agent with exactly these packs; undefined leaves them to the host. */
+export function withSkillPacks(agent: AgentDef, packs: readonly string[] | undefined): AgentDef {
+  const { skillPacks: _, ...others } = agent.config ?? {};
+  const next = packs === undefined ? others : { ...agent.config, skillPacks: [...packs] };
+  const { config: __, ...rest } = agent;
+  return Object.keys(next).length === 0 ? rest : { ...agent, config: next };
+}
+
+/** What the agent holds that the form does not show, by name. The packs
+ *  are shown only by a host that offers some. */
+export function hiddenSettings(agent: AgentDef, packsShown = false): string[] {
   return [
     ...Object.keys(agent).filter((k) => !SHOWN.has(k)),
     ...Object.keys(agent.config ?? {})
-      .filter((k) => !SHOWN_CONFIG.has(k))
+      .filter((k) => !SHOWN_CONFIG.has(k) && !(packsShown && k === 'skillPacks'))
       .map((k) => `config.${k}`),
   ];
 }

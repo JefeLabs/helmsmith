@@ -2,7 +2,7 @@ import type { Catalog, FlowDef, Edge as SpecEdge, TaskStep } from '@helmsmith/fl
 import { validateUnifiedCatalog } from '@helmsmith/flow-spec';
 import type { Connection } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type AgentProgram, DEFAULT_ADAPTER } from './agent-model.ts';
+import { type AgentProgram, DEFAULT_ADAPTER, type SkillPack } from './agent-model.ts';
 import {
   loadServerCatalog,
   loadServerLayout,
@@ -69,6 +69,10 @@ export interface FlowDesignerProps {
    *  these, and a new agent step takes the first. Without it the program
    *  is typed, and a new agent step takes 'claude-sdk'. */
   agentPrograms?: readonly AgentProgram[];
+  /** The skill packs an agent step may name, written to the agent's
+   *  `config.skillPacks`. Pass them only when what runs the flow reads
+   *  that key; without them the form does not offer packs. */
+  skillPacks?: readonly SkillPack[];
 }
 
 type LayoutStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -97,6 +101,7 @@ export function FlowDesigner({
   initialLayouts,
   onLayoutChange,
   agentPrograms,
+  skillPacks,
 }: FlowDesignerProps = {}) {
   // The host's latest callback, so the storage chosen at mount never
   // calls a stale one.
@@ -656,6 +661,7 @@ export function FlowDesigner({
             onUpdateEdge={updateEdge}
             onDeleteSelection={deleteSelection}
             agentPrograms={agentPrograms}
+            skillPacks={skillPacks}
           />
         </aside>
       </div>

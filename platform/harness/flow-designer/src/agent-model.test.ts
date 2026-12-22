@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   editableAgent,
   hiddenSettings,
+  skillPacksOf,
   withCurrent,
   withInstructions,
   withSetting,
+  withSkillPacks,
 } from './agent-model.ts';
 import { newStep } from './graph-model.ts';
 
@@ -57,6 +59,18 @@ describe('the agent form', () => {
       'claude-sdk',
     ]);
     expect(withCurrent(offered, 'claude-code-cli')).toEqual(offered);
+  });
+  it("tells the host's packs from none and from a list", () => {
+    expect(skillPacksOf(agent)).toBeUndefined();
+    const none = withSkillPacks(agent, []);
+    expect(none.config).toEqual({ ...agent.config, skillPacks: [] });
+    expect(skillPacksOf(none)).toEqual([]);
+    expect(withSkillPacks(none, undefined)).toEqual(agent);
+    const bare = { id: 'a', role: 'r', adapter: 'x' };
+    expect(withSkillPacks(withSkillPacks(bare, ['p']), undefined)).toEqual(bare);
+    expect(hiddenSettings(none)).toContain('config.skillPacks');
+    expect(hiddenSettings(none, true)).not.toContain('config.skillPacks');
+    expect(editableAgent({ agent: { ...agent, config: { skillPacks: 'p' } } })).toBeNull();
   });
   it('gives a new step the host program, or the default', () => {
     const adapter = (s: ReturnType<typeof newStep>) =>

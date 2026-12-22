@@ -53,6 +53,8 @@ The component fills its container; `onCatalogChange` fires with the live catalog
 
 **The programs an agent may run on.** Pass `agentPrograms`, such as `[{ adapter: 'claude-code-cli', label: 'Claude Code' }]`, and an agent step's form offers those programs, and a new agent step takes the first. Without it the program is typed, and a new agent step takes `claude-sdk`. A flow's own program is always kept, even one that is not offered.
 
+**Skill packs.** Pass `skillPacks`, such as `[{ name: 'superpowers', label: 'Superpowers' }]`, and the form lets an agent keep the workspace's packs or name its own, written to its `config.skillPacks`: no key is the workspace's packs, and an empty list is none. Pass it only when what runs the flow reads that key.
+
 **A read-only flow.** `FlowPreview` draws one flow with the designer's cards and edges, and nothing in it can be changed. It moves and zooms; with `still` it does not move either. It takes `layouts` and `theme` as the designer does, and fills its container.
 
 ```tsx

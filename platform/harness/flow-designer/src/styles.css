@@ -200,6 +200,15 @@ textarea.prose:focus {
   flex-direction: column;
   gap: 4px;
 }
+.agent-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.agent-check.nested {
+  padding-left: 18px;
+}
 .agent-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
