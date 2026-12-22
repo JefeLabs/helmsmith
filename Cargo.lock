@@ -4728,6 +4728,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-live-window"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "helmsmith-monitors-desktop"
 version = "0.1.0"
 dependencies = [

@@ -5,6 +5,7 @@
 members = [
     # shared
     "crates/contracts/flow-spec",
+    "crates/contracts/live-window",
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
     "crates/contracts/providers",
