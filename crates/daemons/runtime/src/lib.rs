@@ -1,6 +1,7 @@
 pub mod api;
 pub mod flow_programs;
 pub mod intent_groups;
+pub mod live_inputs;
 pub mod move_home;
 pub mod programs;
 pub mod record_link_sources;
@@ -33,6 +34,7 @@ pub use helmsmith_isolation_service as isolation;
 pub use helmsmith_isolation_service::{engine, sandbox};
 pub use helmsmith_limits_service as limits;
 pub use helmsmith_limits_service::program_hold;
+pub use helmsmith_live_service as live;
 pub use helmsmith_monitors_service as monitors;
 pub use helmsmith_operations_service as operations;
 pub use helmsmith_plugins_service as plugins;

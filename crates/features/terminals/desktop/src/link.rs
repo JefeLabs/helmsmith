@@ -15,7 +15,7 @@ use helmsmith_client::{
 };
 use helmsmith_desktop::link::{tell_if_lost, CommandSource, DaemonLink, LinkError};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use tokio::sync::{mpsc, Notify};
 
 /// The events a terminal's socket gives that wait for the view: a view that falls behind
@@ -70,11 +70,12 @@ pub struct TerminalPipe {
 /// What a terminal tab asks of the daemon. [`DaemonLink`] is the production implementation;
 /// headless tests give a fake through the shell's options.
 pub trait TerminalCommands {
-    /// Starts a terminal for `agent` of `size`.
+    /// Starts a terminal running `kind` for `agent` of `size`.
     fn open(
         &self,
         agent: AgentId,
         size: TerminalSize,
+        kind: TerminalKind,
     ) -> LocalBoxFuture<'static, Result<Terminal, LinkError>>;
 
     /// Opens a socket on `terminal`, taking it from any socket before.
@@ -111,9 +112,10 @@ impl TerminalCommands for DaemonLink {
         &self,
         agent: AgentId,
         size: TerminalSize,
+        kind: TerminalKind,
     ) -> LocalBoxFuture<'static, Result<Terminal, LinkError>> {
         self.runner()
-            .run(move |c, _| async move { Ok(c.open_terminal(agent, size).await?) })
+            .run(move |c, _| async move { Ok(c.open_terminal(agent, size, kind).await?) })
             .boxed_local()
     }
 

@@ -107,6 +107,9 @@ pub const CHAT_STATUS_ID: &str = "chat-status";
 pub const CHAT_NOTICE_LINE_ID: &str = "chat-notice-line";
 /// Element id of the composer card.
 pub const COMPOSER_ID: &str = "chat-composer";
+/// The composer card's key context: Escape there stays the composer's, never the end of a
+/// zoom.
+pub const COMPOSER_CONTEXT: &str = "ChatComposer";
 /// Element id of the frame of the composer's box.
 pub const COMPOSER_INPUT_ID: &str = "chat-composer-input";
 /// Element id of the send button.

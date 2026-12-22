@@ -3134,6 +3134,7 @@ fn app_state(sx: &Sx) -> AppState {
         flows: None,
         flow_runs: None,
         terminals: None,
+        live: None,
         skill_packs: None,
         artifacts: None,
         tasks,

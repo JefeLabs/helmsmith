@@ -14,18 +14,20 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::{
     div, App, AppContext as _, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    SharedString, TestAppContext, Window,
+    SharedString, TestAppContext, WeakEntity, Window,
 };
 use helmsmith_client::{ClientError, SentFrame, SentFrames, TerminalEvent, TerminalInput};
 use helmsmith_desktop_app::app::desktop_model::center_tabs::terminal_title;
 use helmsmith_desktop_app::app::link::LinkError;
+use helmsmith_desktop_app::app::model::CenterTab;
 use helmsmith_desktop_app::app::registry::{
     SavedTerminal, TabPane, TerminalTabs, TerminalTabsInfo,
 };
+use helmsmith_desktop_app::app::shell_state::TabsState;
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalCommands, TerminalPipe};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use serde_json::json;
 
 use super::tab_groups::TabsShell;
@@ -41,6 +43,7 @@ pub struct Made {
     pub slot: u8,
     pub saved: Option<TerminalId>,
     pub terminal: TerminalId,
+    pub kind: TerminalKind,
 }
 
 /// What the stand-in recorded.
@@ -67,7 +70,12 @@ pub struct StandIn {
     agent: AgentId,
     slot: u8,
     terminal: TerminalId,
+    kind: TerminalKind,
     title: SharedString,
+    /// The shell's tabs, to title a sidekick by its rank as the app does; without them, the
+    /// title it was made with.
+    tabs: Option<WeakEntity<TabsState>>,
+    name: String,
     focus: FocusHandle,
 }
 
@@ -88,14 +96,22 @@ impl BasePanel for StandIn {
             "agent": self.agent.to_string(),
             "slot": self.slot,
             "terminal": self.terminal.to_string(),
+            "kind": self.kind,
         }));
         state
     }
 }
 
 impl Panel for StandIn {
-    fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(self.title.clone())
+    fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        let Some(tabs) = self.tabs.as_ref().and_then(WeakEntity::upgrade) else {
+            return Some(self.title.clone());
+        };
+        let tab = CenterTab::Terminal {
+            agent: self.agent,
+            slot: self.slot,
+        };
+        Some(tabs.read(cx).terminal_title(tab, &self.name).into())
     }
 }
 
@@ -107,7 +123,7 @@ impl Focusable for StandIn {
     }
 }
 
-/// What a saved stand-in names: `{"agent", "slot", "terminal"}`.
+/// What a saved stand-in names: `{"agent", "slot", "terminal", "kind"}`.
 pub fn stand_in_tab_in(info: &PanelInfo) -> Option<SavedTerminal> {
     let PanelInfo::Panel(info) = info else {
         return None;
@@ -117,12 +133,25 @@ pub fn stand_in_tab_in(info: &PanelInfo) -> Option<SavedTerminal> {
     let terminal = info
         .get("terminal")
         .and_then(|terminal| terminal.as_str()?.parse().ok());
-    Some((agent, slot, terminal))
+    let kind = info
+        .get("kind")
+        .and_then(|kind| serde_json::from_value(kind.clone()).ok())
+        .unwrap_or_default();
+    Some((agent, slot, terminal, kind))
 }
 
 /// Puts the stand-in where `slot` keeps the terminal tabs, titled by the names of `agents`;
 /// what it records.
 pub fn stand_in_terminals_at(slot: &TerminalTabs, agents: &[&Agent]) -> Rc<Recorded> {
+    stand_in_terminals_titled(slot, agents, None)
+}
+
+/// [`stand_in_terminals_at`], each tab titled by `tabs` when they are given.
+fn stand_in_terminals_titled(
+    slot: &TerminalTabs,
+    agents: &[&Agent],
+    tabs: Option<WeakEntity<TabsState>>,
+) -> Rc<Recorded> {
     let recorded = Rc::new(Recorded::default());
     let names: HashMap<AgentId, String> = agents
         .iter()
@@ -135,21 +164,26 @@ pub fn stand_in_terminals_at(slot: &TerminalTabs, agents: &[&Agent]) -> Rc<Recor
     };
     *slot.borrow_mut() = Some((
         info,
-        Box::new(move |agent, slot, saved, _, cx| {
+        Box::new(move |agent, slot, saved, kind, _, cx| {
             let terminal = saved.unwrap_or_else(TerminalId::new);
             record.made.borrow_mut().push(Made {
                 agent,
                 slot,
                 saved,
                 terminal,
+                kind,
             });
             let name = names.get(&agent).cloned().unwrap_or_default();
             let title = terminal_title(&name, slot).into();
+            let tabs = tabs.clone();
             let panel = cx.new(|cx| StandIn {
                 agent,
                 slot,
                 terminal,
+                kind,
                 title,
+                tabs,
+                name,
                 focus: cx.focus_handle(),
             });
             let closed = record.clone();
@@ -168,14 +202,17 @@ pub fn stand_in_terminals(
     shell: &TabsShell,
     agents: &[&Agent],
 ) -> Rc<Recorded> {
-    let slot = cx.read(|cx| shell.shell.read(cx).center_panel().read(cx).terminal_tabs());
-    stand_in_terminals_at(&slot, agents)
+    let (slot, tabs) = cx.read(|cx| {
+        let slot = shell.shell.read(cx).center_panel().read(cx).terminal_tabs();
+        (slot, shell.state.read(cx).services().tabs.downgrade())
+    });
+    stand_in_terminals_titled(&slot, agents, Some(tabs))
 }
 
 /// What a terminal tab asked of the fake, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalCall {
-    Open(AgentId, TerminalSize),
+    Open(AgentId, TerminalSize, TerminalKind),
     Attach(AgentId, TerminalId),
     Close(AgentId, TerminalId),
 }
@@ -186,6 +223,8 @@ pub enum AttachAnswer {
     Pipe,
     /// A refusal: the daemon's code, with its status.
     Refused(u16, &'static str),
+    /// A pipe whose input waits in one place, so a test that reads none makes the socket hang.
+    Hung,
     /// A flood: an empty replay, then `chunks` chunks of 16 KiB of output, then `the end`,
     /// each ready the moment it is asked for, as from a socket a fast shell keeps full.
     Flood(usize),
@@ -215,7 +254,18 @@ impl FakeTerminals {
         self.calls()
             .into_iter()
             .filter_map(|call| match call {
-                TerminalCall::Open(agent, size) => Some((agent, size)),
+                TerminalCall::Open(agent, size, _) => Some((agent, size)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The kinds of the opens asked, in order.
+    pub fn open_kinds(&self) -> Vec<TerminalKind> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                TerminalCall::Open(_, _, kind) => Some(kind),
                 _ => None,
             })
             .collect()
@@ -303,10 +353,11 @@ impl TerminalCommands for FakeTerminals {
         &self,
         agent: AgentId,
         size: TerminalSize,
+        kind: TerminalKind,
     ) -> LocalBoxFuture<'static, Result<Terminal, LinkError>> {
         self.calls
             .borrow_mut()
-            .push(TerminalCall::Open(agent, size));
+            .push(TerminalCall::Open(agent, size, kind));
         let answer = match self.open_answers.borrow_mut().pop_front() {
             Some(Err((status, code))) => Err(refusal(status, code)),
             Some(Ok(())) | None => Ok(Terminal {
@@ -315,6 +366,7 @@ impl TerminalCommands for FakeTerminals {
                 size,
                 created_at: chrono::Utc::now(),
                 attached: false,
+                kind,
             }),
         };
         futures::future::ready(answer).boxed_local()
@@ -328,7 +380,9 @@ impl TerminalCommands for FakeTerminals {
         self.calls
             .borrow_mut()
             .push(TerminalCall::Attach(agent, terminal));
-        let answer = match self.attach_answers.borrow_mut().pop_front() {
+        let kind = self.attach_answers.borrow_mut().pop_front();
+        let hung = matches!(kind, Some(AttachAnswer::Hung));
+        let answer = match kind {
             Some(AttachAnswer::Refused(status, code)) => Err(refusal(status, code)),
             Some(AttachAnswer::Flood(chunks)) => {
                 let (input, sent) = TerminalInput::for_test();
@@ -348,9 +402,13 @@ impl TerminalCommands for FakeTerminals {
                     input,
                 })
             }
-            Some(AttachAnswer::Pipe) | None => {
+            Some(AttachAnswer::Pipe | AttachAnswer::Hung) | None => {
                 let (events, received) = unbounded();
-                let (input, sent) = TerminalInput::for_test();
+                let (input, sent) = if hung {
+                    TerminalInput::for_test_with(1)
+                } else {
+                    TerminalInput::for_test()
+                };
                 *self.events.borrow_mut() = Some(events);
                 *self.sent.borrow_mut() = Some(sent);
                 Ok(TerminalPipe {

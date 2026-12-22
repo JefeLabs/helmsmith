@@ -11,6 +11,7 @@ use gpui_kit::component::dock::{
 };
 use gpui_kit::{px, App, Axis, Pixels, Size};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
+use helmsmith_protocol::terminal::TerminalKind;
 
 use crate::model::CenterTab;
 
@@ -26,15 +27,16 @@ pub struct TabKindInfo {
     pub agent_in: fn(&PanelInfo) -> Option<AgentId>,
 }
 
-/// What a saved terminal panel names: its agent, its slot and the terminal it had.
-pub type SavedTerminal = (AgentId, u8, Option<TerminalId>);
+/// What a saved terminal panel names: its agent, its slot, the terminal it had and what it
+/// runs.
+pub type SavedTerminal = (AgentId, u8, Option<TerminalId>, TerminalKind);
 
 /// What the tabs' area knows of the terminal tab a feature registers.
 #[derive(Clone, Copy)]
 pub struct TerminalTabsInfo {
     /// The name its panels save themselves under.
     pub name: &'static str,
-    /// The agent, the slot and the saved terminal a saved panel names.
+    /// The agent, the slot, the saved terminal and the kind a saved panel names.
     pub tab_in: fn(&PanelInfo) -> Option<SavedTerminal>,
 }
 
@@ -46,8 +48,9 @@ pub(crate) struct SavedKinds<'a> {
     pub(crate) terminal: Option<&'a TerminalTabsInfo>,
 }
 
-/// A saved tab that comes back: the tab, and for a terminal the terminal it had.
-pub(crate) type SavedTab = (CenterTab, Option<TerminalId>);
+/// A saved tab that comes back: the tab, and for a terminal the terminal it had and what it
+/// runs (a shell for any other tab).
+pub(crate) type SavedTab = (CenterTab, Option<TerminalId>, TerminalKind);
 
 /// A saved arrangement, pruned to what can come back.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,14 +153,15 @@ fn kept_tab(
     present: &dyn Fn(AgentId) -> bool,
     seen: &mut HashSet<CenterTab>,
 ) -> Option<SavedTab> {
-    let (tab, terminal) = if leaf.panel_name == kinds.chat.name {
-        (CenterTab::Chat((kinds.chat.agent_in)(&leaf.info)?), None)
+    let (tab, terminal, kind) = if leaf.panel_name == kinds.chat.name {
+        let agent = (kinds.chat.agent_in)(&leaf.info)?;
+        (CenterTab::Chat(agent), None, TerminalKind::Shell)
     } else {
         let info = kinds.terminal.filter(|info| leaf.panel_name == info.name)?;
-        let (agent, slot, terminal) = (info.tab_in)(&leaf.info)?;
-        (CenterTab::Terminal { agent, slot }, terminal)
+        let (agent, slot, terminal, kind) = (info.tab_in)(&leaf.info)?;
+        (CenterTab::Terminal { agent, slot }, terminal, kind)
     };
-    (present(tab.agent()) && seen.insert(tab)).then_some((tab, terminal))
+    (present(tab.agent()) && seen.insert(tab)).then_some((tab, terminal, kind))
 }
 
 /// The layout for the area of `node`, each tab's panel made by `make`: `fitted` to `extent`,
@@ -195,7 +199,7 @@ fn build(
         }
         SavedNode::Tabs { tabs, shown } => {
             let mut group = DockLayout::tabs();
-            for (tab, _) in tabs {
+            for (tab, _, _) in tabs {
                 group = group.panel_view(make(*tab), cx);
             }
             group.active_index(*shown)
@@ -267,7 +271,7 @@ pub(crate) fn first_shown(node: &SavedNode) -> Option<CenterTab> {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
     let (tabs, shown) = groups.first()?;
-    tabs.get(*shown).map(|(tab, _)| *tab)
+    tabs.get(*shown).map(|(tab, _, _)| *tab)
 }
 
 /// The groups of `node`, depth first: each one's tabs and shown index.
@@ -548,6 +552,7 @@ mod saved_tests {
     };
     use crate::model::CenterTab;
     use helmsmith_protocol::ids::TerminalId;
+    use helmsmith_protocol::terminal::TerminalKind;
     /// A stand-in tab kind, saved as the chats' tabs are: a panel named
     /// "Chat" whose info names its agent. The tab layout knows no feature,
     /// so its tests bring their own kind.
@@ -612,7 +617,7 @@ mod saved_tests {
         SavedNode::Tabs {
             tabs: agents
                 .iter()
-                .map(|agent| (CenterTab::Chat(*agent), None))
+                .map(|agent| (CenterTab::Chat(*agent), None, TerminalKind::Shell))
                 .collect(),
             shown,
         }
@@ -824,7 +829,11 @@ mod saved_tests {
         let agent = info.get("agent")?.as_str()?.parse().ok()?;
         let slot = u8::try_from(info.get("slot")?.as_u64()?).ok()?;
         let terminal = info.get("terminal").and_then(|t| t.as_str()?.parse().ok());
-        Some((agent, slot, terminal))
+        let kind = match info.get("kind").and_then(|k| k.as_str()) {
+            Some("sidekick") => TerminalKind::Sidekick,
+            _ => TerminalKind::Shell,
+        };
+        Some((agent, slot, terminal, kind))
     }
 
     fn terminal(agent: AgentId, slot: u8, id: TerminalId) -> PanelState {
@@ -862,8 +871,12 @@ mod saved_tests {
         let node = prune_saved_in(kinds, &state, &|agent| agent == a);
         let expected = SavedNode::Tabs {
             tabs: vec![
-                (CenterTab::Chat(a), None),
-                (CenterTab::Terminal { agent: a, slot: 0 }, Some(one)),
+                (CenterTab::Chat(a), None, TerminalKind::Shell),
+                (
+                    CenterTab::Terminal { agent: a, slot: 0 },
+                    Some(one),
+                    TerminalKind::Shell,
+                ),
             ],
             shown: 1,
         };
@@ -889,10 +902,10 @@ mod saved_tests {
             children: vec![column, kept(&[d, e], 0)],
             sizes: None,
         };
-        let chats = |agents: &[AgentId]| -> Vec<(CenterTab, Option<_>)> {
+        let chats = |agents: &[AgentId]| -> Vec<(CenterTab, Option<_>, TerminalKind)> {
             agents
                 .iter()
-                .map(|agent| (CenterTab::Chat(*agent), None))
+                .map(|agent| (CenterTab::Chat(*agent), None, TerminalKind::Shell))
                 .collect()
         };
         assert_eq!(saved_tabs(&node), chats(&[a, b, c, d, e]));

@@ -13,6 +13,7 @@ pub mod events;
 pub mod feedback;
 pub mod hosts;
 pub mod intents;
+pub mod live;
 pub mod monitors;
 pub mod operations;
 pub mod plugins;
@@ -39,6 +40,7 @@ pub use api_types::{Health, PluginItemsParams};
 pub use chat::{ReplyChunk, ReplyStream, REPLY_SILENCE};
 pub use events::EventStream;
 pub use feedback::FeedbackFile;
+pub use live::LIVE_SILENCE;
 pub use monitors::{AlertFilter, AlertStates, ShapeQuery};
 #[cfg(any(test, feature = "test-support"))]
 pub use terminals::{SentFrame, SentFrames};

@@ -8,11 +8,11 @@ use std::time::Duration;
 use axum::body::Bytes;
 use helmsmith_kernel::child_env::terminal_process_env;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::{TerminalSize, MAX_FRAME_BYTES, REPLAY_BYTES};
+use helmsmith_protocol::terminal::{TerminalKind, TerminalSize, MAX_FRAME_BYTES, REPLAY_BYTES};
 use helmsmith_test_support::{pid_alive, shell_script, wait_until_ended};
 use tokio::time::{sleep, timeout, Instant};
 
-use super::{TerminalConfig, TerminalError, TerminalLimits, TerminalService};
+use super::{Launch, TerminalConfig, TerminalError, TerminalLimits, TerminalService};
 
 /// Prints its folder and its environment, then answers each line it reads.
 const ECHO: &str = "printf 'ready\\n'; printf 'dir:%s\\n' \"$(pwd -P)\"; env; \
@@ -22,6 +22,11 @@ const EXIT: &str =
     "sleep 300 & printf 'child:%s\\n' \"$!\"; printf 'ready\\n'; read -r line; exit 3";
 /// Prints without end.
 const FLOOD: &str = "while :; do printf '%01024d\\n' 0; done";
+/// A sidekick's stand-in: its folder, its arguments' count, and the names (never the values)
+/// of the sign-in variables it was given; then it ends with 3 at its first line.
+const SIDEKICK: &str = "printf 'sidekick:%s\\n' \"$(pwd -P)\"; printf 'args:%s\\n' \"$#\"; \
+                        env | cut -d= -f1 | grep -E '^(CLAUDE_|ANTHROPIC_)' | sed 's/^/var:/'; \
+                        printf 'ready\\n'; read -r line; exit 3";
 /// Never reads its input.
 const IGNORE: &str = "printf 'ready\\n'; sleep 300";
 /// Starts a job in a group of its own that keeps the terminal open, as an interactive
@@ -45,8 +50,18 @@ impl World {
     }
 
     fn with(body: &str, limits: TerminalLimits) -> Self {
+        Self::made(body, limits, None)
+    }
+
+    /// A world whose sidekick's program is a stand-in running `sidekick`.
+    fn with_sidekick(body: &str, sidekick: &str, limits: TerminalLimits) -> Self {
+        Self::made(body, limits, Some(sidekick))
+    }
+
+    fn made(body: &str, limits: TerminalLimits, sidekick: Option<&str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let shell = shell_script(&dir.path().join("shell"), body);
+        let sidekick = sidekick.map(|body| shell_script(&dir.path().join("claude"), body));
         let home = dir.path().join("person");
         let folder = dir.path().join("shop-web");
         for made in [&home, &folder] {
@@ -58,7 +73,12 @@ impl World {
             ("HELMSMITH_SECRET_CANARY__KEY", "canary-secret".into()),
         ];
         let env = terminal_process_env(snapshot.map(|(name, value)| (name.into(), value)));
-        let service = TerminalService::new(TerminalConfig { shell, env, limits });
+        let service = TerminalService::new(TerminalConfig {
+            shell,
+            env,
+            limits,
+            sidekick,
+        });
         Self { service, dir }
     }
 
@@ -67,7 +87,10 @@ impl World {
     }
 
     fn open(&self, agent: AgentId) -> TerminalId {
-        self.service.open(agent, &self.folder(), SIZE).unwrap().id
+        self.service
+            .open(agent, &self.folder(), SIZE, &Launch::Shell)
+            .unwrap()
+            .id
     }
 
     fn write(&self, agent: AgentId, id: TerminalId, text: &'static str) {
@@ -158,7 +181,10 @@ fn the_limits_are_the_wire_s() {
 async fn a_shell_starts_in_the_folder_with_no_daemon_secret() {
     let world = World::new(ECHO);
     let agent = AgentId::new();
-    let opened = world.service.open(agent, &world.folder(), SIZE).unwrap();
+    let opened = world
+        .service
+        .open(agent, &world.folder(), SIZE, &Launch::Shell)
+        .unwrap();
     assert_eq!((opened.agent_id, opened.size), (agent, SIZE));
     assert!(!opened.attached);
     assert_eq!(world.service.list(agent), std::slice::from_ref(&opened));
@@ -267,7 +293,9 @@ async fn the_limits_are_kept() {
     let world = World::with(IGNORE, limits(2, 3));
     let (mercury, venus) = (AgentId::new(), AgentId::new());
     let open = |agent| {
-        let opened = world.service.open(agent, &world.folder(), SIZE);
+        let opened = world
+            .service
+            .open(agent, &world.folder(), SIZE, &Launch::Shell);
         opened.map(|terminal| terminal.id)
     };
     let first = open(mercury).unwrap();
@@ -280,10 +308,15 @@ async fn the_limits_are_kept() {
     assert_eq!(listed, [first, second], "oldest first");
 
     let gone = world.dir.path().join("gone");
-    let refused = world.service.open(venus, &gone, SIZE).unwrap_err();
+    let refused = world
+        .service
+        .open(venus, &gone, SIZE, &Launch::Shell)
+        .unwrap_err();
     assert_eq!(refused, TerminalError::FolderGone);
     let flat = TerminalSize { cols: 0, rows: 24 };
-    let refused = world.service.open(venus, &world.folder(), flat);
+    let refused = world
+        .service
+        .open(venus, &world.folder(), flat, &Launch::Shell);
     assert_eq!(refused.unwrap_err(), TerminalError::InvalidSize);
 
     // An agent's own limit is over once its terminal is closed.
@@ -410,7 +443,9 @@ async fn a_job_that_keeps_the_pty_keeps_its_session_counted() {
     assert!(world.service.list(agent).is_empty());
     assert!(pid_alive(job.0), "the person detached it");
     if cfg!(target_os = "linux") {
-        let refused = world.service.open(agent, &world.folder(), SIZE);
+        let refused = world
+            .service
+            .open(agent, &world.folder(), SIZE, &Launch::Shell);
         assert_eq!(refused.unwrap_err(), TerminalError::Limit);
     }
     drop(job);
@@ -471,7 +506,8 @@ async fn no_terminal_opens_while_a_program_starts() {
     let starting = helmsmith_kernel::process::starting();
     let service = world.service.clone();
     let folder = world.folder();
-    let opening = tokio::task::spawn_blocking(move || service.open(agent, &folder, SIZE));
+    let opening =
+        tokio::task::spawn_blocking(move || service.open(agent, &folder, SIZE, &Launch::Shell));
     sleep(Duration::from_millis(300)).await;
     assert!(
         !opening.is_finished(),
@@ -521,7 +557,7 @@ async fn a_folder_gone_at_the_start_never_starts_the_shell_elsewhere() {
     let agent = AgentId::new();
     let folder = world.folder();
     crate::session::remove_before_spawn(&folder);
-    let refused = world.service.open(agent, &folder, SIZE);
+    let refused = world.service.open(agent, &folder, SIZE, &Launch::Shell);
     assert_eq!(refused.unwrap_err(), TerminalError::FolderGone);
     assert!(world.service.list(agent).is_empty());
     sleep(Duration::from_millis(500)).await;
@@ -540,8 +576,82 @@ async fn no_terminal_opens_once_the_daemon_stops() {
     let agent = AgentId::new();
     world.open(agent);
     timeout(PATIENCE, world.service.shutdown()).await.unwrap();
-    let refused = world.service.open(agent, &world.folder(), SIZE);
+    let refused = world
+        .service
+        .open(agent, &world.folder(), SIZE, &Launch::Shell);
     assert_eq!(refused.unwrap_err(), TerminalError::Stopping);
     assert_eq!(TerminalError::Stopping.code(), "terminals_unavailable");
     assert!(world.service.list(agent).is_empty());
+}
+
+/// A sidekick's environment: the shell's, with what the runtime's Claude Code sign-in
+/// resolves to.
+fn sign_in(world: &World) -> Launch {
+    let mut env = world.service.process_env();
+    env.push(("CLAUDE_CONFIG_DIR".into(), "/scratch/claude-config".into()));
+    Launch::Sidekick { env }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sidekick_runs_its_program_in_the_folder_with_its_sign_in() {
+    let world = World::with_sidekick(ECHO, SIDEKICK, TerminalLimits::default());
+    let agent = AgentId::new();
+    let opened = world
+        .service
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
+        .unwrap();
+    assert_eq!(opened.kind, TerminalKind::Sidekick);
+    let text = world.ring_with(agent, opened.id, "ready").await;
+    let real = std::fs::canonicalize(world.folder()).unwrap();
+    assert!(
+        text.contains(&format!("sidekick:{}", real.display())),
+        "{text}"
+    );
+    assert!(text.contains("args:0"), "a fresh session: no argument");
+    assert!(text.contains("var:CLAUDE_CONFIG_DIR"), "its sign-in");
+    assert_eq!(world.service.list(agent)[0].kind, TerminalKind::Sidekick);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_never_gets_the_sidekick_s_sign_in() {
+    let world = World::with_sidekick(ECHO, SIDEKICK, TerminalLimits::default());
+    let agent = AgentId::new();
+    world
+        .service
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
+        .unwrap();
+    let shell = world.open(agent);
+    world.write(agent, shell, "done\r");
+    let text = world.ring_with(agent, shell, "got:done").await;
+    assert!(!text.contains("CLAUDE_CONFIG_DIR"), "{text}");
+    assert_eq!(world.service.list(agent)[1].kind, TerminalKind::Shell);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_with_no_sidekick_program_refuses_one() {
+    let world = World::new(ECHO);
+    let refused = world
+        .service
+        .open(AgentId::new(), &world.folder(), SIZE, &sign_in(&world))
+        .unwrap_err();
+    assert_eq!(refused, TerminalError::SidekickUnavailable);
+    assert_eq!(refused.code(), "sidekick_unavailable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sidekick_counts_against_the_agent_s_four() {
+    let world = World::with_sidekick(IGNORE, SIDEKICK, TerminalLimits::default());
+    let agent = AgentId::new();
+    for _ in 0..3 {
+        world.open(agent);
+    }
+    world
+        .service
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
+        .unwrap();
+    let refused = world
+        .service
+        .open(agent, &world.folder(), SIZE, &sign_in(&world))
+        .unwrap_err();
+    assert_eq!(refused, TerminalError::AgentLimit);
 }

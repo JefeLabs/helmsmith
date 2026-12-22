@@ -30,9 +30,9 @@ pub const KEY_CONTEXT: &str = "Terminal";
 pub const FIND_CONTEXT: &str = "TerminalFind";
 
 /// Binds the terminal's keys: copy, paste and find; the find bar's keys; the scrollback's
-/// paging; and `ctrl-w`, `ctrl-b`, `tab` and `shift-tab` left to the shell inside the
-/// terminal, where the app's own bindings (on Linux) and the toolkit's focus moves would take
-/// them. Called once at the app's start.
+/// paging; and `ctrl-w`, `ctrl-b`, `tab`, `shift-tab` and `escape` left to the shell inside
+/// the terminal, where the app's own bindings (on Linux; Escape's end of a zoom anywhere) and
+/// the toolkit's focus moves would take them. Called once at the app's start.
 pub fn init(cx: &mut App) {
     let [copy, paste, find] = if cfg!(target_os = "macos") {
         ["cmd-c", "cmd-v", "cmd-f"]
@@ -49,6 +49,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-b", NoAction, Some(KEY_CONTEXT)),
         KeyBinding::new("tab", NoAction, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-tab", NoAction, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", NoAction, Some(KEY_CONTEXT)),
         KeyBinding::new("enter", FindNext, Some(FIND_CONTEXT)),
         KeyBinding::new("shift-enter", FindPrevious, Some(FIND_CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(FIND_CONTEXT)),

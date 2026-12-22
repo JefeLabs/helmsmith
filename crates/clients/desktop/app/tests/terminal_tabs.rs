@@ -27,6 +27,7 @@ use helmsmith_desktop_app::app::tabs::SharedHost;
 use helmsmith_desktop_app::app::views::chat_panel::chat_content_id;
 use helmsmith_desktop_app::ShellOptions as AppShellOptions;
 use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::terminal::TerminalKind;
 
 /// How long the shell waits after a change before it writes the layout.
 const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -36,7 +37,31 @@ fn opens(agent: &Agent, slot: u8) -> Action {
     Action::OpenTerminal {
         agent: agent.id,
         slot,
+        kind: TerminalKind::Shell,
     }
+}
+
+/// The action that opens a sidekick in `agent`'s terminal tab number `slot`.
+fn opens_sidekick(agent: &Agent, slot: u8) -> Action {
+    Action::OpenTerminal {
+        agent: agent.id,
+        slot,
+        kind: TerminalKind::Sidekick,
+    }
+}
+
+/// What `shell`'s tabs say of `agent`: whether it has a sidekick open, and `tab`'s kind.
+fn kinds(
+    cx: &TestAppContext,
+    shell: &TabsShell,
+    agent: &Agent,
+    tab: CenterTab,
+) -> (bool, TerminalKind) {
+    cx.read(|cx| {
+        let state = shell.state.read(cx);
+        let tabs = state.services().tabs.read(cx);
+        (tabs.has_sidekick(agent.id), tabs.terminal_kind(tab))
+    })
 }
 
 /// `agent`'s terminal tab number `slot`.
@@ -192,6 +217,7 @@ fn a_terminal_tab_comes_back_after_a_restart_with_its_saved_terminal(cx: &mut Te
             slot: 0,
             saved: Some(first),
             terminal: first,
+            kind: TerminalKind::Shell,
         }]
     );
     assert_eq!(active_tab(cx, &again), Some(terminal(&mercury, 0)));
@@ -324,4 +350,75 @@ fn next_tab_moves_between_a_chat_and_its_terminal(cx: &mut TestAppContext) {
     next(cx);
     assert_eq!(active_tab(cx, &shell), Some(terminal(&mercury, 0)));
     assert_eq!(shell.text(cx), "[Mercury,Terminal · Mercury*]");
+}
+
+#[gpui_kit::test]
+fn a_sidekick_tab_is_titled_and_kept_by_its_kind(cx: &mut TestAppContext) {
+    let mercury = agent("Mercury");
+    let (shell, recorded) = shell_of(cx, &[&mercury]);
+    shell.dispatch(cx, opens(&mercury, 0));
+    shell.dispatch(cx, opens_sidekick(&mercury, 1));
+    shell.dispatch(cx, opens_sidekick(&mercury, 2));
+    assert_eq!(
+        shell.text(cx),
+        "[Terminal · Mercury,Sidekick · Mercury,Sidekick 2 · Mercury*]"
+    );
+    let made: Vec<TerminalKind> = recorded.made().iter().map(|made| made.kind).collect();
+    use TerminalKind::{Shell, Sidekick};
+    assert_eq!(made, [Shell, Sidekick, Sidekick]);
+    assert_eq!(
+        kinds(cx, &shell, &mercury, terminal(&mercury, 1)),
+        (true, Sidekick)
+    );
+    assert_eq!(kinds(cx, &shell, &mercury, terminal(&mercury, 0)).1, Shell);
+
+    // Opened again as a shell, an open sidekick is shown as it is.
+    shell.dispatch(cx, opens(&mercury, 1));
+    assert_eq!(
+        kinds(cx, &shell, &mercury, terminal(&mercury, 1)).1,
+        Sidekick
+    );
+    assert_eq!(recorded.made().len(), 3, "nothing new is made");
+
+    // The rank follows the open sidekicks, not the slot.
+    shell.dispatch(cx, Action::CloseTab(terminal(&mercury, 1)));
+    assert_eq!(shell.text(cx), "[Terminal · Mercury*,Sidekick · Mercury]");
+    shell.dispatch(cx, Action::CloseTab(terminal(&mercury, 2)));
+    assert_eq!(
+        kinds(cx, &shell, &mercury, terminal(&mercury, 2)),
+        (false, Shell)
+    );
+
+    // A slot a sidekick had opens as what it is asked for.
+    shell.dispatch(cx, opens(&mercury, 1));
+    assert_eq!(kinds(cx, &shell, &mercury, terminal(&mercury, 1)).1, Shell);
+    assert_eq!(shell.text(cx), "[Terminal · Mercury,Terminal 2 · Mercury*]");
+}
+
+#[gpui_kit::test]
+fn a_saved_sidekick_comes_back_as_one(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
+    let mercury = agent("Mercury");
+    let (shell, _) = open_over(cx, home.path(), &[&mercury], &[&mercury]);
+    shell.dispatch(cx, opens(&mercury, 0));
+    shell.dispatch(cx, opens_sidekick(&mercury, 1));
+    saved(cx);
+    close(cx, shell);
+
+    let (again, recorded) = open_over(cx, home.path(), &[&mercury], &[&mercury]);
+    assert_eq!(again.text(cx), "[Terminal · Mercury,Sidekick · Mercury*]");
+    let made: Vec<(u8, TerminalKind)> = recorded
+        .made()
+        .iter()
+        .map(|made| (made.slot, made.kind))
+        .collect();
+    assert_eq!(
+        made,
+        [(0, TerminalKind::Shell), (1, TerminalKind::Sidekick)]
+    );
+    let sidekick = terminal(&mercury, 1);
+    assert_eq!(
+        kinds(cx, &again, &mercury, sidekick),
+        (true, TerminalKind::Sidekick)
+    );
 }

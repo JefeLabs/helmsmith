@@ -18,7 +18,7 @@ use common::ui::agent;
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
     panel_handle, register_panel, BasePanel as _, DockArea, DockAreaState, DockEvent,
-    DockPlacement, InsertTarget, NodeId, PanelInfo, PanelState,
+    DockPlacement, InsertTarget, NodeId, Panel as _, PanelInfo, PanelState,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window};
@@ -146,8 +146,14 @@ fn a_chat_panel_saves_its_agent_under_chat(cx: &mut TestAppContext) {
     let agents: Vec<Option<AgentId>> = found.iter().map(saved_agent).collect();
     assert_eq!(agents, vec![Some(mercury.id), Some(venus.id)]);
 
-    let zoomable = cx.read(|cx| panel(&scene, &mercury).read(cx).zoomable(cx));
-    assert!(!zoomable, "a chat panel never zooms");
+    // A chat zooms to fill the window (cmd-shift-enter); the strip draws the control, so
+    // the panel offers none of its own.
+    let (zoomable, control) = cx.read(|cx| {
+        let chat = panel(&scene, &mercury).read(cx);
+        (chat.zoomable(cx), chat.zoom_control(cx))
+    });
+    assert!(zoomable, "a chat panel zooms");
+    assert!(control.is_none(), "with no zoom control of its own");
 }
 
 #[gpui_kit::test]

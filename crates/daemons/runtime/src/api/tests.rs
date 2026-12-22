@@ -1146,6 +1146,7 @@ mod every_route {
         ("GET", "/v1/settings/operation-caps"),
         ("PUT", "/v1/settings/operation-caps"),
         ("GET", "/v1/events"),
+        ("GET", "/v1/live"),
     ];
 
     /// A daemon's state with nothing in it, its home under `tmp`: no
@@ -1226,6 +1227,7 @@ mod every_route {
             flows: None,
             flow_runs: None,
             terminals: None,
+            live: None,
             skill_packs: None,
             artifacts: None,
             tasks,
@@ -1234,6 +1236,40 @@ mod every_route {
             ws_clients: Arc::new(AtomicUsize::new(0)),
             started_at: Instant::now(),
         }
+    }
+
+    /// The live socket takes its token from the header only: over the HTTPS
+    /// listener, a token in its address is refused before any upgrade.
+    #[tokio::test]
+    async fn the_https_listener_refuses_a_query_token_on_the_live_socket() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        use crate::tls::harness::{connect_13, limits, serve_app, TOKEN as LISTENER_TOKEN};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (port, fingerprint, _slots) =
+            serve_app(https_router(state(tmp.path()).await), limits(4)).await;
+        let mut tls = connect_13(port, &fingerprint).await;
+        let request = format!(
+            "GET /v1/live?token={LISTENER_TOKEN} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Upgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        tls.write_all(request.as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            let read = tokio::time::timeout(WAIT, tls.read(&mut byte))
+                .await
+                .unwrap_or_else(|_| panic!("no answer"))
+                .unwrap();
+            if read == 0 {
+                break;
+            }
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head);
+        assert!(head.starts_with("HTTP/1.1 401"), "{head}");
     }
 
     /// The `error` code of an answer's JSON body, or `-` when it has none.

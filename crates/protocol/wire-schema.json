@@ -1,5 +1,5 @@
 {
-  "protocol": 31,
+  "protocol": 33,
   "routes": [
     {
       "method": "POST",
@@ -320,6 +320,10 @@
     {
       "method": "GET",
       "path": "/v1/limits"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/live"
     },
     {
       "method": "GET",
@@ -5480,6 +5484,32 @@
           ],
           "type": "string"
         },
+        "EnumValue": {
+          "description": "One value of an enum field, in its declared order.",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "type": "object"
+        },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",
           "properties": {
@@ -5612,6 +5642,81 @@
             "values"
           ],
           "type": "object"
+        },
+        "LiveField": {
+          "description": "One field a source declares.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "sortable": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "$ref": "#/$defs/LiveFieldType"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Unit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "values": {
+              "description": "An enum's values, in order.",
+              "items": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type"
+          ],
+          "type": "object"
+        },
+        "LiveFieldType": {
+          "description": "The type of a source's field.",
+          "oneOf": [
+            {
+              "enum": [
+                "text",
+                "number",
+                "bool",
+                "enum"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "datetime",
+              "description": "Sent as RFC 3339 text.",
+              "type": "string"
+            },
+            {
+              "const": "link",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "ref",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "tags",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            }
+          ]
         },
         "MissingCommand": {
           "description": "A command a plugin needs, and how the user can get it.",
@@ -5983,6 +6088,22 @@
             }
           ]
         },
+        "OrderKey": {
+          "description": "One key of an order: a field, rising unless `descending`.",
+          "properties": {
+            "descending": {
+              "default": false,
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "type": "object"
+        },
         "PluginState": {
           "description": "Where a plugin stands. On the wire: `{\"kind\": \"<snake_case state>\", ...}`.",
           "oneOf": [
@@ -6309,6 +6430,26 @@
           ],
           "type": "object"
         },
+        "Shape": {
+          "description": "What one update of a source is, and what its window holds.",
+          "oneOf": [
+            {
+              "const": "rows",
+              "description": "Rows by key, kept in the declared order.",
+              "type": "string"
+            },
+            {
+              "const": "points",
+              "description": "A time and one number for each field; each field is a series.",
+              "type": "string"
+            },
+            {
+              "const": "entries",
+              "description": "A time and typed fields, appended.",
+              "type": "string"
+            }
+          ]
+        },
         "ShapeInfo": {
           "description": "A shape of the vocabulary, and the roles its resource's fields must have.",
           "properties": {
@@ -6343,6 +6484,89 @@
             "dir"
           ],
           "type": "object"
+        },
+        "SourceDecl": {
+          "description": "A live source as the catalog lists it.",
+          "properties": {
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/LiveField"
+              },
+              "type": "array"
+            },
+            "id": {
+              "description": "`<owner>:<name>`, the owner set by the daemon.",
+              "type": "string"
+            },
+            "key": {
+              "description": "Rows: the name of the key, which is never one of `fields`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "live": {
+              "description": "Whether it may be watched live.",
+              "type": "boolean"
+            },
+            "order": {
+              "description": "Rows: the window's order.",
+              "items": {
+                "$ref": "#/$defs/OrderKey"
+              },
+              "type": "array"
+            },
+            "rate": {
+              "description": "The most updates a second it expects.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shape": {
+              "$ref": "#/$defs/Shape"
+            },
+            "time": {
+              "description": "Points and entries: the name of the time, which is never one of\n`fields`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "label",
+            "shape",
+            "live",
+            "fields",
+            "rate"
+          ],
+          "type": "object"
+        },
+        "Tone": {
+          "description": "How an enum's value is shown.",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "info",
+            "neutral"
+          ],
+          "type": "string"
+        },
+        "Unit": {
+          "description": "What a number counts.",
+          "enum": [
+            "percent",
+            "bytes",
+            "count",
+            "tokens",
+            "seconds"
+          ],
+          "type": "string"
         },
         "ViewInfo": {
           "description": "How a tool shows one resource.",
@@ -6440,6 +6664,14 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "live_sources": {
+          "default": [],
+          "description": "The live sources of this daemon. An older client ignores them.",
+          "items": {
+            "$ref": "#/$defs/SourceDecl"
+          },
+          "type": "array"
         },
         "monitors": {
           "default": [],
@@ -10372,6 +10604,47 @@
       ],
       "title": "EntryKind",
       "type": "string"
+    },
+    "EnumValue": {
+      "$defs": {
+        "Tone": {
+          "description": "How an enum's value is shown.",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "info",
+            "neutral"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One value of an enum field, in its declared order.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "title": "EnumValue",
+      "type": "object"
     },
     "ErrorBody": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -27731,6 +28004,712 @@
       "title": "ListMessagesQuery",
       "type": "object"
     },
+    "LiveBatch": {
+      "$defs": {
+        "LivePoints": {
+          "description": "Points: the times in milliseconds, and the series in the order of\n`columns`.",
+          "properties": {
+            "series": {
+              "items": {
+                "$ref": "#/$defs/LiveSeries"
+              },
+              "type": "array"
+            },
+            "t": {
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "t",
+            "series"
+          ],
+          "type": "object"
+        },
+        "LiveSeries": {
+          "description": "One series of points: its low and its high at each time. A point that was\nnot thinned has its low equal to its high; a value that could not be read\nis `null`.",
+          "properties": {
+            "hi": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "lo": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "lo",
+            "hi"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What changed in a subscription's window since its last frame. Rows: `gone`\nfirst, then `rows`, then `order`.",
+      "properties": {
+        "entries": {
+          "items": {
+            "items": true,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "gone": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "order": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "points": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LivePoints"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "items": {
+            "items": true,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "Entries that were not sent.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sub": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thinned": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sub"
+      ],
+      "title": "LiveBatch",
+      "type": "object"
+    },
+    "LiveClientFrame": {
+      "$defs": {
+        "LiveSubscription": {
+          "description": "One entry of a `subscribe`.",
+          "properties": {
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "filter": true,
+            "sort": {
+              "items": {
+                "$ref": "#/$defs/OrderKey"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "sub": {
+              "description": "The host's number for it, rising on each socket.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window": {
+              "$ref": "#/$defs/LiveWindow"
+            }
+          },
+          "required": [
+            "sub",
+            "source",
+            "fields",
+            "window"
+          ],
+          "type": "object"
+        },
+        "LiveWindow": {
+          "description": "What a subscription's window holds: `{\"rows\":200}`, `{\"points\":5000}`,\n`{\"seconds\":600}` or `{\"entries\":500}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "The first rows in the declared order.",
+              "properties": {
+                "rows": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "rows"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The newest points of each series.",
+              "properties": {
+                "points": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "points"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The points of the last seconds.",
+              "properties": {
+                "seconds": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "seconds"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The newest entries.",
+              "properties": {
+                "entries": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "entries"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "OrderKey": {
+          "description": "One key of an order: a field, rising unless `descending`.",
+          "properties": {
+            "descending": {
+              "default": false,
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A text frame the host sends on the live socket.",
+      "oneOf": [
+        {
+          "properties": {
+            "subs": {
+              "items": {
+                "$ref": "#/$defs/LiveSubscription"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "subscribe",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "subs"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "subs": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "unsubscribe",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "subs"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "LiveClientFrame"
+    },
+    "LiveCode": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a subscription was refused, is stale or ended.",
+      "enum": [
+        "unknown_source",
+        "not_live",
+        "unknown_field",
+        "bad_filter",
+        "bad_sort",
+        "shape_mismatch",
+        "window_too_large",
+        "too_many_subscriptions",
+        "duplicate_sub",
+        "source_paused",
+        "source_too_fast",
+        "reset_budget",
+        "source_gone",
+        "daemon_stopping"
+      ],
+      "title": "LiveCode",
+      "type": "string"
+    },
+    "LiveColumn": {
+      "$defs": {
+        "EnumValue": {
+          "description": "One value of an enum field, in its declared order.",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "type": "object"
+        },
+        "LiveFieldType": {
+          "description": "The type of a source's field.",
+          "oneOf": [
+            {
+              "enum": [
+                "text",
+                "number",
+                "bool",
+                "enum"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "datetime",
+              "description": "Sent as RFC 3339 text.",
+              "type": "string"
+            },
+            {
+              "const": "link",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "ref",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "tags",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            }
+          ]
+        },
+        "Tone": {
+          "description": "How an enum's value is shown.",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "info",
+            "neutral"
+          ],
+          "type": "string"
+        },
+        "Unit": {
+          "description": "What a number counts.",
+          "enum": [
+            "percent",
+            "bytes",
+            "count",
+            "tokens",
+            "seconds"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A column of a reset: one asked field. A rows key and a time are not\ncolumns.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/LiveFieldType"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "values": {
+          "items": {
+            "$ref": "#/$defs/EnumValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "type"
+      ],
+      "title": "LiveColumn",
+      "type": "object"
+    },
+    "LiveData": {
+      "$defs": {
+        "LivePoints": {
+          "description": "Points: the times in milliseconds, and the series in the order of\n`columns`.",
+          "properties": {
+            "series": {
+              "items": {
+                "$ref": "#/$defs/LiveSeries"
+              },
+              "type": "array"
+            },
+            "t": {
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "t",
+            "series"
+          ],
+          "type": "object"
+        },
+        "LiveSeries": {
+          "description": "One series of points: its low and its high at each time. A point that was\nnot thinned has its low equal to its high; a value that could not be read\nis `null`.",
+          "properties": {
+            "hi": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "lo": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "lo",
+            "hi"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a reset holds, by shape.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Each row is its key, then its values in the order of `columns`.",
+          "properties": {
+            "rows": {
+              "items": {
+                "items": true,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "points": {
+              "$ref": "#/$defs/LivePoints"
+            }
+          },
+          "required": [
+            "points"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Each entry is its time, then its values in the order of `columns`.",
+          "properties": {
+            "entries": {
+              "items": {
+                "items": true,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "LiveData"
+    },
+    "LiveField": {
+      "$defs": {
+        "EnumValue": {
+          "description": "One value of an enum field, in its declared order.",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "type": "object"
+        },
+        "LiveFieldType": {
+          "description": "The type of a source's field.",
+          "oneOf": [
+            {
+              "enum": [
+                "text",
+                "number",
+                "bool",
+                "enum"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "datetime",
+              "description": "Sent as RFC 3339 text.",
+              "type": "string"
+            },
+            {
+              "const": "link",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "ref",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "tags",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            }
+          ]
+        },
+        "Tone": {
+          "description": "How an enum's value is shown.",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "info",
+            "neutral"
+          ],
+          "type": "string"
+        },
+        "Unit": {
+          "description": "What a number counts.",
+          "enum": [
+            "percent",
+            "bytes",
+            "count",
+            "tokens",
+            "seconds"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One field a source declares.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "sortable": {
+          "default": false,
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/LiveFieldType"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "values": {
+          "description": "An enum's values, in order.",
+          "items": {
+            "$ref": "#/$defs/EnumValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "type"
+      ],
+      "title": "LiveField",
+      "type": "object"
+    },
+    "LiveFieldType": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The type of a source's field.",
+      "oneOf": [
+        {
+          "enum": [
+            "text",
+            "number",
+            "bool",
+            "enum"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "datetime",
+          "description": "Sent as RFC 3339 text.",
+          "type": "string"
+        },
+        {
+          "const": "link",
+          "description": "Read on request only, never watched live.",
+          "type": "string"
+        },
+        {
+          "const": "ref",
+          "description": "Read on request only, never watched live.",
+          "type": "string"
+        },
+        {
+          "const": "tags",
+          "description": "Read on request only, never watched live.",
+          "type": "string"
+        }
+      ],
+      "title": "LiveFieldType"
+    },
     "LiveKind": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "The kinds of part that stream live before their row.",
@@ -27740,6 +28719,1008 @@
       ],
       "title": "LiveKind",
       "type": "string"
+    },
+    "LivePoints": {
+      "$defs": {
+        "LiveSeries": {
+          "description": "One series of points: its low and its high at each time. A point that was\nnot thinned has its low equal to its high; a value that could not be read\nis `null`.",
+          "properties": {
+            "hi": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "lo": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "lo",
+            "hi"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Points: the times in milliseconds, and the series in the order of\n`columns`.",
+      "properties": {
+        "series": {
+          "items": {
+            "$ref": "#/$defs/LiveSeries"
+          },
+          "type": "array"
+        },
+        "t": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "t",
+        "series"
+      ],
+      "title": "LivePoints",
+      "type": "object"
+    },
+    "LiveReset": {
+      "$defs": {
+        "EnumValue": {
+          "description": "One value of an enum field, in its declared order.",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "type": "object"
+        },
+        "LiveColumn": {
+          "description": "A column of a reset: one asked field. A rows key and a time are not\ncolumns.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "$ref": "#/$defs/LiveFieldType"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Unit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "values": {
+              "items": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type"
+          ],
+          "type": "object"
+        },
+        "LiveFieldType": {
+          "description": "The type of a source's field.",
+          "oneOf": [
+            {
+              "enum": [
+                "text",
+                "number",
+                "bool",
+                "enum"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "datetime",
+              "description": "Sent as RFC 3339 text.",
+              "type": "string"
+            },
+            {
+              "const": "link",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "ref",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "tags",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            }
+          ]
+        },
+        "LivePoints": {
+          "description": "Points: the times in milliseconds, and the series in the order of\n`columns`.",
+          "properties": {
+            "series": {
+              "items": {
+                "$ref": "#/$defs/LiveSeries"
+              },
+              "type": "array"
+            },
+            "t": {
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "t",
+            "series"
+          ],
+          "type": "object"
+        },
+        "LiveSeries": {
+          "description": "One series of points: its low and its high at each time. A point that was\nnot thinned has its low equal to its high; a value that could not be read\nis `null`.",
+          "properties": {
+            "hi": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "lo": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "lo",
+            "hi"
+          ],
+          "type": "object"
+        },
+        "Tone": {
+          "description": "How an enum's value is shown.",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "info",
+            "neutral"
+          ],
+          "type": "string"
+        },
+        "Unit": {
+          "description": "What a number counts.",
+          "enum": [
+            "percent",
+            "bytes",
+            "count",
+            "tokens",
+            "seconds"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A subscription's whole window, which replaces whatever the host held.",
+      "oneOf": [
+        {
+          "description": "Each row is its key, then its values in the order of `columns`.",
+          "properties": {
+            "rows": {
+              "items": {
+                "items": true,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "points": {
+              "$ref": "#/$defs/LivePoints"
+            }
+          },
+          "required": [
+            "points"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Each entry is its time, then its values in the order of `columns`.",
+          "properties": {
+            "entries": {
+              "items": {
+                "items": true,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/LiveColumn"
+          },
+          "type": "array"
+        },
+        "cut": {
+          "description": "The window did not fit in one frame and was cut.",
+          "type": "boolean"
+        },
+        "order": {
+          "description": "Rows: the keys of the window, in order.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sub": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thinned": {
+          "description": "Some bucket holds more than one point.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sub",
+        "columns"
+      ],
+      "title": "LiveReset",
+      "type": "object"
+    },
+    "LiveSeries": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One series of points: its low and its high at each time. A point that was\nnot thinned has its low equal to its high; a value that could not be read\nis `null`.",
+      "properties": {
+        "hi": {
+          "items": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        },
+        "lo": {
+          "items": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lo",
+        "hi"
+      ],
+      "title": "LiveSeries",
+      "type": "object"
+    },
+    "LiveServerFrame": {
+      "$defs": {
+        "EnumValue": {
+          "description": "One value of an enum field, in its declared order.",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "type": "object"
+        },
+        "LiveBatch": {
+          "description": "What changed in a subscription's window since its last frame. Rows: `gone`\nfirst, then `rows`, then `order`.",
+          "properties": {
+            "entries": {
+              "items": {
+                "items": true,
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "gone": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "order": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "points": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LivePoints"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rows": {
+              "items": {
+                "items": true,
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "skipped": {
+              "description": "Entries that were not sent.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sub": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "thinned": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sub"
+          ],
+          "type": "object"
+        },
+        "LiveCode": {
+          "description": "Why a subscription was refused, is stale or ended.",
+          "enum": [
+            "unknown_source",
+            "not_live",
+            "unknown_field",
+            "bad_filter",
+            "bad_sort",
+            "shape_mismatch",
+            "window_too_large",
+            "too_many_subscriptions",
+            "duplicate_sub",
+            "source_paused",
+            "source_too_fast",
+            "reset_budget",
+            "source_gone",
+            "daemon_stopping"
+          ],
+          "type": "string"
+        },
+        "LiveColumn": {
+          "description": "A column of a reset: one asked field. A rows key and a time are not\ncolumns.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "$ref": "#/$defs/LiveFieldType"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Unit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "values": {
+              "items": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type"
+          ],
+          "type": "object"
+        },
+        "LiveFieldType": {
+          "description": "The type of a source's field.",
+          "oneOf": [
+            {
+              "enum": [
+                "text",
+                "number",
+                "bool",
+                "enum"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "datetime",
+              "description": "Sent as RFC 3339 text.",
+              "type": "string"
+            },
+            {
+              "const": "link",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "ref",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "tags",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            }
+          ]
+        },
+        "LivePoints": {
+          "description": "Points: the times in milliseconds, and the series in the order of\n`columns`.",
+          "properties": {
+            "series": {
+              "items": {
+                "$ref": "#/$defs/LiveSeries"
+              },
+              "type": "array"
+            },
+            "t": {
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "t",
+            "series"
+          ],
+          "type": "object"
+        },
+        "LiveReset": {
+          "description": "A subscription's whole window, which replaces whatever the host held.",
+          "oneOf": [
+            {
+              "description": "Each row is its key, then its values in the order of `columns`.",
+              "properties": {
+                "rows": {
+                  "items": {
+                    "items": true,
+                    "type": "array"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "rows"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "points": {
+                  "$ref": "#/$defs/LivePoints"
+                }
+              },
+              "required": [
+                "points"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Each entry is its time, then its values in the order of `columns`.",
+              "properties": {
+                "entries": {
+                  "items": {
+                    "items": true,
+                    "type": "array"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "entries"
+              ],
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "columns": {
+              "items": {
+                "$ref": "#/$defs/LiveColumn"
+              },
+              "type": "array"
+            },
+            "cut": {
+              "description": "The window did not fit in one frame and was cut.",
+              "type": "boolean"
+            },
+            "order": {
+              "description": "Rows: the keys of the window, in order.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "sub": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "thinned": {
+              "description": "Some bucket holds more than one point.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sub",
+            "columns"
+          ],
+          "type": "object"
+        },
+        "LiveSeries": {
+          "description": "One series of points: its low and its high at each time. A point that was\nnot thinned has its low equal to its high; a value that could not be read\nis `null`.",
+          "properties": {
+            "hi": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "lo": {
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "lo",
+            "hi"
+          ],
+          "type": "object"
+        },
+        "LiveState": {
+          "description": "A subscription's state.",
+          "oneOf": [
+            {
+              "enum": [
+                "live"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "stale",
+              "description": "What the host holds may be old.",
+              "type": "string"
+            },
+            {
+              "const": "ended",
+              "description": "Nothing more comes.",
+              "type": "string"
+            },
+            {
+              "const": "refused",
+              "description": "The subscription was not taken.",
+              "type": "string"
+            }
+          ]
+        },
+        "Tone": {
+          "description": "How an enum's value is shown.",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "info",
+            "neutral"
+          ],
+          "type": "string"
+        },
+        "Unit": {
+          "description": "What a number counts.",
+          "enum": [
+            "percent",
+            "bytes",
+            "count",
+            "tokens",
+            "seconds"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A text frame the daemon sends on the live socket.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LiveReset",
+          "properties": {
+            "type": {
+              "const": "reset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/LiveBatch",
+          "properties": {
+            "type": {
+              "const": "batch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LiveCode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/LiveState"
+            },
+            "sub": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "state",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sub",
+            "state"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "LiveServerFrame"
+    },
+    "LiveState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A subscription's state.",
+      "oneOf": [
+        {
+          "enum": [
+            "live"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "stale",
+          "description": "What the host holds may be old.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "Nothing more comes.",
+          "type": "string"
+        },
+        {
+          "const": "refused",
+          "description": "The subscription was not taken.",
+          "type": "string"
+        }
+      ],
+      "title": "LiveState"
+    },
+    "LiveSubscription": {
+      "$defs": {
+        "LiveWindow": {
+          "description": "What a subscription's window holds: `{\"rows\":200}`, `{\"points\":5000}`,\n`{\"seconds\":600}` or `{\"entries\":500}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "The first rows in the declared order.",
+              "properties": {
+                "rows": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "rows"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The newest points of each series.",
+              "properties": {
+                "points": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "points"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The points of the last seconds.",
+              "properties": {
+                "seconds": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "seconds"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The newest entries.",
+              "properties": {
+                "entries": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "entries"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "OrderKey": {
+          "description": "One key of an order: a field, rising unless `descending`.",
+          "properties": {
+            "descending": {
+              "default": false,
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One entry of a `subscribe`.",
+      "properties": {
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "filter": true,
+        "sort": {
+          "items": {
+            "$ref": "#/$defs/OrderKey"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "sub": {
+          "description": "The host's number for it, rising on each socket.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "window": {
+          "$ref": "#/$defs/LiveWindow"
+        }
+      },
+      "required": [
+        "sub",
+        "source",
+        "fields",
+        "window"
+      ],
+      "title": "LiveSubscription",
+      "type": "object"
+    },
+    "LiveWindow": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a subscription's window holds: `{\"rows\":200}`, `{\"points\":5000}`,\n`{\"seconds\":600}` or `{\"entries\":500}`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The first rows in the declared order.",
+          "properties": {
+            "rows": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The newest points of each series.",
+          "properties": {
+            "points": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "points"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The points of the last seconds.",
+          "properties": {
+            "seconds": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "seconds"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The newest entries.",
+          "properties": {
+            "entries": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "LiveWindow"
     },
     "MadeBy": {
       "$defs": {
@@ -28758,6 +30739,14 @@
     },
     "OpenTerminalRequest": {
       "$defs": {
+        "TerminalKind": {
+          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+          "enum": [
+            "shell",
+            "sidekick"
+          ],
+          "type": "string"
+        },
         "TerminalSize": {
           "description": "A terminal's size, in character cells.",
           "properties": {
@@ -28784,6 +30773,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "The body of `POST /v1/agents/{id}/terminals`.",
       "properties": {
+        "kind": {
+          "$ref": "#/$defs/TerminalKind",
+          "default": "shell",
+          "description": "A shell when left out."
+        },
         "size": {
           "$ref": "#/$defs/TerminalSize"
         }
@@ -29482,6 +31476,24 @@
         }
       ],
       "title": "OperationTarget"
+    },
+    "OrderKey": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One key of an order: a field, rising unless `descending`.",
+      "properties": {
+        "descending": {
+          "default": false,
+          "type": "boolean"
+        },
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "title": "OrderKey",
+      "type": "object"
     },
     "PackRef": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -34481,6 +36493,28 @@
       "title": "Severity",
       "type": "string"
     },
+    "Shape": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What one update of a source is, and what its window holds.",
+      "oneOf": [
+        {
+          "const": "rows",
+          "description": "Rows by key, kept in the declared order.",
+          "type": "string"
+        },
+        {
+          "const": "points",
+          "description": "A time and one number for each field; each field is a series.",
+          "type": "string"
+        },
+        {
+          "const": "entries",
+          "description": "A time and typed fields, appended.",
+          "type": "string"
+        }
+      ],
+      "title": "Shape"
+    },
     "ShapeRecords": {
       "$defs": {
         "LeftOut": {
@@ -35597,6 +37631,230 @@
       "title": "SkillPacks",
       "type": "object"
     },
+    "SourceDecl": {
+      "$defs": {
+        "EnumValue": {
+          "description": "One value of an enum field, in its declared order.",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "type": "object"
+        },
+        "LiveField": {
+          "description": "One field a source declares.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "sortable": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "$ref": "#/$defs/LiveFieldType"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Unit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "values": {
+              "description": "An enum's values, in order.",
+              "items": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type"
+          ],
+          "type": "object"
+        },
+        "LiveFieldType": {
+          "description": "The type of a source's field.",
+          "oneOf": [
+            {
+              "enum": [
+                "text",
+                "number",
+                "bool",
+                "enum"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "datetime",
+              "description": "Sent as RFC 3339 text.",
+              "type": "string"
+            },
+            {
+              "const": "link",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "ref",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            },
+            {
+              "const": "tags",
+              "description": "Read on request only, never watched live.",
+              "type": "string"
+            }
+          ]
+        },
+        "OrderKey": {
+          "description": "One key of an order: a field, rising unless `descending`.",
+          "properties": {
+            "descending": {
+              "default": false,
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "type": "object"
+        },
+        "Shape": {
+          "description": "What one update of a source is, and what its window holds.",
+          "oneOf": [
+            {
+              "const": "rows",
+              "description": "Rows by key, kept in the declared order.",
+              "type": "string"
+            },
+            {
+              "const": "points",
+              "description": "A time and one number for each field; each field is a series.",
+              "type": "string"
+            },
+            {
+              "const": "entries",
+              "description": "A time and typed fields, appended.",
+              "type": "string"
+            }
+          ]
+        },
+        "Tone": {
+          "description": "How an enum's value is shown.",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "info",
+            "neutral"
+          ],
+          "type": "string"
+        },
+        "Unit": {
+          "description": "What a number counts.",
+          "enum": [
+            "percent",
+            "bytes",
+            "count",
+            "tokens",
+            "seconds"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A live source as the catalog lists it.",
+      "properties": {
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/LiveField"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "`<owner>:<name>`, the owner set by the daemon.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Rows: the name of the key, which is never one of `fields`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "live": {
+          "description": "Whether it may be watched live.",
+          "type": "boolean"
+        },
+        "order": {
+          "description": "Rows: the window's order.",
+          "items": {
+            "$ref": "#/$defs/OrderKey"
+          },
+          "type": "array"
+        },
+        "rate": {
+          "description": "The most updates a second it expects.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shape": {
+          "$ref": "#/$defs/Shape"
+        },
+        "time": {
+          "description": "Points and entries: the name of the time, which is never one of\n`fields`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "shape",
+        "live",
+        "fields",
+        "rate"
+      ],
+      "title": "SourceDecl",
+      "type": "object"
+    },
     "SpendingReport": {
       "$defs": {
         "AgentId": {
@@ -35989,6 +38247,14 @@
           "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
           "type": "string"
         },
+        "TerminalKind": {
+          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+          "enum": [
+            "shell",
+            "sidekick"
+          ],
+          "type": "string"
+        },
         "TerminalSize": {
           "description": "A terminal's size, in character cells.",
           "properties": {
@@ -36028,6 +38294,11 @@
         },
         "id": {
           "$ref": "#/$defs/TerminalId"
+        },
+        "kind": {
+          "$ref": "#/$defs/TerminalKind",
+          "default": "shell",
+          "description": "What it runs; a shell when left out."
         },
         "size": {
           "$ref": "#/$defs/TerminalSize",
@@ -36084,6 +38355,16 @@
       "title": "TerminalId",
       "type": "string"
     },
+    "TerminalKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+      "enum": [
+        "shell",
+        "sidekick"
+      ],
+      "title": "TerminalKind",
+      "type": "string"
+    },
     "TerminalList": {
       "$defs": {
         "AgentId": {
@@ -36107,6 +38388,11 @@
             "id": {
               "$ref": "#/$defs/TerminalId"
             },
+            "kind": {
+              "$ref": "#/$defs/TerminalKind",
+              "default": "shell",
+              "description": "What it runs; a shell when left out."
+            },
             "size": {
               "$ref": "#/$defs/TerminalSize",
               "description": "The size it was last given."
@@ -36123,6 +38409,14 @@
         },
         "TerminalId": {
           "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
+        },
+        "TerminalKind": {
+          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+          "enum": [
+            "shell",
+            "sidekick"
+          ],
           "type": "string"
         },
         "TerminalSize": {
@@ -36433,6 +38727,19 @@
       ],
       "title": "TodoList",
       "type": "object"
+    },
+    "Tone": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "How an enum's value is shown.",
+      "enum": [
+        "ok",
+        "warn",
+        "error",
+        "info",
+        "neutral"
+      ],
+      "title": "Tone",
+      "type": "string"
     },
     "ToolCall": {
       "$defs": {
@@ -37130,6 +39437,19 @@
         "failed"
       ],
       "title": "TurnOutcome",
+      "type": "string"
+    },
+    "Unit": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a number counts.",
+      "enum": [
+        "percent",
+        "bytes",
+        "count",
+        "tokens",
+        "seconds"
+      ],
+      "title": "Unit",
       "type": "string"
     },
     "Unplaced": {

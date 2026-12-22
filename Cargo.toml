@@ -6,6 +6,7 @@ members = [
     # shared
     "crates/contracts/chat-adapters",
     "crates/contracts/flow-spec",
+    "crates/contracts/live-window",
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
     "crates/contracts/providers",
@@ -33,6 +34,7 @@ members = [
     "crates/features/intents/service",
     "crates/features/isolation/service",
     "crates/features/limits/service",
+    "crates/features/live/service",
     "crates/features/monitors/service",
     "crates/features/operations/service",
     "crates/features/plugins/service",
@@ -225,6 +227,7 @@ helmsmith-chat-adapters = { path = "crates/contracts/chat-adapters" }
 helmsmith-contracts = { path = "crates/contracts/providers" }
 helmsmith-flow-spec = { path = "crates/contracts/flow-spec" }
 helmsmith-kernel = { path = "crates/kernel" }
+helmsmith-live-window = { path = "crates/contracts/live-window" }
 helmsmith-plugin-fixture = { path = "plugins/fixture" }
 helmsmith-plugin-github = { path = "plugins/github" }
 helmsmith-plugin-protocol = { path = "crates/contracts/plugin-protocol" }
@@ -247,6 +250,7 @@ helmsmith-isolation-docker-sandboxes = { path = "crates/providers/isolation/dock
 helmsmith-isolation-service = { path = "crates/features/isolation/service" }
 helmsmith-isolation-strands-box = { path = "crates/providers/isolation/strands-box" }
 helmsmith-limits-service = { path = "crates/features/limits/service" }
+helmsmith-live-service = { path = "crates/features/live/service" }
 helmsmith-monitors-service = { path = "crates/features/monitors/service" }
 helmsmith-operations-service = { path = "crates/features/operations/service" }
 helmsmith-plugin-host = { path = "crates/providers/context/host" }

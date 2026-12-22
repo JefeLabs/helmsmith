@@ -56,6 +56,9 @@ use helmsmith_runtime::lifecycle::{
     remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
 use helmsmith_runtime::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
+use helmsmith_runtime::live::own::own_sources;
+use helmsmith_runtime::live::{LiveService, Registry};
+use helmsmith_runtime::live_inputs::DaemonLiveInputs;
 use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
 use helmsmith_runtime::move_home;
 use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
@@ -421,6 +424,8 @@ fn terminal_config(flag: Option<&Path>) -> Result<TerminalConfig, ShellNotExecut
         shell,
         env: terminal_process_env(env),
         limits: TerminalLimits::default(),
+        // Found with the agent programs, in `run`.
+        sidekick: None,
     })
 }
 
@@ -478,7 +483,7 @@ fn polish_model_from(value: Option<String>) -> Option<String> {
 async fn run(
     paths: &Paths,
     opts: Options,
-    terminals: TerminalConfig,
+    mut terminals: TerminalConfig,
     https: Option<std::net::TcpListener>,
 ) -> Result<(), Box<dyn Error>> {
     // Registered before the lockfile exists, so a signal cannot leave it behind.
@@ -556,6 +561,9 @@ async fn run(
         tracing::info!("{line}");
     }
     let commands = guard_mise_lookup(commands, no_mise_install.as_deref());
+    // A sidekick runs the Claude Code a turn would, found once, here: under the program
+    // guard, only where --claude-bin names it.
+    terminals.sidekick = commands.find("claude");
     let mise = mise_installer(no_mise_install, std::env::var_os("HOME"));
     // Strands Box's and Docker Sandboxes' adapters: their plugins are honoured
     // and the programs status lists the tools. The daemon never installs,
@@ -756,6 +764,20 @@ async fn run(
     )
     .await;
     let terminals = start_terminals(terminals, &store, &bus, &tasks)?;
+    // The live sources read CPU and memory through a probe of their own:
+    // a second reader of the limits monitor's would shorten the span of
+    // the mean that holds the queue.
+    let live = LiveService::new(
+        Registry::new(own_sources(
+            Arc::new(DaemonLiveInputs {
+                store: store.clone(),
+                limits: Some(limits.clone()),
+            }),
+            bus.clone(),
+            Arc::new(SysinfoProbe::new()),
+        )),
+        tasks.clone(),
+    );
     let state = AppState {
         service: service.clone(),
         intents,
@@ -772,6 +794,7 @@ async fn run(
         flows: Some(flows),
         flow_runs: Some(flow_runs),
         terminals: Some(terminals.clone()),
+        live: Some(live),
         skill_packs,
         artifacts: artifacts.clone(),
         tasks: tasks.clone(),

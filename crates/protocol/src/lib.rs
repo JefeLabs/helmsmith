@@ -106,11 +106,16 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 30: the skill packs: GET and PUT /v1/skill-packs, POST
 /// /v1/skill-packs/fetch and /v1/skill-packs/tags, the event
 /// skill_packs_updated.
-/// 31: the artifacts: GET and POST /v1/artifacts (a list of headers), GET
+/// 31: live data: the socket GET /v1/live, its frames (subscribe,
+/// unsubscribe, reset, batch, state) and codes, the error live_unavailable,
+/// and the catalog's live_sources.
+/// 32: a terminal's kind (OpenTerminalRequest.kind, Terminal.kind), a shell or a sidekick, and
+/// the error sidekick_unavailable.
+/// 33: the artifacts: GET and POST /v1/artifacts (a list of headers), GET
 /// /v1/artifacts/{id} and /v1/artifacts/{id}/files/{name}, the errors bad_manifest, too_large,
 /// artifact_not_found, file_not_found and artifacts_unavailable, the event
 /// artifact_added.
-pub const PROTOCOL: u32 = 31;
+pub const PROTOCOL: u32 = 33;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -133,6 +138,7 @@ pub mod icon;
 pub mod ids;
 pub mod intent;
 pub mod limits;
+pub mod live;
 pub mod monitor;
 pub mod overrides;
 pub mod palette;

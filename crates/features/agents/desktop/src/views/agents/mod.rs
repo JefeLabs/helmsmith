@@ -110,18 +110,19 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _, WindowExt as _};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     container_query, div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context,
     Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyBinding, KeyboardButton, KeyboardClickEvent, ParentElement as _, Pixels,
-    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
+    IntoElement, KeyBinding, KeyboardButton, KeyboardClickEvent, NoAction, ParentElement as _,
+    Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
     Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::agent::AgentProgram;
@@ -152,6 +153,7 @@ use crate::view_models::{
     close_description, command_error_text, DotStyle, LeftPaneMode, StatusMessage,
     MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
+use crate::views::chat::COMPOSER_CONTEXT;
 use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::status_dot::status_dot;
@@ -275,7 +277,8 @@ const CARD_LABEL_REMS: f32 = 4.5;
 /// Alt-Up and Alt-Down (Option on macOS) move the focused agent up or down
 /// the list; Backspace and Delete ask to close the focused agent. Enter and
 /// Space need no binding: they activate the focused row or marker (a GPUI
-/// keyboard click), Enter to open and Space to select.
+/// keyboard click), Enter to open and Space to select. Escape in a chat's composer is
+/// left to the composer: it never ends a zoom from there.
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", SelectPreviousAgent, Some(KEY_CONTEXT)),
@@ -284,6 +287,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-down", MoveAgentDown, Some(KEY_CONTEXT)),
         KeyBinding::new("backspace", CloseFocusedAgent, Some(KEY_CONTEXT)),
         KeyBinding::new("delete", CloseFocusedAgent, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", NoAction, Some(COMPOSER_CONTEXT)),
     ]);
 }
 
@@ -306,6 +310,14 @@ pub fn agent_name_id(id: AgentId) -> ElementId {
 pub fn agent_program_id(id: AgentId) -> ElementId {
     ElementId::Name(format!("agent-program-{id}").into())
 }
+
+/// Element id of the mark an agent's expanded row shows while one of its sidekicks is open.
+pub fn agent_sidekick_mark_id(id: AgentId) -> ElementId {
+    ElementId::Name(format!("agent-sidekick-{id}").into())
+}
+
+/// The sidekick mark's tooltip.
+pub const SIDEKICK_OPEN: &str = "Sidekick open";
 
 /// Element id of `mark` on an agent's expanded row.
 pub fn agent_mark_id(id: AgentId, mark: AgentMark) -> ElementId {
@@ -788,6 +800,9 @@ impl AgentsPane {
         };
         let ring = paint.ring;
         let hover = paint.hover;
+        // This window's tabs: another window's sidekick is not shown.
+        let sidekick = self.services.tabs.read(cx).has_sidekick(id);
+        let muted = paint.muted_foreground;
         h_flex()
             .id(agent_row_id(id))
             .role(Role::ListBoxOption)
@@ -844,6 +859,19 @@ impl AgentsPane {
                             ),
                     ),
             )
+            .when(sidekick, |this| {
+                this.child(
+                    div()
+                        .id(agent_sidekick_mark_id(id))
+                        .test_support()
+                        .aria_label(SIDEKICK_OPEN)
+                        .flex_none()
+                        .child(Icon::new(KitIcon::Bot).xsmall().text_color(muted))
+                        .tooltip(|window, cx| {
+                            Tooltip::element(|_, _| Label::new(SIDEKICK_OPEN)).build(window, cx)
+                        }),
+                )
+            })
             .context_menu(self.close_menu(id, row.name, cx))
     }
 

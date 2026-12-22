@@ -283,6 +283,7 @@ async fn fixture_over(store: Store, monitors: bool) -> Fx {
         flows: None,
         flow_runs: None,
         terminals: None,
+        live: None,
         skill_packs: None,
         artifacts: None,
         tasks,

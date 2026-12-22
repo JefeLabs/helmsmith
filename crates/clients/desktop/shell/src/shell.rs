@@ -60,7 +60,7 @@ use std::time::Duration;
 use gpui_kit::base::HandleEdge;
 use gpui_kit::component::dock::{
     panel_handle, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin,
-    DockToggleEvent, PanelId,
+    DockToggleEvent, NodeId, PaneRef, PaneTree, PanelId,
 };
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
@@ -72,6 +72,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::{CenterTabHost, TabId};
+use helmsmith_protocol::terminal::{TerminalKind, MAX_TERMINALS_PER_AGENT};
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
@@ -155,6 +156,13 @@ gpui_kit::actions!(
         /// Return the text to the theme set's default size (nothing when it
         /// is at that size).
         ActualTextSize,
+        /// Zoom the active tab to fill the window: the agents pane, the
+        /// other groups, the right dock, the bottom pane and the rail are
+        /// not drawn. Again, the layout comes back as it was.
+        ToggleZoomTab,
+        /// End a zoom (Escape); with none, the key goes on to what else
+        /// takes it.
+        UnzoomTab,
     ]
 );
 
@@ -195,6 +203,9 @@ const DOCK_AREA_ID: &str = "helmsmith-shell";
 ///   on screen (as the rail does);
 /// - `cmd-w` closes the active tab, `ctrl-tab` and `ctrl-shift-tab` cycle
 ///   the tabs in the order they are drawn;
+/// - `cmd-shift-enter` zooms the active tab to fill the window, and again
+///   restores the layout; Escape restores it too, except in a terminal or a
+///   chat's composer, which keep Escape;
 /// - `cmd-+` (also `cmd-=`, the same key without Shift), `cmd--` and
 ///   `cmd-0` make the text larger, smaller and its default size, bound
 ///   without a context so they act wherever the focus is in the window, a
@@ -248,6 +259,11 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-w"
     };
+    let zoom_key = if cfg!(target_os = "macos") {
+        "cmd-shift-enter"
+    } else {
+        "ctrl-shift-enter"
+    };
     let [larger_key, larger_unshifted_key, smaller_key, actual_size_key] =
         if cfg!(target_os = "macos") {
             ["cmd-+", "cmd-=", "cmd--", "cmd-0"]
@@ -267,15 +283,23 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(larger_unshifted_key, LargerText, None),
         KeyBinding::new(smaller_key, SmallerText, None),
         KeyBinding::new(actual_size_key, ActualTextSize, None),
+        KeyBinding::new(zoom_key, ToggleZoomTab, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", UnzoomTab, Some(KEY_CONTEXT)),
     ]);
     cx.on_action(quit);
 }
 
-/// The macOS menu bar: the app menu ("Workspaces…", the start page, which
-/// the root view handles; then "Quit Helmsmith"), View (the pane toggles,
-/// then, after a separator, the text size) and Window (Close Tab, enabled
-/// only while a tab is active: the shell handles [`CloseActiveTab`] only
-/// then). Set once with `App::set_menus`; each item shows its key binding.
+/// The first tab group of `tree`, depth first: the center's one group.
+fn first_group_of(tree: &PaneTree) -> Option<NodeId> {
+    let mut first = None;
+    tree.root().walk(&mut |node| {
+        if first.is_none() && matches!(node.kind(), PaneRef::Tabs { .. }) {
+            first = Some(node.id());
+        }
+    });
+    first
+}
+
 /// A press or the keyboard going into a page is seen by the page alone: the tab host tells
 /// it, and the shell makes that page's tab the active one ([`Shell::page_activated`]). Told
 /// through a channel, so the host's hook holds no shell; the task ends with the shell.
@@ -299,6 +323,12 @@ fn follow_page_activations(services: &ShellServices, cx: &mut Context<Shell>) {
     .detach();
 }
 
+/// The macOS menu bar: the app menu ("Workspaces…", the start page, which
+/// the root view handles; then "Quit Helmsmith"), View (the pane toggles,
+/// then, after a separator, the text size) and Window (Close Tab, enabled
+/// only while a tab is active: the shell handles [`CloseActiveTab`] only
+/// then; and Zoom Tab). Set once with `App::set_menus`; each item shows its
+/// key binding.
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(WINDOW_TITLE).items([
@@ -326,7 +356,10 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action("Smaller Text", SmallerText),
             MenuItem::action("Actual Size", ActualTextSize),
         ]),
-        Menu::new("Window").items([MenuItem::action("Close Tab", CloseActiveTab)]),
+        Menu::new("Window").items([
+            MenuItem::action("Close Tab", CloseActiveTab),
+            MenuItem::action("Zoom Tab", ToggleZoomTab),
+        ]),
     ]
 }
 
@@ -855,8 +888,11 @@ impl Shell {
         let mut subscriptions = vec![
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            // The rail's agent tools follow the active agent.
-            cx.observe(&services.tabs, |_, _, cx| cx.notify()),
+            // The rail's agent tools follow the active agent, and the dock the zoom.
+            cx.observe_in(&services.tabs, window, |this, _, window, cx| {
+                this.follow_zoom(window, cx);
+                cx.notify();
+            }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.chrome, window, |this, _, window, cx| {
                 this.materialize_bottom_tool(window, cx);
@@ -1291,24 +1327,39 @@ impl Shell {
         }
     }
 
-    /// The rail's Terminal: the active agent's open terminal tab with the lowest slot is made
-    /// the active tab, else its first is opened. The dock is left as it is.
+    /// The rail's Terminal: the active agent's open shell tab with the lowest slot is made the
+    /// active tab, else a shell is opened in its lowest free slot (with none free, its lowest
+    /// terminal tab is shown). A sidekick is never what the rail opens. The dock is left as it
+    /// is.
     fn open_terminal_tab(&mut self, cx: &mut App) {
         let tabs = self.services.tabs.read(cx);
         let Some(agent) = tabs.active_agent() else {
             return;
         };
-        let slot = tabs
+        let open: Vec<(u8, TerminalKind)> = tabs
             .tabs_of(agent)
             .into_iter()
             .filter_map(|tab| match tab {
-                CenterTab::Terminal { slot, .. } => Some(slot),
+                CenterTab::Terminal { slot, .. } => Some((slot, tabs.terminal_kind(tab))),
                 CenterTab::Chat(_) | CenterTab::Document { .. } => None,
             })
-            .min()
-            .unwrap_or(0);
+            .collect();
+        let shell = open
+            .iter()
+            .filter(|(_, kind)| *kind == TerminalKind::Shell)
+            .map(|(slot, _)| *slot)
+            .min();
+        let most = u8::try_from(MAX_TERMINALS_PER_AGENT).unwrap_or(u8::MAX);
+        let free = (0..most).find(|slot| open.iter().all(|(taken, _)| taken != slot));
+        let lowest = open.iter().map(|(slot, _)| *slot).min();
+        let slot = shell.or(free).or(lowest).unwrap_or(0);
         tracing::debug!(%agent, slot, "the rail opens a terminal tab");
-        ShellDispatcher::dispatch(&self.services, Action::OpenTerminal { agent, slot }, cx);
+        let kind = TerminalKind::Shell;
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::OpenTerminal { agent, slot, kind },
+            cx,
+        );
     }
 
     /// Closes the dock `entry` is shown in, while it is on screen; otherwise does nothing,
@@ -1862,6 +1913,51 @@ impl Shell {
         ShellDispatcher::dispatch(&self.services, Action::CloseTab(active), cx);
     }
 
+    fn on_toggle_zoom(&mut self, _: &ToggleZoomTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.services
+            .tabs
+            .update(cx, |tabs, cx| tabs.toggle_zoom(cx));
+    }
+
+    /// Escape ends a zoom; with none, it goes on. A terminal and a chat's composer keep
+    /// Escape for themselves (each binds it to `NoAction`), so it never reaches here from them.
+    fn on_unzoom(&mut self, _: &UnzoomTab, _: &mut Window, cx: &mut Context<Self>) {
+        let ended = self.services.tabs.update(cx, |tabs, cx| tabs.unzoom(cx));
+        if !ended {
+            cx.propagate();
+        }
+    }
+
+    /// Whether a tab fills the window.
+    pub fn zoomed(&self, cx: &App) -> bool {
+        self.services.tabs.read(cx).zoomed().is_some()
+    }
+
+    /// Makes the dock follow the tabs' zoom: zoomed on the center's group while a tab is
+    /// zoomed, which leaves the right dock out, and as it was otherwise. The layout is never
+    /// touched, so it comes back exactly.
+    fn follow_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.zoomed(cx);
+        let zoomed = self.dock.read(cx).is_zoomed();
+        if wanted == zoomed {
+            return;
+        }
+        if wanted {
+            let center = self
+                .dock
+                .read(cx)
+                .layout(DockPlacement::Center)
+                .and_then(first_group_of);
+            if let Some(node) = center {
+                self.dock
+                    .update(cx, |dock, cx| dock.set_zoomed_in(node, window, cx));
+            }
+        } else {
+            self.dock
+                .update(cx, |dock, cx| dock.set_zoomed_out(window, cx));
+        }
+    }
+
     fn on_next_tab(&mut self, _: &NextTab, _: &mut Window, cx: &mut Context<Self>) {
         self.cycle_tab(true, cx);
     }
@@ -2241,6 +2337,8 @@ impl Render for Shell {
             )
         };
         let has_active_tab = self.services.tabs.read(cx).active_agent().is_some();
+        // A zoomed tab fills the window: the panes around the dock are not drawn.
+        let zoomed = self.zoomed(cx);
         let annotating = self.overlay.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();
@@ -2312,7 +2410,7 @@ impl Render for Shell {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(left_pane)
+            .when(!zoomed, |body| body.child(left_pane))
             .child(
                 v_flex()
                     .flex_1()
@@ -2320,37 +2418,39 @@ impl Render for Shell {
                     .h_full()
                     .on_drag_move(cx.listener(Self::on_bottom_pane_drag))
                     .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
-                    .when_some(bottom_view, |this, view| {
+                    .when_some(bottom_view.filter(|_| !zoomed), |this, view| {
                         this.child(bottom_pane(view, bottom_height))
                     }),
             )
-            .child(rail(
-                RailEntries {
-                    entries: self.registry.rail_entries(),
-                    shown: |pane| {
-                        if pane == CHANGES_PANE {
-                            changes_shown && bottom.open
-                        } else if pane == ALERTS_PANE {
-                            alerts_shown && bottom.open
-                        } else {
-                            rail_active.is_some_and(|entry| entry.pane() == pane)
-                        }
+            .when(!zoomed, |body| {
+                body.child(rail(
+                    RailEntries {
+                        entries: self.registry.rail_entries(),
+                        shown: |pane| {
+                            if pane == CHANGES_PANE {
+                                changes_shown && bottom.open
+                            } else if pane == ALERTS_PANE {
+                                alerts_shown && bottom.open
+                            } else {
+                                rail_active.is_some_and(|entry| entry.pane() == pane)
+                            }
+                        },
+                        on_open,
+                        own_buttons: self
+                            .own_buttons
+                            .iter()
+                            .map(|(pane, button)| (*pane, button.view.clone().into_any_element()))
+                            .collect(),
                     },
-                    on_open,
-                    own_buttons: self
-                        .own_buttons
-                        .iter()
-                        .map(|(pane, button)| (*pane, button.view.clone().into_any_element()))
-                        .collect(),
-                },
-                rail_active,
-                (on_select, on_close),
-                self.agent_tool_buttons(native.as_deref(), cx),
-                tools,
-                on_tool,
-                native.as_deref(),
-                cx,
-            ));
+                    rail_active,
+                    (on_select, on_close),
+                    self.agent_tool_buttons(native.as_deref(), cx),
+                    tools,
+                    on_tool,
+                    native.as_deref(),
+                    cx,
+                ))
+            });
         let status_msg = {
             let chrome = self.services.chrome.read(cx);
             self.services.connection.read(cx).status_message(chrome, cx)
@@ -2370,6 +2470,8 @@ impl Render for Shell {
                     .on_action(cx.listener(Self::on_toggle_intents))
                     .on_action(cx.listener(Self::on_next_tab))
                     .on_action(cx.listener(Self::on_previous_tab))
+                    .on_action(cx.listener(Self::on_toggle_zoom))
+                    .on_action(cx.listener(Self::on_unzoom))
             })
             // Only with a tab to close, so the menu's Close Tab is disabled
             // otherwise (macOS asks whether the action is available).

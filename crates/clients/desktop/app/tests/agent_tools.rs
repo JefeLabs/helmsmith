@@ -74,6 +74,7 @@ use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentKind, IntentState, Phase};
 use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::terminal::TerminalKind;
 
 /// A repository under Git on `main`, or a plain folder.
 fn repo(git: bool) -> Repo {
@@ -2984,5 +2985,31 @@ fn a_second_click_focuses_the_open_terminal(cx: &mut TestAppContext) {
         w.tabs().text(cx),
         "[Mercury,Terminal · Mercury*]",
         "the open terminal is shown, not a second one"
+    );
+}
+
+#[gpui_kit::test]
+fn the_rail_opens_a_shell_beside_a_sidekick(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mercury.id);
+    let sidekick = Action::OpenTerminal {
+        agent: w.mercury.id,
+        slot: 0,
+        kind: TerminalKind::Sidekick,
+    };
+    w.dispatch(cx, sidekick);
+    let terminal = RailEntry::Agent(AgentTool::Terminal).element_id();
+    w.click(cx, terminal.clone());
+    assert_eq!(
+        w.tabs().text(cx),
+        "[Mercury,Sidekick · Mercury,Terminal 2 · Mercury*]",
+        "the rail opens a shell in the first free slot"
+    );
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, terminal);
+    assert_eq!(
+        w.tabs().text(cx),
+        "[Mercury,Sidekick · Mercury,Terminal 2 · Mercury*]",
+        "then shows that shell"
     );
 }

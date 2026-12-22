@@ -231,8 +231,10 @@ impl BasePanel for CenterPanel {
         false
     }
 
+    /// The shell zooms the center's group while a tab is zoomed, which leaves the right dock
+    /// out.
     fn zoomable(&self, _: &App) -> bool {
-        false
+        true
     }
 }
 

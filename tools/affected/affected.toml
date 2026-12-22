@@ -90,6 +90,7 @@ extra-edges = [
 "crates/features/flows/service/src/routes/**" = ["contractgen"]
 "crates/features/intents/service/src/routes/**" = ["contractgen"]
 "crates/features/isolation/service/src/routes/**" = ["contractgen"]
+"crates/features/live/service/src/routes/**" = ["contractgen"]
 "crates/features/monitors/service/src/routes/**" = ["contractgen"]
 "crates/features/operations/service/src/routes/**" = ["contractgen"]
 "crates/features/plugins/service/src/embedded/*.toml" = ["helmsmith-desktop-app", "helmsmith-plugin-protocol", "helmsmith-runtime"]

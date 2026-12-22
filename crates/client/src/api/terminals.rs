@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures::{Sink, SinkExt as _, Stream, StreamExt as _};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{
-    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalList, TerminalServerFrame,
-    TerminalSize, CLOSE_TAKEN_OVER, MAX_FRAME_BYTES,
+    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalKind, TerminalList,
+    TerminalServerFrame, TerminalSize, CLOSE_TAKEN_OVER, MAX_FRAME_BYTES,
 };
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -118,7 +118,13 @@ impl SentFrames {
 impl TerminalInput {
     /// An input with no socket: what it sends waits in the [`SentFrames`] for a test to read.
     pub fn for_test() -> (Self, SentFrames) {
-        let (to, sent) = mpsc::channel(4096);
+        Self::for_test_with(4096)
+    }
+
+    /// [`Self::for_test`] whose frames wait in at most `capacity` places: a socket a test
+    /// can make hang by reading none.
+    pub fn for_test_with(capacity: usize) -> (Self, SentFrames) {
+        let (to, sent) = mpsc::channel(capacity);
         (Self { to }, SentFrames(sent))
     }
 }
@@ -152,21 +158,22 @@ pub enum TerminalEvent {
 }
 
 impl Client {
-    /// Starts a terminal for the agent: `POST /v1/agents/{id}/terminals`.
+    /// Starts a terminal of `kind` for the agent: `POST /v1/agents/{id}/terminals`.
     ///
     /// # Errors
     ///
     /// The daemon's refusal (`terminal_unavailable`, `terminal_flow_step`,
     /// `terminal_folder_gone`, `terminal_limit`, `invalid_terminal_size`,
-    /// `terminal_not_started`, `terminals_unavailable`, and an agent's own) or the
-    /// transport's.
+    /// `terminal_not_started`, `terminals_unavailable`, `sidekick_unavailable`, and an
+    /// agent's own) or the transport's.
     pub async fn open_terminal(
         &self,
         agent: AgentId,
         size: TerminalSize,
+        kind: TerminalKind,
     ) -> Result<Terminal, ClientError> {
         let url = self.url(&format!("/v1/agents/{agent}/terminals"));
-        let body = OpenTerminalRequest { size };
+        let body = OpenTerminalRequest { size, kind };
         self.fetch_mutation(self.http.post(url).json(&body)).await
     }
 

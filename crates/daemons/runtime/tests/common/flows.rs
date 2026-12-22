@@ -729,6 +729,7 @@ pub async fn state_with(
         flows,
         flow_runs: None,
         terminals: None,
+        live: None,
         skill_packs: None,
         artifacts: None,
         tasks,

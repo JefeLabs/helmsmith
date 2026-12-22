@@ -678,6 +678,7 @@ pub fn api_with_env(
             flows: None,
             flow_runs: None,
             terminals: None,
+            live: None,
             skill_packs: None,
             artifacts: None,
             tasks,
