@@ -26,6 +26,15 @@ pub struct PluginId(String);
 #[error("invalid plugin id {0:?}: use a lower-case letter, then 1 to 31 lower-case letters, digits or single '-', not ending in '-'")]
 pub struct PluginIdError(String);
 
+/// Ids no plugin may take: the owners of Helmsmith's own sources.
+pub const RESERVED_PLUGIN_IDS: [&str; 3] = ["own", "app", "helmsmith"];
+
+/// Whether `id` is one of [`RESERVED_PLUGIN_IDS`]. A manifest with such an
+/// id is refused; the id itself still parses as a [`PluginId`].
+pub fn is_reserved_plugin_id(id: &str) -> bool {
+    RESERVED_PLUGIN_IDS.contains(&id)
+}
+
 impl FromStr for PluginId {
     type Err = PluginIdError;
 
@@ -1152,6 +1161,9 @@ pub enum ManifestError {
     },
     #[error("unsupported contract {0} (supported: {min} to {max})", min = MIN_CONTRACT_VERSION, max = CONTRACT_VERSION)]
     UnsupportedContract(u32),
+    /// Quotes the id, which is one of [`RESERVED_PLUGIN_IDS`].
+    #[error("the id {0:?} is kept for Helmsmith's own data")]
+    ReservedId(String),
     #[error("unsupported host {host:?}: {hint}")]
     UnsupportedHost { host: String, hint: &'static str },
     #[error("unknown host {0:?}")]
@@ -1500,6 +1512,9 @@ impl ManifestError {
             ManifestError::Toml { .. } => "the text is not a plugin manifest",
             ManifestError::UnsupportedContract(_) => {
                 "the contract version is not one this build loads"
+            }
+            ManifestError::ReservedId(_) => {
+                "the id is kept for Helmsmith's own data (own, app and helmsmith)"
             }
             ManifestError::UnsupportedHost { host, .. } if host == "dylib" => {
                 "native dylib plugins are not supported"
@@ -1965,6 +1980,18 @@ impl Manifest {
     }
 
     pub fn parse(toml_text: &str) -> Result<Manifest, ManifestError> {
+        // The id alone first, so a reserved one is refused with its own
+        // sentence whatever else the manifest holds. A text that does not
+        // read even this far gets the full parse's error.
+        #[derive(Deserialize)]
+        struct IdOnly {
+            id: String,
+        }
+        if let Ok(IdOnly { id }) = toml::from_str::<IdOnly>(toml_text) {
+            if is_reserved_plugin_id(&id) {
+                return Err(ManifestError::ReservedId(id));
+            }
+        }
         let raw: RawManifest = toml::from_str(toml_text).map_err(|e| ManifestError::Toml {
             line: e.span().map(|span| {
                 toml_text[..span.start.min(toml_text.len())]
@@ -3477,6 +3504,45 @@ fn collect_unknown_fields(table: &toml::Table, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn manifest_with_id(id: &str) -> String {
+        format!(
+            "id = \"{id}\"\nname = \"Plugin\"\nversion = \"0.1.0\"\ncontract = 1\nhost = \"wasm\"\nentry = \"p.wasm\"\n"
+        )
+    }
+
+    #[test]
+    fn a_manifest_with_a_reserved_id_says_why() {
+        for id in ["own", "app", "helmsmith"] {
+            let err = Manifest::parse(&manifest_with_id(id)).unwrap_err();
+            assert_eq!(err, ManifestError::ReservedId(id.to_string()));
+            assert_eq!(
+                err.rule(),
+                "the id is kept for Helmsmith's own data (own, app and helmsmith)"
+            );
+            assert_eq!(
+                err.to_string(),
+                format!("the id {id:?} is kept for Helmsmith's own data")
+            );
+        }
+    }
+
+    #[test]
+    fn a_plugin_id_near_a_reserved_one_is_fine() {
+        for id in ["owner", "apps"] {
+            let manifest = Manifest::parse(&manifest_with_id(id)).unwrap();
+            assert_eq!(manifest.id().as_ref(), id);
+        }
+    }
+
+    #[test]
+    fn a_plugin_id_alone_is_not_reserved() {
+        for id in RESERVED_PLUGIN_IDS {
+            assert!(id.parse::<PluginId>().is_ok(), "{id}");
+            assert!(is_reserved_plugin_id(id), "{id}");
+        }
+        assert!(!is_reserved_plugin_id("owner"));
+    }
 
     #[test]
     fn the_rule_sentences_state_the_limits_in_force() {

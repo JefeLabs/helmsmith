@@ -745,7 +745,7 @@ fn literal_reads(
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 11] = [
+const NOT_READS: [(&str, &str, &str); 12] = [
     (
         "crates/clients/desktop/app/tests/agent_tools.rs",
         "README.md",
@@ -785,6 +785,11 @@ const NOT_READS: [(&str, &str, &str); 11] = [
         "crates/daemons/runtime/tests/daemon_process.rs",
         "tools/affected/tests/run_end_to_end.rs",
         "named by the cleared-environment scan, which every check runs (always)",
+    ),
+    (
+        "crates/contracts/plugin-protocol/src/manifest.rs",
+        "apps",
+        "a plugin id near a reserved one, in a manifest test",
     ),
     (
         "tools/contractgen/src/lib.rs",
