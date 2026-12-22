@@ -159,6 +159,8 @@ describe("the AG-UI goldens through the real @ag-ui/client", () => {
     expect(messages.find((m) => m.id === "m1")).toMatchObject({ role: "assistant", content: "Let me look." });
     expect(messages.find((m) => m.id === "m2")).toMatchObject({ role: "reasoning" });
     expect(messages.find((m) => m.id === "m3:result")).toMatchObject({ role: "tool", toolCallId: "m3" });
+    const call = messages.find((m) => m.id === "m3:call")?.toolCalls?.[0];
+    expect(JSON.parse(call?.function.arguments ?? "null")).toEqual({ command: "cargo test" });
     const activities = messages.filter((m) => m.role === "activity").map((m) => m.activityType);
     for (const kind of CHAT_PART_KINDS) {
       if (kind === "text" || kind === "thought") {

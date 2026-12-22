@@ -426,6 +426,52 @@ fn a_tool_call_is_a_call_and_an_activity() {
 }
 
 #[test]
+fn a_call_s_input_is_its_arguments_as_json_text() {
+    let events = golden_events(GOLDENS[1]);
+    let args = events
+        .iter()
+        .find(|e| e["type"] == "TOOL_CALL_ARGS" && e["toolCallId"] == "m3")
+        .expect("m3's arguments");
+    assert_eq!(args["delta"], json!("{\"command\":\"cargo test\"}"));
+    assert_eq!(
+        args["metadata"],
+        json!({"helmsmith": {"status": "in_progress", "more": false}})
+    );
+}
+
+#[test]
+fn a_thought_s_count_is_one_custom_event() {
+    let events = golden_events(GOLDENS[0]);
+    let custom: Vec<&Value> = events.iter().filter(|e| e["type"] == "CUSTOM").collect();
+    assert_eq!(
+        custom,
+        [&json!({"type": "CUSTOM", "name": "helmsmith.thinking",
+                 "value": {"estimatedTokens": 240}})]
+    );
+}
+
+#[test]
+fn a_call_s_result_says_its_status_in_its_metadata() {
+    let events = golden_events(GOLDENS[0]);
+    let result = events
+        .iter()
+        .find(|e| e["type"] == "TOOL_CALL_RESULT")
+        .expect("the call's result");
+    assert_eq!(
+        result["metadata"],
+        json!({"helmsmith": {"status": "completed", "more": false}})
+    );
+    // An unanswered call closed at a goodbye says it failed.
+    let lagged = golden_events(GOLDENS[4]);
+    let closed = lagged
+        .iter()
+        .find(|e| e["type"] == "TOOL_CALL_RESULT")
+        .expect("the closed call's result");
+    assert_eq!(closed["content"], "");
+    assert_eq!(closed["metadata"]["helmsmith"]["status"], "failed");
+}
+
+#[test]
 fn a_folded_call_has_empty_arguments() {
     let events = golden_events(GOLDENS[0]);
     let args = events
