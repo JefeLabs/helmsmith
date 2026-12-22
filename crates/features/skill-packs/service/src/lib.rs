@@ -202,7 +202,7 @@ impl SkillPacksService {
         let mut packs = Vec::with_capacity(rows.len());
         for row in rows {
             let pin = &row.choice.pin;
-            let is_folder = self.is_folder(&pin.pack, &pin.commit).await;
+            let is_folder = self.is_folder(&pin.pack, &pin.commit);
             let fetching = in_flight.contains(&fetch::in_flight_key(pin));
             packs.push(status_of(row, is_folder, fetching));
         }
@@ -230,15 +230,18 @@ impl SkillPacksService {
         Ok(self.list().await)
     }
 
-    /// The folders a turn takes: each pack that is on and fetched at its
-    /// pin, in the list's order. Read from memory; a folder removed since
-    /// its fetch is still named, so a caller checks that it is a folder.
+    /// The folders a turn takes: each pack that is on, fetched at its pin
+    /// and whose folder is a folder now, in the list's order. A folder
+    /// removed since its fetch, or one with a link at any part of its path
+    /// from `skill-packs` down, is left out: a link could point the program,
+    /// or a container's volume, anywhere.
     pub fn turn_packs(&self) -> Vec<PackFolder> {
         let known = self.known();
         known
             .rows
             .iter()
             .filter(|row| row.choice.on && fetched_at_pin(row))
+            .filter(|row| self.is_folder(&row.choice.pin.pack, &row.choice.pin.commit))
             .map(|row| PackFolder {
                 pack: row.choice.pin.pack.clone(),
                 folder: self.folder(&row.choice.pin.pack, &row.choice.pin.commit),
@@ -251,11 +254,15 @@ impl SkillPacksService {
         self.inner.paths.skill_packs_dir().join(pack).join(commit)
     }
 
-    /// Whether the pin's folder is a folder now (a link is not).
-    async fn is_folder(&self, pack: &str, commit: &str) -> bool {
-        tokio::fs::symlink_metadata(self.folder(pack, commit))
-            .await
-            .is_ok_and(|m| m.is_dir())
+    /// Whether each of `skill-packs`, `<pack>` and `<commit>` is a folder
+    /// now, none of them a link.
+    fn is_folder(&self, pack: &str, commit: &str) -> bool {
+        let dir = self.inner.paths.skill_packs_dir();
+        let pack_dir = dir.join(pack);
+        let folder = pack_dir.join(commit);
+        [dir, pack_dir, folder]
+            .iter()
+            .all(|part| std::fs::symlink_metadata(part).is_ok_and(|m| m.is_dir()))
     }
 }
 

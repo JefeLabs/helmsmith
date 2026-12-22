@@ -1060,7 +1060,7 @@ impl AgentService {
     /// Code, with no skill packs service, for an Ask turn (its tools only
     /// read, so a pack would bring it nothing but its hooks), or in a sandbox
     /// (its program's version is not known); on the host, each pack the
-    /// service gives whose folder is a folder now (not a link), in order. In a container,
+    /// service gives (each a folder now, with no link in its path), in order. In a container,
     /// each such folder is mounted at `PACKS_INSIDE/<pack>` and the program
     /// is pointed at that path; a folder whose path holds `:` or is not
     /// UTF-8 cannot be a volume's, and is left out.
@@ -1082,15 +1082,8 @@ impl AgentService {
             TurnPlace::Sandboxed(_) => return TurnPacks::default(),
         };
         let mut packs = TurnPacks::default();
+        // Each a folder now, with no link from `skill-packs` down.
         for pack in service.turn_packs() {
-            // A folder, and not a link: a link could point the program, or a
-            // container's volume, anywhere.
-            if !tokio::fs::symlink_metadata(&pack.folder)
-                .await
-                .is_ok_and(|meta| meta.is_dir())
-            {
-                continue;
-            }
             if !in_container {
                 packs.plugin_dirs.push(pack.folder);
                 continue;

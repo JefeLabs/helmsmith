@@ -63,7 +63,7 @@ impl SkillPacksService {
                     let fetched = rows
                         .iter()
                         .any(|row| row.choice.pin == pin && fetched_at_pin(row));
-                    if !(fetched && self.is_folder(&pin.pack, &pin.commit).await) {
+                    if !(fetched && self.is_folder(&pin.pack, &pin.commit)) {
                         to_fetch.push(pin);
                     }
                 }

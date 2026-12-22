@@ -98,6 +98,27 @@ async fn a_refused_list_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_link_at_any_part_of_a_pack_s_path_keeps_it_from_turns() {
+    let fx = Fx::new().await;
+    fx.store
+        .replace_skill_packs(&[choice("a", '1')])
+        .await
+        .unwrap();
+    set_row(&fx.store, "a", Some(FetchAnswer::Fetch), true, None).await;
+    fx.make_folder("a", '1');
+    let service = fx.open().await;
+    assert_eq!(service.turn_packs().len(), 1, "the control");
+    // `skill-packs` itself moved away and linked back: every folder under it is real.
+    let dir = fx.paths.skill_packs_dir();
+    let moved = dir.with_file_name("moved-skill-packs");
+    std::fs::rename(&dir, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &dir).unwrap();
+    assert!(fx.make_folder("a", '1').is_dir());
+    assert!(service.turn_packs().is_empty());
+    assert_eq!(service.list().await.packs[0].state, SkillPackState::Failed);
+}
+
+#[tokio::test]
 async fn turn_packs_holds_ready_packs_that_are_on_in_list_order() {
     let fx = Fx::new().await;
     let mut off = choice("b", '2');
