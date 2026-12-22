@@ -25,7 +25,6 @@ use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::{
     HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest, STDERR_TAIL,
 };
-use helmsmith_kernel::events::DeltaItem;
 use helmsmith_kernel::paths::UnitKey;
 use helmsmith_kernel::test_log::Log;
 use helmsmith_limits_service::rows::limits::{LimitRows, RunKind, RunUsageRow};
@@ -34,6 +33,7 @@ use helmsmith_repositories_service::rows::repos::{write_repo_unreadable, RepoRow
 use helmsmith_secrets_service::AgentEnvSource;
 
 mod flow_turns;
+mod frames;
 mod parts;
 
 /// The world over `harness`, its agents going quiet after `quiet_after`,
@@ -1900,14 +1900,12 @@ async fn send_message_persists_and_streams_reply() {
             "state Done",
         ]
     );
-    let mut deltas = Vec::new();
+    let mut frames = Vec::new();
     while let Ok(d) = drx.try_recv() {
-        assert_eq!(d.message_id, user.id);
-        if let DeltaItem::Text { text, .. } = d.item {
-            deltas.push(text);
-        }
+        assert_eq!(d.turn, Some(user.id));
+        frames.push(d.frame);
     }
-    assert_eq!(deltas, ["Hello", ", world"]);
+    assert_eq!(text_deltas(frames), ["Hello", ", world"]);
     assert!(matches!(&events[0], EventKind::MessageAppended(m) if *m == user));
     assert_eq!(
         fx.messages(agent.id).await,
@@ -3587,14 +3585,20 @@ async fn what_a_turn_prints_is_masked_before_it_is_kept_or_published() {
             assert!(!describe(event).contains("5ecret"), "{event:?}");
         }
     }
-    let mut deltas = Vec::new();
+    let mut frames = Vec::new();
     while let Ok(d) = drx.try_recv() {
-        assert!(!format!("{:?}", d.item).contains("5ecret"), "{d:?}");
-        if let DeltaItem::Text { text, .. } = d.item {
-            deltas.push(text);
-        }
+        let written = serde_json::to_string(&d.frame).unwrap();
+        assert!(
+            !written.contains("5ecret"),
+            "a {} frame",
+            d.frame.type_name()
+        );
+        frames.push(d.frame);
     }
-    assert_eq!(deltas, ["token ", "[GH_TOKEN]", "done", "half [GH_TOKEN]"]);
+    assert_eq!(
+        text_deltas(frames),
+        ["token ", "[GH_TOKEN]", "done", "half [GH_TOKEN]"]
+    );
     let failure = |text: &str| (Role::Assistant, format!("{FAILURE_PREFIX}{text}"));
     let said = |role: Role, text: &str| (role, text.to_string());
     assert_eq!(

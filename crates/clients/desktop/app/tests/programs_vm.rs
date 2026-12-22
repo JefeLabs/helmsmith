@@ -607,7 +607,7 @@ fn a_block_has_the_parts_its_state_allows() {
     let model = agy.model.unwrap_or_else(|| panic!("agy's Model menu"));
     assert_eq!(
         model.items.first(),
-        Some(&(None, "Default (Gemini 4 Carbon (Medium))".to_owned())),
+        Some(&(None, "Default (Gemini Carbon (Medium))".to_owned())),
         "what clearing it runs"
     );
     assert_eq!(model.items.len(), 3);

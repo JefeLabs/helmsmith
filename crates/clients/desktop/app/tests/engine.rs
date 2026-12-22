@@ -697,3 +697,35 @@ fn shell_tabs_forwards_push_event_for_open_tab_only() {
         }]
     );
 }
+
+#[test]
+fn a_page_s_activation_reaches_the_shell_that_owns_its_tab_by_the_shell_s_id() {
+    let (mercury, venus) = (agent("Mercury"), agent("Venus"));
+    let (engine, host) = engine();
+    let mut a = manager(engine.shell_host());
+    let mut b = manager(engine.shell_host());
+    let told_a = Rc::new(RefCell::new(Vec::new()));
+    let told_b = Rc::new(RefCell::new(Vec::new()));
+    let (into_a, into_b) = (told_a.clone(), told_b.clone());
+    a.on_page_activated(Box::new(move |id| into_a.borrow_mut().push(id)));
+    b.on_page_activated(Box::new(move |id| into_b.borrow_mut().push(id)));
+    open(&mut a, &mercury);
+    open(&mut b, &venus);
+    // Each shell numbers its tabs from 1; the engine gave Venus's page its 2.
+    assert_eq!(b.tab_id(CenterTab::Chat(venus.id)), Some(TabId(1)));
+
+    host.borrow().page_activated(TabId(2));
+    assert_eq!(*told_b.borrow(), [TabId(1)], "Venus's shell, by its own id");
+    assert!(told_a.borrow().is_empty(), "Mercury's shell hears nothing");
+
+    // A page of a tab no shell has open tells no one.
+    b.handle(
+        Effect::CloseCenterTab(CenterTab::Chat(venus.id)),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    host.borrow().page_activated(TabId(2));
+    assert_eq!(told_b.borrow().len(), 1);
+}

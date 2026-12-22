@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use helmsmith_protocol::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
+use helmsmith_protocol::chat::{ChatFrame, LiveKind};
 use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
 
 use super::containers::is_container;
@@ -14,7 +15,6 @@ use crate::turn_watch::{TurnOver, TurnStopping, STOPPED_BY_THE_FLOW};
 use crate::working_copies::turn_folders;
 use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPlace};
 use helmsmith_isolation_service::sandbox::{inside_clone, SandboxTurnEnd};
-use helmsmith_kernel::events::DeltaItem;
 use helmsmith_kernel::paths::write_turn_settings;
 use helmsmith_programs_service::{ProgramService, Unusable};
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
@@ -353,8 +353,9 @@ impl AgentService {
         Ok((agent, reservation))
     }
 
-    /// Records the user's message, with its mode (under `turn.once` when given), and
-    /// spawns its turn, given `turn.env`.
+    /// Records the user's message, with its mode, under `turn.once` when given or else
+    /// a new id, and spawns its turn, given `turn.env`. The id is made first, so the row
+    /// goes on the hub under its own turn.
     async fn start_turn(
         &self,
         id: AgentId,
@@ -369,10 +370,8 @@ impl AgentService {
             place,
             once,
         } = turn;
-        let appended = match once {
-            Some(message_id) => self.append_with_id(id, message_id, &text, mode).await,
-            None => self.append_as(id, Role::User, &text, Some(mode)).await,
-        };
+        let message_id = once.unwrap_or_else(MessageId::new);
+        let appended = self.append_with_id(id, message_id, &text, mode).await;
         let message = match appended {
             Ok(message) => message,
             Err(e) => {
@@ -490,16 +489,24 @@ impl AgentService {
         }
     }
 
+    /// Stores a row of `role` saying `text`, during the turn `turn`, and
+    /// publishes it on the bus and the hub.
     pub(super) async fn append(
         &self,
         id: AgentId,
+        turn: MessageId,
         role: Role,
         text: &str,
     ) -> Result<ChatMessage, ServiceError> {
-        self.append_as(id, role, text, None).await
+        let store = &self.inner.store;
+        self.store_new_row(id, Some(turn), || {
+            store.append_message_as(id, role, text, None)
+        })
+        .await
     }
 
-    /// As `append_as`, the user's message stored under `message_id`, and published.
+    /// The user's message stored under `message_id`, with its mode, and
+    /// published on the bus and on the hub under its own turn.
     async fn append_with_id(
         &self,
         id: AgentId,
@@ -507,34 +514,11 @@ impl AgentService {
         text: &str,
         mode: TurnMode,
     ) -> Result<ChatMessage, ServiceError> {
-        let message = self
-            .inner
-            .store
-            .append_message_with_id(id, message_id, Role::User, text, Some(mode))
-            .await?;
-        self.inner
-            .bus
-            .publish(EventKind::MessageAppended(message.clone()));
-        Ok(message)
-    }
-
-    /// As `append`, with the person's mode; `append` is this with `None`.
-    pub(super) async fn append_as(
-        &self,
-        id: AgentId,
-        role: Role,
-        text: &str,
-        mode: Option<TurnMode>,
-    ) -> Result<ChatMessage, ServiceError> {
-        let message = self
-            .inner
-            .store
-            .append_message_as(id, role, text, mode)
-            .await?;
-        self.inner
-            .bus
-            .publish(EventKind::MessageAppended(message.clone()));
-        Ok(message)
+        let store = &self.inner.store;
+        self.store_new_row(id, Some(message_id), || {
+            store.append_message_with_id(id, message_id, Role::User, text, Some(mode))
+        })
+        .await
     }
 
     /// Persists `state` and returns the updated agent, without publishing.
@@ -600,6 +584,11 @@ impl AgentService {
         };
         let mut parts = TurnParts::new();
         let stop = stopping.token.clone();
+        let started = ChatFrame::TurnStarted {
+            turn: message_id,
+            mode,
+        };
+        self.inner.deltas.publish(id, Some(message_id), started);
         let outcome = AssertUnwindSafe(self.drive_turn(
             id,
             message_id,
@@ -662,7 +651,8 @@ impl AgentService {
         };
         match self.persist_state(id, end.state()).await {
             Ok(agent) => {
-                reservation.release_with(EventKind::AgentUpdated(agent.clone()));
+                let ended = end.frame(message_id);
+                reservation.release_turn(EventKind::AgentUpdated(agent.clone()), message_id, ended);
                 self.tell_ended(&agent, message_id, over).await;
             }
             Err(e) => {
@@ -671,7 +661,7 @@ impl AgentService {
                     "could not record the end of a turn: {}",
                     masker.mask_for_log(&e.logged())
                 );
-                drop(reservation);
+                reservation.release_turn_ending(message_id, TurnEnd::Dead.frame(message_id));
             }
         }
         self.inner.deltas.prune(id);
@@ -888,7 +878,7 @@ impl AgentService {
         };
         tracing::debug!(agent_id = %id, mode = turn.mode.word(), "{said}");
         let kept = self
-            .append_notice(id, fence, line, NoticeSeverity::Warning, "sign_in")
+            .append_notice(id, Some(fence), line, NoticeSeverity::Warning, "sign_in")
             .await;
         if let Err(e) = kept {
             tracing::error!(
@@ -1039,8 +1029,14 @@ impl AgentService {
                 continue;
             };
             let sentence = line.replace("{name}", &other.name);
-            self.append_notice(id, fence, &sentence, NoticeSeverity::Warning, "settings")
-                .await?;
+            self.append_notice(
+                id,
+                Some(fence),
+                &sentence,
+                NoticeSeverity::Warning,
+                "settings",
+            )
+            .await?;
         }
         log_deny_rules(id, gathered);
         tracing::debug!(
@@ -1205,11 +1201,18 @@ impl AgentService {
                         self.store_thought(id, fence, parts).await?;
                     }
                     if let Some(pushed) = reply.push(&text) {
-                        let item = DeltaItem::Text {
+                        if pushed.started {
+                            let started = ChatFrame::PartStarted {
+                                id: pushed.id,
+                                kind: LiveKind::Text,
+                            };
+                            self.inner.deltas.publish(id, Some(fence), started);
+                        }
+                        let delta = ChatFrame::PartDelta {
                             id: pushed.id,
                             text: pushed.text,
                         };
-                        self.inner.deltas.publish(id, fence, item);
+                        self.inner.deltas.publish(id, Some(fence), delta);
                     }
                 }
                 HarnessEvent::ToolUse { name, summary } => {
@@ -1221,7 +1224,7 @@ impl AgentService {
                     } else {
                         format!("{name}: {summary}")
                     };
-                    self.append(id, Role::Tool, &text).await?;
+                    self.append(id, fence, Role::Tool, &text).await?;
                 }
                 HarnessEvent::TurnCompleted {
                     session_id,
@@ -1245,7 +1248,7 @@ impl AgentService {
                     // streamed already; it is only used when nothing did.
                     if !reply.taken_any {
                         if let Some(text) = result_text.filter(|t| !t.trim().is_empty()) {
-                            self.append(id, Role::Assistant, &text).await?;
+                            self.append(id, fence, Role::Assistant, &text).await?;
                         }
                     }
                     // The reply is complete, but a process that then fails still failed.
@@ -1340,8 +1343,9 @@ impl AgentService {
         Ok(())
     }
 
-    /// Stores `reply` as an assistant text row under its id, publishes it,
-    /// and ends it on the stream of the turn fenced by `fence`.
+    /// Stores `reply` as an assistant text row under its id, and publishes
+    /// it on the bus and on the hub of the turn fenced by `fence`, where the
+    /// row ends the live text of its id.
     async fn insert_reply(
         &self,
         id: AgentId,
@@ -1356,11 +1360,9 @@ impl AgentService {
             part: None,
             open: false,
         };
-        let message = self.inner.store.insert_message(id, new).await?;
-        self.inner.bus.publish(EventKind::MessageAppended(message));
-        self.inner
-            .deltas
-            .publish(id, fence, DeltaItem::Ended { id: reply.id });
+        let store = &self.inner.store;
+        self.store_new_row(id, Some(fence), || store.insert_message(id, new))
+            .await?;
         Ok(())
     }
 
@@ -1380,8 +1382,13 @@ impl AgentService {
         if let Some(partial) = partial {
             self.insert_reply(id, fence, partial).await?;
         }
-        self.append(id, Role::Assistant, &format!("{FAILURE_PREFIX}{reason}"))
-            .await?;
+        self.append(
+            id,
+            fence,
+            Role::Assistant,
+            &format!("{FAILURE_PREFIX}{reason}"),
+        )
+        .await?;
         Ok(TurnEnd::Dead)
     }
 
@@ -1399,8 +1406,14 @@ impl AgentService {
         if let Some(partial) = partial {
             self.insert_reply(id, fence, partial).await?;
         }
-        self.append_notice(id, fence, STOPPED_BY_THE_FLOW, NoticeSeverity::Info, "flow")
-            .await?;
+        self.append_notice(
+            id,
+            Some(fence),
+            STOPPED_BY_THE_FLOW,
+            NoticeSeverity::Info,
+            "flow",
+        )
+        .await?;
         Ok(TurnEnd::Stopped)
     }
 

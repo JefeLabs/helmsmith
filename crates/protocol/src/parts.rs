@@ -4,17 +4,31 @@
 //! says which part its `part` holds; a text message has none. The field
 //! names are ACP's own (camelCase), and what is ours is under `_meta`.
 //!
+//! Four more kinds are cards that point at a thing kept elsewhere: an
+//! approval, a question the agent asks, a flow run's step and an intent.
+//! Each holds the thing's id and a short snapshot; the truth stays with the
+//! thing. Nothing writes them yet.
+//!
 //! A part's `Debug` prints only its ids, kinds, statuses, priorities and
 //! counts: never a text, a path, or a tool's input or output.
 
 use std::fmt;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::flow_run::StepState;
+use crate::ids::{ActionRunId, FlowRunId, IntentId};
+use crate::intent::IntentState;
 
 /// What a chat message is: its `kind` on the wire. A `text` message, a
 /// user's or an assistant's, has no part; a `notice` is the daemon's own
 /// sentence during a turn.
+///
+/// `Unknown` is any word this build does not know, read from a newer peer.
+/// It is only ever read: it is in neither [`PartKind::ALL`] nor the schema,
+/// and the daemon stores only the kinds it made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -26,11 +40,19 @@ pub enum PartKind {
     Todo,
     Artifact,
     Notice,
+    Approval,
+    Ask,
+    Step,
+    Task,
+    #[serde(other)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 impl PartKind {
-    /// Every kind, in the order of the wire's list.
-    pub const ALL: [PartKind; 7] = [
+    /// Every kind that is written, in the order of the wire's list;
+    /// `Unknown` is left out.
+    pub const ALL: [PartKind; 11] = [
         PartKind::Text,
         PartKind::Thought,
         PartKind::ToolCall,
@@ -38,6 +60,10 @@ impl PartKind {
         PartKind::Todo,
         PartKind::Artifact,
         PartKind::Notice,
+        PartKind::Approval,
+        PartKind::Ask,
+        PartKind::Step,
+        PartKind::Task,
     ];
 
     /// The kind's word on the wire.
@@ -50,6 +76,11 @@ impl PartKind {
             PartKind::Todo => "todo",
             PartKind::Artifact => "artifact",
             PartKind::Notice => "notice",
+            PartKind::Approval => "approval",
+            PartKind::Ask => "ask",
+            PartKind::Step => "step",
+            PartKind::Task => "task",
+            PartKind::Unknown => "unknown",
         }
     }
 }
@@ -446,6 +477,105 @@ pub struct NoticeMeta {
     pub more: bool,
 }
 
+/// A thing that waits for a yes or a no. The answer goes to the route its
+/// subject already has.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Approval {
+    pub subject: ApprovalSubject,
+    pub title: String,
+    pub summary: String,
+    pub state: ApprovalState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_date_time")
+    )]
+    pub deadline: Option<DateTime<Utc>>,
+    #[serde(rename = "_meta")]
+    pub meta: FoldMeta,
+}
+
+/// What an approval is for.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ApprovalSubject {
+    /// An action run, and the digest of the plan it would carry out.
+    ActionRun {
+        id: ActionRunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan_digest: Option<String>,
+    },
+    /// A step of a flow run.
+    FlowStep { run_id: FlowRunId, step: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalState {
+    Waiting,
+    Approved,
+    Rejected,
+    Expired,
+    Withdrawn,
+}
+
+/// A question from the agent, answered by an ordinary message.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub question: String,
+    pub state: AskState,
+    #[serde(rename = "_meta")]
+    pub meta: FoldMeta,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AskState {
+    Waiting,
+    Answered,
+}
+
+/// One step of a flow run, as this agent works on it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StepPart {
+    pub run_id: FlowRunId,
+    /// The step's name in its flow.
+    pub step: String,
+    /// The step's kind in its flow.
+    pub kind: String,
+    pub state: StepState,
+    pub attempt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(rename = "_meta")]
+    pub meta: FoldMeta,
+}
+
+/// An intent that came out of this chat.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TaskPart {
+    pub intent_id: IntentId,
+    pub title: String,
+    pub state: IntentState,
+    #[serde(rename = "_meta")]
+    pub meta: FoldMeta,
+}
+
 /// A message's part, typed. It is not written as an enum: the message's
 /// `kind` says which it is ([`Part::to_value`], [`Part::from_value`]).
 // A part is made, written or read one at a time; boxing the tool call (the
@@ -460,6 +590,10 @@ pub enum Part {
     Todo(TodoList),
     Artifact(ResourceLink),
     Notice(Notice),
+    Approval(Approval),
+    Ask(Ask),
+    Step(StepPart),
+    Task(TaskPart),
 }
 
 impl Part {
@@ -472,6 +606,10 @@ impl Part {
             Part::Todo(_) => PartKind::Todo,
             Part::Artifact(_) => PartKind::Artifact,
             Part::Notice(_) => PartKind::Notice,
+            Part::Approval(_) => PartKind::Approval,
+            Part::Ask(_) => PartKind::Ask,
+            Part::Step(_) => PartKind::Step,
+            Part::Task(_) => PartKind::Task,
         }
     }
 
@@ -487,6 +625,10 @@ impl Part {
             Part::Todo(list) => serde_json::to_value(list),
             Part::Artifact(link) => serde_json::to_value(link),
             Part::Notice(notice) => serde_json::to_value(notice),
+            Part::Approval(approval) => serde_json::to_value(approval),
+            Part::Ask(ask) => serde_json::to_value(ask),
+            Part::Step(step) => serde_json::to_value(step),
+            Part::Task(task) => serde_json::to_value(task),
         };
         written.map_err(|_| PartError::Shape(self.kind().as_str()))
     }
@@ -495,7 +637,8 @@ impl Part {
     ///
     /// # Errors
     /// [`PartError::TextHasNoPart`] for `PartKind::Text`; [`PartError::Shape`]
-    /// when `value` is not that kind's shape.
+    /// when `value` is not that kind's shape, and always for
+    /// `PartKind::Unknown`, whose shape this build does not know.
     pub fn from_value(kind: PartKind, value: Value) -> Result<Part, PartError> {
         let read = match kind {
             PartKind::Text => return Err(PartError::TextHasNoPart),
@@ -505,6 +648,11 @@ impl Part {
             PartKind::Todo => serde_json::from_value(value).map(Part::Todo),
             PartKind::Artifact => serde_json::from_value(value).map(Part::Artifact),
             PartKind::Notice => serde_json::from_value(value).map(Part::Notice),
+            PartKind::Approval => serde_json::from_value(value).map(Part::Approval),
+            PartKind::Ask => serde_json::from_value(value).map(Part::Ask),
+            PartKind::Step => serde_json::from_value(value).map(Part::Step),
+            PartKind::Task => serde_json::from_value(value).map(Part::Task),
+            PartKind::Unknown => return Err(PartError::Shape(PartKind::Unknown.as_str())),
         };
         read.map_err(|_| PartError::Shape(kind.as_str()))
     }
@@ -530,6 +678,10 @@ impl fmt::Debug for Part {
             Part::Todo(list) => f.debug_tuple("Todo").field(list).finish(),
             Part::Artifact(link) => f.debug_tuple("Artifact").field(link).finish(),
             Part::Notice(notice) => f.debug_tuple("Notice").field(notice).finish(),
+            Part::Approval(approval) => f.debug_tuple("Approval").field(approval).finish(),
+            Part::Ask(ask) => f.debug_tuple("Ask").field(ask).finish(),
+            Part::Step(step) => f.debug_tuple("Step").field(step).finish(),
+            Part::Task(task) => f.debug_tuple("Task").field(task).finish(),
         }
     }
 }
@@ -650,6 +802,58 @@ impl fmt::Debug for Notice {
         f.debug_struct("Notice")
             .field("severity", &self.severity)
             .field("title", &self.title.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for Approval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Approval")
+            .field("subject", &self.subject)
+            .field("state", &self.state)
+            .field("title", &self.title.len())
+            .field("summary", &self.summary.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for ApprovalSubject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ApprovalSubject::ActionRun { id, .. } => {
+                f.debug_struct("ActionRun").field("id", id).finish()
+            }
+            ApprovalSubject::FlowStep { run_id, .. } => {
+                f.debug_struct("FlowStep").field("runId", run_id).finish()
+            }
+        }
+    }
+}
+
+impl fmt::Debug for Ask {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ask")
+            .field("state", &self.state)
+            .field("question", &self.question.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for StepPart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StepPart")
+            .field("runId", &self.run_id)
+            .field("state", &self.state)
+            .field("attempt", &self.attempt)
+            .finish()
+    }
+}
+
+impl fmt::Debug for TaskPart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaskPart")
+            .field("intentId", &self.intent_id)
+            .field("state", &self.state)
             .finish()
     }
 }
@@ -1014,7 +1218,11 @@ mod tests {
                 "plan",
                 "todo",
                 "artifact",
-                "notice"
+                "notice",
+                "approval",
+                "ask",
+                "step",
+                "task"
             ]
         );
         for kind in PartKind::ALL {
@@ -1164,5 +1372,153 @@ mod tests {
         .map(ToolStatus::is_running)
         .collect();
         assert_eq!(running, [true, true, false, false]);
+    }
+
+    fn approval() -> Approval {
+        Approval {
+            subject: ApprovalSubject::ActionRun {
+                id: ActionRunId(uuid::Uuid::from_u128(7)),
+                plan_digest: Some("sha256:ab12".into()),
+            },
+            title: "Merge octo/alpha#12".into(),
+            summary: "Merges the branch into main.".into(),
+            state: ApprovalState::Waiting,
+            deadline: Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-24T10:00:00Z")
+                    .unwrap()
+                    .with_timezone(&chrono::Utc),
+            ),
+            meta: FoldMeta { more: false },
+        }
+    }
+
+    fn ask(question: &str) -> Ask {
+        Ask {
+            question: question.into(),
+            state: AskState::Waiting,
+            meta: FoldMeta { more: false },
+        }
+    }
+
+    fn step_part() -> StepPart {
+        StepPart {
+            run_id: FlowRunId(uuid::Uuid::from_u128(8)),
+            step: "review".into(),
+            kind: "agent".into(),
+            state: StepState::Running,
+            attempt: 1,
+            note: None,
+            meta: FoldMeta { more: false },
+        }
+    }
+
+    fn task_part() -> TaskPart {
+        TaskPart {
+            intent_id: IntentId(uuid::Uuid::from_u128(9)),
+            title: "Add the export button".into(),
+            state: IntentState::Queued,
+            meta: FoldMeta { more: false },
+        }
+    }
+
+    #[test]
+    fn the_new_parts_round_trip() {
+        let flow_step = Approval {
+            subject: ApprovalSubject::FlowStep {
+                run_id: FlowRunId(uuid::Uuid::from_u128(10)),
+                step: "deploy".into(),
+            },
+            deadline: None,
+            ..approval()
+        };
+        for part in [
+            Part::Approval(approval()),
+            Part::Approval(flow_step),
+            Part::Ask(ask("Which branch?")),
+            Part::Step(step_part()),
+            Part::Task(task_part()),
+        ] {
+            let value = part.to_value().unwrap();
+            assert!(!value.to_string().contains("null"), "{value}");
+            assert_eq!(Part::from_value(part.kind(), value).unwrap(), part);
+        }
+        assert_eq!(
+            serde_json::to_value(approval()).unwrap()["subject"],
+            json!({"type": "action_run", "id": "00000000-0000-0000-0000-000000000007", "planDigest": "sha256:ab12"})
+        );
+        assert_eq!(
+            serde_json::to_value(step_part()).unwrap(),
+            json!({"runId": "00000000-0000-0000-0000-000000000008", "step": "review", "kind": "agent",
+                   "state": "running", "attempt": 1, "_meta": {"more": false}})
+        );
+    }
+
+    #[test]
+    fn an_unknown_kind_word_reads_as_unknown() {
+        assert_eq!(
+            serde_json::from_str::<PartKind>("\"chart\"").unwrap(),
+            PartKind::Unknown
+        );
+        assert_eq!(
+            serde_json::from_str::<PartKind>("\"approval\"").unwrap(),
+            PartKind::Approval
+        );
+        assert_eq!(PartKind::Unknown.as_str(), "unknown");
+    }
+
+    #[test]
+    fn all_leaves_unknown_out() {
+        assert!(!PartKind::ALL.contains(&PartKind::Unknown));
+        assert_eq!(PartKind::ALL.len(), 11);
+        assert_eq!(
+            Part::from_value(PartKind::Unknown, json!({})),
+            Err(PartError::Shape("unknown"))
+        );
+    }
+
+    #[test]
+    fn a_message_of_an_unknown_kind_still_reads() {
+        let message: crate::agent::ChatMessage = serde_json::from_str(
+            r#"{"id":"0b4f6c2e-7a19-4d83-9e5a-1c6d8f2b3a47","agent_id":"5e2a9d71-3c48-4f06-8b1e-9a7c4d2f6e15","seq":3,"role":"assistant","text":"A chart","created_at":"2026-11-24T09:30:00Z","kind":"chart","part":{"series":[]}}"#,
+        )
+        .unwrap();
+        assert_eq!(message.kind, Some(PartKind::Unknown));
+        assert_eq!(
+            message.decoded_part(),
+            Some(Err(PartError::Shape("unknown")))
+        );
+    }
+
+    #[test]
+    fn the_new_parts_print_no_text() {
+        let secret = Approval {
+            subject: ApprovalSubject::FlowStep {
+                run_id: FlowRunId(uuid::Uuid::from_u128(10)),
+                step: "s3cr3t-step".into(),
+            },
+            title: "s3cr3t-title".into(),
+            summary: "s3cr3t-summary".into(),
+            ..approval()
+        };
+        let step = StepPart {
+            note: Some("s3cr3t-note".into()),
+            ..step_part()
+        };
+        let task = TaskPart {
+            title: "s3cr3t-title".into(),
+            ..task_part()
+        };
+        for part in [
+            Part::Approval(secret),
+            Part::Ask(ask("secret-q s3cr3t")),
+            Part::Step(step),
+            Part::Task(task),
+        ] {
+            let shown = format!("{part:?}");
+            assert!(
+                !shown.contains("s3cr3t") && !shown.contains("secret-q"),
+                "{shown}"
+            );
+        }
     }
 }

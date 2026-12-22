@@ -1,0 +1,108 @@
+data: {"protocolVersion":"1.0","runId":"run-1","threadId":"a1","type":"RUN_STARTED"}
+
+data: {"messageId":"m1","role":"assistant","type":"TEXT_MESSAGE_START"}
+
+data: {"delta":"Let me look.","messageId":"m1","type":"TEXT_MESSAGE_CONTENT"}
+
+data: {"messageId":"m1","type":"TEXT_MESSAGE_END"}
+
+data: {"messageId":"m2","type":"REASONING_START"}
+
+data: {"messageId":"m2","role":"reasoning","type":"REASONING_MESSAGE_START"}
+
+data: {"delta":"Reading the tests first.","messageId":"m2","type":"REASONING_MESSAGE_CONTENT"}
+
+data: {"messageId":"m2","type":"REASONING_MESSAGE_END"}
+
+data: {"messageId":"m2","type":"REASONING_END"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"status":"pending","title":"cargo test","toolCallId":"toolu_01"},"rev":0,"seq":4},"messageId":"m3","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"in_progress","title":"cargo test","toolCallId":"toolu_01"},"rev":1,"seq":4},"messageId":"m3","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"parentMessageId":"m3:call","toolCallId":"m3","toolCallName":"Bash","type":"TOOL_CALL_START"}
+
+data: {"delta":"{\"command\":\"cargo test\"}","metadata":{"helmsmith":{"more":false,"status":"in_progress"}},"toolCallId":"m3","type":"TOOL_CALL_ARGS"}
+
+data: {"toolCallId":"m3","type":"TOOL_CALL_END"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[{"content":{"text":"test result: ok. 12 passed","type":"text"},"type":"content"}],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"completed","title":"cargo test","toolCallId":"toolu_01"},"rev":2,"seq":4},"messageId":"m3","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"content":"test result: ok. 12 passed","messageId":"m3:result","metadata":{"helmsmith":{"more":false,"status":"completed"}},"toolCallId":"m3","type":"TOOL_CALL_RESULT"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"status":"pending","title":"cargo test","toolCallId":"toolu_01"},"rev":0,"seq":5},"messageId":"m4","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"messageId":"m5","role":"assistant","type":"TEXT_MESSAGE_START"}
+
+data: {"delta":"Still ","messageId":"m5","type":"TEXT_MESSAGE_CONTENT"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"in_progress","title":"cargo test","toolCallId":"toolu_01"},"rev":1,"seq":5},"messageId":"m4","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"parentMessageId":"m4:call","toolCallId":"m4","toolCallName":"Bash","type":"TOOL_CALL_START"}
+
+data: {"delta":"{\"command\":\"cargo test\"}","metadata":{"helmsmith":{"more":false,"status":"in_progress"}},"toolCallId":"m4","type":"TOOL_CALL_ARGS"}
+
+data: {"toolCallId":"m4","type":"TOOL_CALL_END"}
+
+data: {"delta":"going","messageId":"m5","type":"TEXT_MESSAGE_CONTENT"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[{"content":{"text":"test result: ok. 12 passed","type":"text"},"type":"content"}],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"completed","title":"cargo test","toolCallId":"toolu_01"},"rev":2,"seq":5},"messageId":"m4","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"content":"test result: ok. 12 passed","messageId":"m4:result","metadata":{"helmsmith":{"more":false,"status":"completed"}},"toolCallId":"m4","type":"TOOL_CALL_RESULT"}
+
+data: {"delta":".","messageId":"m5","type":"TEXT_MESSAGE_CONTENT"}
+
+data: {"messageId":"m5","type":"TEXT_MESSAGE_END"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"status":"pending","title":"cargo test","toolCallId":"toolu_01"},"rev":0,"seq":8},"messageId":"m7","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"messageId":"m6","type":"REASONING_START"}
+
+data: {"messageId":"m6","role":"reasoning","type":"REASONING_MESSAGE_START"}
+
+data: {"delta":"Hmm, ","messageId":"m6","type":"REASONING_MESSAGE_CONTENT"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"in_progress","title":"cargo test","toolCallId":"toolu_01"},"rev":1,"seq":8},"messageId":"m7","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"parentMessageId":"m7:call","toolCallId":"m7","toolCallName":"Bash","type":"TOOL_CALL_START"}
+
+data: {"delta":"{\"command\":\"cargo test\"}","metadata":{"helmsmith":{"more":false,"status":"in_progress"}},"toolCallId":"m7","type":"TOOL_CALL_ARGS"}
+
+data: {"toolCallId":"m7","type":"TOOL_CALL_END"}
+
+data: {"delta":"and ","messageId":"m6","type":"REASONING_MESSAGE_CONTENT"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"in_progress","title":"cargo test","toolCallId":"toolu_01"},"rev":2,"seq":8},"messageId":"m7","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"delta":"then.","messageId":"m6","type":"REASONING_MESSAGE_CONTENT"}
+
+data: {"messageId":"m6","type":"REASONING_MESSAGE_END"}
+
+data: {"messageId":"m6","type":"REASONING_END"}
+
+data: {"activityType":"helmsmith.plan","content":{"open":false,"part":{"_meta":{"more":false},"content":"# Plan\n\n1. Run the tests.\n","planId":"toolu_02","type":"markdown"},"rev":0,"seq":9},"messageId":"c1","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.todo","content":{"open":false,"part":{"_meta":{"counts":{"all":1,"done":1,"inProgress":0},"more":false},"entries":[{"_meta":{"taskId":"1"},"content":"Run the tests","priority":"medium","status":"completed"}]},"rev":0,"seq":10},"messageId":"c2","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.artifact","content":{"open":false,"part":{"_meta":{"more":false,"relativePath":"report.md"},"mimeType":"text/markdown","name":"report.md","size":12,"type":"resource_link","uri":"file:///path/to/repo/report.md"},"rev":0,"seq":11},"messageId":"c3","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.notice","content":{"open":false,"part":{"_meta":{"more":false,"source":"sandbox"},"severity":"info","title":"The branch is behind."},"rev":0,"seq":12},"messageId":"c4","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.approval","content":{"open":false,"part":{"_meta":{"more":false},"state":"waiting","subject":{"id":"77777777-7777-4777-8777-777777770001","planDigest":"sha256:ab12","type":"action_run"},"summary":"Merges the branch into main.","title":"Merge octo/alpha#12"},"rev":0,"seq":13},"messageId":"c5","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.ask","content":{"open":false,"part":{"_meta":{"more":false},"question":"Which branch?","state":"waiting"},"rev":0,"seq":14},"messageId":"c6","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.step","content":{"open":false,"part":{"_meta":{"more":false},"attempt":1,"kind":"agent","runId":"77777777-7777-4777-8777-777777770002","state":"running","step":"review"},"rev":0,"seq":15},"messageId":"c7","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.task","content":{"open":false,"part":{"_meta":{"more":false},"intentId":"77777777-7777-4777-8777-777777770003","state":"queued","title":"Add the export button"},"rev":0,"seq":16},"messageId":"c8","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.line","content":{"rev":0,"seq":17,"text":"A chart"},"messageId":"c9","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.line","content":{"rev":0,"seq":20,"text":"Bash: ls"},"messageId":"b1","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_meta":{"more":false,"tool":"Bash"},"content":[{"content":{"text":"test result: ok. 12 passed","type":"text"},"type":"content"}],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"completed","title":"cargo test","toolCallId":"toolu_01"},"rev":3,"seq":8},"messageId":"m7","type":"ACTIVITY_SNAPSHOT"}
+
+data: {"content":"test result: ok. 12 passed","messageId":"m7:result","metadata":{"helmsmith":{"more":false,"status":"completed"}},"toolCallId":"m7","type":"TOOL_CALL_RESULT"}
+
+data: {"runId":"run-1","threadId":"a1","type":"RUN_FINISHED"}
+

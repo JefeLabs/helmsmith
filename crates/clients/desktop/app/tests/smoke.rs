@@ -196,3 +196,26 @@ fn the_client_layer_reaches_no_desktop_only_crate() {
         "the walk from the shell does not reach gpui-kit over normal edges only"
     );
 }
+
+/// The chat adapters are for web clients and a Tauri app: the client and the
+/// desktop never depend on them, at any depth. The daemon's agents service,
+/// which serves them, does.
+#[test]
+fn the_desktop_and_the_client_never_reach_the_chat_adapters() {
+    let meta = metadata();
+    for package in [
+        "helmsmith-client",
+        "helmsmith-desktop-model",
+        "helmsmith-desktop",
+        "helmsmith-desktop-app",
+    ] {
+        assert!(
+            !normal_tree(&meta, package).contains("helmsmith-chat-adapters"),
+            "{package} reaches helmsmith-chat-adapters"
+        );
+    }
+    assert!(
+        normal_tree(&meta, "helmsmith-agents-service").contains("helmsmith-chat-adapters"),
+        "the walk from the agents service does not find the adapters it uses"
+    );
+}

@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use chrono::Utc;
-use helmsmith_protocol::agent::ChatMessage;
+use helmsmith_protocol::chat::ChatFrame;
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use tokio::sync::broadcast;
@@ -155,36 +155,17 @@ impl EventBus {
 /// Per-agent `TurnDelta` ring capacity.
 pub const DELTA_CAPACITY: usize = 512;
 
-/// What one agent turn streams, isolated from the control-plane [`EventBus`].
-///
-/// Its derived `Debug` prints a text and a whole part: never format one
-/// outside tests.
+/// One frame of an agent's chat, isolated from the control-plane
+/// [`EventBus`]: every row written, and a turn's start, live text and
+/// thoughts and end, in the order they happened. Its `Debug` prints the
+/// frame's type and ids only.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnDelta {
     pub agent_id: AgentId,
-    /// The turn's fence: the id of the message that started it.
-    pub message_id: MessageId,
-    pub item: DeltaItem,
-}
-
-/// One thing a turn streams: its text and thoughts as they come, each under
-/// the id of the row it is stored as, and each part row as it is written.
-#[derive(Debug, Clone, PartialEq)]
-pub enum DeltaItem {
-    /// More of the reply's text `id`, the blank line before a new block
-    /// included.
-    Text { id: MessageId, text: String },
-    /// The thought `id` begins.
-    ThoughtStarted { id: MessageId },
-    /// More of the thought `id`'s text.
-    Thought { id: MessageId, text: String },
-    /// The program's estimate of the running thought's tokens.
-    ThoughtTokens { id: MessageId, estimated: u64 },
-    /// The text or thought `id` is stored.
-    Ended { id: MessageId },
-    /// A part row inserted, changed or closed, its part folded; never a
-    /// text or a thought.
-    Part(Box<ChatMessage>),
+    /// The turn the frame belongs to: the id of the person's message that
+    /// started it. `None` for a row written outside a turn.
+    pub turn: Option<MessageId>,
+    pub frame: ChatFrame,
 }
 
 /// Per-agent broadcast hub for high-frequency `TurnDelta` streaming.
@@ -257,15 +238,15 @@ impl DeltaHub {
         }
     }
 
-    /// Publishes `item` of the turn fenced by `message_id` to any active
-    /// subscribers of `agent_id`.
-    pub fn publish(&self, agent_id: AgentId, message_id: MessageId, item: DeltaItem) {
+    /// Publishes `frame` of the turn `turn` (`None` outside a turn) to any
+    /// active subscribers of `agent_id`.
+    pub fn publish(&self, agent_id: AgentId, turn: Option<MessageId>, frame: ChatFrame) {
         let map = self.lock();
         if let Some(tx) = map.get(&agent_id) {
             let _ = tx.send(TurnDelta {
                 agent_id,
-                message_id,
-                item,
+                turn,
+                frame,
             });
         }
     }
@@ -518,13 +499,17 @@ mod tests {
         let (text_a, text_b) = (MessageId::new(), MessageId::new());
         for i in 0..10_000 {
             let text = format!("chunk-{i}");
-            hub.publish(agent_a, msg_a, DeltaItem::Text { id: text_a, text });
+            hub.publish(
+                agent_a,
+                Some(msg_a),
+                ChatFrame::PartDelta { id: text_a, text },
+            );
         }
-        let hello = DeltaItem::Text {
+        let hello = ChatFrame::PartDelta {
             id: text_b,
             text: "hello-b".into(),
         };
-        hub.publish(agent_b, msg_b, hello.clone());
+        hub.publish(agent_b, Some(msg_b), hello.clone());
 
         // EventBus received zero deltas and suffered no lag.
         assert!(matches!(
@@ -535,8 +520,8 @@ mod tests {
         // Agent B's subscriber receives its single delta with zero lag.
         let recv_b = rx_b.recv().await.unwrap();
         assert_eq!(recv_b.agent_id, agent_b);
-        assert_eq!(recv_b.message_id, msg_b);
-        assert_eq!(recv_b.item, hello);
+        assert_eq!(recv_b.turn, Some(msg_b));
+        assert_eq!(recv_b.frame, hello);
 
         // Dropping receivers & pruning returns channel_count() to zero.
         drop(rx_a);

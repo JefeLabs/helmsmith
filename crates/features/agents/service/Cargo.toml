@@ -25,6 +25,7 @@ test-util = [
 # their routes. It depends on the protocol, the plugin contract, the
 # contracts, the kernel and the lower features only.
 [dependencies]
+helmsmith-chat-adapters.workspace = true
 helmsmith-contracts.workspace = true
 helmsmith-isolation-service.workspace = true
 helmsmith-kernel.workspace = true

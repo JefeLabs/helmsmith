@@ -1,0 +1,32 @@
+[package]
+name = "helmsmith-chat-adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The Cargo workspace's lints, copied, and one more: an encoder matches every
+# frame and every kind with no catch-all arm, so a new one cannot slip past it.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+cast_possible_wrap = "warn"
+missing_errors_doc = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+wildcard_enum_match_arm = "deny"
+
+[dependencies]
+helmsmith-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Every AG-UI event is checked against the frozen 1.0 schema.
+jsonschema.workspace = true
+# The two original AI SDK goldens and the AG-UI schema are pinned by their
+# digest.
+sha2.workspace = true

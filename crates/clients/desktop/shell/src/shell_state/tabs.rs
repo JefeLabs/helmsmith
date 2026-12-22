@@ -112,6 +112,16 @@ impl TabsState {
         }
     }
 
+    /// The open tab the tab host knows by `id`.
+    pub fn tab_for(&self, id: TabId) -> Option<CenterTab> {
+        self.tabs.tab_for(id)
+    }
+
+    /// Tells the tab host whom to tell when a tab's page takes the pointer or the keyboard.
+    pub(crate) fn on_page_activated(&mut self, activated: helmsmith_center_host::PageActivated) {
+        self.tabs.on_page_activated(activated);
+    }
+
     /// The document of open document tab `id`.
     pub fn document(&self, id: DocumentId) -> Option<&DocumentRef> {
         self.documents.get(&id)

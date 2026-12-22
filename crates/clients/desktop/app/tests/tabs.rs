@@ -851,13 +851,15 @@ fn document_tab(agent: &Agent, id: u64) -> CenterTab {
 
 /// Opens document tab `id` of `agent`, showing [`login`].
 fn open_document(m: &mut TabManager<RecordingHost>, agent: &Agent, id: u64) {
-    m.handle(
+    let opened = m.handle(
         Effect::OpenCenterTab(document_tab(agent, id)),
         Some(agent),
         conn(),
         Some(&login()),
-    )
-    .expect("the document opens");
+    );
+    if let Err(e) = opened {
+        panic!("the document did not open: {e}");
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
-//! The one crate outside the Cargo workspace's lints: it copies them, but for
-//! `unsafe_code`, which it denies instead of forbidding, and allows in one
-//! function. Every other crate inherits them.
+//! The crates with a lints table of their own, each named with its reason: this one, which
+//! copies the Cargo workspace's lints but for `unsafe_code`, which it denies instead of
+//! forbidding, and allows in one function; and the chat adapters, which add one. Each still
+//! carries every lint of the workspace. Every other crate inherits them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,18 @@ use toml::{Table, Value};
 
 /// This crate's folder, from the repository's.
 const OWN: &str = "crates/clients/desktop/web-host";
+
+/// The crates allowed a lints table of their own, by their folders, and why.
+const OWN_TABLES: [(&str, &str); 2] = [
+    (
+        OWN,
+        "it allows `unsafe_code` in the one function that embeds a web view",
+    ),
+    (
+        "crates/contracts/chat-adapters",
+        "it denies `wildcard_enum_match_arm`, so a new kind of chat event is never matched by `_`",
+    ),
+];
 
 /// What the source is searched for, in two pieces each so this file holds
 /// neither.
@@ -125,16 +138,50 @@ fn the_crate_copies_the_workspace_lints_but_unsafe_code() {
 }
 
 #[test]
-fn only_this_crate_leaves_the_workspace_lints() {
+fn only_the_crates_named_leave_the_workspace_lints() {
     let members = members(&read_toml("Cargo.toml"));
-    assert!(
-        members.iter().any(|member| member == OWN),
-        "this crate is a member"
-    );
-    for member in members.iter().filter(|member| *member != OWN) {
+    for (named, why) in OWN_TABLES {
+        assert!(!why.is_empty());
+        assert!(
+            members.iter().any(|member| member == named),
+            "{named} is a member"
+        );
+    }
+    let named = |member: &String| OWN_TABLES.iter().any(|(own, _)| own == member);
+    for member in members.iter().filter(|member| !named(member)) {
         let own = read_toml(&format!("{member}/Cargo.toml"));
         let inherits = own.get("lints").and_then(|lints| lints.get("workspace"));
         assert_eq!(inherits.and_then(Value::as_bool), Some(true), "{member}");
+    }
+}
+
+#[test]
+fn each_crate_with_its_own_table_carries_every_workspace_lint() {
+    let root = read_toml("Cargo.toml");
+    let workspace = root["workspace"]["lints"]
+        .as_table()
+        .unwrap_or_else(|| panic!("the workspace's lints are a table"));
+    for (member, _) in OWN_TABLES {
+        let manifest = read_toml(&format!("{member}/Cargo.toml"));
+        let lints = &manifest["lints"];
+        assert!(
+            lints.get("workspace").is_none(),
+            "{member} must not inherit"
+        );
+        for (group, entries) in workspace {
+            let entries = entries
+                .as_table()
+                .unwrap_or_else(|| panic!("the workspace's {group} lints are a table"));
+            for (lint, level) in entries {
+                let own = lints.get(group).and_then(|own| own.get(lint));
+                // Only this crate's `unsafe_code` differs, as the test above checks.
+                if member == OWN && lint == "unsafe_code" {
+                    assert!(own.is_some(), "{member} names {group}.{lint}");
+                    continue;
+                }
+                assert_eq!(own, Some(level), "{member}: {group}.{lint}");
+            }
+        }
     }
 }
 

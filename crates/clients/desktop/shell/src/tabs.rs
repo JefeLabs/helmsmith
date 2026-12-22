@@ -15,8 +15,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use helmsmith_center_host::{
-    external_target, page_boot, CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect,
-    TabEvent, TabId, TabKind, TabSpec,
+    external_target, page_boot, CenterTabHost, ExternalUrl, HostError, PageActivated, PageBoot,
+    PixelRect, TabEvent, TabId, TabKind, TabSpec,
 };
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::agent_files::DocumentRef;
@@ -170,6 +170,19 @@ impl<H: CenterTabHost> TabManager<H> {
     /// The host's id for tab `tab`, while it is open.
     pub fn tab_id(&self, tab: CenterTab) -> Option<TabId> {
         self.find(tab).map(|open| open.id)
+    }
+
+    /// The open tab the host knows by `id`.
+    pub fn tab_for(&self, id: TabId) -> Option<CenterTab> {
+        self.open
+            .iter()
+            .find(|open| open.id == id)
+            .map(|open| open.tab)
+    }
+
+    /// Tells the host whom to tell when a tab's page takes the pointer or the keyboard.
+    pub fn on_page_activated(&mut self, activated: PageActivated) {
+        self.host.on_page_activated(activated);
     }
 
     /// The open tabs, in the order they were opened.
@@ -556,5 +569,8 @@ impl<H: CenterTabHost> CenterTabHost for SharedHost<H> {
     }
     fn shutdown(&mut self) {
         self.0.borrow_mut().shutdown()
+    }
+    fn on_page_activated(&mut self, activated: PageActivated) {
+        self.0.borrow_mut().on_page_activated(activated)
     }
 }

@@ -20,14 +20,16 @@ use common::documents::{diff, document_ids, file, keeps_document, stand_in_docum
 use common::steps::{click, frame, with_window};
 use common::tab_groups::{open_tabs_shell, TabsShell};
 use common::ui::{agent, fake_connection, open_shell_options};
+use gpui_kit::base::Placement;
 use gpui_kit::{AppContext as _, TestAppContext};
 use helmsmith_center_host::{
     CenterTabHost, DocumentContent, HostCall, RecordingHost, TabEvent, TabKind as HostTabKind,
 };
 use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::engine::Engine;
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::pages::{center_page, PageView, PAGES_UNAVAILABLE};
-use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::shell::{CloseActiveTab, ShellOptions, TabHostFactory};
 use helmsmith_desktop_app::app::tabs::SharedHost;
 use helmsmith_desktop_app::app::views::document_panel::DOCUMENT_REFRESH_ID;
 use helmsmith_desktop_app::ShellOptions as AppShellOptions;
@@ -195,7 +197,7 @@ fn with_no_pages_a_document_says_so(cx: &mut TestAppContext) {
         document: file("src/login.rs"),
     };
     let said = with_window(cx, shell.window, |window, cx| {
-        match center_page(&kind, window, cx) {
+        match center_page(&kind, gpui_kit::black(), window, cx) {
             PageView::Unavailable(text) => Some(text.to_string()),
             PageView::Shown(_) => None,
         }
@@ -206,8 +208,12 @@ fn with_no_pages_a_document_says_so(cx: &mut TestAppContext) {
 /// A shell holding Mercury, connected, whose document panels are the app's own: their reads
 /// answered by `tools`, their pages on a recording host.
 struct Reading {
+    /// The engine the shell's host is on, as under the app's root.
+    _engine: Option<Engine>,
     shell: TabsShell,
     mercury: Agent,
+    /// Another agent, whose chat is a tab beside the documents.
+    venus: Agent,
     tools: Rc<FakeAgentTools>,
     host: Rc<RefCell<RecordingHost>>,
     seq: Cell<u64>,
@@ -215,16 +221,36 @@ struct Reading {
 
 impl Reading {
     fn open(cx: &mut TestAppContext) -> Reading {
-        let mercury = agent("Mercury");
+        Reading::open_on(cx, false)
+    }
+
+    /// The shell's host on an engine, as the app's root gives it: its tabs numbered by the
+    /// engine on the host.
+    fn open_on_engine(cx: &mut TestAppContext) -> Reading {
+        Reading::open_on(cx, true)
+    }
+
+    fn open_on(cx: &mut TestAppContext, on_engine: bool) -> Reading {
+        let (mercury, venus) = (agent("Mercury"), agent("Venus"));
         let tools = Rc::new(FakeAgentTools::default());
         let host = SharedHost::new(RecordingHost::default());
         let handle = host.handle();
+        let (engine, tab_host): (Option<Engine>, TabHostFactory) = if on_engine {
+            let engine = Engine::new(Box::new(host));
+            let shells = engine.clone();
+            let tab_host: TabHostFactory =
+                Box::new(move |_| Box::new(shells.shell_host()) as Box<dyn CenterTabHost>);
+            (Some(engine), tab_host)
+        } else {
+            let tab_host: TabHostFactory =
+                Box::new(move |_| Box::new(host) as Box<dyn CenterTabHost>);
+            (None, tab_host)
+        };
         let options = AppShellOptions {
             connection_info: Some(fake_connection()),
             agent_tool_commands: Some(tools.clone()),
-            tab_host: Some(Box::new(move |_: &mut gpui_kit::App| {
-                Box::new(host) as Box<dyn CenterTabHost>
-            })),
+            tab_host: Some(tab_host),
+            engine: engine.clone(),
             ..Default::default()
         };
         let (window, shell) = open_shell_options(cx, options, (1200., 800.));
@@ -237,15 +263,17 @@ impl Reading {
         shell.dispatch(
             cx,
             Action::Snapshot {
-                agents: vec![mercury.clone()],
+                agents: vec![mercury.clone(), venus.clone()],
                 repos: Vec::new(),
                 latest_seq: 1,
             },
         );
         shell.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
         Reading {
+            _engine: engine,
             shell,
             mercury,
+            venus,
             tools,
             host: handle,
             seq: Cell::new(2),
@@ -387,4 +415,126 @@ fn an_older_answer_is_dropped(cx: &mut TestAppContext) {
         .release_file(r.mercury.id, "src/login.rs", Ok(text("newer")));
     frame(cx, r.shell.window);
     assert_eq!(r.pushed(), [login_text("newer")]);
+}
+
+#[gpui_kit::test]
+fn a_page_that_took_the_pointer_makes_its_tab_active_and_cmd_w_closes_it(cx: &mut TestAppContext) {
+    let r = Reading::open(cx);
+    r.open_login(cx);
+    r.shell.dispatch(cx, Action::OpenTab(r.venus.id));
+    // Venus's chat in a group of its own, on the right, the active one.
+    r.shell.split(cx, &r.venus, 0, Placement::Right);
+    r.shell.dispatch(cx, Action::OpenTab(r.venus.id));
+    assert_eq!(r.shell.text(cx), "H([login.rs*] | [Venus*])");
+    let login = CenterTab::Document {
+        agent: r.mercury.id,
+        id: document_ids(cx, &r.shell)[0],
+    };
+    let active = |cx: &mut TestAppContext| {
+        cx.read(|cx| r.shell.state.read(cx).services().tabs.read(cx).active_tab())
+    };
+    assert_eq!(active(cx), Some(CenterTab::Chat(r.venus.id)));
+
+    // A press in the document's page, which only the page sees, as its host tells it.
+    let host_id = cx.read(|cx| {
+        r.shell
+            .state
+            .read(cx)
+            .services()
+            .tabs
+            .read(cx)
+            .tab_id(login)
+    });
+    let Some(host_id) = host_id else {
+        panic!("the document's tab is open on the host");
+    };
+    r.host.borrow().page_activated(host_id);
+    frame(cx, r.shell.window);
+    assert_eq!(
+        active(cx),
+        Some(login),
+        "the document's tab is the active one"
+    );
+
+    let closed = cx.update_window(r.shell.window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(CloseActiveTab), cx);
+    });
+    if let Err(e) = closed {
+        panic!("the shell's window: {e}");
+    }
+    frame(cx, r.shell.window);
+    assert_eq!(
+        r.shell.text(cx),
+        "[Venus*]",
+        "⌘W closed the document, not Venus"
+    );
+}
+
+#[gpui_kit::test]
+fn a_page_of_the_active_tab_changes_nothing(cx: &mut TestAppContext) {
+    let r = Reading::open(cx);
+    r.open_login(cx);
+    let login = CenterTab::Document {
+        agent: r.mercury.id,
+        id: document_ids(cx, &r.shell)[0],
+    };
+    let host_id = cx.read(|cx| {
+        r.shell
+            .state
+            .read(cx)
+            .services()
+            .tabs
+            .read(cx)
+            .tab_id(login)
+    });
+    let Some(host_id) = host_id else {
+        panic!("the document's tab is open on the host");
+    };
+    let reads = r.login_reads();
+    r.host.borrow().page_activated(host_id);
+    frame(cx, r.shell.window);
+    assert_eq!(r.shell.text(cx), "[login.rs*]");
+    assert_eq!(r.login_reads(), reads, "nothing is read again");
+}
+
+#[gpui_kit::test]
+fn a_page_s_activation_on_the_app_s_engine_makes_its_tab_active(cx: &mut TestAppContext) {
+    let r = Reading::open_on_engine(cx);
+    r.open_login(cx);
+    r.shell.dispatch(cx, Action::OpenTab(r.venus.id));
+    r.shell.split(cx, &r.venus, 0, Placement::Right);
+    r.shell.dispatch(cx, Action::OpenTab(r.venus.id));
+    assert_eq!(r.shell.text(cx), "H([login.rs*] | [Venus*])");
+    // The number the engine gave the document's page on the host, which the page says.
+    let opened = r.host.borrow().calls().iter().find_map(|call| match call {
+        HostCall::Open { spec, .. } if matches!(spec.kind, HostTabKind::Document { .. }) => {
+            Some(spec.id)
+        }
+        _ => None,
+    });
+    let Some(engine_id) = opened else {
+        panic!("the document's page was opened on the host");
+    };
+
+    r.host.borrow().page_activated(engine_id);
+    frame(cx, r.shell.window);
+    let login = CenterTab::Document {
+        agent: r.mercury.id,
+        id: document_ids(cx, &r.shell)[0],
+    };
+    let active = cx.read(|cx| r.shell.state.read(cx).services().tabs.read(cx).active_tab());
+    assert_eq!(active, Some(login), "the document's tab is the active one");
+
+    let closed = cx.update_window(r.shell.window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(CloseActiveTab), cx);
+    });
+    if let Err(e) = closed {
+        panic!("the shell's window: {e}");
+    }
+    frame(cx, r.shell.window);
+    assert_eq!(
+        r.shell.text(cx),
+        "[Venus*]",
+        "⌘W closed the document, not Venus"
+    );
 }

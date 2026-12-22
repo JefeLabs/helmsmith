@@ -155,7 +155,14 @@ pub trait CenterTabHost {
     /// (for CEF, `CefShutdown`). Called once, after which no other call
     /// comes. The default does nothing.
     fn shutdown(&mut self) {}
+    /// Whom to tell when a tab's page takes the pointer or the keyboard, which the app does
+    /// not see (a press over a page goes to the page): its tab becomes the active one. A host
+    /// whose pages cannot say so keeps nothing.
+    fn on_page_activated(&mut self, _activated: PageActivated) {}
 }
+
+/// Told the tab whose page took the pointer or the keyboard.
+pub type PageActivated = Box<dyn Fn(TabId)>;
 
 /// A boxed host is a host, so a shell can hold `Box<dyn CenterTabHost>` and
 /// pick the engine at startup.
@@ -192,6 +199,9 @@ impl<H: CenterTabHost + ?Sized> CenterTabHost for Box<H> {
     }
     fn shutdown(&mut self) {
         (**self).shutdown()
+    }
+    fn on_page_activated(&mut self, activated: PageActivated) {
+        (**self).on_page_activated(activated)
     }
 }
 
@@ -447,10 +457,21 @@ pub enum HostCall {
 
 /// Records every call, for tests of code that drives a [`CenterTabHost`].
 /// Recorded `PageBoot`s print with the token redacted.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct RecordingHost {
     calls: Vec<HostCall>,
     native_hide: bool,
+    activated: Option<PageActivated>,
+}
+
+impl std::fmt::Debug for RecordingHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordingHost")
+            .field("calls", &self.calls)
+            .field("native_hide", &self.native_hide)
+            .field("activated", &self.activated.is_some())
+            .finish()
+    }
 }
 
 impl RecordingHost {
@@ -458,8 +479,16 @@ impl RecordingHost {
     /// ([`CenterTabHost::supports_native_hide`] returns `true`).
     pub fn with_native_hide() -> Self {
         Self {
-            calls: Vec::new(),
             native_hide: true,
+            ..Self::default()
+        }
+    }
+
+    /// As tab `id`'s page taking the pointer or the keyboard: whoever the host was given to
+    /// tell is told. Not a recorded call.
+    pub fn page_activated(&self, id: TabId) {
+        if let Some(activated) = &self.activated {
+            activated(id);
         }
     }
 
@@ -516,5 +545,8 @@ impl CenterTabHost for RecordingHost {
     }
     fn shutdown(&mut self) {
         self.calls.push(HostCall::Shutdown);
+    }
+    fn on_page_activated(&mut self, activated: PageActivated) {
+        self.activated = Some(activated);
     }
 }

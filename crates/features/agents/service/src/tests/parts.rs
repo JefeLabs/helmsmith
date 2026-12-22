@@ -12,7 +12,7 @@ use crate::parts::bound::bound;
 use crate::parts::{close, fixtures};
 use crate::rows::messages::{refuse_updates_of, MessageRows, NewMessage};
 use helmsmith_contracts::agent::{PartEvent, TodoChange};
-use helmsmith_kernel::events::DeltaItem;
+use helmsmith_protocol::chat::{ChatFrame, LiveKind};
 
 fn status_of(task_id: &str, status: EntryStatus) -> HarnessEvent {
     part(PartEvent::Todo(TodoChange::Status {
@@ -506,7 +506,13 @@ async fn a_shutdown_closes_the_turn_s_open_rows() {
     // The first text comes after the call: the daemon stops while it runs.
     let first = tokio::time::timeout(TURN_TIMEOUT, async {
         while let Ok(delta) = drx.recv().await {
-            if matches!(delta.item, DeltaItem::Text { .. }) {
+            if matches!(
+                delta.frame,
+                ChatFrame::PartStarted {
+                    kind: LiveKind::Text,
+                    ..
+                }
+            ) {
                 return true;
             }
         }
@@ -1047,8 +1053,11 @@ async fn the_thinking_count_reaches_the_stream_at_most_every_500_ms() {
     next_turn(&fx, agent.id).await;
     let mut counts = Vec::new();
     while let Ok(delta) = drx.try_recv() {
-        if let DeltaItem::ThoughtTokens { estimated, .. } = delta.item {
-            counts.push(estimated);
+        if let ChatFrame::PartTokens {
+            estimated_tokens, ..
+        } = delta.frame
+        {
+            counts.push(estimated_tokens);
         }
     }
     assert_eq!(
@@ -1064,19 +1073,20 @@ async fn the_thinking_count_reaches_the_stream_at_most_every_500_ms() {
     );
 }
 
-/// A new agent of `fx`, sent `hi`: its id, and what the delta hub carried of
-/// its turn.
-async fn first_turn_on_the_hub(fx: &Fx) -> (AgentId, Vec<DeltaItem>) {
+/// A new agent of `fx`, sent `hi`: its id, and the frames the hub carried
+/// of its turn, once the turn is over.
+async fn first_turn_on_the_hub(fx: &Fx) -> (AgentId, Vec<ChatFrame>) {
     let Ok(agent) = fx.svc.create_agent(fx.repo.id).await else {
         panic!("the agent was not made");
     };
     let mut drx = fx.deltas(agent.id);
     next_turn(fx, agent.id).await;
-    let mut items = Vec::new();
+    crate::fixtures::quiet_window::until_released(&fx.svc, agent.id).await;
+    let mut frames = Vec::new();
     while let Ok(delta) = drx.try_recv() {
-        items.push(delta.item);
+        frames.push(delta.frame);
     }
-    (agent.id, items)
+    (agent.id, frames)
 }
 
 /// The id of the first of `rows` of `kind` written by the program.
@@ -1086,6 +1096,37 @@ fn id_of(rows: &[ChatMessage], kind: PartKind) -> MessageId {
         .find(|m| m.kind == Some(kind) && m.role != Role::User);
     row.map(|m| m.id)
         .unwrap_or_else(|| panic!("no {} row", kind.as_str()))
+}
+
+/// A frame as these tests read it: what it is, and the id it is about.
+fn described(frame: &ChatFrame) -> (String, MessageId) {
+    match frame {
+        ChatFrame::TurnStarted { turn, .. } => ("turn started".to_owned(), *turn),
+        ChatFrame::PartStarted { id, kind } => {
+            let kind = match kind {
+                LiveKind::Text => "text",
+                LiveKind::Thought => "thought",
+            };
+            (format!("{kind} started"), *id)
+        }
+        ChatFrame::PartDelta { id, text } => (format!("delta {text}"), *id),
+        ChatFrame::PartTokens {
+            id,
+            estimated_tokens,
+        } => (format!("tokens {estimated_tokens}"), *id),
+        ChatFrame::Part { message } => {
+            let kind = message.kind.map_or("none", PartKind::as_str);
+            (format!("row {kind} rev {}", message.rev), message.id)
+        }
+        ChatFrame::TurnEnded { turn, outcome, .. } => {
+            let outcome = serde_json::to_value(outcome).unwrap_or_default();
+            (
+                format!("turn {}", outcome.as_str().unwrap_or_default()),
+                *turn,
+            )
+        }
+        ChatFrame::Bye { .. } => ("bye".to_owned(), MessageId::default()),
+    }
 }
 
 #[tokio::test]
@@ -1108,25 +1149,20 @@ async fn a_thought_and_a_text_are_ended_on_the_stream_as_each_is_stored() {
         id_of(&rows, PartKind::Text),
     );
     let c = id_of(&rows, PartKind::ToolCall);
-    let seen: Vec<(String, MessageId)> = items
-        .iter()
-        .map(|item| match item {
-            DeltaItem::ThoughtStarted { id } => ("thought started".to_owned(), *id),
-            DeltaItem::Thought { id, text } => (format!("thought {text}"), *id),
-            DeltaItem::ThoughtTokens { id, estimated } => (format!("tokens {estimated}"), *id),
-            DeltaItem::Ended { id } => ("ended".to_owned(), *id),
-            DeltaItem::Text { id, text } => (format!("text {text}"), *id),
-            DeltaItem::Part(row) => (format!("part rev {}", row.rev), row.id),
-        })
-        .collect();
+    let u = rows[0].id;
+    let seen: Vec<(String, MessageId)> = items.iter().map(described).collect();
     let want = [
+        ("row text rev 0", u),
+        ("turn started", u),
         ("thought started", t),
-        ("thought Why", t),
+        ("delta Why", t),
         ("tokens 240", t),
-        ("ended", t),
-        ("text Let me look.", r),
-        ("ended", r),
-        ("part rev 0", c),
+        ("row thought rev 0", t),
+        ("text started", r),
+        ("delta Let me look.", r),
+        ("row text rev 0", r),
+        ("row tool_call rev 0", c),
+        ("turn completed", u),
     ];
     let want: Vec<(String, MessageId)> = want
         .iter()
@@ -1152,8 +1188,8 @@ async fn a_thought_past_its_bound_streams_as_it_is_stored() {
     let (agent, items) = first_turn_on_the_hub(&fx).await;
     let streamed: String = items
         .iter()
-        .filter_map(|item| match item {
-            DeltaItem::Thought { text, .. } => Some(text.as_str()),
+        .filter_map(|frame| match frame {
+            ChatFrame::PartDelta { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -1185,8 +1221,8 @@ async fn a_thought_of_escaped_characters_past_its_bound_streams_as_it_is_stored(
     let (agent, items) = first_turn_on_the_hub(&fx).await;
     let streamed: String = items
         .iter()
-        .filter_map(|item| match item {
-            DeltaItem::Thought { text, .. } => Some(text.as_str()),
+        .filter_map(|frame| match frame {
+            ChatFrame::PartDelta { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -1216,8 +1252,8 @@ async fn a_text_of_white_space_alone_streams_under_no_id() {
     let (agent, items) = first_turn_on_the_hub(&fx).await;
     let texts: Vec<(MessageId, &str)> = items
         .iter()
-        .filter_map(|item| match item {
-            DeltaItem::Text { id, text } => Some((*id, text.as_str())),
+        .filter_map(|frame| match frame {
+            ChatFrame::PartDelta { id, text } => Some((*id, text.as_str())),
             _ => None,
         })
         .collect();
@@ -1247,7 +1283,13 @@ async fn a_notice_goes_on_the_turn_s_stream_as_its_stored_row() {
     let (fence, sentence) = (MessageId::new(), "The branch moved.");
     let Ok(row) = fx
         .svc
-        .append_notice(agent.id, fence, sentence, NoticeSeverity::Info, "sandbox")
+        .append_notice(
+            agent.id,
+            Some(fence),
+            sentence,
+            NoticeSeverity::Info,
+            "sandbox",
+        )
         .await
     else {
         panic!("the notice was not stored");
@@ -1259,13 +1301,13 @@ async fn a_notice_goes_on_the_turn_s_stream_as_its_stored_row() {
     let [delta] = streamed.as_slice() else {
         panic!("{} items on the stream, not one", streamed.len());
     };
-    let DeltaItem::Part(part) = &delta.item else {
-        panic!("the item on the stream is not a part");
+    let ChatFrame::Part { message: part } = &delta.frame else {
+        panic!("the frame on the stream is not a part");
     };
     let Ok(Some(whole)) = fx.store.get_message(agent.id, row.seq).await else {
         panic!("the notice did not read whole");
     };
-    assert_eq!(delta.message_id, fence, "on the turn's own stream");
+    assert_eq!(delta.turn, Some(fence), "on the turn's own stream");
     assert_eq!(
         (part.id, part.kind, part.rev),
         (row.id, Some(PartKind::Notice), 0)

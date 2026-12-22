@@ -1,0 +1,10 @@
+data: {"protocolVersion":"1.0","runId":"run-1","threadId":"a1","type":"RUN_STARTED"}
+
+data: {"messageId":"f1","metadata":{"helmsmith":{"rev":0,"seq":2}},"role":"assistant","type":"TEXT_MESSAGE_START"}
+
+data: {"delta":"Agent process failed: the stream ended","messageId":"f1","type":"TEXT_MESSAGE_CONTENT"}
+
+data: {"messageId":"f1","type":"TEXT_MESSAGE_END"}
+
+data: {"code":"turn_failed","message":"The agent stopped unexpectedly.","type":"RUN_ERROR"}
+

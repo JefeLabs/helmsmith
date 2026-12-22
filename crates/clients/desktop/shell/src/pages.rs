@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, Global, SharedString, Window};
+use gpui_kit::{AnyElement, App, Global, Hsla, SharedString, Window};
 use helmsmith_center_host::TabKind as HostTabKind;
 
 /// What a document tab's panel paints.
@@ -18,7 +18,14 @@ pub enum PageView {
 
 /// The app's pages, by the kind of tab they are for.
 pub trait CenterPages {
-    fn page(&self, kind: &HostTabKind, window: &mut Window, cx: &mut App) -> PageView;
+    /// The page of the tab of `kind`, `background` behind it wherever it has not painted.
+    fn page(
+        &self,
+        kind: &HostTabKind,
+        background: Hsla,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> PageView;
 }
 
 /// What a document says when the app has no pages.
@@ -29,12 +36,18 @@ pub struct CenterPagesGlobal(pub Rc<dyn CenterPages>);
 
 impl Global for CenterPagesGlobal {}
 
-/// The page for a tab of `kind`, or [`PAGES_UNAVAILABLE`] when the app set no pages.
-pub fn center_page(kind: &HostTabKind, window: &mut Window, cx: &mut App) -> PageView {
+/// The page for a tab of `kind`, `background` (the center's colour) behind it, or
+/// [`PAGES_UNAVAILABLE`] when the app set no pages.
+pub fn center_page(
+    kind: &HostTabKind,
+    background: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> PageView {
     match cx.try_global::<CenterPagesGlobal>() {
         Some(pages) => {
             let pages = Rc::clone(&pages.0);
-            pages.page(kind, window, cx)
+            pages.page(kind, background, window, cx)
         }
         None => PageView::Unavailable(PAGES_UNAVAILABLE.into()),
     }

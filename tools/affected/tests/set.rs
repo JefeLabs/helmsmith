@@ -745,7 +745,22 @@ fn literal_reads(
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 13] = [
+const NOT_READS: [(&str, &str, &str); 16] = [
+    (
+        "crates/clients/desktop/app/src/main.rs",
+        "web",
+        "the built pages a person's debug run serves, from where it is run; no test runs it",
+    ),
+    (
+        "crates/clients/desktop/app/src/pages.rs",
+        "web",
+        "a bundle's folder of built pages, and a test's scratch copy of it",
+    ),
+    (
+        "crates/clients/desktop/app/src/pages.rs",
+        "web/dist",
+        "a test's scratch folder, named as the repository's built pages",
+    ),
     (
         "crates/clients/desktop/web-host/examples/bare/live.rs",
         "web",
@@ -946,6 +961,7 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ),
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
+        ("web/src/generated/chat.ts", "web/src/generated/chat.ts"),
         ("web/src/document/csp.ts", "web/src/document/csp.ts"),
         (
             "web/src/document/fixtures/**",

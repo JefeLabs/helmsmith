@@ -4,6 +4,7 @@
 # changes on the two sides merge without a conflict. Each block stays sorted.
 members = [
     # shared
+    "crates/contracts/chat-adapters",
     "crates/contracts/flow-spec",
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
@@ -216,6 +217,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # unused one.
 
 # shared
+helmsmith-chat-adapters = { path = "crates/contracts/chat-adapters" }
 helmsmith-contracts = { path = "crates/contracts/providers" }
 helmsmith-flow-spec = { path = "crates/contracts/flow-spec" }
 helmsmith-kernel = { path = "crates/kernel" }

@@ -46,8 +46,12 @@ fn the_boot_script_holds_no_token() {
 /// The boot script run in a window whose `ipc.postMessage` records, then `then`.
 const WINDOW: &str = r#"
 const fs = require("fs");
-const window = { said: [] };
+const window = { said: [], heard: {} };
 window.ipc = { postMessage: (message) => window.said.push(message) };
+window.addEventListener = (type, listener, capture) => {
+  (window.heard[type] = window.heard[type] || []).push({ listener, capture });
+};
+window.fire = (type) => (window.heard[type] || []).forEach((heard) => heard.listener({ type }));
 new Function("window", fs.readFileSync(process.argv[1], "utf8"))(window);
 "#;
 
@@ -60,6 +64,22 @@ fn ready_posts_its_message() {
     let seen = run_node(&boot(), &runner);
     assert_eq!(seen["said"], serde_json::json!([r#"{"kind":"ready"}"#]));
     assert_eq!(seen["theme"]["theme"], "smith-dark");
+}
+
+#[test]
+fn a_press_or_the_keyboard_in_the_page_says_it_was_activated() {
+    let runner = format!(
+        "{WINDOW}window.fire(\"pointerdown\");window.fire(\"focusin\");window.fire(\"keydown\");\
+         const caught = [\"pointerdown\", \"focusin\"].every((type) => window.heard[type].every((h) => h.capture === true));\
+         process.stdout.write(JSON.stringify({{said: window.said, caught}}));"
+    );
+    let seen = run_node(&boot(), &runner);
+    let activated = r#"{"kind":"activated"}"#;
+    assert_eq!(seen["said"], serde_json::json!([activated, activated]));
+    assert_eq!(
+        seen["caught"], true,
+        "heard on the way down, before the page"
+    );
 }
 
 #[test]

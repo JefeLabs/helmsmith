@@ -77,12 +77,13 @@ extra-edges = [
 "tools/**/Cargo.toml" = ["contractgen", "helmsmith-web-host"]
 "web/src/document/csp.ts" = ["helmsmith-web-host"]
 "web/src/document/fixtures/**" = ["helmsmith-center-host"]
+"web/src/generated/chat.ts" = ["contractgen"]
 "web/src/generated/wire.ts" = ["contractgen"]
 
 # daemon track
 "crates/daemons/runtime/src/api/**" = ["contractgen"]
 "crates/daemons/runtime/tests/bin/**" = ["helmsmith-agents-service", "helmsmith-client", "helmsmith-desktop-app", "helmsmith-sign-ins-service", "helmsmith-test-support"]
-"crates/daemons/runtime/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude", "helmsmith-agents-service", "helmsmith-client", "helmsmith-limits-service", "helmsmith-protocol", "helmsmith-test-support"]
+"crates/daemons/runtime/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude", "helmsmith-agents-service", "helmsmith-chat-adapters", "helmsmith-client", "helmsmith-limits-service", "helmsmith-protocol", "helmsmith-test-support"]
 "crates/features/agents/service/src/routes/**" = ["contractgen"]
 "crates/features/feedback/service/src/routes/**" = ["contractgen"]
 "crates/features/flows/service/src/routes/**" = ["contractgen"]
