@@ -503,26 +503,30 @@ impl TerminalView {
         }
         match attached {
             Ok(pipe) => self.hold(pipe, cx),
-            // A sidekick is not started again unasked: a new Claude Code session is a cost.
-            Err(error) if is_gone(&error) && self.kind == TerminalKind::Sidekick => {
-                tracing::info!(agent = %self.agent, "the sidekick had ended; waiting for Enter");
-                self.terminal = None;
-                self.set_state(TerminalState::Failed(SIDEKICK_GONE), cx);
-            }
-            Err(error) if is_gone(&error) => {
-                tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
-                self.terminal = None;
-                self.notice = Some(REPLACED);
-                // A tab not measured yet opens it once it has a size.
-                self.set_state(TerminalState::Starting, cx);
-                self.start(cx);
-            }
+            Err(error) if is_gone(&error) => self.gone(cx),
             Err(error) if refusal_code(&error).is_some() => self.refused(&error, cx),
             Err(error) => {
                 tracing::warn!(agent = %self.agent, error = %error.logged(), "cannot attach a terminal");
                 self.lost(cx);
             }
         }
+    }
+
+    /// The terminal the tab named had ended. A shell's is replaced at once, with the notice; a
+    /// sidekick's is not started again unasked, since a new Claude Code session is a cost: it
+    /// waits for Enter.
+    fn gone(&mut self, cx: &mut Context<Self>) {
+        self.terminal = None;
+        if self.kind == TerminalKind::Sidekick {
+            tracing::info!(agent = %self.agent, "the sidekick had ended; waiting for Enter");
+            self.set_state(TerminalState::Failed(SIDEKICK_GONE), cx);
+            return;
+        }
+        tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
+        self.notice = Some(REPLACED);
+        // A tab not measured yet opens it once it has a size.
+        self.set_state(TerminalState::Starting, cx);
+        self.start(cx);
     }
 
     fn refused(&mut self, error: &LinkError, cx: &mut Context<Self>) {
