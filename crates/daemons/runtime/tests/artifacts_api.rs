@@ -593,6 +593,44 @@ async fn post_past_a_limit_is_413_too_large() {
     assert!(fx.listed(intent).await.is_empty());
 }
 
+/// A body past the route's own limit (an artifact's limit and 1 MiB) is
+/// refused by that limit, whatever the files would say: the artifact's
+/// limit here is high enough for every file.
+#[tokio::test]
+async fn post_past_the_request_s_body_limit_is_413_by_that_limit() {
+    let fx = Fx::new(StorageLimits {
+        file_bytes: 16 * MIB as u64,
+        artifact_bytes: 4 * MIB as u64,
+        ..StorageLimits::default()
+    })
+    .await;
+    let intent = fx.intent().await;
+    let notes = vec![b'a'; 3 * MIB];
+    let more = vec![b'b'; 3 * MIB];
+    let (status, body) = fx
+        .post(&[
+            (
+                "manifest",
+                &manifest(
+                    "design",
+                    &["design.md", "notes.md", "more.md"],
+                    Some(intent),
+                ),
+            ),
+            ("design.md", b"# Flow"),
+            ("notes.md", &notes),
+            ("more.md", &more),
+        ])
+        .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+    assert_eq!(code(&body), "too_large");
+    assert_eq!(
+        message(&body),
+        "The request is larger than an artifact may be."
+    );
+    assert!(fx.listed(intent).await.is_empty());
+}
+
 #[tokio::test]
 async fn post_past_the_runtime_s_total_is_413() {
     let fx = Fx::new(StorageLimits {
