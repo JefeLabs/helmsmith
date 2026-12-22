@@ -1,6 +1,8 @@
-//! A borrowed view of a chat frame, its ids as text.
+//! A borrowed view of a chat frame, its ids as text. A view's `Debug`
+//! prints its type, ids, kinds and lengths, never a text or a part.
 
 use std::borrow::Cow;
+use std::fmt;
 
 use helmsmith_protocol::agent::{ChatMessage, Role, TurnMode};
 use helmsmith_protocol::chat::{ByeReason, ChatFrame, LiveKind, TurnError, TurnOutcome};
@@ -9,7 +11,7 @@ use serde_json::Value;
 
 /// A frame as an encoder reads it. Ids are `Cow`: a golden script borrows
 /// `"t1"`; [`FrameView::of`] owns each `MessageId`'s text.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum FrameView<'a> {
     TurnStarted {
         turn: Cow<'a, str>,
@@ -39,7 +41,7 @@ pub enum FrameView<'a> {
 }
 
 /// A stored row as an encoder reads it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct RowView<'a> {
     pub id: Cow<'a, str>,
     pub seq: u64,
@@ -102,6 +104,95 @@ impl<'a> FrameView<'a> {
                 error: error.as_ref(),
             },
             ChatFrame::Bye { reason } => FrameView::Bye { reason: *reason },
+        }
+    }
+}
+
+impl fmt::Debug for RowView<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RowView")
+            .field("id", &self.id)
+            .field("seq", &self.seq)
+            .field("rev", &self.rev)
+            .field("role", &self.role)
+            .field("kind", &self.kind)
+            .field("text", &self.text.len())
+            .field("part", &self.part.is_some())
+            .field("open", &self.open)
+            .finish()
+    }
+}
+
+impl fmt::Debug for FrameView<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FrameView::TurnStarted { turn, mode } => f
+                .debug_struct("TurnStarted")
+                .field("turn", turn)
+                .field("mode", mode)
+                .finish(),
+            FrameView::Part(row) => f.debug_tuple("Part").field(row).finish(),
+            FrameView::PartStarted { id, kind } => f
+                .debug_struct("PartStarted")
+                .field("id", id)
+                .field("kind", kind)
+                .finish(),
+            FrameView::PartDelta { id, text } => f
+                .debug_struct("PartDelta")
+                .field("id", id)
+                .field("text", &text.len())
+                .finish(),
+            FrameView::PartTokens {
+                id,
+                estimated_tokens,
+            } => f
+                .debug_struct("PartTokens")
+                .field("id", id)
+                .field("estimated_tokens", estimated_tokens)
+                .finish(),
+            FrameView::TurnEnded {
+                turn,
+                outcome,
+                error,
+            } => f
+                .debug_struct("TurnEnded")
+                .field("turn", turn)
+                .field("outcome", outcome)
+                .field("error", &error.map(|e| e.code.as_str()))
+                .finish(),
+            FrameView::Bye { reason } => f.debug_struct("Bye").field("reason", reason).finish(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_view_prints_no_text() {
+        let part = json!({"title": "s3cr3t-title"});
+        let row = RowView {
+            id: Cow::Borrowed("r1"),
+            seq: 2,
+            rev: 0,
+            role: Role::Assistant,
+            kind: Some(PartKind::Plan),
+            text: "s3cr3t-line",
+            part: Some(&part),
+            open: false,
+        };
+        let shown = format!("{row:?}");
+        assert!(!shown.contains("s3cr3t") && shown.contains("r1"), "{shown}");
+        let delta = FrameView::PartDelta {
+            id: Cow::Borrowed("t1"),
+            text: "s3cr3t-delta",
+        };
+        for frame in [delta, FrameView::Part(row)] {
+            let shown = format!("{frame:?}");
+            assert!(!shown.contains("s3cr3t"), "{shown}");
         }
     }
 }

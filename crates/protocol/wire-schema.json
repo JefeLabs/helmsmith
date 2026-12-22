@@ -1543,7 +1543,7 @@
     },
     "AgUiMessage": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One message of an AG-UI run's input: its role and its content, text or\na list of parts.",
+      "description": "One message of an AG-UI run's input: its role and its content, text or\na list of parts. Its `Debug` prints its role and its content's size.",
       "properties": {
         "content": {
           "default": null
@@ -1561,7 +1561,7 @@
     "AgUiRunInput": {
       "$defs": {
         "AgUiMessage": {
-          "description": "One message of an AG-UI run's input: its role and its content, text or\na list of parts.",
+          "description": "One message of an AG-UI run's input: its role and its content, text or\na list of parts. Its `Debug` prints its role and its content's size.",
           "properties": {
             "content": {
               "default": null
@@ -1577,7 +1577,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "The body of `POST /v1/agents/{id}/chat/ag-ui`: AG-UI's `RunAgentInput`,\nonly the fields the daemon reads. Every other field (`tools`, `context`,\n`state`, and any a newer client sends) is accepted and ignored: a client\ncannot give the agent a tool, an instruction or a history this way.",
+      "description": "The body of `POST /v1/agents/{id}/chat/ag-ui`: AG-UI's `RunAgentInput`,\nonly the fields the daemon reads. Every other field (`tools`, `context`,\n`state`, and any a newer client sends) is accepted and ignored: a client\ncannot give the agent a tool, an instruction or a history this way.\nIts `Debug` prints ids and counts, never a message or a property.",
       "properties": {
         "forwardedProps": {
           "default": null,

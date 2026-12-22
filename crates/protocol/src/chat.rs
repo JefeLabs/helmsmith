@@ -188,7 +188,8 @@ pub const RUN_ID_MAX: usize = 256;
 /// only the fields the daemon reads. Every other field (`tools`, `context`,
 /// `state`, and any a newer client sends) is accepted and ignored: a client
 /// cannot give the agent a tool, an instruction or a history this way.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Its `Debug` prints ids and counts, never a message or a property.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgUiRunInput {
@@ -209,13 +210,40 @@ pub struct AgUiRunInput {
 }
 
 /// One message of an AG-UI run's input: its role and its content, text or
-/// a list of parts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// a list of parts. Its `Debug` prints its role and its content's size.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AgUiMessage {
     pub role: String,
     #[serde(default)]
     pub content: Option<Value>,
+}
+
+impl fmt::Debug for AgUiRunInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgUiRunInput")
+            .field("thread_id", &self.thread_id)
+            .field("run_id", &self.run_id)
+            .field("messages", &self.messages)
+            .field("forwarded_props", &self.forwarded_props.is_some())
+            .field("resume", &self.resume.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for AgUiMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let content = match &self.content {
+            Some(Value::String(text)) => format!("text of {} bytes", text.len()),
+            Some(Value::Array(parts)) => format!("{} parts", parts.len()),
+            Some(_) => "another value".to_owned(),
+            None => "none".to_owned(),
+        };
+        f.debug_struct("AgUiMessage")
+            .field("role", &self.role)
+            .field("content", &content)
+            .finish()
+    }
 }
 
 /// Why an AG-UI run's input is refused, before any stream: a 400 with
@@ -464,6 +492,20 @@ mod tests {
         assert!(run.text_and_mode(agent()).is_ok());
         run.run_id = "r".repeat(257);
         assert_eq!(refusal(&run).message, "runId must be at most 256 bytes");
+    }
+
+    #[test]
+    fn a_run_input_prints_no_text() {
+        let run = input(
+            json!([{"id": "1", "role": "user", "content": "s3cr3t-text"},
+                   {"id": "2", "role": "user", "content": [{"type": "text", "text": "s3cr3t-part"}]}]),
+            json!({"forwardedProps": {"helmsmith": {"mode": "plan"}, "note": "s3cr3t-prop"}}),
+        );
+        let shown = format!("{run:?}");
+        assert!(
+            !shown.contains("s3cr3t") && shown.contains("run-1"),
+            "{shown}"
+        );
     }
 
     #[test]
