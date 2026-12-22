@@ -996,7 +996,13 @@ impl FlowEditor {
             self.flow = saved.flow.clone();
             self.base = Some(saved);
             self.notice = None;
-            return self.reopen();
+            let mut out = self.reopen();
+            // Typed text is kept on the new base, so a draft from before
+            // never reads as an edit of the old version after a restart.
+            if self.live_typed.is_some() || self.shown_typed.is_some() {
+                out.push(self.draft_effect(now));
+            }
+            return out;
         }
         if same_flow(&saved.flow, &self.flow) {
             self.base = Some(saved);

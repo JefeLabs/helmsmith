@@ -285,3 +285,17 @@ fn a_process_without_the_home_s_lock_keeps_drafts_in_memory(cx: &mut TestAppCont
     }));
     assert!(!home.path().join("app-flows").exists());
 }
+
+/// The app's own features give each shell its runtime's flow files, in
+/// the Workspace's folder: what the root's shells get.
+#[test]
+fn the_app_gives_each_runtime_its_flow_files() {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a temporary folder: {e}"));
+    let given = (helmsmith_desktop_app::FEATURES.given)(home.path(), &runtime());
+    let files = given
+        .get::<FlowFiles>()
+        .unwrap_or_else(|| panic!("no flow files were given"));
+    assert!(!files.is_in_memory());
+    files.write_draft("review-and-ship", Some(&draft(1)));
+    assert!(draft_file(home.path()).is_file());
+}

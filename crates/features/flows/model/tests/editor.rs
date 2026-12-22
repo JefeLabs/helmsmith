@@ -1339,3 +1339,24 @@ fn a_flow_that_comes_back_after_it_was_deleted_drops_the_banner() {
     e.read_again(record("r2", A()));
     assert!(e.vm().banner.is_none());
 }
+
+#[test]
+fn typed_text_on_a_flow_that_moved_is_kept_on_the_new_base() {
+    let mut e = open(record("r1", A()));
+    e.typing(Some("half"));
+    let out = e.read_again(record("r2", C()));
+    let mut moved = draft(Some(("r2", C())), C());
+    moved.typed = Some("half".into());
+    assert_eq!(
+        out,
+        vec![
+            Effect::ToPage(open_event(2, C())),
+            Effect::KeepDraft(Some(moved))
+        ]
+    );
+    // After a restart, the kept draft is no conflict.
+    let again = open_with(record("r2", C()), Some(e.last_draft()));
+    let vm = again.vm();
+    assert!(vm.banner.is_none() && !vm.unsaved);
+    assert_eq!(vm.typed.as_deref(), Some("half"));
+}
