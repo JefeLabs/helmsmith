@@ -71,6 +71,10 @@ bash scripts/release/tests/bundle.test.sh "$PWD"   # after build-macos.sh
 home, with the guard variables set and stand-ins for `gh` and `work` first on
 `PATH`. It needs no network and runs no real agent program.
 
-`check-clean.sh` allows three homes that belong to no person: `/Users/runner`
-(a hosted runner), `/Users/Shared`, and `/home/agent` (the agent user inside
-the containers and sandboxes Helmsmith makes; the daemon names it).
+`check-clean.sh` allows three homes that belong to no person, each only as a
+whole path part: `/Users/runner` (a hosted runner), `/Users/Shared`, and
+`/home/agent` (SANDBOX_HOME, the agent user inside the containers and sandboxes
+Helmsmith makes; the daemon names it). With `--binary`, where strings run
+together, `/home/agent` followed by `-` or `.` is allowed too. It fails closed
+(exit 2) on a folder it cannot list, a file it cannot read, a link (never
+followed, always listed), or nothing to check.

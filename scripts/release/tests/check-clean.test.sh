@@ -119,6 +119,59 @@ printf '%s\n' "$MAIL" > "$S/many/second.txt"
 run many "$S/many"
 expect "every hit is listed" 1 "second.txt:1: email"
 
+# /home/agent is SANDBOX_HOME: allowed as a whole path part only, and with a joined "-" or "." only in --binary.
+fixture agents "/ho""me/agents/x"
+run agents "$S/agents"
+expect "the agents folder under /home is a home path" 1 "home path"
+
+fixture agentdash "/ho""me/agent-x/y"
+run agentdash "$S/agentdash"
+expect "agent-x under /home, in a text file, is a home path" 1 "home path"
+
+fixture runnerdash "$U/run""ner-x/y"
+run runnerdash "$S/runnerdash"
+expect "runner-x under /Users, in a text file, is a home path" 1 "home path"
+
+mkdir -p "$S/binagents"
+printf 'abc\0%s\0def' "/ho""me/agents" > "$S/binagents/blob"
+run binagents --binary "$S/binagents/blob"
+expect "--binary still finds the agents folder under /home" 1 "home path"
+
+# Failing closed: anything not read, or nothing read, is an error (exit 2), never "clean".
+mkdir -p "$S/unreadable"
+printf 'x\n' > "$S/unreadable/file.txt"
+chmod 000 "$S/unreadable/file.txt"
+run unreadable "$S/unreadable"
+expect "a file that cannot be read is an error" 2 "could not read"
+run unreadable-bin --binary "$S/unreadable"
+expect "--binary: a file that cannot be read is an error" 2 "could not read"
+
+mkdir -p "$S/shut/inner"
+printf 'x\n' > "$S/shut/ok.txt"
+printf 'x\n' > "$S/shut/inner/hidden.txt"
+chmod 000 "$S/shut/inner"
+run shut "$S/shut"
+expect "a folder that cannot be listed is an error" 2 "could not list"
+
+mkdir -p "$S/linked"
+printf 'x\n' > "$S/linked/real.txt"
+ln -s real.txt "$S/linked/link.txt"
+run linked "$S/linked"
+expect "a link inside a folder is listed and is an error" 2 "link.txt: a link, not scanned"
+run direct-link "$S/linked/link.txt"
+expect "a link given directly is an error" 2 "a link, not scanned"
+
+mkdir -p "$S/empty"
+run empty "$S/empty"
+expect "nothing to scan is an error" 2 "no file"
+
+mkdir -p "$S/fakebin"
+printf '#!/bin/sh\necho "grep: stand-in failure" >&2\nexit 2\n' > "$S/fakebin/grep"
+chmod 755 "$S/fakebin/grep"
+fixture grepfail "nothing to find"
+OUT="$(PATH="$S/fakebin:$PATH" bash "$CHECK" "$S/grepfail" 2>&1)"; CODE=$?
+expect "a grep that fails (exit 2) is an error, not a miss" 2 "grep failed"
+
 run missing "$S/no-such-file"
 expect "a missing path is an error" 2
 
