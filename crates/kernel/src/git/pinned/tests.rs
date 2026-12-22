@@ -216,6 +216,15 @@ async fn inherited_git_variables_do_not_reach_the_fetch() {
     assert!(lines.contains(&"GIT_CONFIG_NOSYSTEM=1"), "{env}");
     assert!(lines.contains(&"GIT_TERMINAL_PROMPT=0"), "{env}");
     assert!(!env.contains("GIT_SKILL_PACKS_TEST_93"), "{env}");
+    // git's home is the fetch's empty template folder, not the person's: no
+    // `~/.netrc` login, attributes or ignore file of theirs is read.
+    let home = template_of(&into);
+    let home = home.to_str().unwrap();
+    assert!(lines.contains(&format!("HOME={home}").as_str()), "{env}");
+    assert!(
+        lines.contains(&format!("XDG_CONFIG_HOME={home}").as_str()),
+        "{env}"
+    );
 
     // The variables that would change what is fetched or how, as if
     // inherited: each is removed.
@@ -258,7 +267,8 @@ async fn remote_tags_runs_in_its_scratch_folder_under_a_ceiling() {
     script(
         &git,
         &format!(
-            "pwd -P > '{d}'\necho \"ceiling=$GIT_CEILING_DIRECTORIES\" >> '{d}'\nexit 0",
+            "pwd -P > '{d}'\necho \"ceiling=$GIT_CEILING_DIRECTORIES\" >> '{d}'\n\
+             echo \"home=$HOME xdg=$XDG_CONFIG_HOME\" >> '{d}'\nexit 0",
             d = dump.display()
         ),
     );
@@ -280,6 +290,11 @@ async fn remote_tags_runs_in_its_scratch_folder_under_a_ceiling() {
     assert_eq!(
         lines[1],
         format!("ceiling={}", scratch.parent().unwrap().display())
+    );
+    assert_eq!(
+        lines[2],
+        format!("home={0} xdg={0}", scratch.display()),
+        "git's home is the scratch folder"
     );
 }
 
@@ -375,7 +390,7 @@ async fn an_address_git_may_not_use_is_a_git_failure() {
     setup_git(&into, &["init", "-q"]);
     let fetch = ["fetch", "--quiet", "--depth", "1", "--", &address, &commit];
     let refused = run_pinned(
-        pinned_command(&into, &fetch, AddressRule::HttpsOnly),
+        pinned_command(&into, &into, &fetch, AddressRule::HttpsOnly),
         Instant::now() + FETCH_WITHIN,
     )
     .await;
@@ -385,7 +400,7 @@ async fn an_address_git_may_not_use_is_a_git_failure() {
         "{refused:?}"
     );
     let allowed = run_pinned(
-        pinned_command(&into, &fetch, AddressRule::AlsoFile),
+        pinned_command(&into, &into, &fetch, AddressRule::AlsoFile),
         Instant::now() + FETCH_WITHIN,
     )
     .await;

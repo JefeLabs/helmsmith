@@ -5,8 +5,10 @@
 //! hooks, no fsmonitor, no editor or askpass), then every inherited `GIT_*`
 //! variable removed but the few the kernel sets on purpose, then no global or
 //! system configuration (`GIT_CONFIG_GLOBAL=/dev/null`,
-//! `GIT_CONFIG_NOSYSTEM=1`), no credential helper, and only https (and
-//! `file://` where a test's rule allows it). No line of git's own output is
+//! `GIT_CONFIG_NOSYSTEM=1`), a home of its own (`HOME` and `XDG_CONFIG_HOME`
+//! an empty folder, so no `~/.netrc` login, attributes or ignore file of the
+//! person's is read), no credential helper, and only https (and `file://`
+//! where a test's rule allows it). No line of git's own output is
 //! kept in an error, since git quotes addresses and folders.
 
 use helmsmith_protocol::skill_packs::{
@@ -77,9 +79,9 @@ pub enum PinnedError {
     TooLarge,
 }
 
-/// A git command with none of the person's configuration: see the module's
-/// documentation.
-fn pinned_command(cwd: &Path, args: &[&str], rule: AddressRule) -> Command {
+/// A git command with none of the person's configuration, its home `home`
+/// (an empty folder of the fetch's own): see the module's documentation.
+fn pinned_command(cwd: &Path, home: &Path, args: &[&str], rule: AddressRule) -> Command {
     let mut all = vec![
         "-c",
         "credential.helper=",
@@ -95,7 +97,9 @@ fn pinned_command(cwd: &Path, args: &[&str], rule: AddressRule) -> Command {
     let mut cmd = isolated_command(cwd, &all);
     remove_inherited(&mut cmd, std::env::vars_os().map(|(name, _)| name));
     cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home);
     cmd
 }
 
@@ -178,7 +182,13 @@ pub async fn fetch_pinned(
         ));
     }
     let template_arg = format!("--template={}", template.display());
-    let init = pinned_command(parent, &["init", "--quiet", &template_arg, into_text], rule);
+    // The empty template folder is also git's home for every step.
+    let init = pinned_command(
+        parent,
+        &template,
+        &["init", "--quiet", &template_arg, into_text],
+        rule,
+    );
     let fetched = match run_pinned(init, deadline).await {
         Ok(_) => {
             let pin = Pin {
@@ -186,6 +196,7 @@ pub async fn fetch_pinned(
                 commit,
                 rule,
                 max_bytes,
+                home: &template,
             };
             checkout_pinned(into, &pin, deadline).await
         }
@@ -208,6 +219,8 @@ struct Pin<'a> {
     commit: &'a str,
     rule: AddressRule,
     max_bytes: u64,
+    /// git's home: the fetch's empty template folder.
+    home: &'a Path,
 }
 
 /// The steps of [`fetch_pinned`] inside the repository it made.
@@ -217,6 +230,7 @@ async fn checkout_pinned(into: &Path, pin: &Pin<'_>, deadline: Instant) -> Resul
         commit,
         rule,
         max_bytes,
+        home,
     } = *pin;
     let fetch = [
         "fetch",
@@ -236,10 +250,10 @@ async fn checkout_pinned(into: &Path, pin: &Pin<'_>, deadline: Instant) -> Resul
         Err(e) => Err(e),
     };
     written.map_err(|_| PinnedError::Git { code: None })?;
-    let fetching = pinned_command(into, &fetch, rule);
+    let fetching = pinned_command(into, home, &fetch, rule);
     run_watched(fetching, deadline, into, max_bytes).await?;
     let tree = ["ls-tree", "-r", "-l", "-z", "FETCH_HEAD"];
-    let listed = run_pinned(pinned_command(into, &tree, rule), deadline).await?;
+    let listed = run_pinned(pinned_command(into, home, &tree, rule), deadline).await?;
     if tree_bytes(&listed.stdout)? > max_bytes {
         return Err(PinnedError::TooLarge);
     }
@@ -261,13 +275,17 @@ async fn checkout_pinned(into: &Path, pin: &Pin<'_>, deadline: Instant) -> Resul
         "FETCH_HEAD",
     ];
     run_watched(
-        pinned_command(into, &checkout, rule),
+        pinned_command(into, home, &checkout, rule),
         deadline,
         into,
         allowance,
     )
     .await?;
-    let head = run_pinned(pinned_command(into, &["rev-parse", "HEAD"], rule), deadline).await?;
+    let head = run_pinned(
+        pinned_command(into, home, &["rev-parse", "HEAD"], rule),
+        deadline,
+    )
+    .await?;
     if head.stdout_text() != commit {
         return Err(PinnedError::NotThatCommit);
     }
@@ -369,7 +387,12 @@ pub async fn remote_tags(
     let Some(parent) = scratch.parent() else {
         return Err(PinnedError::Refused("not a folder to read tags in"));
     };
-    let mut cmd = pinned_command(scratch, &["ls-remote", "--tags", "--", address], rule);
+    let mut cmd = pinned_command(
+        scratch,
+        scratch,
+        &["ls-remote", "--tags", "--", address],
+        rule,
+    );
     cmd.env("GIT_CEILING_DIRECTORIES", parent);
     let ran = run_pinned(cmd, deadline).await?;
     Ok(tags_of(&String::from_utf8_lossy(&ran.stdout)))

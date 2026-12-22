@@ -18,7 +18,7 @@ Two packs are on by default, in this order: **superpowers**, then **mattpocock-s
 ## Fetching
 
 - A runtime fetches a pin only once the person says **Fetch** for it on that runtime, one pack at a time, in the list's order.
-- The fetch reads none of the person's git configuration: no hooks, filters, credential helper or proxy setting of theirs, and no address other than `https://`.
+- The fetch reads none of the person's git configuration: no hooks, filters, credential helper or proxy setting of theirs, no `~/.netrc` login (git runs with an empty home of its own), and no address other than `https://`.
 - A pack is refused, and nothing of it is kept, when it holds a symbolic link or a submodule, when its plugin manifest at the repository's top does not name the pack, when it is larger than 64 MiB, or when the checkout is not the commit asked for. Only a complete, checked copy is put in place, at `skill-packs/<pack>/<commit>/` in the runtime's home.
 - A fetch that ends after its pin changed is dropped: it never counts for the new pin.
 - When the daemon starts, it removes what an unfinished fetch left and the folders no pin names. It never follows a link there.
