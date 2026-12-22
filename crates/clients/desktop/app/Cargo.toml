@@ -34,6 +34,7 @@ helmsmith-programs-model.workspace = true
 helmsmith-repositories-model.workspace = true
 helmsmith-secrets-model.workspace = true
 helmsmith-sign-ins-model.workspace = true
+helmsmith-skill-packs-model.workspace = true
 helmsmith-agents-desktop.workspace = true
 helmsmith-feedback-desktop.workspace = true
 helmsmith-intents-desktop.workspace = true
@@ -46,6 +47,7 @@ helmsmith-programs-desktop.workspace = true
 helmsmith-repositories-desktop.workspace = true
 helmsmith-secrets-desktop.workspace = true
 helmsmith-sign-ins-desktop.workspace = true
+helmsmith-skill-packs-desktop.workspace = true
 helmsmith-workspaces-desktop.workspace = true
 # An agent's terminal tab.
 helmsmith-terminals-desktop.workspace = true
@@ -78,6 +80,7 @@ test-support = [
     "helmsmith-programs-desktop/test-support",
     "helmsmith-secrets-desktop/test-support",
     "helmsmith-sign-ins-desktop/test-support",
+    "helmsmith-skill-packs-desktop/test-support",
     "helmsmith-workspaces-desktop/test-support",
     "helmsmith-terminals-desktop/test-support",
 ]

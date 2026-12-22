@@ -39,6 +39,7 @@ members = [
     "crates/features/repositories/service",
     "crates/features/secrets/service",
     "crates/features/sign-ins/service",
+    "crates/features/skill-packs/service",
     "crates/features/terminals/service",
     "crates/providers/agent/agy",
     "crates/providers/agent/claude",
@@ -79,6 +80,8 @@ members = [
     "crates/features/secrets/desktop",
     "crates/features/sign-ins/model",
     "crates/features/sign-ins/desktop",
+    "crates/features/skill-packs/model",
+    "crates/features/skill-packs/desktop",
     "crates/features/terminals/model",
     "crates/features/terminals/desktop",
     "crates/features/workspaces/desktop",
@@ -251,6 +254,7 @@ helmsmith-repositories-service = { path = "crates/features/repositories/service"
 helmsmith-runtime = { path = "crates/daemons/runtime" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
 helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }
+helmsmith-skill-packs-service = { path = "crates/features/skill-packs/service" }
 helmsmith-terminals-service = { path = "crates/features/terminals/service" }
 
 # desktop track
@@ -284,6 +288,8 @@ helmsmith-secrets-model = { path = "crates/features/secrets/model" }
 helmsmith-secrets-desktop = { path = "crates/features/secrets/desktop" }
 helmsmith-sign-ins-model = { path = "crates/features/sign-ins/model" }
 helmsmith-sign-ins-desktop = { path = "crates/features/sign-ins/desktop" }
+helmsmith-skill-packs-model = { path = "crates/features/skill-packs/model" }
+helmsmith-skill-packs-desktop = { path = "crates/features/skill-packs/desktop" }
 helmsmith-workspaces-desktop = { path = "crates/features/workspaces/desktop" }
 helmsmith-ssh-options = { path = "crates/providers/runtime/ssh-options" }
 helmsmith-terminals-desktop = { path = "crates/features/terminals/desktop" }

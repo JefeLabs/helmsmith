@@ -157,6 +157,9 @@ pub(crate) struct Inner {
     pub(crate) key_sources: Mutex<KeySources>,
     /// The watch every turn and close is told to.
     pub(crate) turn_watch: std::sync::Mutex<Option<Arc<dyn turn_watch::TurnWatch>>>,
+    /// The skill packs a Claude Code turn is given ([`AgentService::set_skill_packs`]).
+    pub(crate) skill_packs:
+        std::sync::Mutex<Option<helmsmith_skill_packs_service::SkillPacksService>>,
     /// The stop of each running turn, by agent.
     pub(crate) turn_stops: std::sync::Mutex<HashMap<AgentId, turn_watch::TurnStop>>,
     /// How many step merges found their repository's git lock held.
@@ -600,6 +603,7 @@ impl AgentService {
                 ),
                 key_sources: Mutex::default(),
                 turn_watch: std::sync::Mutex::default(),
+                skill_packs: std::sync::Mutex::default(),
                 turn_stops: std::sync::Mutex::default(),
                 git_lock_waits: std::sync::atomic::AtomicUsize::new(0),
                 maskers: KeptMaskers::default(),

@@ -122,9 +122,23 @@ type Loads = (
     SecretsOverview,
 );
 
+/// The next actions are the programs' status, then the skill packs' list, as
+/// a connect reads them.
+async fn programs_then_skill_packs(rx: &mut Receiver<Action>) {
+    assert!(matches!(
+        next(rx, "programs status").await,
+        Action::ProgramsLoaded(_)
+    ));
+    assert!(matches!(
+        next(rx, "skill packs").await,
+        Action::SkillPacksLoaded(_)
+    ));
+}
+
 /// What follows a snapshot: the intent list, the agent defaults, the feedback
 /// settings, the limits status, the plugins and their tools, the secrets
-/// overview, the daemon's host (this computer's), no path (the daemon is on
+/// overview, the sign-ins overview, the programs status, the skill packs,
+/// the daemon's host (this computer's), no path (the daemon is on
 /// this computer), then `Connected`. Returns the seven loads.
 async fn loads_then_connected(rx: &mut Receiver<Action>) -> Loads {
     let intents = match next(rx, "intents").await {
@@ -161,10 +175,7 @@ async fn loads_then_connected(rx: &mut Receiver<Action>) -> Loads {
         }
         other => panic!("expected the sign-ins overview, got {other:?}"),
     }
-    assert!(matches!(
-        next(rx, "programs status").await,
-        Action::ProgramsLoaded(_)
-    ));
+    programs_then_skill_packs(rx).await;
     assert_eq!(
         next(rx, "the daemon's host").await,
         Action::DaemonHostLoaded(Some(HostInfo::this_machine()))
@@ -1481,10 +1492,7 @@ async fn loads_then_connected_on(rx: &mut Receiver<Action>, path: Option<PathInU
     ] {
         next(rx, what).await;
     }
-    assert!(matches!(
-        next(rx, "programs status").await,
-        Action::ProgramsLoaded(_)
-    ));
+    programs_then_skill_packs(rx).await;
     assert!(matches!(
         next(rx, "the daemon's host").await,
         Action::DaemonHostLoaded(Some(_))
@@ -1847,6 +1855,7 @@ async fn an_ssh_link_connects_through_the_relay_and_says_the_path() {
             "SecretsLoaded",
             "SignInsLoaded",
             "ProgramsLoaded",
+            "SkillPacksLoaded",
             "DaemonHostLoaded",
             "DataPathChanged",
             "Connected"
@@ -1854,15 +1863,15 @@ async fn an_ssh_link_connects_through_the_relay_and_says_the_path() {
         "{:?}",
         actions.iter().map(kind_of).collect::<Vec<_>>()
     );
-    let Action::DaemonHostLoaded(Some(host)) = &actions[from + 9] else {
-        panic!("no host: {:?}", actions[from + 9]);
+    let Action::DaemonHostLoaded(Some(host)) = &actions[from + 10] else {
+        panic!("no host: {:?}", actions[from + 10]);
     };
     assert_eq!(
         (host.os.as_str(), host.arch.as_str()),
         (std::env::consts::OS, std::env::consts::ARCH)
     );
     assert_eq!(
-        actions[from + 10],
+        actions[from + 11],
         Action::DataPathChanged(Some(PathInUse::Https {
             host: "127.0.0.1".into(),
             port: tls.port
@@ -2219,6 +2228,8 @@ fn kind_of(action: &Action) -> &'static str {
         Action::SignInsUnknown => "SignInsUnknown",
         Action::ProgramsLoaded(_) => "ProgramsLoaded",
         Action::ProgramsUnknown => "ProgramsUnknown",
+        Action::SkillPacksLoaded(_) => "SkillPacksLoaded",
+        Action::SkillPacksUnknown => "SkillPacksUnknown",
         Action::DaemonHostLoaded(_) => "DaemonHostLoaded",
         Action::DataPathChanged(_) => "DataPathChanged",
         Action::ConnectionChanged(Connection::Connected) => "Connected",
@@ -2645,4 +2656,44 @@ async fn a_save_over_a_set_changed_meanwhile_sends_nothing() {
         .unwrap(),
         VocabularySaved::Changed(PluginVocabulary::default())
     );
+}
+
+/// The real side push to a runtime whose daemon is there but stopped says so and never starts
+/// it: no lockfile is written, and the `ssh` stand-in, which records each call's arguments,
+/// was asked only what a connect told not to start a daemon asks.
+#[tokio::test]
+async fn the_real_side_push_never_starts_a_stopped_daemon() {
+    use helmsmith_desktop_app::app::app_root::SideTarget;
+    use helmsmith_desktop_app::app::link::SideOutcome;
+    use helmsmith_desktop_app::app::real_side_push;
+    use helmsmith_desktop_app::app::workspaces::SshRuntime;
+    let fake = FakeRemote::new();
+    let config = fake.config(None);
+    let ssh = SshRuntime {
+        home: config.home.clone(),
+        ..SshRuntime::new(config.destination.clone())
+    };
+    let push = real_side_push(VERSION.to_owned(), fake.ssh().program().to_owned());
+    let outcome = push(
+        SideTarget::Ssh {
+            ssh,
+            runtime: "Studio".to_owned(),
+        },
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(outcome, SideOutcome::NotRunning);
+    assert!(
+        read_lockfile(&fake.daemon_home()).unwrap().is_none(),
+        "the side push started the daemon"
+    );
+    // One call: the check, given its nonce and the home. A start would be a second call, given
+    // the listen address too.
+    let calls = fake.ssh().calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let command = calls[0].last().map(String::as_str).unwrap_or_default();
+    let words: Vec<&str> = command.split(' ').collect();
+    assert_eq!(words[..3], ["sh", "-s", "--"], "{command}");
+    assert_eq!(words.len(), 5, "{command}");
+    assert_eq!(words[4], "'~/.smithagents'", "{command}");
 }

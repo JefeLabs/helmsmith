@@ -17,6 +17,7 @@ pub use api::{
 #[cfg(any(test, feature = "test-support"))]
 pub use api::{SentFrame, SentFrames};
 pub use ensure::{
-    ensure_daemon, ensure_daemon_with, stop_daemon, EnsureError, SpawnOptions, UNKNOWN_VERSION,
+    ensure_daemon, ensure_daemon_with, running_daemon, stop_daemon, EnsureError, SpawnOptions,
+    UNKNOWN_VERSION,
 };
 pub use error::{ClientError, EventStreamError, TerminalStreamError};

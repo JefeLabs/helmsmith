@@ -547,6 +547,7 @@ impl Sx {
             place: TurnPlace::Sandboxed(Arc::new(run)),
             mode: helmsmith_protocol::agent::TurnMode::Agent,
             copies: TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
         }
     }
 
@@ -3133,6 +3134,7 @@ fn app_state(sx: &Sx) -> AppState {
         flows: None,
         flow_runs: None,
         terminals: None,
+        skill_packs: None,
         tasks,
         token: Arc::from("test-token-123"),
         instance_id: Arc::from("0123456789abcdef"),

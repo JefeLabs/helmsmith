@@ -1,5 +1,5 @@
 {
-  "protocol": 29,
+  "protocol": 30,
   "routes": [
     {
       "method": "POST",
@@ -568,6 +568,22 @@
     {
       "method": "PUT",
       "path": "/v1/sign-ins/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/skill-packs"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/skill-packs"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/skill-packs/fetch"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/skill-packs/tags"
     },
     {
       "method": "GET",
@@ -10559,6 +10575,23 @@
               "type": "object"
             },
             {
+              "description": "The skill packs' list changed, or a pack's state did: an answer was\nrecorded, a fetch started or ended. It carries nothing; a client reads\n`GET /v1/skill-packs`.",
+              "properties": {
+                "data": {
+                  "type": "object"
+                },
+                "type": {
+                  "const": "skill_packs_updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
               "description": "A run of a plugin's action was proposed, or changed: its state, its\nplan, its approval or how it ended. It carries the run without its\ninputs, which only `GET /v1/action-runs/{id}` gives.",
               "properties": {
                 "data": {
@@ -19172,6 +19205,23 @@
           "type": "object"
         },
         {
+          "description": "The skill packs' list changed, or a pack's state did: an answer was\nrecorded, a fetch started or ended. It carries nothing; a client reads\n`GET /v1/skill-packs`.",
+          "properties": {
+            "data": {
+              "type": "object"
+            },
+            "type": {
+              "const": "skill_packs_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A run of a plugin's action was proposed, or changed: its state, its\nplan, its approval or how it ended. It carries the run without its\ninputs, which only `GET /v1/action-runs/{id}` gives.",
           "properties": {
             "data": {
@@ -20539,6 +20589,67 @@
         "agent_browser"
       ],
       "title": "FeedbackTargets",
+      "type": "object"
+    },
+    "FetchAnswer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The person's answer to the fetch question.",
+      "enum": [
+        "fetch",
+        "not_now"
+      ],
+      "title": "FetchAnswer",
+      "type": "string"
+    },
+    "FetchSkillPacksRequest": {
+      "$defs": {
+        "FetchAnswer": {
+          "description": "The person's answer to the fetch question.",
+          "enum": [
+            "fetch",
+            "not_now"
+          ],
+          "type": "string"
+        },
+        "PackRef": {
+          "description": "One pin the person answered for: a pack, the address the question named\nand its commit.",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string"
+            },
+            "pack": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pack",
+            "address",
+            "commit"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `POST /v1/skill-packs/fetch`: the answer, and the exact pins\nthe question showed.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/FetchAnswer"
+        },
+        "packs": {
+          "items": {
+            "$ref": "#/$defs/PackRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "answer",
+        "packs"
+      ],
+      "title": "FetchSkillPacksRequest",
       "type": "object"
     },
     "FileDiff": {
@@ -26660,6 +26771,95 @@
       ],
       "title": "OperationTarget"
     },
+    "PackRef": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One pin the person answered for: a pack, the address the question named\nand its commit.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "pack": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pack",
+        "address",
+        "commit"
+      ],
+      "title": "PackRef",
+      "type": "object"
+    },
+    "PackTag": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One tag of a pack's repository and the commit it names.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "commit"
+      ],
+      "title": "PackTag",
+      "type": "object"
+    },
+    "PackTags": {
+      "$defs": {
+        "PackTag": {
+          "description": "One tag of a pack's repository and the commit it names.",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tag",
+            "commit"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A pack repository's tags, newest version first.",
+      "properties": {
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/PackTag"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tags"
+      ],
+      "title": "PackTags",
+      "type": "object"
+    },
+    "PackTagsRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `POST /v1/skill-packs/tags`.",
+      "properties": {
+        "address": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "address"
+      ],
+      "title": "PackTagsRequest",
+      "type": "object"
+    },
     "Patch": {
       "$defs": {
         "IntentKind": {
@@ -28962,6 +29162,57 @@
         "draft"
       ],
       "title": "PullRequestDraft",
+      "type": "object"
+    },
+    "PutSkillPacksRequest": {
+      "$defs": {
+        "SkillPackChoice": {
+          "description": "A pack in the list, and whether it is on.",
+          "properties": {
+            "address": {
+              "description": "The git address of the repository holding the plugin at its top.",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The full commit id, 40 lower-case hex digits.",
+              "type": "string"
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "pack": {
+              "description": "The plugin's name, which is also its folder's.",
+              "type": "string"
+            },
+            "version": {
+              "description": "A label for the commit: its tag, or the plugin manifest's version.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "pack",
+            "address",
+            "version",
+            "commit",
+            "on"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `PUT /v1/skill-packs`: the whole list, in order.",
+      "properties": {
+        "packs": {
+          "items": {
+            "$ref": "#/$defs/SkillPackChoice"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "packs"
+      ],
+      "title": "PutSkillPacksRequest",
       "type": "object"
     },
     "RecordIntentRequest": {
@@ -32241,6 +32492,291 @@
         "sign_ins"
       ],
       "title": "SignInsOverview",
+      "type": "object"
+    },
+    "SkillPackChoice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A pack in the list, and whether it is on.",
+      "properties": {
+        "address": {
+          "description": "The git address of the repository holding the plugin at its top.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The full commit id, 40 lower-case hex digits.",
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "pack": {
+          "description": "The plugin's name, which is also its folder's.",
+          "type": "string"
+        },
+        "version": {
+          "description": "A label for the commit: its tag, or the plugin manifest's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pack",
+        "address",
+        "version",
+        "commit",
+        "on"
+      ],
+      "title": "SkillPackChoice",
+      "type": "object"
+    },
+    "SkillPackPin": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where a pack comes from and the commit it is pinned to.",
+      "properties": {
+        "address": {
+          "description": "The git address of the repository holding the plugin at its top.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The full commit id, 40 lower-case hex digits.",
+          "type": "string"
+        },
+        "pack": {
+          "description": "The plugin's name, which is also its folder's.",
+          "type": "string"
+        },
+        "version": {
+          "description": "A label for the commit: its tag, or the plugin manifest's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pack",
+        "address",
+        "version",
+        "commit"
+      ],
+      "title": "SkillPackPin",
+      "type": "object"
+    },
+    "SkillPackState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where a pack's pin stands on this runtime.",
+      "oneOf": [
+        {
+          "const": "not_asked",
+          "description": "The person has not been asked about this pin.",
+          "type": "string"
+        },
+        {
+          "const": "not_now",
+          "description": "The person said \"Not now\" to this pin.",
+          "type": "string"
+        },
+        {
+          "const": "fetching",
+          "description": "Its fetch is running.",
+          "type": "string"
+        },
+        {
+          "const": "ready",
+          "description": "Fetched and checked; a turn can take it.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Its fetch failed, or its fetched copy is gone.",
+          "type": "string"
+        }
+      ],
+      "title": "SkillPackState"
+    },
+    "SkillPackStatus": {
+      "$defs": {
+        "SkillPackState": {
+          "description": "Where a pack's pin stands on this runtime.",
+          "oneOf": [
+            {
+              "const": "not_asked",
+              "description": "The person has not been asked about this pin.",
+              "type": "string"
+            },
+            {
+              "const": "not_now",
+              "description": "The person said \"Not now\" to this pin.",
+              "type": "string"
+            },
+            {
+              "const": "fetching",
+              "description": "Its fetch is running.",
+              "type": "string"
+            },
+            {
+              "const": "ready",
+              "description": "Fetched and checked; a turn can take it.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "Its fetch failed, or its fetched copy is gone.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A pack in the list, with where it stands.",
+      "properties": {
+        "address": {
+          "description": "The git address of the repository holding the plugin at its top.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The full commit id, 40 lower-case hex digits.",
+          "type": "string"
+        },
+        "fetched_at": {
+          "default": null,
+          "description": "When its pin was fetched.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "pack": {
+          "description": "The plugin's name, which is also its folder's.",
+          "type": "string"
+        },
+        "sentence": {
+          "default": null,
+          "description": "Why it failed, in one sentence.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/SkillPackState"
+        },
+        "version": {
+          "description": "A label for the commit: its tag, or the plugin manifest's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pack",
+        "address",
+        "version",
+        "commit",
+        "on",
+        "state"
+      ],
+      "title": "SkillPackStatus",
+      "type": "object"
+    },
+    "SkillPacks": {
+      "$defs": {
+        "SkillPackState": {
+          "description": "Where a pack's pin stands on this runtime.",
+          "oneOf": [
+            {
+              "const": "not_asked",
+              "description": "The person has not been asked about this pin.",
+              "type": "string"
+            },
+            {
+              "const": "not_now",
+              "description": "The person said \"Not now\" to this pin.",
+              "type": "string"
+            },
+            {
+              "const": "fetching",
+              "description": "Its fetch is running.",
+              "type": "string"
+            },
+            {
+              "const": "ready",
+              "description": "Fetched and checked; a turn can take it.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "Its fetch failed, or its fetched copy is gone.",
+              "type": "string"
+            }
+          ]
+        },
+        "SkillPackStatus": {
+          "description": "A pack in the list, with where it stands.",
+          "properties": {
+            "address": {
+              "description": "The git address of the repository holding the plugin at its top.",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The full commit id, 40 lower-case hex digits.",
+              "type": "string"
+            },
+            "fetched_at": {
+              "default": null,
+              "description": "When its pin was fetched.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "pack": {
+              "description": "The plugin's name, which is also its folder's.",
+              "type": "string"
+            },
+            "sentence": {
+              "default": null,
+              "description": "Why it failed, in one sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/SkillPackState"
+            },
+            "version": {
+              "description": "A label for the commit: its tag, or the plugin manifest's version.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "pack",
+            "address",
+            "version",
+            "commit",
+            "on",
+            "state"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The answer of `GET` and `PUT /v1/skill-packs`, and of the fetch route.",
+      "properties": {
+        "packs": {
+          "items": {
+            "$ref": "#/$defs/SkillPackStatus"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "packs"
+      ],
+      "title": "SkillPacks",
       "type": "object"
     },
     "StartFlowRunRequest": {

@@ -4492,6 +4492,7 @@ dependencies = [
  "helmsmith-test-support",
  "semver",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4582,9 +4583,11 @@ dependencies = [
  "helmsmith-repositories-service",
  "helmsmith-secrets-service",
  "helmsmith-sign-ins-service",
+ "helmsmith-skill-packs-service",
  "helmsmith-terminals-service",
  "helmsmith-test-support",
  "rustix 1.1.6",
+ "semver",
  "serde",
  "serde_json",
  "sqlx",
@@ -4753,6 +4756,8 @@ dependencies = [
  "helmsmith-secrets-model",
  "helmsmith-sign-ins-desktop",
  "helmsmith-sign-ins-model",
+ "helmsmith-skill-packs-desktop",
+ "helmsmith-skill-packs-model",
  "helmsmith-terminals-desktop",
  "helmsmith-test-support",
  "helmsmith-theme",
@@ -5620,6 +5625,7 @@ dependencies = [
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-service",
  "helmsmith-sign-ins-service",
+ "helmsmith-skill-packs-service",
  "helmsmith-terminals-service",
  "helmsmith-test-support",
  "hmac 0.12.1",
@@ -5797,6 +5803,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-skill-packs-desktop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "helmsmith-skill-packs-model",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-skill-packs-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "serde_json",
+]
+
+[[package]]
+name = "helmsmith-skill-packs-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-ssh-options"
 version = "0.1.0"
 
@@ -5911,6 +5960,7 @@ dependencies = [
  "helmsmith-secrets-model",
  "helmsmith-sign-ins-desktop",
  "helmsmith-sign-ins-model",
+ "helmsmith-skill-packs-desktop",
  "helmsmith-workspaces-desktop",
  "tracing",
 ]

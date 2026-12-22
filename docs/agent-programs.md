@@ -2,7 +2,7 @@
 
 An **agent program** is the command-line program that runs an agent's turns: Claude Code, agy or Codex. A **runtime** runs agents, and its daemon decides which program runs each of them, where that program is found, and whether it may run. This guide says how, for the part that is built. Each program is also an **agent provider**, a built-in plugin that declares it (see [agent providers](plugins.md#agent-providers)); the daemon's own code that runs one program is its **adapter**.
 
-Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [in the app](#in-the-app), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [Claude Code alone runs in a sandbox](#claude-code-alone-runs-in-a-sandbox), [not built yet](#not-built-yet).
+Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [in the app](#in-the-app), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [Claude Code alone runs in a sandbox](#claude-code-alone-runs-in-a-sandbox), [skill packs](#skill-packs), [not built yet](#not-built-yet).
 
 ## What an agent's program is
 
@@ -547,6 +547,10 @@ An agent in a container ([isolation](isolation.md)) runs the `claude` that is in
 ## Claude Code alone runs in a sandbox
 
 A sandbox runs Claude Code only. Its sign-in must be a variable: `ANTHROPIC_API_KEY`, or for Strands Box `CLAUDE_CODE_OAUTH_TOKEN`. See [sandboxes](sandboxes.md).
+
+## Skill packs
+
+Claude Code's turns can take skill packs: plugins pinned to a commit, which each runtime fetches into its daemon's home once the person says Fetch, and which are never installed into a sign-in. agy, Codex and a sandboxed Claude Code take no plugin, and are given their role's skills as text instead. See [skill packs](skill-packs.md).
 
 ## Not built yet
 

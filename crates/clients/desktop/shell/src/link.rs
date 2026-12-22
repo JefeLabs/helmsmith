@@ -44,7 +44,7 @@ use crate::shell_state::Given;
 use crate::workspace_vm::remote_failure_text;
 
 pub use crate::desktop_model::link_types::logged_client_error;
-pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure};
+pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure, SideOutcome};
 
 /// Actions buffered between the link and the UI.
 const CHANNEL_CAPACITY: usize = 256;
@@ -292,6 +292,7 @@ pub struct ConnectReads {
     secrets: Option<OverviewReads>,
     sign_ins: Option<OverviewReads>,
     programs: Option<OverviewReads>,
+    skill_packs: Option<OverviewReads>,
 }
 
 impl ConnectReads {
@@ -309,6 +310,7 @@ impl ConnectReads {
             Known::Secrets => &mut self.secrets,
             Known::SignIns => &mut self.sign_ins,
             Known::Programs => &mut self.programs,
+            Known::SkillPacks => &mut self.skill_packs,
         };
         *slot = Some(reads);
         self
@@ -320,6 +322,7 @@ impl ConnectReads {
             && self.secrets.is_none()
             && self.sign_ins.is_none()
             && self.programs.is_none()
+            && self.skill_packs.is_none()
     }
 }
 
@@ -331,6 +334,7 @@ impl fmt::Debug for ConnectReads {
             ("secrets", self.secrets.is_some()),
             ("sign-ins", self.sign_ins.is_some()),
             ("programs", self.programs.is_some()),
+            ("skill packs", self.skill_packs.is_some()),
         ];
         f.debug_list()
             .entries(filled.iter().filter(|(_, is)| *is).map(|(name, _)| name))
@@ -464,6 +468,83 @@ impl LinkConfig {
     }
 }
 
+/// How long one runtime's side push may take.
+pub const SIDE_PUSH_WITHIN: Duration = Duration::from_secs(30);
+
+/// Sends `packs` to the daemon at `place` (`PUT /v1/skill-packs` and nothing
+/// else) without ever starting or stopping a daemon: on this computer, only
+/// a daemon of version `version` already running on its home; on another
+/// machine, one connect told not to start a missing daemon, then the relay
+/// and its forward are shut. Bounded by [`SIDE_PUSH_WITHIN`]. Nothing is
+/// asked of the person.
+pub async fn push_without_starting(
+    place: DaemonPlace,
+    version: String,
+    packs: Vec<helmsmith_protocol::skill_packs::SkillPackChoice>,
+) -> SideOutcome {
+    tokio::time::timeout(SIDE_PUSH_WITHIN, side_push(place, version, packs))
+        .await
+        .unwrap_or(SideOutcome::NotReached)
+}
+
+async fn side_push(
+    place: DaemonPlace,
+    version: String,
+    packs: Vec<helmsmith_protocol::skill_packs::SkillPackChoice>,
+) -> SideOutcome {
+    match place {
+        DaemonPlace::Local { home, .. } => {
+            match helmsmith_client::running_daemon(&home, &version).await {
+                Ok(Some(client)) => side_put(&client, &packs).await,
+                Ok(None) => SideOutcome::NotRunning,
+                Err(
+                    helmsmith_client::EnsureError::VersionMismatch { .. }
+                    | helmsmith_client::EnsureError::ProtocolMismatch { .. },
+                ) => SideOutcome::Older,
+                Err(_) => SideOutcome::NotReached,
+            }
+        }
+        DaemonPlace::Remote { remote, .. } => {
+            let expected = DaemonVersion {
+                version,
+                protocol: helmsmith_protocol::PROTOCOL,
+                schema_hash: Some(helmsmith_protocol::WIRE_SCHEMA_HASH.to_owned()),
+            };
+            let limits = helmsmith_runtime_ssh::ConnectLimits {
+                start_missing: false,
+                ..helmsmith_runtime_ssh::ConnectLimits::default()
+            };
+            let Ok(mut connector) = Connector::start_with(remote, expected, limits).await else {
+                return SideOutcome::NotReached;
+            };
+            let outcome = match connector.connect().await {
+                Ok(connected) => side_put(&connected.client, &packs).await,
+                Err(RemoteError::NotRunning) => SideOutcome::NotRunning,
+                Err(RemoteError::Older { .. } | RemoteError::Newer { .. }) => SideOutcome::Older,
+                Err(_) => SideOutcome::NotReached,
+            };
+            connector.shutdown(Duration::from_secs(1)).await;
+            outcome
+        }
+    }
+}
+
+async fn side_put(
+    client: &Client,
+    packs: &[helmsmith_protocol::skill_packs::SkillPackChoice],
+) -> SideOutcome {
+    match client.put_skill_packs(packs).await {
+        Ok(_) => SideOutcome::Sent,
+        Err(ClientError::Api { status: 404, .. }) => SideOutcome::Older,
+        Err(ClientError::Api {
+            status: 422,
+            message,
+            ..
+        }) => SideOutcome::Refused(message.chars().take(200).collect()),
+        Err(_) => SideOutcome::NotReached,
+    }
+}
+
 /// A failure on the way to another machine as the app's log gives it: one
 /// fixed text per variant, never a field (ssh's last line can name a user and
 /// a host, an entry's name or a version a machine's own words): its `Display`
@@ -481,6 +562,7 @@ pub fn logged_remote_error(error: &RemoteError) -> &'static str {
         RemoteError::NoCheck => "the check could not run on that machine",
         RemoteError::NotInstalled => "the daemon is not installed there",
         RemoteError::Unusable => "the daemon there cannot be used",
+        RemoteError::NotRunning => "the daemon there is not running",
         RemoteError::Older { .. } => "the daemon there is older",
         RemoteError::Newer { .. } => "the daemon there is newer",
         RemoteError::DidNotStart { .. } => "the daemon did not start",
@@ -555,6 +637,7 @@ struct Live {
     secrets_known: Arc<AtomicBool>,
     sign_ins_known: Arc<AtomicBool>,
     programs_known: Arc<AtomicBool>,
+    skill_packs_known: Arc<AtomicBool>,
 }
 
 impl Live {
@@ -571,6 +654,11 @@ impl Live {
     /// The programs status's reread, ticking on this connection's own flag.
     fn programs_read<F>(&self, reread: F) -> OverviewRead<F> {
         OverviewRead::shared(reread, Arc::clone(&self.programs_known))
+    }
+
+    /// The skill packs' reread, ticking on this connection's own flag.
+    fn skill_packs_read<F>(&self, reread: F) -> OverviewRead<F> {
+        OverviewRead::shared(reread, Arc::clone(&self.skill_packs_known))
     }
 }
 
@@ -609,7 +697,8 @@ impl DaemonLink {
     /// then daemon events, each `plugin_updated` followed by `ToolsLoaded`
     /// (`PluginsLoaded` while the plugins are not known), each
     /// `secrets_updated` by `SecretsLoaded`, each `sign_ins_updated` by
-    /// `SignInsLoaded` and each `programs_updated` by `ProgramsLoaded`, when
+    /// `SignInsLoaded`, each `programs_updated` by `ProgramsLoaded` and each
+    /// `skill_packs_updated` by `SkillPacksLoaded` (or `SkillPacksOlder`), when
     /// that read succeeds, with
     /// `LimitsLoaded` again [`LinkConfig::limits_first`] after
     /// connecting and then every [`LinkConfig::limits_interval`] (each
@@ -780,6 +869,7 @@ pub enum Known {
     Secrets,
     SignIns,
     Programs,
+    SkillPacks,
 }
 
 impl Runner {
@@ -793,6 +883,7 @@ impl Runner {
                     Known::Secrets => &live.secrets_known,
                     Known::SignIns => &live.sign_ins_known,
                     Known::Programs => &live.programs_known,
+                    Known::SkillPacks => &live.skill_packs_known,
                 })
             })
     }
@@ -1262,11 +1353,12 @@ async fn connect_and_forward(
         let defaults = client.agent_defaults().await?;
         let feedback = client.feedback_settings().await?;
         let reads = config.reads;
-        let ((limits, plugins), secrets, sign_ins, programs) = tokio::join!(
+        let ((limits, plugins), secrets, sign_ins, programs, skill_packs) = tokio::join!(
             limits_and_plugins_at_connect(reads.plugins, &client),
             at_connect(reads.secrets.map(|read| read.at_connect), &client),
             at_connect(reads.sign_ins.map(|read| read.at_connect), &client),
             at_connect(reads.programs.map(|read| read.at_connect), &client),
+            at_connect(reads.skill_packs.map(|read| read.at_connect), &client),
         );
         let events = if remote {
             client
@@ -1288,6 +1380,7 @@ async fn connect_and_forward(
             secrets,
             sign_ins,
             programs,
+            skill_packs,
             events,
         ))
     };
@@ -1304,6 +1397,7 @@ async fn connect_and_forward(
         secrets,
         sign_ins,
         programs,
+        skill_packs,
         events,
     ) = match tokio::time::timeout(config.snapshot_timeout, fetch).await {
         Ok(fetched) => fetched.map_err(unreachable)?,
@@ -1340,6 +1434,7 @@ async fn connect_and_forward(
         matches!(action, Action::ProgramsLoaded(_))
     })
     .await?;
+    let skill_packs_known = sent_at_connect(tx, skill_packs, skill_packs_answered).await?;
     send(tx, Action::DaemonHostLoaded(host)).await?;
     send(tx, Action::DataPathChanged(path)).await?;
     // Commands work from here on; the UI sees `Connected` after this.
@@ -1352,10 +1447,12 @@ async fn connect_and_forward(
         secrets_known: Arc::new(AtomicBool::new(secrets_known)),
         sign_ins_known: Arc::new(AtomicBool::new(sign_ins_known)),
         programs_known: Arc::new(AtomicBool::new(programs_known)),
+        skill_packs_known: Arc::new(AtomicBool::new(skill_packs_known)),
     };
     let secrets = live.secrets_read(overview_reread(reads.secrets, &client));
     let sign_ins = live.sign_ins_read(overview_reread(reads.sign_ins, &client));
     let programs = live.programs_read(overview_reread(reads.programs, &client));
+    let skill_packs = live.skill_packs_read(overview_reread(reads.skill_packs, &client));
     *lock(&shared.connected) = Some(live);
     *lock(&shared.last_error) = None;
     send(tx, Action::ConnectionChanged(Connection::Connected)).await?;
@@ -1399,6 +1496,7 @@ async fn connect_and_forward(
             secrets,
             sign_ins,
             programs,
+            skill_packs,
             tx,
         ) => forwarded,
         () = lost_connection => {
@@ -1450,6 +1548,15 @@ async fn sent_at_connect(
     let is_known = known(&answer);
     send(tx, answer).await?;
     Ok(is_known)
+}
+
+/// Whether a skill packs read answered: with the list, or with the daemon
+/// saying it has none (it is older, and nothing more is to be read).
+fn skill_packs_answered(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::SkillPacksLoaded(_) | Action::SkillPacksOlder
+    )
 }
 
 /// What lists the plugins with no plugins' reads: nothing.
@@ -1638,11 +1745,12 @@ where
 ///    of its resources' fields shows whichever client made it,
 /// 3. secrets rereads (woken on `SecretsUpdated` or by limits ticks while unknown),
 /// 4. sign-ins rereads (woken on `SignInsUpdated` or by limits ticks while unknown),
-/// 5. programs rereads (woken on `ProgramsUpdated` or by limits ticks while unknown).
+/// 5. programs rereads (woken on `ProgramsUpdated` or by limits ticks while unknown),
+/// 6. skill packs rereads (woken on `SkillPacksUpdated` or by limits ticks while unknown).
 ///
-/// All five tasks cancel and join when `forward` ends.
+/// All six tasks cancel and join when `forward` ends.
 #[allow(clippy::too_many_arguments)]
-async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut>(
+async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut, K, KFut>(
     mut events: impl Stream<Item = Result<Event, EventStreamError>> + Unpin,
     first: Duration,
     every: Duration,
@@ -1653,6 +1761,7 @@ async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut>(
     secrets: OverviewRead<S>,
     sign_ins: OverviewRead<G>,
     programs: OverviewRead<Q>,
+    skill_packs: OverviewRead<K>,
     tx: &mpsc::Sender<Action>,
 ) -> Result<(), Exit>
 where
@@ -1666,6 +1775,8 @@ where
     GFut: Future<Output = Option<Action>> + Send + 'static,
     Q: FnMut() -> QFut + Send + 'static,
     QFut: Future<Output = Option<Action>> + Send + 'static,
+    K: FnMut() -> KFut + Send + 'static,
+    KFut: Future<Output = Option<Action>> + Send + 'static,
 {
     let shortest = Duration::from_millis(1);
     let (first, every) = (first.max(shortest), every.max(shortest));
@@ -1675,6 +1786,7 @@ where
     let secrets_wake = Wake::new(Arc::clone(&secrets.known));
     let sign_ins_wake = Wake::new(Arc::clone(&sign_ins.known));
     let programs_wake = Wake::new(Arc::clone(&programs.known));
+    let skill_packs_wake = Wake::new(Arc::clone(&skill_packs.known));
 
     let limits_dirty = Arc::new(AtomicBool::new(false));
     let limits_notify = Arc::new(Notify::new());
@@ -1698,6 +1810,7 @@ where
         let secrets_wake = secrets_wake.clone();
         let sign_ins_wake = sign_ins_wake.clone();
         let programs_wake = programs_wake.clone();
+        let skill_packs_wake = skill_packs_wake.clone();
         async move {
             let mut ticks = tokio::time::interval_at(Instant::now() + first, every);
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -1740,6 +1853,7 @@ where
                 secrets_wake.mark_if_unknown();
                 sign_ins_wake.mark_if_unknown();
                 programs_wake.mark_if_unknown();
+                skill_packs_wake.mark_if_unknown();
             }
         }
     });
@@ -1809,8 +1923,17 @@ where
         programs.reread,
         programs_wake.clone(),
         tx.clone(),
-        cancel_rx,
+        cancel_rx.clone(),
         |action| matches!(action, Action::ProgramsLoaded(_)),
+    );
+    // 6. The same for the skill packs.
+    let skill_packs_task = spawn_overview_reread(
+        "skill packs",
+        skill_packs.reread,
+        skill_packs_wake.clone(),
+        tx.clone(),
+        cancel_rx,
+        skill_packs_answered,
     );
 
     let result = loop {
@@ -1823,6 +1946,7 @@ where
                 let secrets_event = matches!(event.kind, EventKind::SecretsUpdated {});
                 let sign_ins_event = matches!(event.kind, EventKind::SignInsUpdated {});
                 let programs_event = matches!(event.kind, EventKind::ProgramsUpdated {});
+                let skill_packs_event = matches!(event.kind, EventKind::SkillPacksUpdated {});
                 if let Err(e) = send(tx, Action::Event(event)).await {
                     break Err(e);
                 }
@@ -1840,6 +1964,9 @@ where
                 if programs_event {
                     programs_wake.mark();
                 }
+                if skill_packs_event {
+                    skill_packs_wake.mark();
+                }
             }
             Some(Err(err)) => {
                 log_stream_error(&err);
@@ -1854,7 +1981,8 @@ where
         plugins_task,
         secrets_task,
         sign_ins_task,
-        programs_task
+        programs_task,
+        skill_packs_task
     );
     result
 }
@@ -1996,6 +2124,7 @@ pub mod test_support {
             secrets_known: Arc::new(AtomicBool::new(false)),
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
+            skill_packs_known: Arc::new(AtomicBool::new(false)),
         });
         let link = DaemonLink {
             cmd: Runner {
@@ -2284,6 +2413,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
+                    no_overview(),
                     &tx,
                 ),
                 ui
@@ -2365,6 +2495,7 @@ mod tests {
                     true,
                     |_, _| async { Reread::default() },
                     lists_stand_in,
+                    no_overview(),
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -2590,6 +2721,7 @@ mod tests {
                     secrets,
                     sign_ins,
                     programs,
+                    no_overview(),
                     &tx,
                 ),
                 ui
@@ -2892,6 +3024,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
+                    no_overview(),
                     &tx,
                 ),
                 ui
@@ -2943,6 +3076,7 @@ mod tests {
                     true,
                     reread,
                     lists_stand_in,
+                    no_overview(),
                     no_overview(),
                     no_overview(),
                     no_overview(),
@@ -3076,6 +3210,7 @@ mod tests {
                     secrets,
                     sign_ins,
                     programs,
+                    no_overview(),
                     &tx,
                 ),
                 ui
@@ -3535,6 +3670,7 @@ mod tests {
             secrets_known: Arc::new(AtomicBool::new(false)),
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
+            skill_packs_known: Arc::new(AtomicBool::new(false)),
         };
         let secrets = live.secrets_read(|| std::future::ready(None::<Action>));
         let sign_ins = live.sign_ins_read(|| std::future::ready(None::<Action>));
@@ -3577,6 +3713,7 @@ mod tests {
                 secrets_known: Arc::new(AtomicBool::new(secrets_known)),
                 sign_ins_known: Arc::new(AtomicBool::new(sign_ins_known)),
                 programs_known: Arc::new(AtomicBool::new(programs_known)),
+                skill_packs_known: Arc::new(AtomicBool::new(false)),
             });
         };
         // A command starts on connection A and holds its read.

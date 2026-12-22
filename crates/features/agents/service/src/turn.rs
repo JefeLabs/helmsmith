@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
 use helmsmith_protocol::chat::{ChatFrame, LiveKind};
@@ -13,7 +13,8 @@ use crate::rows::messages::{MessageRows, NewMessage};
 use crate::rows::working_copies::{unit_of, WorkingCopyRows};
 use crate::turn_watch::{TurnOver, TurnStopping, STOPPED_BY_THE_FLOW};
 use crate::working_copies::turn_folders;
-use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPlace};
+use helmsmith_contracts::agent::{PackMount, ProgramBinding, TurnCopies, TurnPacks, TurnPlace};
+use helmsmith_contracts::isolation::container::PACKS_INSIDE;
 use helmsmith_isolation_service::sandbox::{inside_clone, SandboxTurnEnd};
 use helmsmith_kernel::paths::write_turn_settings;
 use helmsmith_programs_service::{ProgramService, Unusable};
@@ -900,7 +901,7 @@ impl AgentService {
     async fn turn_folders_of(
         &self,
         agent: &Agent,
-        place: &TurnPlace,
+        (place, mode): (&TurnPlace, TurnMode),
         fence: MessageId,
     ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
         if let Some(copies) = sandbox_set_copies(agent, place).await {
@@ -913,7 +914,9 @@ impl AgentService {
             None
         };
         let (cwd, _) = turn_folders(agent, start.as_deref());
-        let copies = self.turn_copies(agent, &fence, start.as_deref()).await?;
+        let copies = self
+            .turn_copies(agent, &fence, start.as_deref(), mode)
+            .await?;
         Ok(copies.map(|copies| (cwd, copies)))
     }
 
@@ -926,12 +929,14 @@ impl AgentService {
     /// turn's links are made from the set's folder. For a Claude Code agent alone, the other
     /// copies' deny rules, but META's, are gathered ([`gather_deny`]) into a file of the
     /// turn's own; a file that cannot be written is the inner error, so the program never runs
-    /// without the rules gathered for it.
+    /// without the rules gathered for it. An Ask or a Plan turn's file also turns every hook
+    /// off, as its line's own `--settings` would.
     async fn turn_copies(
         &self,
         agent: &Agent,
         fence: &MessageId,
         start: Option<&str>,
+        mode: TurnMode,
     ) -> Result<Result<TurnCopies, SettingsUnwritten>, ServiceError> {
         let Some(start) = start else {
             return Ok(Ok(TurnCopies::default()));
@@ -961,7 +966,7 @@ impl AgentService {
             return Ok(Ok(copies));
         }
         let dir = self.inner.paths.turn_settings_dir();
-        match write_turn_settings(&dir, &gathered.deny) {
+        match write_turn_settings(&dir, &gathered.deny, mode != TurnMode::Agent) {
             Ok(file) => {
                 copies.settings_file = Some(file.path().to_owned());
                 copies.keep = Some(Arc::new(file));
@@ -1049,6 +1054,59 @@ impl AgentService {
         Ok(())
     }
 
+    /// The skill packs a turn is given: none for a program other than Claude
+    /// Code, with no skill packs service, for an Ask turn (its tools only
+    /// read, so a pack would bring it nothing but its hooks), or in a sandbox
+    /// (its program's version is not known); on the host, each pack the
+    /// service gives (each a folder now, with no link in its path), in order;
+    /// a Plan turn only those that declare no MCP or LSP server, which it
+    /// could start though the turn promises to change nothing. In a container,
+    /// each such folder is mounted at `PACKS_INSIDE/<pack>` and the program
+    /// is pointed at that path; a folder whose path holds `:` or is not
+    /// UTF-8 cannot be a volume's, and is left out.
+    pub(crate) async fn turn_packs(
+        &self,
+        program: AgentProgram,
+        place: &TurnPlace,
+        mode: TurnMode,
+    ) -> TurnPacks {
+        if program != AgentProgram::ClaudeCode || mode == TurnMode::Ask {
+            return TurnPacks::default();
+        }
+        let Some(service) = self.skill_packs() else {
+            return TurnPacks::default();
+        };
+        let in_container = match place {
+            TurnPlace::Host => false,
+            TurnPlace::Container(_) => true,
+            TurnPlace::Sandboxed(_) => return TurnPacks::default(),
+        };
+        let mut packs = TurnPacks::default();
+        // Each a folder now, with no link from `skill-packs` down.
+        for pack in service.turn_packs() {
+            if mode == TurnMode::Plan && pack.declares_servers {
+                continue;
+            }
+            if !in_container {
+                packs.plugin_dirs.push(pack.folder);
+                packs.names.push(pack.pack);
+                continue;
+            }
+            if pack.folder.to_str().is_none_or(|path| path.contains(':')) {
+                tracing::warn!("a pack folder could not be mounted");
+                continue;
+            }
+            let inside = Path::new(PACKS_INSIDE).join(&pack.pack);
+            packs.plugin_dirs.push(inside.clone());
+            packs.names.push(pack.pack);
+            packs.mounts.push(PackMount {
+                host: pack.folder,
+                inside,
+            });
+        }
+        packs
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn drive_turn(
         &self,
@@ -1101,7 +1159,10 @@ impl AgentService {
             // A failure that is the model's own holds no program.
             watch.own_model();
         }
-        let (cwd, copies) = match self.turn_folders_of(&agent, &place, message_id).await? {
+        let (cwd, copies) = match self
+            .turn_folders_of(&agent, (&place, mode), message_id)
+            .await?
+        {
             Ok(folders) => folders,
             // As a program that could not be started ends its turn.
             Err(SettingsUnwritten) => {
@@ -1110,6 +1171,7 @@ impl AgentService {
                     .await;
             }
         };
+        let packs = self.turn_packs(agent.program, &place, mode).await;
         let request = TurnRequest {
             program: agent.program,
             prompt,
@@ -1122,6 +1184,7 @@ impl AgentService {
             place,
             mode,
             copies,
+            packs,
         };
         // Everything that reads the turn's events reads them masked: the loop
         // below, and `wait_for_exit` after the turn's end.

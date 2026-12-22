@@ -18,6 +18,7 @@ pub mod plugins;
 pub mod programs;
 pub mod secrets;
 pub mod sign_ins;
+pub mod skill_packs;
 pub mod terminals;
 
 use std::fmt;

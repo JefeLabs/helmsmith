@@ -74,6 +74,7 @@ use crate::app::shell_state::plugins::{
 };
 use crate::app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use crate::app::shell_state::sign_ins::action_taker as sign_ins_actions;
+use crate::app::shell_state::skill_packs::{action_taker as skill_packs_actions, SkillPacksOf};
 use crate::app::shell_state::{
     Given, IntentsState, ShellServices, StateParts, WorkspaceAgentsState,
 };
@@ -110,6 +111,7 @@ use crate::app::views::rail::AgentToolButton;
 use crate::app::views::rail::RailEntry as RightDockEntry;
 use crate::app::views::record_clone::fill_record_pane as fill_record_clone;
 use crate::app::views::record_pane::{RecordPaneReads, RecordPanel};
+use crate::app::views::settings::skill_packs::SkillPacksSection;
 use crate::app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
     DefaultsGroup, DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection,
@@ -146,6 +148,10 @@ pub fn connect_reads() -> ConnectReads {
         .with_overview(Known::Secrets, crate::app::link::secrets::connect_reads())
         .with_overview(Known::SignIns, crate::app::link::sign_ins::connect_reads())
         .with_overview(Known::Programs, crate::app::link::programs::connect_reads())
+        .with_overview(
+            Known::SkillPacks,
+            crate::app::link::skill_packs::connect_reads(),
+        )
 }
 use crate::app::shell_state::agents::AgentsOf;
 use crate::app::shell_state::chats::ChatsOf;
@@ -284,6 +290,7 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     crate::app::shell_state::operations::host(parts, cx);
     crate::app::shell_state::secrets::provide(parts, cx);
     crate::app::shell_state::sign_ins::provide(parts, cx);
+    crate::app::shell_state::skill_packs::provide(parts, cx);
     crate::app::shell_state::hosts::provide(parts, cx);
     crate::app::shell_state::chats::provide(parts, cx);
 }
@@ -344,6 +351,7 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     registry.on_shell_actions(intents_actions(&services.intents()));
     registry.on_shell_actions(secrets_actions(&services.secrets()));
     registry.on_shell_actions(sign_ins_actions(&services.sign_ins()));
+    registry.on_shell_actions(skill_packs_actions(&services.skill_packs()));
     registry.on_shell_actions(hosts_actions(&services.hosts()));
     registry.on_batch(plugins_batch(&services.plugins()));
     registry.on_batch(hosts_batch(&services.hosts(), &services.plugins()));
@@ -762,10 +770,11 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
 
 /// The features' parts of a runtime's info area besides the limits', in
 /// their order: the programs' lines, then the sign-ins' hold.
-pub fn runtime_info_parts() -> [RuntimeInfoPart; 2] {
+pub fn runtime_info_parts() -> [RuntimeInfoPart; 3] {
     [
         programs_vm::runtime_info_part,
         sign_ins_vm::runtime_info_part,
+        crate::app::skill_packs_vm::runtime_info_part,
     ]
 }
 
@@ -1020,6 +1029,11 @@ fn register_settings(
         &reads,
         &coordinator,
         settings,
+    ));
+    let s = services.clone();
+    registry.settings_section(settings_entry(
+        SettingsSection::SkillPacks,
+        move |window, cx| SectionView::new(cx.new(|cx| SkillPacksSection::new(&s, window, cx))),
     ));
     let s = services.clone();
     registry.settings_section(settings_entry(

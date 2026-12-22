@@ -668,6 +668,10 @@ pub enum RemoteError {
     /// A daemon is there, but it cannot run or say its version.
     #[error("the daemon there cannot be used")]
     Unusable,
+    /// This app's daemon is there and not running, and the connect was told
+    /// not to start it.
+    #[error("the daemon there is not running")]
+    NotRunning,
     #[error("the daemon there is older ({} protocol {})", .running.version, .running.protocol)]
     Older {
         running: DaemonVersion,

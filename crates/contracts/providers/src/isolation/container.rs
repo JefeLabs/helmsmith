@@ -27,6 +27,9 @@ use super::CREDENTIAL_HELPER;
 
 /// Where a container's work is: its volume `sa-<id12>-work` is mounted here.
 pub const WORK_DIR: &str = "/work";
+
+/// Where a turn's skill packs are mounted, read-only, one folder each.
+pub const PACKS_INSIDE: &str = "/helmsmith/skill-packs";
 /// The agent's home in its container: the volume `sa-<id12>-home`.
 pub const HOME_DIR: &str = "/home/agent";
 /// The user and group a container runs as.
@@ -366,12 +369,14 @@ pub fn rm_args(names: &[&str]) -> Vec<String> {
 
 /// A turn's `docker run`, exactly the design's. `env_names` follow
 /// `HOME` in the order given and carry no value; `word` is the program's
-/// name inside the image.
+/// name inside the image. Each of `mounts` is a read-only volume after the
+/// home volume.
 pub fn turn_args(
     labels: &Labels,
     limits: Limits,
     image: &str,
     env_names: &[String],
+    mounts: &[crate::agent::PackMount],
     word: &str,
     program_args: &[String],
 ) -> Vec<String> {
@@ -397,6 +402,14 @@ pub fn turn_args(
     args.push(format!("{}:{WORK_DIR}", names.work));
     args.push("-v".to_owned());
     args.push(format!("{}:{HOME_DIR}", names.home));
+    for mount in mounts {
+        args.push("-v".to_owned());
+        args.push(format!(
+            "{}:{}:ro",
+            mount.host.to_string_lossy(),
+            mount.inside.to_string_lossy()
+        ));
+    }
     args.extend(strings(&["-w", WORK_DIR, "-e"]));
     args.push(format!("HOME={HOME_DIR}"));
     for name in env_names {
@@ -836,6 +849,62 @@ mod tests {
         assert!(!home_label(&real).contains('/'));
     }
 
+    /// A turn's labels and limits, for the mount tests.
+    fn a_turn() -> (Labels, Limits) {
+        let labels = Labels {
+            home: "0123456789abcdef".into(),
+            agent: ID.parse().unwrap(),
+        };
+        let limits = Limits {
+            memory_mb: 4096,
+            cpus: 2.0,
+        };
+        (labels, limits)
+    }
+
+    #[test]
+    fn each_mount_is_read_only_after_the_home_volume_and_before_the_workdir() {
+        use crate::agent::PackMount;
+        let (labels, limits) = a_turn();
+        let mounts = [
+            PackMount {
+                host: "/p/a".into(),
+                inside: format!("{PACKS_INSIDE}/a").into(),
+            },
+            PackMount {
+                host: "/p/b".into(),
+                inside: format!("{PACKS_INSIDE}/b").into(),
+            },
+        ];
+        let args = turn_args(&labels, limits, "img", &[], &mounts, "claude", &[]);
+        let home = args
+            .iter()
+            .position(|arg| arg == "sa-1a2b3c4d5e6f-home:/home/agent")
+            .unwrap();
+        assert_eq!(
+            args[home + 1..home + 6],
+            [
+                "-v",
+                "/p/a:/helmsmith/skill-packs/a:ro",
+                "-v",
+                "/p/b:/helmsmith/skill-packs/b:ro",
+                "-w"
+            ]
+        );
+    }
+
+    #[test]
+    fn no_mount_is_the_line_it_was() {
+        let (labels, limits) = a_turn();
+        let args = turn_args(&labels, limits, "img", &[], &[], "claude", &[]);
+        let home = args
+            .iter()
+            .position(|arg| arg == "sa-1a2b3c4d5e6f-home:/home/agent")
+            .unwrap();
+        assert_eq!(args[home + 1], "-w");
+        assert!(!args.iter().any(|arg| arg.ends_with(":ro")), "{args:?}");
+    }
+
     #[test]
     fn the_turn_s_arguments_are_the_design_s() {
         let labels = Labels {
@@ -856,6 +925,7 @@ mod tests {
             limits,
             "helmsmith-agent:1",
             &names,
+            &[],
             "claude",
             &program,
         );
@@ -911,7 +981,7 @@ mod tests {
             memory_mb: 512,
             cpus: 0.5,
         };
-        let half = turn_args(&labels, half, "img", &[], "claude", &[]);
+        let half = turn_args(&labels, half, "img", &[], &[], "claude", &[]);
         assert!(half.windows(2).any(|w| w == ["--cpus", "0.5"]));
         assert!(half.windows(2).any(|w| w == ["--memory", "512m"]));
     }
