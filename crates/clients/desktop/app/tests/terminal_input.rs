@@ -379,6 +379,15 @@ fn a_paste_too_long_for_one_frame_is_not_sent(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_huge_paste_is_refused_before_it_is_encoded(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("a".repeat(5 * 1024 * 1024)));
+    typing.act(cx, Paste);
+    assert!(typing.fake.written().is_empty());
+    assert_eq!(typing.notice(cx), Some(PASTE_TOO_LONG));
+}
+
+#[gpui_kit::test]
 fn a_drag_selects_and_copy_copies(cx: &mut TestAppContext) {
     let typing = Typing::open(cx);
     typing.output(cx, b"hello world");

@@ -1093,13 +1093,17 @@ impl TerminalView {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        let bytes = paste_bytes(&text, self.screen.mode());
-        if bytes.len() > MAX_FRAME_BYTES {
+        // A clipboard over twice a frame is refused before it is copied again to be encoded:
+        // only text made almost all of ESC bytes or line ends could shrink that far, and such a
+        // paste is refused with the rest.
+        let mode = self.screen.mode();
+        let bytes = (text.len() <= 2 * MAX_FRAME_BYTES).then(|| paste_bytes(&text, mode));
+        let Some(bytes) = bytes.filter(|bytes| bytes.len() <= MAX_FRAME_BYTES) else {
             tracing::info!(agent = %self.agent, "a paste too long for one frame was not sent");
             self.notice = Some(PASTE_TOO_LONG);
             cx.notify();
             return;
-        }
+        };
         self.typed(bytes, cx);
     }
 
