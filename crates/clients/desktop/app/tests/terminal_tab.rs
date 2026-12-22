@@ -115,6 +115,20 @@ impl Scene {
         held.unwrap_or_else(|| panic!("the tab holds a terminal"))
     }
 
+    /// Activates the window and puts the keyboard in the first terminal's grid: GPUI tells a
+    /// view of focus changes only in an active window.
+    fn focus_grid(&self, cx: &mut TestAppContext) {
+        let view = self.view(cx, 0);
+        let done = cx.update_window(self.shell.window.into(), |_, window, cx| {
+            window.activate_window();
+            view.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        if let Err(e) = done {
+            panic!("the shell's window: {e}");
+        }
+        frame(cx, self.shell.window);
+    }
+
     /// Whether the `+` of the shown terminal is drawn disabled.
     fn plus_disabled(&self, cx: &mut TestAppContext) -> bool {
         common::steps::disabled(cx, self.shell.window, NEW_TERMINAL_ID)
@@ -232,14 +246,62 @@ fn a_zero_length_replay_feeds_everything_live(cx: &mut TestAppContext) {
     assert_eq!(scene.fake.written(), [HOME_REPORT.to_vec()]);
 }
 
+/// A program's OSC 52 write of `text`, which is a multiple of 3 bytes of `a`.
+fn osc52_of_as(count: usize) -> Vec<u8> {
+    let mut bytes = b"\x1b]52;c;".to_vec();
+    bytes.extend("YWFh".repeat(count / 3).into_bytes());
+    bytes.push(0x07);
+    bytes
+}
+
 #[gpui_kit::test]
-fn an_osc52_copy_reaches_the_clipboard(cx: &mut TestAppContext) {
+fn an_osc52_copy_from_the_focused_tab_reaches_the_clipboard(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    scene.replay(cx, 0);
+    scene.focus_grid(cx);
+    scene.bytes(cx, b"\x1b]52;c;aGk=\x07");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("hi"));
+}
+
+#[gpui_kit::test]
+fn an_osc52_copy_from_a_tab_without_the_keyboard_is_dropped(cx: &mut TestAppContext) {
     let scene = Scene::open(cx);
     scene.open_terminal(cx);
     scene.replay(cx, 0);
     scene.bytes(cx, b"\x1b]52;c;aGk=\x07");
+    assert_eq!(cx.read_from_clipboard(), None);
+}
+
+#[gpui_kit::test]
+fn an_osc52_copy_from_a_tab_not_shown_is_dropped(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    scene.replay(cx, 0);
+    scene.focus_grid(cx);
+    scene.shell.dispatch(cx, Action::OpenTab(scene.mercury.id));
+    scene.bytes(cx, b"\x1b]52;c;aGk=\x07");
+    assert_eq!(cx.read_from_clipboard(), None);
+}
+
+#[gpui_kit::test]
+fn an_osc52_copy_too_large_is_dropped(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    scene.replay(cx, 0);
+    scene.focus_grid(cx);
+    scene.bytes(cx, &osc52_of_as(300 * 1024));
+    assert_eq!(cx.read_from_clipboard(), None);
+    // So large an event is a turn's whole budget: the reader pauses after it.
+    cx.executor().advance_clock(Duration::from_millis(10));
+    scene.bytes(cx, &osc52_of_as(30));
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(copied.as_deref(), Some("hi"));
+    assert_eq!(
+        copied.as_deref(),
+        Some("a".repeat(30).as_str()),
+        "a small one still goes"
+    );
 }
 
 #[gpui_kit::test]

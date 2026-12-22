@@ -69,6 +69,9 @@ pub const COULD_NOT_START: &str = "The terminal could not start.";
 /// A paste longer than one frame.
 pub const PASTE_TOO_LONG: &str = "The paste was not sent: a terminal takes at most 64 KB at once.";
 
+/// The most a program may put on the clipboard at once.
+const MAX_COPY_BYTES: usize = 256 * 1024;
+
 /// Lines a wheel's line scrolls.
 const WHEEL_LINES: f32 = 3.0;
 
@@ -187,6 +190,10 @@ pub struct TerminalView {
     sync_timer: Option<Task<()>>,
     /// Text the input method composes: drawn at the cursor, never sent.
     marked: Option<String>,
+    /// The grid has the keyboard.
+    has_focus: bool,
+    /// The clipboard writes of programs dropped so far.
+    dropped_copies: u64,
     /// Where the grid was last laid out.
     grid_bounds: Option<Bounds<Pixels>>,
     /// A press that selects is held.
@@ -250,6 +257,8 @@ impl TerminalView {
             link,
             sync_timer: None,
             marked: None,
+            has_focus: false,
+            dropped_copies: 0,
             grid_bounds: None,
             selecting: false,
             hovered_link: None,
@@ -579,8 +588,25 @@ impl TerminalView {
             self.write(replies);
         }
         if let Some(copied) = self.screen.take_copied() {
-            copy(copied, cx);
+            if self.may_copy(&copied, cx) {
+                copy(copied, cx);
+            } else {
+                self.dropped_copies += 1;
+                tracing::info!(
+                    agent = %self.agent,
+                    dropped = self.dropped_copies,
+                    "a program's clipboard write was dropped"
+                );
+            }
         }
+    }
+
+    /// Whether a program may write the clipboard: only from the tab that is shown and has the
+    /// keyboard, and only up to 256 KiB. A replay never gets here: its copies are dropped by
+    /// the screen.
+    fn may_copy(&self, copied: &Copied, cx: &App) -> bool {
+        let shown = self.services.tabs.read(cx).active_tab() == Some(self.tab());
+        self.has_focus && shown && copied.text.len() <= MAX_COPY_BYTES
     }
 
     /// Queues `bytes` for the terminal, after everything queued before.
@@ -750,6 +776,7 @@ impl TerminalView {
 
     /// The grid took or lost the keyboard: told to a program that asked.
     fn focus_changed(&mut self, focused: bool) {
+        self.has_focus = focused;
         if let Some(report) = focus_report(focused, self.screen.mode()) {
             self.write(report);
         }
