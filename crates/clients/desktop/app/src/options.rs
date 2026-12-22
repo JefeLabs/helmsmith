@@ -17,7 +17,7 @@ use crate::app::layout_store::LayoutStore;
 use crate::app::link::{
     AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, HostCommands, IntentCommands,
     LinkConfig, MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands,
-    SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
+    SecretCommands, SignInCommands, SkillPackCommands, ToolCommands, VocabularyCommands,
 };
 use crate::app::model::{Action, ShellModel};
 use crate::app::notifier::Notifier;
@@ -25,7 +25,7 @@ use crate::app::persistence::PersistenceWorker;
 use crate::app::settings::AppSettingsStore;
 use crate::app::shell::TabHostFactory;
 use crate::app::shell_state::{
-    Clock, ConnectionInfoSource, Given, IsolationChosen, LinkFailureSource,
+    Clock, ConnectionInfoSource, Given, IsolationChosen, LinkFailureSource, SkillPacksChosen,
 };
 use crate::app::theme_adapter::SystemAppearanceSource;
 use crate::app::update::Updater;
@@ -68,6 +68,7 @@ pub struct ShellOptions {
     pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     pub host_commands: Option<Rc<dyn HostCommands>>,
     pub sandbox_commands: Option<Rc<dyn SandboxCommands>>,
+    pub skill_pack_commands: Option<Rc<dyn SkillPackCommands>>,
     pub notifier: Option<Rc<dyn Notifier>>,
     pub clock: Option<Clock>,
     /// The feedback draft's directory, capturer, file picker and frame hop.
@@ -78,6 +79,7 @@ pub struct ShellOptions {
     pub persistence: Option<Arc<PersistenceWorker>>,
     pub engine: Option<Engine>,
     pub isolation_chosen: Option<IsolationChosen>,
+    pub skill_packs_chosen: Option<SkillPacksChosen>,
     pub features: Option<Features>,
 }
 
@@ -115,6 +117,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             agent_tool_commands,
             host_commands,
             sandbox_commands,
+            skill_pack_commands,
             notifier,
             clock,
             feedback,
@@ -124,6 +127,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             persistence,
             engine,
             isolation_chosen,
+            skill_packs_chosen,
             features,
         } = options;
         // The commands and the feedback's options are given by their types.
@@ -142,6 +146,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, agent_tool_commands);
         give(&mut given, host_commands);
         give(&mut given, sandbox_commands);
+        give(&mut given, skill_pack_commands);
         give(&mut given, feedback);
         Self {
             model,
@@ -167,6 +172,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             persistence,
             engine,
             isolation_chosen,
+            skill_packs_chosen,
             features,
             given,
         }

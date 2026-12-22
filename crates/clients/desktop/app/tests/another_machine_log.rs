@@ -38,6 +38,7 @@
 
 mod common;
 
+use helmsmith_desktop_app::app::shell_state::skill_packs;
 use std::cell::RefCell;
 use std::fs;
 use std::io::Write as _;
@@ -447,6 +448,13 @@ fn the_real_daemon(
     assert_eq!(rows[4], format!("Connect: done, HTTPS, port {port}"));
     assert!(connected(cx, root));
     secrets.extend(secrets_of(daemon_home));
+    // Its push of the Workspace's skill packs is answered with packs not
+    // asked about: the question, answered Not now.
+    until(cx, "the fetch question", |cx| {
+        drawn(cx, window, skill_packs::QUESTION_TEXT_ID)
+    });
+    shown.note(name(cx, window, skill_packs::QUESTION_TEXT_ID));
+    click(cx, window, skill_packs::NOT_NOW_ID);
 
     // Its log, with a line this test adds to the fake machine's file.
     fs::OpenOptions::new()

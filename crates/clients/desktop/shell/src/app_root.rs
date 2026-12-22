@@ -122,7 +122,9 @@ use crate::remote_runner::RemoteRunner;
 use crate::shell::{
     ActualTextSize, LargerText, Shell, ShellOptions, ShowSignIns, SmallerText, TabHostFactory,
 };
-use crate::shell_state::{ConnectionEvent, Given, MakeStates, PushIsolation, ShellServices};
+use crate::shell_state::{
+    ConnectionEvent, Given, MakeStates, PushIsolation, PushSkillPacks, ShellServices,
+};
 use crate::tabs::PlaceholderHost;
 use crate::view_models::{SettingsSection, StatusMessage};
 use crate::workspace_vm::{
@@ -453,7 +455,7 @@ impl AppRoot {
             window,
             cx,
         );
-        let connection_watch = watch_connect(&shell, &workspace.id, &runtime.id, cx);
+        let connection_watch = watch_connect(&shell, &workspace.id, &runtime.id, window, cx);
         if let Some(notice) = notice {
             say_lasting(&shell, notice, cx);
         }
@@ -1826,6 +1828,50 @@ impl AppRoot {
         .detach();
     }
 
+    /// Sends Workspace `workspace`'s skill packs to the daemon of the shell
+    /// shown, through the feature's push ([`PushSkillPacks`]): at each
+    /// connect, and after a change in Settings. Nothing is sent while the
+    /// list is read only (the person's list could not be kept), for a
+    /// Workspace not listed, or while the feature gives no push.
+    fn push_skill_packs(&self, workspace: &WorkspaceId, window: &mut Window, cx: &mut App) {
+        if self.store.is_read_only() {
+            return;
+        }
+        let Some(listed) = self.list.get(workspace) else {
+            return;
+        };
+        let packs = listed.skill_packs();
+        let services = self.shell.read(cx).services().clone();
+        let Some(push) = services.expect_part::<PushSkillPacks>() else {
+            return;
+        };
+        push(packs, &services, window, cx);
+    }
+
+    /// The skill packs were chosen in Settings for Workspace `workspace`
+    /// (`None`: the defaults): the list keeps them, is saved, and the new
+    /// list is pushed. Nothing changes while the list is read only; a save
+    /// that fails puts the list back and pushes nothing.
+    fn skill_packs_chosen(
+        &mut self,
+        workspace: &WorkspaceId,
+        packs: Option<Vec<helmsmith_protocol::skill_packs::SkillPackChoice>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.store.is_read_only() {
+            return;
+        }
+        let before = self.list.clone();
+        if !self.list.set_skill_packs(workspace, packs) {
+            return;
+        }
+        if self.save_change(before, cx).is_err() {
+            return;
+        }
+        self.push_skill_packs(workspace, window, cx);
+    }
+
     /// An Isolation choice was sent from Settings on runtime `runtime` of
     /// Workspace `workspace`: what the list keeps for it is forgotten, and
     /// the runtime is remembered for the session, so that no later push or
@@ -2436,7 +2482,7 @@ impl AppRoot {
         // The Workspace the new shell is for: a switch makes it the open one
         // only once this returns.
         self.tell_others_here(&workspace.id, cx);
-        self.connection_watch = watch_connect(&self.shell, &workspace.id, &runtime.id, cx);
+        self.connection_watch = watch_connect(&self.shell, &workspace.id, &runtime.id, window, cx);
         // Steps whose "Connect" row followed the shell that went follow
         // this one, when it is the same Workspace's.
         self.shell_built(why, cx);
@@ -2539,6 +2585,13 @@ fn build_shell(
             root.isolation_chosen_in_settings(&chosen_for.0, &chosen_for.1)
         });
     }));
+    // Its Settings' skill packs are the Workspace's: kept, saved and pushed.
+    let (root, chosen_in) = (cx.weak_entity(), workspace.id.clone());
+    options.skill_packs_chosen = Some(Rc::new(move |packs, window, cx: &mut App| {
+        let _ = root.update(cx, |root, cx| {
+            root.skill_packs_chosen(&chosen_in, packs, window, cx);
+        });
+    }));
     // What the features keep on disk is written by the root's worker too.
     options.given.set(RootPersistence(persistence));
     let shell_host = engine.shell_host();
@@ -2565,22 +2618,35 @@ pub struct RootPersistence(pub Option<Arc<PersistenceWorker>>);
 
 /// Hears `shell`'s connection: each time it connects, the isolation the list
 /// keeps for runtime `runtime` of Workspace `workspace` is sent to its
-/// daemon ([`AppRoot::push_isolation`]). Held with the shell and replaced
+/// daemon ([`AppRoot::push_isolation`]), and so are the Workspace's skill
+/// packs ([`AppRoot::push_skill_packs`]). Held with the shell and replaced
 /// with it.
 fn watch_connect(
     shell: &Entity<Shell>,
     workspace: &WorkspaceId,
     runtime: &RuntimeId,
+    window: &mut Window,
     cx: &mut Context<AppRoot>,
 ) -> Subscription {
     let services = shell.read(cx).services().clone();
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
     let push = services.expect_part::<PushIsolation>();
+    let handle = window.window_handle();
     cx.subscribe(
         &services.connection,
         move |root, _, event: &ConnectionEvent, cx| {
             if matches!(event, ConnectionEvent::Connected) {
                 root.push_isolation((&workspace, &runtime), push.as_ref(), cx);
+                // In the window, once the update that connected has ended.
+                let workspace = workspace.clone();
+                cx.spawn(async move |root, cx| {
+                    let _ = cx.update_window(handle, |_, window, cx| {
+                        let _ = root.update(cx, |root, cx| {
+                            root.push_skill_packs(&workspace, window, cx);
+                        });
+                    });
+                })
+                .detach();
             }
         },
     )

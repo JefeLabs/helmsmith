@@ -20,6 +20,7 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_protocol::skill_packs::SkillPacks;
 use helmsmith_runtime_ssh::PathInUse;
 
 pub use crate::desktop_model::connection::Connection;
@@ -122,6 +123,19 @@ pub enum Action {
     /// daemon that has restarted since. A read that fails while connected
     /// sends nothing, and the last status stays.
     ProgramsUnknown,
+    /// The runtime's skill packs, as the link reads them at connect and after
+    /// each `skill_packs_updated` event: replaces the list. A kept refusal
+    /// stays.
+    SkillPacksLoaded(SkillPacks),
+    /// The answer of a push of the list the daemon took: replaces the list
+    /// and clears a kept refusal.
+    SkillPacksPushed(SkillPacks),
+    /// The list could not be read at connect: drops it.
+    SkillPacksUnknown,
+    /// The daemon has no skill packs (it is older): drops the list.
+    SkillPacksOlder,
+    /// The daemon refused the list pushed, with its sentence.
+    SkillPacksRefused(String),
     /// One of a feature's own actions, which the shell hands to that feature
     /// by its id; the shell's model holds no feature's state.
     Feature(FeatureAction),
@@ -162,6 +176,11 @@ impl Action {
             Self::RepoHostsUnknown => "RepoHostsUnknown",
             Self::ProgramsLoaded(_) => "ProgramsLoaded",
             Self::ProgramsUnknown => "ProgramsUnknown",
+            Self::SkillPacksLoaded(_) => "SkillPacksLoaded",
+            Self::SkillPacksPushed(_) => "SkillPacksPushed",
+            Self::SkillPacksUnknown => "SkillPacksUnknown",
+            Self::SkillPacksOlder => "SkillPacksOlder",
+            Self::SkillPacksRefused(_) => "SkillPacksRefused",
             Self::Feature(_) => "Feature",
         }
     }
@@ -242,6 +261,11 @@ impl ShellModel {
             Action::RepoHostsUnknown => self.core.forget_repo_hosts(),
             Action::ProgramsLoaded(status) => self.core.load_programs(status),
             Action::ProgramsUnknown => self.core.forget_programs(),
+            Action::SkillPacksLoaded(packs) => self.core.load_skill_packs(packs),
+            Action::SkillPacksPushed(packs) => self.core.take_pushed_skill_packs(packs),
+            Action::SkillPacksUnknown => self.core.forget_skill_packs(),
+            Action::SkillPacksOlder => self.core.skill_packs_are_older(),
+            Action::SkillPacksRefused(sentence) => self.core.refuse_skill_packs(&sentence),
             // A feature's own actions go to its own state, by the shell's
             // routes: nothing of it is held here.
             Action::Feature(_) => false,

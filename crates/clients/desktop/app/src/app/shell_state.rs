@@ -11,6 +11,7 @@ pub use helmsmith_plugins_desktop::shell_state::plugins;
 pub use helmsmith_repositories_desktop::shell_state::hosts;
 pub use helmsmith_secrets_desktop::shell_state::secrets;
 pub use helmsmith_sign_ins_desktop::shell_state::sign_ins;
+pub use helmsmith_skill_packs_desktop::shell_state::skill_packs;
 
 pub use agents::{WorkspaceAgentsEvent, WorkspaceAgentsState};
 pub use chats::{ChatNotice, ChatsEvent, ChatsState};

@@ -98,7 +98,7 @@ use crate::settings::AppSettingsStore;
 use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, RightView,
-    ShellDispatcher, ShellServices, ShellState, TabsEvent,
+    ShellDispatcher, ShellServices, ShellState, SkillPacksChosen, TabsEvent,
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
@@ -402,6 +402,10 @@ pub struct ShellOptions {
     /// root hands it in so that the isolation kept with this shell's runtime
     /// is forgotten ([`IsolationChosen`]). `None`: nothing is told.
     pub isolation_chosen: Option<IsolationChosen>,
+    /// Called when this shell's Settings chooses the skill packs; the app
+    /// root hands it in to keep, save and push the list
+    /// ([`SkillPacksChosen`]). `None`: nothing is told.
+    pub skill_packs_chosen: Option<SkillPacksChosen>,
     /// What the app registers its features with ([`Features`]).
     pub features: Option<Features>,
     /// What the shell is given for its features, by type: the commands that
@@ -535,6 +539,7 @@ impl Shell {
             persistence,
             engine,
             isolation_chosen,
+            skill_packs_chosen,
             features,
             given,
         } = options;
@@ -636,6 +641,9 @@ impl Shell {
             }
             if let Some(hook) = isolation_chosen {
                 conn.set_isolation_chosen(hook);
+            }
+            if let Some(hook) = skill_packs_chosen {
+                conn.set_skill_packs_chosen(hook);
             }
             if let Some(clock) = clock {
                 conn.set_clock(clock);

@@ -21,7 +21,7 @@ pub mod tabs;
 
 pub use domains::{
     AppearanceEvent, AppearanceState, ChromeEvent, ChromeState, ConnectionEvent, ConnectionState,
-    IsolationChosen, ShellDispatcher, ShellServices, WorkspaceMeta,
+    IsolationChosen, ShellDispatcher, ShellServices, SkillPacksChosen, WorkspaceMeta,
 };
 pub use facade::{ShellEvent, ShellState};
 pub use parts::{FeatureParts, Given};
@@ -130,6 +130,19 @@ impl StateParts<'_> {
 /// provided in the parts store: what the app's features give the shell
 /// (`Features::states`).
 pub type MakeStates = fn(&StateParts<'_>, &mut App);
+
+/// Sends a Workspace's skill packs to the daemon of the shell whose
+/// services are given, as its feature does: the list, its answer taken into
+/// those services, and the fetch question asked from that answer in the
+/// window. Nothing is sent while the shell has no commands.
+pub type PushSkillPacks = Rc<
+    dyn Fn(
+        Vec<helmsmith_protocol::skill_packs::SkillPackChoice>,
+        &ShellServices,
+        &mut gpui_kit::Window,
+        &mut App,
+    ),
+>;
 
 /// Given the isolation a Workspace's list keeps for a runtime, the push of
 /// the agent defaults that sends it to the runtime's daemon, if one is

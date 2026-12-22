@@ -9815,3 +9815,167 @@ fn the_shell_learns_of_another_runtime_on_this_computer_when_the_list_changes(
     assert_eq!(listed_names(cx, &root), ["Local"]);
     assert!(!others_here(cx, &root), "told without a reopen");
 }
+
+/// Skill packs commands that record each list sent and answer it as fetched,
+/// so no question is asked.
+#[derive(Default)]
+struct RecordedPushes {
+    puts: RefCell<Vec<Vec<helmsmith_protocol::skill_packs::SkillPackChoice>>>,
+}
+
+impl helmsmith_desktop_app::app::link::SkillPackCommands for RecordedPushes {
+    fn refresh_skill_packs(
+        &self,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<
+        helmsmith_protocol::skill_packs::SkillPacks,
+    > {
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::SkillPacks { packs: Vec::new() },
+        )))
+    }
+
+    fn put_skill_packs(
+        &self,
+        packs: Vec<helmsmith_protocol::skill_packs::SkillPackChoice>,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<
+        helmsmith_protocol::skill_packs::SkillPacks,
+    > {
+        self.puts.borrow_mut().push(packs);
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::SkillPacks { packs: Vec::new() },
+        )))
+    }
+
+    fn answer_skill_packs(
+        &self,
+        _: helmsmith_protocol::skill_packs::FetchSkillPacksRequest,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<
+        helmsmith_protocol::skill_packs::SkillPacks,
+    > {
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::SkillPacks { packs: Vec::new() },
+        )))
+    }
+
+    fn skill_pack_tags(
+        &self,
+        _: String,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<helmsmith_protocol::skill_packs::PackTags>
+    {
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::PackTags { tags: Vec::new() },
+        )))
+    }
+}
+
+/// Offline shells whose skill packs commands are `fake`.
+fn skill_pack_shells(home: &Path, fake: &Rc<RecordedPushes>) -> ShellFactory {
+    let (mut offline, _) = offline_options(home, |_| vec![]);
+    let fake = fake.clone();
+    Box::new(move |workspace, runtime, folder| {
+        TestOptions {
+            model: ShellModel::new(),
+            skill_pack_commands: Some(fake.clone()),
+            ..offline(workspace, runtime, folder)
+        }
+        .into()
+    })
+}
+
+fn shop_pack_choice() -> helmsmith_protocol::skill_packs::SkillPackChoice {
+    helmsmith_protocol::skill_packs::SkillPackChoice {
+        pin: helmsmith_protocol::skill_packs::SkillPackPin {
+            pack: "shop-pack".into(),
+            address: "https://git.example/shop/shop-pack.git".into(),
+            version: "1.0.0".into(),
+            commit: "a".repeat(40),
+        },
+        on: true,
+    }
+}
+
+/// Chooses `packs` in the shown shell's Settings, as its section does.
+fn choose_skill_packs(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    root: &Entity<AppRoot>,
+    packs: Option<Vec<helmsmith_protocol::skill_packs::SkillPackChoice>>,
+) {
+    let hook = root.read_with(cx, |root, cx| {
+        root.shell()
+            .read(cx)
+            .services()
+            .connection
+            .read(cx)
+            .skill_packs_chosen()
+    });
+    let hook = hook.unwrap_or_else(|| panic!("the root gives its shells the hook"));
+    cx.update_window(window.into(), |_, window, cx| hook(packs, window, cx))
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_workspace_s_skill_packs_are_pushed_at_each_connect_of_the_shown_runtime(
+    cx: &mut TestAppContext,
+) {
+    let home = tempfile::tempdir().unwrap();
+    write_list_keeping(home.path(), None, None);
+    let fake = Rc::new(RecordedPushes::default());
+    let (_window, root) = open_root_with(
+        cx,
+        home.path(),
+        skill_pack_shells(home.path(), &fake),
+        false,
+    );
+    assert!(fake.puts.borrow().is_empty(), "nothing before a connect");
+    connection(cx, &root, Connection::Connected);
+    assert_eq!(
+        *fake.puts.borrow(),
+        [helmsmith_protocol::skill_packs::default_choices()]
+    );
+    connection(cx, &root, Connection::Reconnecting);
+    connection(cx, &root, Connection::Connected);
+    assert_eq!(fake.puts.borrow().len(), 2, "pushed at each connect");
+}
+
+#[gpui_kit::test]
+fn a_list_changed_in_settings_is_saved_then_pushed(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    write_list_keeping(home.path(), None, None);
+    let fake = Rc::new(RecordedPushes::default());
+    let (window, root) = open_root_with(
+        cx,
+        home.path(),
+        skill_pack_shells(home.path(), &fake),
+        false,
+    );
+    connection(cx, &root, Connection::Connected);
+    choose_skill_packs(cx, window, &root, Some(vec![shop_pack_choice()]));
+    let saved = read_json(&home.path().join(WORKSPACES_FILE));
+    let studio = saved["workspaces"]
+        .as_array()
+        .and_then(|all| all.iter().find(|entry| entry["id"] == json!(STUDIO)))
+        .cloned()
+        .unwrap_or_else(|| panic!("Studio is listed: {saved}"));
+    assert_eq!(studio["skill_packs"][0]["pack"], "shop-pack", "{saved}");
+    assert_eq!(fake.puts.borrow().last(), Some(&vec![shop_pack_choice()]));
+    assert_eq!(fake.puts.borrow().len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_read_only_list_pushes_nothing(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    write_list_keeping(home.path(), None, None);
+    let before = fs::read_to_string(home.path().join(WORKSPACES_FILE)).unwrap();
+    let fake = Rc::new(RecordedPushes::default());
+    let (window, root) =
+        open_root_with(cx, home.path(), skill_pack_shells(home.path(), &fake), true);
+    connection(cx, &root, Connection::Connected);
+    choose_skill_packs(cx, window, &root, Some(vec![shop_pack_choice()]));
+    assert!(fake.puts.borrow().is_empty());
+    assert_eq!(
+        fs::read_to_string(home.path().join(WORKSPACES_FILE)).unwrap(),
+        before
+    );
+}

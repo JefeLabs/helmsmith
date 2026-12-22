@@ -144,6 +144,10 @@ pub fn connect_reads() -> ConnectReads {
         .with_overview(Known::Secrets, crate::app::link::secrets::connect_reads())
         .with_overview(Known::SignIns, crate::app::link::sign_ins::connect_reads())
         .with_overview(Known::Programs, crate::app::link::programs::connect_reads())
+        .with_overview(
+            Known::SkillPacks,
+            crate::app::link::skill_packs::connect_reads(),
+        )
 }
 use crate::app::shell_state::agents::AgentsOf;
 use crate::app::shell_state::chats::ChatsOf;
@@ -233,6 +237,7 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     crate::app::shell_state::operations::host(parts, cx);
     crate::app::shell_state::secrets::provide(parts, cx);
     crate::app::shell_state::sign_ins::provide(parts, cx);
+    crate::app::shell_state::skill_packs::provide(parts, cx);
     crate::app::shell_state::hosts::provide(parts, cx);
     crate::app::shell_state::chats::provide(parts, cx);
 }
@@ -711,10 +716,11 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
 
 /// The features' parts of a runtime's info area besides the limits', in
 /// their order: the programs' lines, then the sign-ins' hold.
-pub fn runtime_info_parts() -> [RuntimeInfoPart; 2] {
+pub fn runtime_info_parts() -> [RuntimeInfoPart; 3] {
     [
         programs_vm::runtime_info_part,
         sign_ins_vm::runtime_info_part,
+        crate::app::skill_packs_vm::runtime_info_part,
     ]
 }
 
