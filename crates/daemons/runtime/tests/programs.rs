@@ -3891,6 +3891,7 @@ async fn container_stream_of(
             },
             in_flight,
             remove: remove_one,
+            image_claude: Some(semver::Version::new(2, 1, 337)),
         }),
         prompt: "hello".into(),
         cwd,

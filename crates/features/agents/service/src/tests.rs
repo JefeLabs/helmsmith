@@ -26,7 +26,7 @@ use helmsmith_contracts::agent::{
     HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest, STDERR_TAIL,
 };
 use helmsmith_kernel::events::DeltaItem;
-use helmsmith_kernel::paths::UnitKey;
+use helmsmith_kernel::paths::{Paths, UnitKey};
 use helmsmith_kernel::test_log::Log;
 use helmsmith_limits_service::rows::limits::{LimitRows, RunKind, RunUsageRow};
 use helmsmith_limits_service::WallClock;
@@ -4793,11 +4793,20 @@ async fn ready_packs(
     fx: &Fx,
     packs: &[(&str, char)],
 ) -> helmsmith_skill_packs_service::SkillPacksService {
+    ready_packs_in(fx, &fx.paths, packs).await
+}
+
+/// As [`ready_packs`], the packs' home `paths`'.
+async fn ready_packs_in(
+    fx: &Fx,
+    paths: &Paths,
+    packs: &[(&str, char)],
+) -> helmsmith_skill_packs_service::SkillPacksService {
     use helmsmith_protocol::skill_packs::{AddressRule, SkillPackChoice, SkillPackPin};
     use helmsmith_skill_packs_service::{SkillPacksConfig, SkillPacksService, MAX_PACK_BYTES};
     let config = || SkillPacksConfig {
         store: fx.store.clone(),
-        paths: fx.paths.clone(),
+        paths: paths.clone(),
         bus: fx.bus.clone(),
         tasks: fx.tasks.clone(),
         catalogue: Vec::new(),
@@ -4829,7 +4838,8 @@ async fn ready_packs(
     .await
     .unwrap_or_else(|e| panic!("{e}"));
     for (pack, digit) in packs {
-        std::fs::create_dir_all(pack_folder(fx, pack, *digit)).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(pack_folder_in(paths, pack, *digit))
+            .unwrap_or_else(|e| panic!("{e}"));
     }
     SkillPacksService::open(config())
         .await
@@ -4837,7 +4847,11 @@ async fn ready_packs(
 }
 
 fn pack_folder(fx: &Fx, pack: &str, digit: char) -> PathBuf {
-    fx.paths
+    pack_folder_in(&fx.paths, pack, digit)
+}
+
+fn pack_folder_in(paths: &Paths, pack: &str, digit: char) -> PathBuf {
+    paths
         .skill_packs_dir()
         .join(pack)
         .join(digit.to_string().repeat(40))
@@ -4970,4 +4984,100 @@ fn sandboxed_place() -> helmsmith_contracts::agent::TurnPlace {
         env: helmsmith_contracts::secret::agent_env::AgentEnv::default(),
         run_id: std::sync::OnceLock::new(),
     }))
+}
+
+/// A container turn's place, its image's program at `image_claude`.
+fn container_place(image_claude: Option<semver::Version>) -> helmsmith_contracts::agent::TurnPlace {
+    use helmsmith_contracts::isolation::container::{InFlight, Labels, Limits};
+    fn remove_nothing(_file: PathBuf, _name: String) -> futures::future::BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+    helmsmith_contracts::agent::TurnPlace::Container(helmsmith_contracts::agent::ContainerRun {
+        file: PathBuf::from("/path/to/docker"),
+        image: "helmsmith-agent:1".into(),
+        labels: Labels {
+            home: "0123456789abcdef".into(),
+            agent: AgentId::new(),
+        },
+        limits: Limits {
+            memory_mb: 4096,
+            cpus: 2.0,
+        },
+        in_flight: InFlight::default(),
+        remove: remove_nothing,
+        image_claude,
+    })
+}
+
+#[tokio::test]
+async fn a_container_turn_s_packs_are_mounts_and_inside_paths() {
+    use helmsmith_contracts::agent::PackMount;
+    let fx = fixture(vec![]).await;
+    fx.svc.set_skill_packs(Some(
+        ready_packs(&fx, &[("shop-pack", '1'), ("shop-skills", '2')]).await,
+    ));
+    let packs = fx
+        .svc
+        .turn_packs(
+            AgentProgram::ClaudeCode,
+            &container_place(None),
+            helmsmith_protocol::agent::TurnMode::Agent,
+        )
+        .await;
+    assert_eq!(
+        packs.plugin_dirs,
+        [
+            PathBuf::from("/helmsmith/skill-packs/shop-pack"),
+            PathBuf::from("/helmsmith/skill-packs/shop-skills"),
+        ]
+    );
+    assert_eq!(
+        packs.mounts,
+        [
+            PackMount {
+                host: pack_folder(&fx, "shop-pack", '1'),
+                inside: PathBuf::from("/helmsmith/skill-packs/shop-pack"),
+            },
+            PackMount {
+                host: pack_folder(&fx, "shop-skills", '2'),
+                inside: PathBuf::from("/helmsmith/skill-packs/shop-skills"),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_folder_with_a_colon_is_left_out_and_logged_without_its_path() {
+    let fx = fixture(vec![]).await;
+    let paths = Paths {
+        home: fx.tmp.path().join("odd:home"),
+    };
+    fx.svc.set_skill_packs(Some(
+        ready_packs_in(&fx, &paths, &[("shop-pack", '1')]).await,
+    ));
+    let (log, _capturing) = Log::capture();
+    let place = container_place(None);
+    let packs = fx
+        .svc
+        .turn_packs(
+            AgentProgram::ClaudeCode,
+            &place,
+            helmsmith_protocol::agent::TurnMode::Agent,
+        )
+        .await;
+    assert_eq!(packs, Default::default());
+    let lines = log.lines("a pack folder could not be mounted");
+    assert_eq!(lines.len(), 1);
+    assert!(!lines[0].contains("odd"), "{}", lines[0]);
+    assert!(!lines[0].contains("shop-pack"), "{}", lines[0]);
+    // On the host, the same folder is given: only a volume cannot carry it.
+    let host = fx
+        .svc
+        .turn_packs(
+            AgentProgram::ClaudeCode,
+            &helmsmith_contracts::agent::TurnPlace::Host,
+            helmsmith_protocol::agent::TurnMode::Agent,
+        )
+        .await;
+    assert_eq!(host.plugin_dirs, [pack_folder_in(&paths, "shop-pack", '1')]);
 }

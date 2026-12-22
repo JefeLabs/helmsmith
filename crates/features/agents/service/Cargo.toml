@@ -43,6 +43,7 @@ axum.workspace = true
 chrono.workspace = true
 futures.workspace = true
 rustix = { workspace = true, features = ["process", "fs"] }
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

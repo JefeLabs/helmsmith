@@ -4184,6 +4184,7 @@ dependencies = [
  "helmsmith-terminals-service",
  "helmsmith-test-support",
  "rustix 1.1.6",
+ "semver",
  "serde",
  "serde_json",
  "sqlx",

@@ -153,6 +153,9 @@ pub struct ContainerRun {
     pub in_flight: InFlight,
     /// What removes the turn's container when its guard does.
     pub remove: Remove,
+    /// The Claude Code the built image holds; `None` for an image of the
+    /// person's own, whose program's version is not known.
+    pub image_claude: Option<semver::Version>,
 }
 
 impl fmt::Debug for ContainerRun {

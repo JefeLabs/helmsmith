@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
 use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
@@ -12,7 +12,8 @@ use crate::rows::messages::{MessageRows, NewMessage};
 use crate::rows::working_copies::{unit_of, WorkingCopyRows};
 use crate::turn_watch::{TurnOver, TurnStopping, STOPPED_BY_THE_FLOW};
 use crate::working_copies::turn_folders;
-use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPacks, TurnPlace};
+use helmsmith_contracts::agent::{PackMount, ProgramBinding, TurnCopies, TurnPacks, TurnPlace};
+use helmsmith_contracts::isolation::container::PACKS_INSIDE;
 use helmsmith_isolation_service::sandbox::{inside_clone, SandboxTurnEnd};
 use helmsmith_kernel::events::DeltaItem;
 use helmsmith_kernel::paths::write_turn_settings;
@@ -1059,8 +1060,10 @@ impl AgentService {
     /// Code, with no skill packs service, for an Ask turn (its tools only
     /// read, so a pack would bring it nothing but its hooks), or in a sandbox
     /// (its program's version is not known); on the host, each pack the
-    /// service gives whose folder is a folder now, in order. A container's
-    /// are added with its mounts.
+    /// service gives whose folder is a folder now, in order. In a container,
+    /// each such folder is mounted at `PACKS_INSIDE/<pack>` and the program
+    /// is pointed at that path; a folder whose path holds `:` or is not
+    /// UTF-8 cannot be a volume's, and is left out.
     pub(crate) async fn turn_packs(
         &self,
         program: AgentProgram,
@@ -1073,24 +1076,35 @@ impl AgentService {
         let Some(service) = self.skill_packs() else {
             return TurnPacks::default();
         };
-        match place {
-            TurnPlace::Host => {
-                let mut plugin_dirs = Vec::new();
-                for pack in service.turn_packs() {
-                    if tokio::fs::metadata(&pack.folder)
-                        .await
-                        .is_ok_and(|meta| meta.is_dir())
-                    {
-                        plugin_dirs.push(pack.folder);
-                    }
-                }
-                TurnPacks {
-                    plugin_dirs,
-                    mounts: Vec::new(),
-                }
+        let in_container = match place {
+            TurnPlace::Host => false,
+            TurnPlace::Container(_) => true,
+            TurnPlace::Sandboxed(_) => return TurnPacks::default(),
+        };
+        let mut packs = TurnPacks::default();
+        for pack in service.turn_packs() {
+            if !tokio::fs::metadata(&pack.folder)
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+            {
+                continue;
             }
-            TurnPlace::Container(_) | TurnPlace::Sandboxed(_) => TurnPacks::default(),
+            if !in_container {
+                packs.plugin_dirs.push(pack.folder);
+                continue;
+            }
+            if pack.folder.to_str().is_none_or(|path| path.contains(':')) {
+                tracing::warn!("a pack folder could not be mounted");
+                continue;
+            }
+            let inside = Path::new(PACKS_INSIDE).join(&pack.pack);
+            packs.plugin_dirs.push(inside.clone());
+            packs.mounts.push(PackMount {
+                host: pack.folder,
+                inside,
+            });
         }
+        packs
     }
 
     #[allow(clippy::too_many_arguments)]
