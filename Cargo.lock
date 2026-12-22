@@ -5217,6 +5217,7 @@ dependencies = [
  "helmsmith-isolation-strands-box",
  "helmsmith-kernel",
  "helmsmith-limits-service",
+ "helmsmith-live-service",
  "helmsmith-monitors-service",
  "helmsmith-operations-service",
  "helmsmith-plugin-fixture",

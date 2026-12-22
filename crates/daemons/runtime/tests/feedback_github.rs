@@ -235,6 +235,7 @@ async fn fixture_with(opts: Opts) -> Fx {
         flows: None,
         flow_runs: None,
         terminals: None,
+        live: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("0123456789abcdef"),

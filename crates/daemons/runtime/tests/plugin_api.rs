@@ -254,6 +254,7 @@ async fn app(
         flows: None,
         flow_runs: None,
         terminals: None,
+        live: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("0123456789abcdef"),
