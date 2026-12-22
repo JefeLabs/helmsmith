@@ -35,8 +35,8 @@ A runtime whose daemon is older than skill packs is asked nothing; its info area
 
 ## Where packs reach
 
-- **Claude Code on this computer** or on another machine, through the runtime's daemon.
-- **Claude Code in a container** once its image's Claude Code takes packs. The image's Claude Code is older than the version that loads a pack this way, so container agents get none yet.
+- **Claude Code on this computer** or on another machine, through the runtime's daemon, when that Claude Code is 2.1.348 or newer: each pack that is on and fetched is named with `--plugin-dir`, in the list's order. An older Claude Code, or one whose version is not known, is given no pack, and its turns run as before.
+- **Claude Code in a container** once its image's Claude Code takes packs: each pack is then mounted read-only at `/helmsmith/skill-packs/<pack>`. The built image's Claude Code is older than the version that loads a pack this way, and an image of your own is not known, so container agents get none yet.
 - **Sandboxed agents and the other programs** (agy, Codex) take no plugin: they are given their role's skills as text, each skill's `SKILL.md` whole up to 12 KB, else its headings and first paragraphs.
 - **Ask turns get no pack.** Their tools only read, so a pack would bring them nothing but its hooks.
 
@@ -60,7 +60,7 @@ Claude Code leaves an empty folder for each pack, `plugins/data/<pack>-inline`, 
 
 **Add pack…** takes an address and a plugin name, finds the tags a pin can take (**Find versions**, newest first), and adds the version chosen. **Check for updates** reads each pack's tags and offers **Use <version>** for a newer one, which changes the pin; the runtime then asks to fetch it.
 
-Every change is saved with the Workspace and sent to the runtime shown.
+Every change is saved with the Workspace and sent to the runtime shown, and to the Workspace's other runtimes whose daemons are running.
 
 ## The gaps
 
@@ -77,8 +77,3 @@ Every change is saved with the Workspace and sent to the runtime shown.
 | `POST /v1/skill-packs/tags` | a pack address's tags, newest first | `422 invalid`, `502 tags_failed` |
 
 Each change publishes `skill_packs_updated`, which carries nothing.
-
-## Not built yet
-
-- Turns are not yet pointed at the fetched packs, and the container mount, the hooks switch and the data folder's removal wait for it.
-- Sending the list to the Workspace's other runtimes, besides the one shown.
