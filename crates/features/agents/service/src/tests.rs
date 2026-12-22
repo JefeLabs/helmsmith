@@ -5081,3 +5081,30 @@ async fn a_folder_with_a_colon_is_left_out_and_logged_without_its_path() {
         .await;
     assert_eq!(host.plugin_dirs, [pack_folder_in(&paths, "shop-pack", '1')]);
 }
+
+#[tokio::test]
+async fn a_pack_folder_that_is_now_a_link_is_not_given() {
+    use helmsmith_contracts::agent::TurnPlace;
+    let fx = fixture(vec![]).await;
+    fx.svc.set_skill_packs(Some(
+        ready_packs(&fx, &[("shop-pack", '1'), ("shop-skills", '2')]).await,
+    ));
+    let folder = pack_folder(&fx, "shop-pack", '1');
+    let elsewhere = fx.tmp.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::remove_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+    for place in [TurnPlace::Host, container_place(None)] {
+        let packs = fx
+            .svc
+            .turn_packs(
+                AgentProgram::ClaudeCode,
+                &place,
+                helmsmith_protocol::agent::TurnMode::Agent,
+            )
+            .await;
+        assert_eq!(packs.plugin_dirs.len(), 1, "{place:?}");
+        assert!(packs.mounts.iter().all(|m| m.host != folder), "{place:?}");
+        assert!(!packs.plugin_dirs.contains(&folder), "{place:?}");
+    }
+}
