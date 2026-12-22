@@ -26,6 +26,7 @@ use helmsmith_protocol::terminal::{Terminal, TerminalSize};
 use helmsmith_terminals_model::{grid_size_for, Copied, GridSize, Palette, Rgb, Screen};
 use helmsmith_theme::tokens::Appearance;
 
+use crate::grid::paint_frame;
 use crate::link::{PipeError, TerminalCommandsOf as _, TerminalPipe};
 use crate::metrics::{cell_metrics, CellMetrics};
 
@@ -133,6 +134,7 @@ pub struct TerminalView {
     slot: u8,
     services: ShellServices,
     screen: Screen,
+    palette: Palette,
     state: TerminalState,
     terminal: Option<TerminalId>,
     notice: Option<&'static str>,
@@ -171,6 +173,7 @@ impl TerminalView {
             }),
             cx.observe(&services.appearance, |this, _, cx| {
                 let palette = palette(&this.services, cx);
+                this.palette = palette;
                 this.screen.set_palette(palette);
                 cx.notify();
             }),
@@ -181,6 +184,7 @@ impl TerminalView {
             slot,
             services,
             screen: Screen::new(GridSize { cols: 80, rows: 24 }, palette),
+            palette,
             state: TerminalState::Starting,
             terminal: saved,
             notice: None,
@@ -686,9 +690,20 @@ impl Render for TerminalView {
         let view = cx.entity().downgrade();
         let grid = canvas(
             move |bounds, window, cx| {
-                let _ = view.update(cx, |this, cx| this.measure(bounds, window, cx));
+                view.update(cx, |this, cx| {
+                    this.measure(bounds, window, cx);
+                    let metrics = this.metrics?;
+                    let focused = this.focus.is_focused(window);
+                    Some((this.screen.frame(), metrics, this.palette, focused))
+                })
+                .ok()
+                .flatten()
             },
-            |_, (), _, _| {},
+            |bounds, painted, window, cx| {
+                if let Some((frame, metrics, palette, focused)) = painted {
+                    paint_frame(&frame, bounds, metrics, &palette, focused, window, cx);
+                }
+            },
         )
         .size_full();
         v_flex().size_full().bg(surface).children(bar).child(

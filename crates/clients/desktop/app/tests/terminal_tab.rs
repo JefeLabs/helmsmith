@@ -164,6 +164,28 @@ fn a_terminal_tab_opens_starts_and_draws_what_the_shell_writes(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn a_frame_with_wide_characters_and_colours_draws(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    scene.replay(cx, 0);
+    scene.bytes(cx, "\x1b[41m日本\x1b[0mx\r\n".as_bytes());
+    // Focused, so the cursor is filled over the cell it is on.
+    let view = scene.view(cx, 0);
+    let focused = cx.update_window(scene.shell.window.into(), |_, window, cx| {
+        view.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    if let Err(e) = focused {
+        panic!("the shell's window: {e}");
+    }
+    frame(cx, scene.shell.window);
+    assert!(
+        scene.screen_text(cx).starts_with("日本x"),
+        "{}",
+        scene.screen_text(cx)
+    );
+}
+
+#[gpui_kit::test]
 fn the_terminal_s_answers_go_back_as_input(cx: &mut TestAppContext) {
     let scene = Scene::open(cx);
     scene.open_terminal(cx);

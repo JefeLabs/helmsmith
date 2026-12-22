@@ -2,6 +2,7 @@
 //! terminal the daemon of the agent's runtime runs. The emulator is
 //! `helmsmith-terminals-model`'s; the socket is the client's.
 
+mod grid;
 pub mod link;
 pub mod metrics;
 pub mod panel;
