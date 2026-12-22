@@ -129,6 +129,7 @@ pub mod prompt_operation;
 pub mod sandbox;
 pub mod secrets;
 pub mod sign_ins;
+pub mod skill_packs;
 pub mod terminal;
 /// The one rule for the characters a plugin's text may not show
 /// ([`text::hidden`]) and the line such a text is shown as ([`text::line`]),
