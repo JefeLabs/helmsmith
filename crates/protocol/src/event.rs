@@ -706,10 +706,6 @@ mod tests {
                 r#"{"type":"skill_packs_updated","data":{}}"#.into(),
             ),
             (
-                EventKind::ArtifactAdded(artifact().for_event()),
-                format!(r#"{{"type":"artifact_added","data":{ARTIFACT_JSON}}}"#),
-            ),
-            (
                 EventKind::ActionRunUpdated(action_run()),
                 format!(r#"{{"type":"action_run_updated","data":{ACTION_RUN_JSON}}}"#),
             ),
@@ -738,6 +734,14 @@ mod tests {
                 r#"{"type":"flows_changed","data":{}}"#.to_owned(),
             ),
         ]
+    }
+
+    /// The kinds of artifacts, with the exact JSON sent for them.
+    fn artifact_kinds() -> Vec<(EventKind, String)> {
+        vec![(
+            EventKind::ArtifactAdded(artifact().for_event()),
+            format!(r#"{{"type":"artifact_added","data":{ARTIFACT_JSON}}}"#),
+        )]
     }
 
     /// The kinds of flow runs, with the exact JSON sent for them.
@@ -796,6 +800,7 @@ mod tests {
             .into_iter()
             .chain(operation_kinds())
             .chain(run_kinds())
+            .chain(artifact_kinds())
         {
             let event = Event {
                 seq: 7,
@@ -815,6 +820,7 @@ mod tests {
             .into_iter()
             .chain(operation_kinds())
             .chain(run_kinds())
+            .chain(artifact_kinds())
         {
             let value = serde_json::to_value(&kind).unwrap();
             assert_eq!(value["type"], Value::from(kind.type_name()));
