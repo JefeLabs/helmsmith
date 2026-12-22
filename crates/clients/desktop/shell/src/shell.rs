@@ -1801,6 +1801,7 @@ impl Shell {
     /// The page of the tab the host knows by `id` took the pointer or the keyboard: its tab
     /// becomes the active one, and its group the group last used.
     fn page_activated(&mut self, id: TabId, cx: &mut Context<Self>) {
+        tracing::debug!(tab = id.0, "the shell was told a page was activated");
         let tabs = self.services.tabs.read(cx);
         let Some(tab) = tabs.tab_for(id) else {
             return;

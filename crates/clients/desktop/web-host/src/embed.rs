@@ -94,6 +94,8 @@ pub fn embed(
         .with_background_color(bytes(background))
         .with_ipc_handler(move |message| {
             let message = message.into_body();
+            // Its size alone: what a page says may hold its text.
+            tracing::debug!(bytes = message.len(), "a page's message reached the host");
             match menu_asked(&message) {
                 // Nothing receives it once the page has gone.
                 Some(at) => drop(menus.unbounded_send(at)),

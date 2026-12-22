@@ -56,7 +56,7 @@ enum HostWork {
 struct Inner {
     tabs: Tabs<EmbeddedPage>,
     /// Whom to tell of a page that took the pointer or the keyboard.
-    activated: Option<Rc<dyn Fn(TabId)>>,
+    activated: Option<Activated>,
     web_root: Arc<Path>,
     /// The color behind a page until it paints: the center's.
     background: Cell<Hsla>,
@@ -140,9 +140,7 @@ fn take(inner: &Rc<RefCell<Inner>>, work: HostWork, cx: &mut App) {
         let mut inner = inner.borrow_mut();
         let activated = match work {
             // Told once the tabs are let go of: the one told may read them.
-            HostWork::Message(id, PageMessage::Activated) => {
-                inner.activated.clone().map(|activated| (activated, id))
-            }
+            HostWork::Message(id, PageMessage::Activated) => told(&inner, id),
             HostWork::Message(id, PageMessage::Ready) => {
                 inner.tabs.ready(id);
                 None
@@ -164,11 +162,24 @@ fn take(inner: &Rc<RefCell<Inner>>, work: HostWork, cx: &mut App) {
         (inner.tabs.take_redraw(), activated)
     };
     if let Some((activated, id)) = activated {
+        tracing::debug!(tab = id.0, "the web engine tells of a page's activation");
         activated(id);
     }
     if redraw {
         cx.refresh_windows();
     }
+}
+
+/// Who is told that a page was activated.
+type Activated = Rc<dyn Fn(TabId)>;
+
+/// Whom to tell that tab `id`'s page was activated, if anyone.
+fn told(inner: &Inner, id: TabId) -> Option<(Activated, TabId)> {
+    let activated = inner.activated.clone();
+    if activated.is_none() {
+        tracing::debug!(tab = id.0, "no one is told of a page's activation");
+    }
+    activated.map(|activated| (activated, id))
 }
 
 /// `spec`'s page, built in `window`: given its boot, kept on its own address, opening no
@@ -199,10 +210,12 @@ fn build(
         .with_on_web_content_process_terminate_handler(move || {
             let _ = ended.unbounded_send(HostWork::Crashed(id));
         });
-    let on_message = move |message: String| {
-        if let Some(message) = PageMessage::parse(&message) {
+    let on_message = move |message: String| match PageMessage::parse(&message) {
+        Some(message) => {
+            tracing::debug!(tab = id.0, ?message, "a page's message was read");
             let _ = said.unbounded_send(HostWork::Message(id, message));
         }
+        None => tracing::debug!(tab = id.0, "a page's message was dropped unread"),
     };
     embed(builder, background, on_message, window, cx)
 }
