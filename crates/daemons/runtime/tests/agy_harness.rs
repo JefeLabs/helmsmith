@@ -33,7 +33,7 @@ use serde_json::json;
 
 /// How long a test waits for what it is about to happen.
 const PATIENCE: Duration = Duration::from_secs(60);
-const MODEL: &str = "gemini-3.8-flash-medium";
+const MODEL: &str = "gemini-4-carbon-low";
 const RESUMED_ID: &str = "11111111-2222-4333-8444-555555555555";
 
 struct Env {

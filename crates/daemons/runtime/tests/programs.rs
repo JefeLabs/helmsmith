@@ -1922,7 +1922,7 @@ async fn agy_gets_the_default_model_when_the_stored_one_is_not_a_name() {
     let default = agy_default_model();
     for (stored, given) in [
         ("-p rm", default.as_str()),
-        ("gemini-3.8-flash-high", "gemini-3.8-flash-high"),
+        ("gemini-helium-high", "gemini-helium-high"),
     ] {
         let mut req = turn(AgentProgram::Agy, &fx.dir("cwd"));
         req.model = Some(stored.into());

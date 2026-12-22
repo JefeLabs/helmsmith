@@ -1337,12 +1337,12 @@ mod tests {
         let json = serde_json::json!({
             "queue_limit": 3, "limits": {}, "program": "claude_code",
             "programs": {"claude_code": {"model": null, "effort": null},
-                         "agy": {"model": "gemini-3.8-flash-medium", "effort": null},
+                         "agy": {"model": "gemini-4-carbon-low", "effort": null},
                          "codex": {"model": null, "effort": "high"}}});
         let read: AgentDefaults = serde_json::from_value(json).unwrap();
         assert_eq!(
             read.programs.of(AgentProgram::Agy).model.as_deref(),
-            Some("gemini-3.8-flash-medium")
+            Some("gemini-4-carbon-low")
         );
         assert_eq!(
             read.programs.of(AgentProgram::Codex).effort,

@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     /// One of agy's Gemini models, and one of its Claude models.
-    const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
+    const GEMINI_MODEL: &str = "gemini-helium-medium";
     const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
 
     /// A reading of agy's `window`.
