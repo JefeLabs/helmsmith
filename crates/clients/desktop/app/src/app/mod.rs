@@ -20,8 +20,8 @@ pub use helmsmith_plugins_desktop::plugins_elements;
 
 pub use helmsmith_desktop::{
     app_lock, app_root, app_state, appearance, assets, data_folder, dot_shapes, engine,
-    layout_store, model, notifier, registry, remote_runner, settings, shell, tabs, theme_adapter,
-    tool_icons, update, view_models,
+    layout_store, model, notifier, pages, registry, remote_runner, settings, shell, tabs,
+    theme_adapter, tool_icons, update, view_models,
 };
 pub use helmsmith_desktop::{
     init, init_root, main_window_options, real_side_push, remote_options, run, shell_options,

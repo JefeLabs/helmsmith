@@ -1,0 +1,104 @@
+//! The center's tabs: an agent's chat, or a document of its folder. A tab is an opaque key:
+//! a document is named by a number the tabs give it, so no path is in an effect, a log line
+//! or a tab's `Debug`.
+
+use helmsmith_protocol::agent_files::DocumentRef;
+use helmsmith_protocol::ids::AgentId;
+
+/// A document tab's number, given by the tabs as it opens: unique while the app runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DocumentId(pub u64);
+
+/// One tab of the center.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CenterTab {
+    Chat(AgentId),
+    Document { agent: AgentId, id: DocumentId },
+}
+
+impl CenterTab {
+    /// The agent the tab is of.
+    pub fn agent(self) -> AgentId {
+        match self {
+            Self::Chat(agent) | Self::Document { agent, .. } => agent,
+        }
+    }
+
+    /// The tab's part of an element's id: a chat's is its agent's id, as it always was; a
+    /// document's `{agent}-doc-{id}`.
+    pub fn element_key(self) -> String {
+        match self {
+            Self::Chat(agent) => agent.to_string(),
+            Self::Document { agent, id } => format!("{agent}-doc-{}", id.0),
+        }
+    }
+
+    /// Whether the tab is a chat.
+    pub fn is_chat(self) -> bool {
+        matches!(self, Self::Chat(_))
+    }
+}
+
+/// An agent's chat.
+impl From<AgentId> for CenterTab {
+    fn from(agent: AgentId) -> Self {
+        Self::Chat(agent)
+    }
+}
+
+/// A document tab's title: its file's name, and ` (diff)` after a diff's.
+pub fn document_title(document: &DocumentRef) -> String {
+    match document {
+        DocumentRef::File { .. } => document.name().to_owned(),
+        DocumentRef::Diff { .. } => format!("{} (diff)", document.name()),
+    }
+}
+
+/// A document tab's hover text: its path.
+pub fn document_hover(document: &DocumentRef) -> String {
+    document.path().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_and_hover_texts() {
+        let file = DocumentRef::File {
+            path: "src/login.rs".into(),
+        };
+        assert_eq!(document_title(&file), "login.rs");
+        assert_eq!(document_hover(&file), "src/login.rs");
+        let diff = DocumentRef::Diff {
+            copy: "alpha".into(),
+            path: "src/login.rs".into(),
+            from: None,
+        };
+        assert_eq!(document_title(&diff), "login.rs (diff)");
+        assert_eq!(document_hover(&diff), "src/login.rs");
+    }
+
+    #[test]
+    fn a_tab_knows_its_agent() {
+        let agent = AgentId::new();
+        assert_eq!(CenterTab::Chat(agent).agent(), agent);
+        let document = CenterTab::Document {
+            agent,
+            id: DocumentId(3),
+        };
+        assert_eq!(document.agent(), agent);
+        assert_eq!(CenterTab::from(agent), CenterTab::Chat(agent));
+    }
+
+    #[test]
+    fn a_chat_s_element_key_is_its_agent_s_id() {
+        let agent = AgentId::new();
+        assert_eq!(CenterTab::Chat(agent).element_key(), agent.to_string());
+        let document = CenterTab::Document {
+            agent,
+            id: DocumentId(3),
+        };
+        assert_eq!(document.element_key(), format!("{agent}-doc-3"));
+    }
+}

@@ -4,7 +4,7 @@
 //! [`crate::app::theme_adapter`]; nothing here writes a literal color.
 
 pub use helmsmith_agents_desktop::views::{agent_bar, agent_tools, agents};
-pub use helmsmith_agents_desktop::views::{chat, chat_panel};
+pub use helmsmith_agents_desktop::views::{chat, chat_panel, document_panel};
 pub use helmsmith_feedback_desktop::views::feedback;
 pub use helmsmith_intents_desktop::views::intents;
 pub use helmsmith_isolation_desktop::views::record_sheet;

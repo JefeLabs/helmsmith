@@ -62,15 +62,16 @@ use gpui_kit::component::dock::{
     panel_handle, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin,
     DockToggleEvent, PanelId,
 };
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
     FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
-    ParentElement as _, Pixels, Render, Styled as _, Subscription, Task, TestSupportExt as _,
-    WeakEntity, WeakFocusHandle, Window,
+    OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
+    TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
-use helmsmith_center_host::CenterTabHost;
+use helmsmith_center_host::{CenterTabHost, TabId};
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
@@ -275,12 +276,45 @@ pub fn init(cx: &mut App) {
 /// then, after a separator, the text size) and Window (Close Tab, enabled
 /// only while a tab is active: the shell handles [`CloseActiveTab`] only
 /// then). Set once with `App::set_menus`; each item shows its key binding.
+/// A press or the keyboard going into a page is seen by the page alone: the tab host tells
+/// it, and the shell makes that page's tab the active one ([`Shell::page_activated`]). Told
+/// through a channel, so the host's hook holds no shell; the task ends with the shell.
+fn follow_page_activations(services: &ShellServices, cx: &mut Context<Shell>) {
+    let (activated, mut pages) = futures::channel::mpsc::unbounded();
+    services.tabs.update(cx, |tabs, _| {
+        tabs.on_page_activated(Box::new(move |id| {
+            let _ = activated.unbounded_send(id);
+        }));
+    });
+    cx.spawn(async move |this, cx| {
+        while let Some(id) = futures::StreamExt::next(&mut pages).await {
+            if this
+                .update(cx, |shell, cx| shell.page_activated(id, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(WINDOW_TITLE).items([
             MenuItem::action("Workspaces…", crate::app_root::ShowWorkspaces),
             MenuItem::separator(),
             MenuItem::action(format!("Quit {}", WINDOW_TITLE), Quit),
+        ]),
+        // The text commands, for a page or a field with the keyboard.
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Agents Pane", ToggleAgentsPane),
@@ -681,6 +715,7 @@ impl Shell {
             );
             tabs.attach_tab_host(&*window, cx);
         });
+        follow_page_activations(&services, cx);
 
         let appearance = services.appearance.clone();
         let right_surface: SurfaceOf = Rc::new(move |cx| {
@@ -1778,11 +1813,25 @@ impl Shell {
             .update(cx, |chrome, cx| chrome.set_left_expanded_width(width, cx));
     }
 
-    fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.tabs.read(cx).active_agent() else {
+    /// The page of the tab the host knows by `id` took the pointer or the keyboard: its tab
+    /// becomes the active one, and its group the group last used.
+    fn page_activated(&mut self, id: TabId, cx: &mut Context<Self>) {
+        tracing::debug!(tab = id.0, "the shell was told a page was activated");
+        let tabs = self.services.tabs.read(cx);
+        let Some(tab) = tabs.tab_for(id) else {
             return;
         };
-        tracing::debug!(source = "shortcut", agent = %active, "close tab");
+        if tabs.active_tab() != Some(tab) {
+            tracing::debug!(tab = id.0, "a page made its tab the active one");
+            crate::views::tabs_area::activate(&self.services, tab, cx);
+        }
+    }
+
+    fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.services.tabs.read(cx).active_tab() else {
+            return;
+        };
+        tracing::debug!(source = "shortcut", agent = %active.agent(), "close tab");
         ShellDispatcher::dispatch(&self.services, Action::CloseTab(active), cx);
     }
 
@@ -1808,7 +1857,7 @@ impl Shell {
                 drawn.as_slice()
             };
             let at = open
-                .active_agent()
+                .active_tab()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));
             match (tabs.len(), at) {
                 (0, _) => None,
@@ -1818,8 +1867,8 @@ impl Shell {
             }
         };
         if let Some(next) = next {
-            tracing::debug!(source = "shortcut", agent = %next, "switch tab");
-            ShellDispatcher::dispatch(&self.services, Action::OpenTab(next), cx);
+            tracing::debug!(source = "shortcut", agent = %next.agent(), "switch tab");
+            crate::views::tabs_area::activate(&self.services, next, cx);
         }
     }
 

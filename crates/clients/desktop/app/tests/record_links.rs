@@ -253,7 +253,8 @@ fn links(agents: &[AgentId], intents: &[IntentId]) -> RecordLinks {
 
 /// The agent whose chat is the active tab.
 fn active_tab(cx: &mut TestAppContext, o: &Opened) -> Option<AgentId> {
-    o.state.read_with(cx, |state, _| state.model().active_tab())
+    o.state
+        .read_with(cx, |state, _| state.model().active_agent())
 }
 
 #[gpui_kit::test]

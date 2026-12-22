@@ -741,16 +741,22 @@ mod tests {
         assert_eq!(masked.lines().count(), patch.lines().count());
     }
 
-    /// Masks `part` by `masker`'s method of its kind; `false` for a thought
-    /// and a notice, which have none: the turn masks a thought's text as it
-    /// streams, and a notice's sentence is masked before the notice is made.
+    /// Masks `part` by `masker`'s method of its kind; `false` for a thought,
+    /// a notice, an approval, a question, a flow step and a task, which have
+    /// none: the turn masks a thought's text as it streams, and the strings
+    /// of the others are masked before the part is made.
     fn mask_by_kind(masker: &Masker, part: &mut Part) -> bool {
         match part {
             Part::ToolCall(call) => masker.mask_tool_call(call),
             Part::Plan(plan) => masker.mask_plan(plan),
             Part::Todo(list) => masker.mask_entries(&mut list.entries),
             Part::Artifact(link) => masker.mask_link(link),
-            Part::Thought(_) | Part::Notice(_) => return false,
+            Part::Thought(_)
+            | Part::Notice(_)
+            | Part::Approval(_)
+            | Part::Ask(_)
+            | Part::Step(_)
+            | Part::Task(_) => return false,
         }
         true
     }

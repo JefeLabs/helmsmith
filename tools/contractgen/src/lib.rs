@@ -14,8 +14,11 @@ use helmsmith_protocol::agent::{
     SetSourceControlRequest, TurnMode,
 };
 use helmsmith_protocol::agent_files::{
-    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
-    FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, DiffSide, EntryKind, FileDiff,
+    FileText, FolderEntry, FolderListing,
+};
+use helmsmith_protocol::chat::{
+    AgUiMessage, AgUiRunInput, ByeReason, CHAT_VERSION, ChatFrame, LiveKind, TurnError, TurnOutcome,
 };
 use helmsmith_protocol::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
@@ -28,6 +31,7 @@ use helmsmith_protocol::flow::{
     DeleteFlowRequest, FlowErrorBody, FlowList, FlowPullRequest, FlowPullRequestAnswer, FlowRecord,
     SaveFlowRequest,
 };
+use helmsmith_protocol::flow_run::StepState;
 use helmsmith_protocol::flow_run::{
     FlowRun, FlowRunList, FlowRunSettings, RetryFlowRunRequest, RunPullRequest,
     RunPullRequestAnswer, StartFlowRunRequest, StepDecisionRequest, StepMergeRequest,
@@ -35,7 +39,9 @@ use helmsmith_protocol::flow_run::{
 use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, TerminalId, WorkSessionId};
+use helmsmith_protocol::ids::{
+    ActionRunId, AgentId, FlowRunId, IntentId, MessageId, RepoId, TerminalId, WorkSessionId,
+};
 use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
     IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
@@ -46,7 +52,12 @@ use helmsmith_protocol::limits::{Limits, LimitsStatus};
 use helmsmith_protocol::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::palette::AgentColor;
-use helmsmith_protocol::parts::PartKind;
+use helmsmith_protocol::parts::{
+    Approval, ApprovalState, ApprovalSubject, Ask, AskState, ContentBlock, EntryMeta, EntryStatus,
+    FoldMeta, LinkMeta, LinkType, Notice, NoticeMeta, NoticeSeverity, Part, PartKind, PlanEntry,
+    PlanForm, PlanPart, Priority, ResourceLink, StepPart, TaskPart, Thought, TodoCounts, TodoList,
+    TodoMeta, ToolCall, ToolCallContent, ToolCallMeta, ToolKind, ToolStatus,
+};
 use helmsmith_protocol::plugin::{
     Catalog, InstallAnswer, InstallPlan, ItemsPage, ItemsQuery, PluginStatus, RecordLinks,
     RecordLinksQuery, ResourceItem, ToolInfo, ValuesPage, ValuesQuery,
@@ -89,6 +100,9 @@ mod routes;
 const WIRE_SCHEMA_REL: &str = "crates/protocol/wire-schema.json";
 const WIRE_TS_REL: &str = "web/src/generated/wire.ts";
 const WIRE_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/wire_golden.json";
+const CHAT_SCHEMA_REL: &str = "crates/protocol/chat-schema.json";
+const CHAT_TS_REL: &str = "web/src/generated/chat.ts";
+const CHAT_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/chat_golden.jsonl";
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
@@ -128,6 +142,23 @@ pub struct GeneratedFiles {
     pub wire_schema: String,
     pub wire_ts: String,
     pub wire_golden: String,
+    pub chat_schema: String,
+    pub chat_ts: String,
+    pub chat_golden: String,
+}
+
+impl GeneratedFiles {
+    /// Each file with its path from the repository's folder.
+    fn by_path(self) -> [(&'static str, String); 6] {
+        [
+            (WIRE_SCHEMA_REL, self.wire_schema),
+            (WIRE_TS_REL, self.wire_ts),
+            (WIRE_GOLDEN_REL, self.wire_golden),
+            (CHAT_SCHEMA_REL, self.chat_schema),
+            (CHAT_TS_REL, self.chat_ts),
+            (CHAT_GOLDEN_REL, self.chat_golden),
+        ]
+    }
 }
 
 const ALL_AGENT_STATES: [AgentState; 8] = [
@@ -143,7 +174,7 @@ const ALL_AGENT_STATES: [AgentState; 8] = [
 
 const ALL_ROLES: [Role; 3] = [Role::User, Role::Assistant, Role::Tool];
 
-const ALL_PART_KINDS: [PartKind; 7] = PartKind::ALL;
+const ALL_PART_KINDS: [PartKind; 11] = PartKind::ALL;
 
 fn agent_state_wire(state: AgentState) -> &'static str {
     match state {
@@ -205,6 +236,8 @@ macro_rules! wire_types {
             ActionBatch,
             ActionRun,
             AddRepoRequest,
+            AgUiMessage,
+            AgUiRunInput,
             Agent,
             AgentChanges,
             AgentColor,
@@ -217,10 +250,13 @@ macro_rules! wire_types {
             AgentVariable,
             Alert,
             AnswerInput,
+            Approval,
             ApproveBatch,
             ApproveRun,
+            Ask,
             BoxPolicy,
             BoxSettings,
+            ByeReason,
             CallPreview,
             CallStarter,
             CallState,
@@ -229,6 +265,7 @@ macro_rules! wire_types {
             Catalog,
             ChangeStatus,
             ChangedFile,
+            ChatFrame,
             ChatMessage,
             CheckRequest,
             CloseAgentRequest,
@@ -243,6 +280,7 @@ macro_rules! wire_types {
             DeleteFlowRequest,
             DeliverAnswer,
             Delivery,
+            DiffSide,
             EditItemRequest,
             Effort,
             EngineState,
@@ -258,6 +296,8 @@ macro_rules! wire_types {
             FeedbackTargets,
             FetchAnswer,
             FetchSkillPacksRequest,
+            FileDiff,
+            FileText,
             FlowErrorBody,
             FlowList,
             FlowPullRequest,
@@ -290,11 +330,13 @@ macro_rules! wire_types {
             ListAgentsQuery,
             ListIntentsQuery,
             ListMessagesQuery,
+            LiveKind,
             Monitor,
             MonitorFollowUp,
             Mute,
             NewMonitor,
             NewPromptOperation,
+            Notice,
             OnAlert,
             OpenPullRequest,
             OpenTerminalRequest,
@@ -312,6 +354,7 @@ macro_rules! wire_types {
             PackTags,
             PackTagsRequest,
             Patch,
+            PlanPart,
             PluginStatus,
             PluginVocabulary,
             PointerInput,
@@ -332,6 +375,7 @@ macro_rules! wire_types {
             RepoMatch,
             RepoMatchQuery,
             ResourceItem,
+            ResourceLink,
             RetryFlowRunRequest,
             ReviewAction,
             Role,
@@ -368,13 +412,20 @@ macro_rules! wire_types {
             StartRunsRequest,
             StepDecisionRequest,
             StepMergeRequest,
+            StepPart,
+            TaskPart,
             Terminal,
             TerminalClientFrame,
             TerminalId,
             TerminalList,
             TerminalServerFrame,
             TerminalSize,
+            Thought,
+            TodoList,
+            ToolCall,
             ToolInfo,
+            TurnError,
+            TurnOutcome,
             Unplaced,
             UnplacedRoute,
             ValuesPage,
@@ -978,6 +1029,376 @@ fn build_wire_golden(schema_hash: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// The chat schema: the frames, `ChatMessage` with its part typed by its
+/// kind, and the parts' shapes, as one draft 2020-12 document.
+fn build_chat_schema() -> Result<String, String> {
+    let doc = schema_entry::<ChatFrame>()?;
+    let mut out = serde_json::to_string_pretty(&doc)
+        .map_err(|e| format!("failed to serialize chat-schema.json: {e}"))?;
+    out.push('\n');
+    Ok(out)
+}
+
+fn build_chat_ts() -> String {
+    let kinds: Vec<&str> = ALL_PART_KINDS
+        .iter()
+        .copied()
+        .map(PartKind::as_str)
+        .collect();
+    CHAT_TS_TEMPLATE
+        .replace("__CHAT_VERSION__", CHAT_VERSION)
+        .replace("__FRAME_TYPES__", &format_ts_union(&ChatFrame::TYPES))
+        .replace("__PART_KINDS__", &format_ts_union(&kinds))
+}
+
+const CHAT_TS_TEMPLATE: &str = r#"// Code generated by `cargo run -p contractgen -- generate`; DO NOT EDIT.
+
+// Helmsmith's chat protocol: its version, its frames' types and the kinds of
+// part a `part` frame's message may hold. A kind not listed here is drawn as
+// the row's plain text line.
+
+export const CHAT_VERSION = "__CHAT_VERSION__" as const;
+
+export const CHAT_FRAME_TYPES = [
+__FRAME_TYPES__
+] as const;
+
+export type ChatFrameType = (typeof CHAT_FRAME_TYPES)[number];
+
+export const CHAT_PART_KINDS = [
+__PART_KINDS__
+] as const;
+
+export type ChatPartKind = (typeof CHAT_PART_KINDS)[number];
+"#;
+
+/// The ids of the chat golden: the agent's, and each row's by its number.
+fn golden_agent() -> AgentId {
+    AgentId(Uuid::from_u128(0x5555_5555_5555_4555_8555_5555_5555_0001))
+}
+
+fn golden_id(n: u128) -> MessageId {
+    MessageId(Uuid::from_u128(
+        0x6666_6666_6666_4666_8666_6666_6666_0000 + n,
+    ))
+}
+
+/// A row of the chat golden: its number is its `seq` and picks its id.
+fn golden_row(
+    n: u64,
+    role: Role,
+    kind: Option<PartKind>,
+    text: &str,
+    part: Option<&Part>,
+) -> Result<ChatMessage, String> {
+    let offset = i64::try_from(n).map_err(|_| "row number overflow".to_owned())?;
+    let part = part
+        .map(Part::to_value)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let changes = part.is_some();
+    Ok(ChatMessage {
+        id: golden_id(u128::from(n)),
+        agent_id: golden_agent(),
+        seq: n,
+        role,
+        text: text.to_owned(),
+        created_at: fixed_time(offset)?,
+        mode: (role == Role::User).then_some(TurnMode::Agent),
+        kind,
+        part,
+        open: false,
+        rev: 0,
+        updated_at: if changes {
+            Some(fixed_time(offset)?)
+        } else {
+            None
+        },
+    })
+}
+
+fn part_frame(message: ChatMessage) -> ChatFrame {
+    ChatFrame::Part {
+        message: Box::new(message),
+    }
+}
+
+/// One small part of `kind`, with its row's plain line; `None` for a text,
+/// which has no part, and for `Unknown`, which is never written.
+fn golden_part(kind: PartKind) -> Option<(Part, &'static str)> {
+    let fold = FoldMeta { more: false };
+    Some(match kind {
+        PartKind::Text | PartKind::Unknown => return None,
+        PartKind::Thought => (
+            Part::Thought(Thought {
+                text: Some("Reading the tests first.".to_owned()),
+                duration_ms: 6_000,
+                estimated_tokens: Some(240),
+                meta: fold,
+            }),
+            "Thought for 6 s",
+        ),
+        PartKind::ToolCall => (Part::ToolCall(golden_tool_call()), "Bash: cargo test"),
+        PartKind::Plan => (
+            Part::Plan(PlanPart {
+                form: PlanForm::Markdown,
+                plan_id: "toolu_02".to_owned(),
+                content: "# Plan\n\n1. Run the tests.\n".to_owned(),
+                path: None,
+                meta: fold,
+            }),
+            "Plan",
+        ),
+        PartKind::Todo => (Part::Todo(golden_todo()), "To-do: 1 of 1 done"),
+        PartKind::Artifact => (
+            Part::Artifact(ResourceLink {
+                link: LinkType::ResourceLink,
+                uri: "file:///path/to/repo/report.md".to_owned(),
+                name: "report.md".to_owned(),
+                mime_type: Some("text/markdown".to_owned()),
+                title: None,
+                size: Some(12),
+                meta: LinkMeta {
+                    relative_path: "report.md".to_owned(),
+                    more: false,
+                },
+            }),
+            "Artifact: report.md",
+        ),
+        PartKind::Notice => (
+            Part::Notice(Notice {
+                title: "The branch is behind.".to_owned(),
+                severity: NoticeSeverity::Info,
+                meta: NoticeMeta {
+                    source: "sandbox".to_owned(),
+                    more: false,
+                },
+            }),
+            "The branch is behind.",
+        ),
+        PartKind::Approval => (Part::Approval(golden_approval()), "Merge octo/alpha#12"),
+        PartKind::Ask => (
+            Part::Ask(Ask {
+                question: "Which branch?".to_owned(),
+                state: AskState::Waiting,
+                meta: fold,
+            }),
+            "Which branch?",
+        ),
+        PartKind::Step => (
+            Part::Step(StepPart {
+                run_id: FlowRunId(Uuid::from_u128(0x7777_7777_7777_4777_8777_7777_7777_0002)),
+                step: "review".to_owned(),
+                kind: "agent".to_owned(),
+                state: StepState::Running,
+                attempt: 1,
+                note: None,
+                meta: fold,
+            }),
+            "review",
+        ),
+        PartKind::Task => (
+            Part::Task(TaskPart {
+                intent_id: IntentId(Uuid::from_u128(0x7777_7777_7777_4777_8777_7777_7777_0003)),
+                title: "Add the export button".to_owned(),
+                state: IntentState::Queued,
+                meta: fold,
+            }),
+            "Add the export button",
+        ),
+    })
+}
+
+/// The chat golden's tool call: `cargo test`, completed.
+fn golden_tool_call() -> ToolCall {
+    ToolCall {
+        tool_call_id: "toolu_01".to_owned(),
+        title: "cargo test".to_owned(),
+        kind: ToolKind::Execute,
+        status: ToolStatus::Completed,
+        raw_input: Some(serde_json::json!({"command": "cargo test"})),
+        raw_output: None,
+        content: vec![ToolCallContent::Content {
+            content: ContentBlock::Text {
+                text: "test result: ok. 12 passed".to_owned(),
+            },
+        }],
+        locations: Vec::new(),
+        meta: ToolCallMeta {
+            tool: "Bash".to_owned(),
+            more: false,
+            ended_with_turn: false,
+            diffs: Vec::new(),
+            more_files: None,
+            diffs_folded: None,
+            sub_agent: None,
+        },
+    }
+}
+
+/// The chat golden's to-do list: one entry, done.
+fn golden_todo() -> TodoList {
+    TodoList {
+        entries: vec![PlanEntry {
+            content: "Run the tests".to_owned(),
+            priority: Priority::Medium,
+            status: EntryStatus::Completed,
+            meta: EntryMeta {
+                active_form: None,
+                task_id: Some("1".to_owned()),
+            },
+        }],
+        meta: TodoMeta {
+            session_id: None,
+            counts: TodoCounts {
+                done: 1,
+                in_progress: 0,
+                all: 1,
+            },
+            more: false,
+        },
+    }
+}
+
+/// The chat golden's approval: an action run's, waiting.
+fn golden_approval() -> Approval {
+    Approval {
+        subject: ApprovalSubject::ActionRun {
+            id: ActionRunId(Uuid::from_u128(0x7777_7777_7777_4777_8777_7777_7777_0001)),
+            plan_digest: Some("sha256:ab12".to_owned()),
+        },
+        title: "Merge octo/alpha#12".to_owned(),
+        summary: "Merges the branch into main.".to_owned(),
+        state: ApprovalState::Waiting,
+        deadline: None,
+        meta: FoldMeta { more: false },
+    }
+}
+
+/// A turn's opening: the person's row `n`, then its `turn_started`.
+fn golden_turn_start(n: u64, text: &str) -> Result<Vec<ChatFrame>, String> {
+    Ok(vec![
+        part_frame(golden_row(n, Role::User, Some(PartKind::Text), text, None)?),
+        ChatFrame::TurnStarted {
+            turn: golden_id(u128::from(n)),
+            mode: TurnMode::Agent,
+        },
+    ])
+}
+
+/// A live text `n` as the daemon streams it: started, one delta, its row.
+fn golden_text(n: u64, text: &str) -> Result<Vec<ChatFrame>, String> {
+    let id = golden_id(u128::from(n));
+    Ok(vec![
+        ChatFrame::PartStarted {
+            id,
+            kind: LiveKind::Text,
+        },
+        ChatFrame::PartDelta {
+            id,
+            text: text.to_owned(),
+        },
+        part_frame(golden_row(
+            n,
+            Role::Assistant,
+            Some(PartKind::Text),
+            text,
+            None,
+        )?),
+    ])
+}
+
+/// The chat golden, one frame a line: a turn with a thought, a text, a row
+/// of every other written kind and a bare tool line, ending `completed`; a
+/// turn ending `stopped`; one ending `failed`; then `bye`.
+fn build_chat_golden() -> Result<String, String> {
+    let mut frames = golden_turn_start(1, "Run the tests")?;
+    let thought_id = golden_id(2);
+    let Some((thought, thought_line)) = golden_part(PartKind::Thought) else {
+        return Err("the golden has no thought".to_owned());
+    };
+    frames.extend([
+        ChatFrame::PartStarted {
+            id: thought_id,
+            kind: LiveKind::Thought,
+        },
+        ChatFrame::PartDelta {
+            id: thought_id,
+            text: "Reading the tests first.".to_owned(),
+        },
+        ChatFrame::PartTokens {
+            id: thought_id,
+            estimated_tokens: 240,
+        },
+        part_frame(golden_row(
+            2,
+            Role::Tool,
+            Some(PartKind::Thought),
+            thought_line,
+            Some(&thought),
+        )?),
+    ]);
+    frames.extend(golden_text(3, "Let me run them.")?);
+    let mut n = 4;
+    for kind in ALL_PART_KINDS {
+        if kind == PartKind::Thought {
+            continue;
+        }
+        if let Some((part, line)) = golden_part(kind) {
+            frames.push(part_frame(golden_row(
+                n,
+                Role::Tool,
+                Some(kind),
+                line,
+                Some(&part),
+            )?));
+            n += 1;
+        }
+    }
+    // A bare tool line: a row with no kind.
+    frames.push(part_frame(golden_row(
+        n,
+        Role::Tool,
+        None,
+        "Bash: ls",
+        None,
+    )?));
+    frames.push(ChatFrame::TurnEnded {
+        turn: golden_id(1),
+        outcome: TurnOutcome::Completed,
+        error: None,
+    });
+    let second = n + 1;
+    frames.extend(golden_turn_start(second, "Now the docs")?);
+    frames.extend(golden_text(second + 1, "Reading")?);
+    frames.push(ChatFrame::TurnEnded {
+        turn: golden_id(u128::from(second)),
+        outcome: TurnOutcome::Stopped,
+        error: None,
+    });
+    let third = second + 2;
+    frames.extend(golden_turn_start(third, "Try again")?);
+    frames.push(ChatFrame::TurnEnded {
+        turn: golden_id(u128::from(third)),
+        outcome: TurnOutcome::Failed,
+        error: Some(TurnError::turn_failed()),
+    });
+    frames.push(ChatFrame::Bye {
+        reason: ByeReason::Lagged,
+    });
+    let mut out = String::new();
+    for frame in &frames {
+        let value = serde_json::to_value(frame)
+            .map(canonicalize)
+            .map_err(|e| format!("failed to serialize a chat golden frame: {e}"))?;
+        let line = serde_json::to_string(&value)
+            .map_err(|e| format!("failed to serialize a chat golden frame: {e}"))?;
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 /// Renders all generated wire contract files without modifying disk.
 ///
 /// # Errors
@@ -991,6 +1412,9 @@ pub fn render_all(root: &Path) -> Result<GeneratedFiles, String> {
         wire_schema,
         wire_ts,
         wire_golden,
+        chat_schema: build_chat_schema()?,
+        chat_ts: build_chat_ts(),
+        chat_golden: build_chat_golden()?,
     })
 }
 
@@ -1000,11 +1424,7 @@ pub fn render_all(root: &Path) -> Result<GeneratedFiles, String> {
 /// Returns an error if rendering or writing any generated file fails.
 pub fn generate(root: &Path) -> Result<(), String> {
     let files = render_all(root)?;
-    for (rel, content) in [
-        (WIRE_SCHEMA_REL, files.wire_schema),
-        (WIRE_TS_REL, files.wire_ts),
-        (WIRE_GOLDEN_REL, files.wire_golden),
-    ] {
+    for (rel, content) in files.by_path() {
         let path = root.join(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
@@ -1023,11 +1443,7 @@ pub fn generate(root: &Path) -> Result<(), String> {
 pub fn check(root: &Path) -> Result<(), String> {
     let files = render_all(root)?;
     let mut stale = Vec::new();
-    for (rel, expected) in [
-        (WIRE_SCHEMA_REL, files.wire_schema),
-        (WIRE_TS_REL, files.wire_ts),
-        (WIRE_GOLDEN_REL, files.wire_golden),
-    ] {
+    for (rel, expected) in files.by_path() {
         let path = root.join(rel);
         let actual = fs::read_to_string(&path)
             .map_err(|e| format!("missing or unreadable {rel} ({}): {e}", path.display()))?;
@@ -1261,6 +1677,64 @@ mod tests {
             ),
             "{ts}"
         );
+    }
+
+    #[test]
+    fn the_wire_ts_lists_the_written_part_kinds_only() {
+        let ts = build_wire_ts("hash");
+        let start = ts.find("export const PART_KINDS = [").unwrap();
+        let list = &ts[start..start + ts[start..].find("] as const;").unwrap()];
+        assert!(list.contains("\"approval\""), "{list}");
+        assert!(!list.contains("\"unknown\""), "{list}");
+        assert_eq!(list.matches("\",").count(), PartKind::ALL.len(), "{list}");
+    }
+
+    /// `ChatMessage`'s schema is written by hand: it names each field the
+    /// message writes, and requires those a message always holds.
+    #[test]
+    fn the_chat_message_schema_names_every_field_it_writes() {
+        let schema = schema_entry::<ChatMessage>().unwrap();
+        let named: BTreeSet<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let row = golden_row(1, Role::User, Some(PartKind::Text), "hi", None).unwrap();
+        let written = serde_json::to_value(&row).unwrap();
+        let fields: BTreeSet<&str> = written
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(named, fields);
+        // One `if` per written kind but `Unknown`.
+        assert_eq!(
+            schema["allOf"].as_array().unwrap().len(),
+            PartKind::ALL.len()
+        );
+    }
+
+    #[test]
+    fn the_chat_ts_names_the_version_frames_and_kinds() {
+        let ts = build_chat_ts();
+        assert!(
+            ts.contains("export const CHAT_VERSION = \"1.0-draft\" as const;"),
+            "{ts}"
+        );
+        assert!(
+            ts.contains(
+                "export const CHAT_FRAME_TYPES = [\n  \"turn_started\",\n  \"part\",\n  \"part_started\",\n  \"part_delta\",\n  \"part_tokens\",\n  \"turn_ended\",\n  \"bye\",\n] as const;"
+            ),
+            "{ts}"
+        );
+        let start = ts.find("export const CHAT_PART_KINDS = [").unwrap();
+        let list = &ts[start..start + ts[start..].find("] as const;").unwrap()];
+        for kind in PartKind::ALL {
+            assert!(list.contains(&format!("\"{}\"", kind.as_str())), "{list}");
+        }
+        assert!(!list.contains("\"unknown\""), "{list}");
     }
 
     /// Every route of this repository is in a route folder, and the

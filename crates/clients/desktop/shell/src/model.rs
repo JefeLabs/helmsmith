@@ -10,6 +10,7 @@
 use std::ops::Deref;
 
 use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -23,6 +24,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::skill_packs::SkillPacks;
 use helmsmith_runtime_ssh::PathInUse;
 
+pub use crate::desktop_model::center_tabs::{CenterTab, DocumentId};
 pub use crate::desktop_model::connection::Connection;
 pub use crate::desktop_model::shell_model::{Effect, ShellCore};
 
@@ -48,15 +50,28 @@ pub enum Action {
     AgentAnswered(Agent),
     ConnectionChanged(Connection),
     SelectAgent(AgentId),
+    /// Opens agent `id`'s chat, or shows it when it is open.
     OpenTab(AgentId),
-    CloseTab(AgentId),
-    /// The view layer could not carry out `OpenTab(id)`: closes `id`'s tab
-    /// again and puts the active tab and the selection back to what they were
-    /// before it (`active`, `selected`), as far as they still exist.
+    CloseTab(CenterTab),
+    /// The view layer could not carry out an open: closes tab `id` again and
+    /// puts the active tab and the selection back to what they were before it
+    /// (`active`, `selected`), as far as they still exist.
     RevertOpen {
-        id: AgentId,
-        active: Option<AgentId>,
+        id: CenterTab,
+        active: Option<CenterTab>,
         selected: Option<AgentId>,
+    },
+    /// Opens `document` of agent `agent` in a tab of its own, or shows the tab when it is
+    /// open; selects the agent.
+    OpenDocument {
+        agent: AgentId,
+        document: DocumentRef,
+    },
+    /// The tabs opened (or showed) document tab `id` of `agent`: to the compatibility
+    /// mirror only, from `TabsState::take_compat_actions`.
+    DocumentOpened {
+        agent: AgentId,
+        id: DocumentId,
     },
     RepoAdded(Repo),
     /// A repository as a change answers it (its source control turned on or
@@ -158,6 +173,8 @@ impl Action {
             Self::OpenTab(_) => "OpenTab",
             Self::CloseTab(_) => "CloseTab",
             Self::RevertOpen { .. } => "RevertOpen",
+            Self::OpenDocument { .. } => "OpenDocument",
+            Self::DocumentOpened { .. } => "DocumentOpened",
             Self::RepoAdded(_) => "RepoAdded",
             Self::RepoUpdated(_) => "RepoUpdated",
             Self::IntentsLoaded(_) => "IntentsLoaded",
@@ -242,6 +259,11 @@ impl ShellModel {
             } => {
                 self.core.revert_open(id, active, selected, &mut effects);
                 true
+            }
+            // The tabs mint the document's number, and tell it as `DocumentOpened`.
+            Action::OpenDocument { .. } => false,
+            Action::DocumentOpened { agent, id } => {
+                self.core.open_document(agent, id, &mut effects)
             }
             Action::RepoAdded(repo) => self.core.upsert_repo(repo),
             Action::RepoUpdated(repo) => self.core.update_repo(repo),

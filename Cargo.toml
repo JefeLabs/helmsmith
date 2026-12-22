@@ -4,6 +4,7 @@
 # changes on the two sides merge without a conflict. Each block stays sorted.
 members = [
     # shared
+    "crates/contracts/chat-adapters",
     "crates/contracts/flow-spec",
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
@@ -54,6 +55,7 @@ members = [
     "crates/clients/desktop/model",
     "crates/clients/desktop/shell",
     "crates/clients/desktop/theme",
+    "crates/clients/desktop/web-host",
     "crates/features/agents/model",
     "crates/features/agents/desktop",
     "crates/features/feedback/model",
@@ -192,6 +194,9 @@ wasmtime = { version = "=51.0.0", default-features = false, features = ["async",
 wasmtime-wasi = { version = "=51.0.0", default-features = false, features = ["p2"] }
 wasmtime-wasi-io = "=51.0.0"
 wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
+# The system's web view for document tabs (crates/clients/desktop/web-host), macOS only there.
+# Default features only: never `devtools`, which would put Web Inspector in a release build.
+wry = "0.58.2"
 # Window capture for feedback (crates/clients/desktop/capture). Pinned exactly: its platform
 # capture code changes between releases; upgrade on purpose.
 xcap = "=0.9.10"
@@ -206,6 +211,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # unused one.
 
 # shared
+helmsmith-chat-adapters = { path = "crates/contracts/chat-adapters" }
 helmsmith-contracts = { path = "crates/contracts/providers" }
 helmsmith-flow-spec = { path = "crates/contracts/flow-spec" }
 helmsmith-kernel = { path = "crates/kernel" }
@@ -278,6 +284,7 @@ helmsmith-skill-packs-desktop = { path = "crates/features/skill-packs/desktop" }
 helmsmith-workspaces-desktop = { path = "crates/features/workspaces/desktop" }
 helmsmith-ssh-options = { path = "crates/providers/runtime/ssh-options" }
 helmsmith-theme = { path = "crates/clients/desktop/theme" }
+helmsmith-web-host = { path = "crates/clients/desktop/web-host" }
 
 # Image work (decoding, drawing the annotated PNG, thumbnails, encoding) is
 # unusably slow unoptimized: these few packages are built optimized in debug

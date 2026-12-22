@@ -33,7 +33,7 @@ use serde_json::json;
 
 /// How long a test waits for what it is about to happen.
 const PATIENCE: Duration = Duration::from_secs(60);
-const MODEL: &str = "gemini-3.8-flash-medium";
+const MODEL: &str = "gemini-4-carbon-low";
 const RESUMED_ID: &str = "11111111-2222-4333-8444-555555555555";
 
 struct Env {
@@ -955,6 +955,170 @@ async fn an_error_result_fails_the_run() {
         matches!(&got, Err(HarnessError::Failed(text)) if text == "the turn was interrupted"),
         "{got:?}"
     );
+}
+
+/// A model agy does not know: agy refuses it before any turn.
+const UNKNOWN_MODEL: &str = "gemini-3.8-flash-low";
+
+/// What a turn on [`UNKNOWN_MODEL`] fails with.
+const UNKNOWN_MODEL_TEXT: &str = "agy does not know the model gemini-3.8-flash-low. Choose \
+     another where this agent's model is set: on the agent, on the operation or flow step that \
+     started it, or for agy in Agent defaults.";
+
+/// What a polish pass on [`UNKNOWN_MODEL`] fails with: its model is agy's in
+/// Agent defaults.
+const UNKNOWN_MODEL_PASS_TEXT: &str =
+    "agy does not know the model gemini-3.8-flash-low, agy's model in Agent defaults. Choose \
+     another there.";
+
+#[tokio::test]
+async fn a_model_agy_does_not_know_fails_a_turn_and_a_pass_with_the_daemons_sentence() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value), ("FAKE_AGY_REFUSE_MODEL", UNKNOWN_MODEL)]);
+    let mut turn = req(&env, "hello");
+    turn.model = Some(UNKNOWN_MODEL.into());
+    let got = run(&env, turn).await;
+    let refused = got
+        .iter()
+        .position(|e| matches!(e, HarnessEvent::OptionRefused));
+    let failed = got.iter().position(|e| {
+        matches!(e, HarnessEvent::TurnCompleted { is_error: true, result_text: Some(text), .. }
+            if text == UNKNOWN_MODEL_TEXT)
+    });
+    assert!(
+        matches!((refused, failed), (Some(refused), Some(failed)) if refused < failed),
+        "{got:?}"
+    );
+    // A polish pass fails with its own sentence, as a plain failure (no
+    // refusal of the sign-in).
+    let mut pass = structured_req(&env);
+    pass.model = Some(UNKNOWN_MODEL.into());
+    let got = structured(&env, pass).await;
+    assert!(
+        matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_PASS_TEXT),
+        "{got:?}"
+    );
+}
+
+/// agy's refusals of [`UNKNOWN_MODEL`], by version: the fixture it printed
+/// on stdout, if any, and the one it printed on stderr. agy 1.5.30's were
+/// recorded (a result line, and the words with its list of models on
+/// stderr); agy 1.6.1's is the words alone on stderr, as seen on a real run
+/// (exit 1, no turn), followed by its list of models as `agy models` gives
+/// it: more lines than a failure's stderr tail keeps.
+const REFUSALS: [(&str, Option<&str>, &str); 2] = [
+    (
+        "1.5.30",
+        Some("agy_model_refused_1_5_30.jsonl"),
+        "agy_model_refused_1_5_30.stderr",
+    ),
+    ("1.6.1", None, "agy_model_refused_1_6_1.stderr"),
+];
+
+/// Whether `got` refuses the model once, as an option, before the end that
+/// says the daemon's sentence: an error result's, or a failure's.
+fn refused_with_the_sentence(got: &[HarnessEvent]) -> bool {
+    let refused: Vec<usize> = got
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, HarnessEvent::OptionRefused))
+        .map(|(at, _)| at)
+        .collect();
+    let ended = got.iter().position(|e| match e {
+        HarnessEvent::TurnCompleted {
+            is_error: true,
+            result_text: Some(text),
+            ..
+        } => text == UNKNOWN_MODEL_TEXT,
+        HarnessEvent::Failed { message } => message == UNKNOWN_MODEL_TEXT,
+        _ => false,
+    });
+    matches!((refused.as_slice(), ended), ([refused], Some(ended)) if refused < &ended)
+}
+
+#[tokio::test]
+async fn each_recorded_refusal_of_a_model_reads_as_the_daemons_sentence() {
+    for (version, stdout, stderr) in REFUSALS {
+        let words = std::fs::read_to_string(agy_fixture(stderr))
+            .unwrap_or_else(|e| panic!("{stderr}: {e}"));
+        let printed = stdout.map(fixture);
+        let mut vars = vec![
+            ("FAKE_AGY_STDERR", words.trim_end()),
+            ("FAKE_AGY_EXIT", "1"),
+        ];
+        vars.extend(printed.iter().map(|(name, value)| (*name, value.as_str())));
+        let env = setup(&vars);
+        assert!(
+            words.lines().count() > 20,
+            "{version}: its list is longer than the tail"
+        );
+        let mut turn = req(&env, "hello");
+        turn.model = Some(UNKNOWN_MODEL.into());
+        let got = run(&env, turn).await;
+        assert!(refused_with_the_sentence(&got), "{version}: {got:?}");
+        let mut pass = structured_req(&env);
+        pass.model = Some(UNKNOWN_MODEL.into());
+        let got = structured(&env, pass).await;
+        assert!(
+            matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_PASS_TEXT),
+            "{version}: {got:?}"
+        );
+    }
+}
+
+/// Whether `got` ends as any failed run: no refused option, and a failure
+/// that keeps agy's exit status and its stderr's tail.
+fn failed_as_any_run(got: &[HarnessEvent]) -> bool {
+    !got.contains(&HarnessEvent::OptionRefused)
+        && matches!(got.last(), Some(HarnessEvent::Failed { message })
+            if message.starts_with("agy exited with") && message.contains("; stderr: "))
+}
+
+#[tokio::test]
+async fn a_refusal_of_another_model_on_stderr_is_any_failure() {
+    // agy refuses a model, but not the one this run was given.
+    let words = std::fs::read_to_string(agy_fixture("agy_model_refused_1_6_1.stderr"))
+        .unwrap_or_else(|e| panic!("the refusal: {e}"));
+    let env = setup(&[
+        ("FAKE_AGY_STDERR", words.trim_end()),
+        ("FAKE_AGY_EXIT", "1"),
+    ]);
+    let mut turn = req(&env, "hello");
+    turn.model = Some("gemini-4-carbon-low".into());
+    let got = run(&env, turn).await;
+    assert!(failed_as_any_run(&got), "{got:?}");
+}
+
+#[tokio::test]
+async fn a_refusal_on_stderr_after_the_run_began_is_any_failure() {
+    // The hello run's lines but its result: text first, then the refusal of
+    // this very model on stderr, and exit 1.
+    let hello = std::fs::read_to_string(agy_fixture("agy_stream_hello.jsonl"))
+        .unwrap_or_else(|e| panic!("the hello run: {e}"));
+    let began: String = hello
+        .lines()
+        .filter(|line| !line.contains(r#""event":"result""#))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let words = std::fs::read_to_string(agy_fixture("agy_model_refused_1_6_1.stderr"))
+        .unwrap_or_else(|e| panic!("the refusal: {e}"));
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+    let stdout = dir.path().join("began.jsonl");
+    std::fs::write(&stdout, began).unwrap_or_else(|e| panic!("the run's lines: {e}"));
+    let env = setup(&[
+        ("FAKE_AGY_FIXTURE", stdout.to_string_lossy().as_ref()),
+        ("FAKE_AGY_STDERR", words.trim_end()),
+        ("FAKE_AGY_EXIT", "1"),
+    ]);
+    let mut turn = req(&env, "hello");
+    turn.model = Some(UNKNOWN_MODEL.into());
+    let got = run(&env, turn).await;
+    assert!(
+        got.iter()
+            .any(|e| matches!(e, HarnessEvent::AssistantText { .. })),
+        "the run began: {got:?}"
+    );
+    assert!(failed_as_any_run(&got), "{got:?}");
 }
 
 #[tokio::test]

@@ -20,7 +20,7 @@ use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelInfo, PanelState};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, AppContext as _, Axis, Bounds, Pixels, TestAppContext};
 use helmsmith_desktop_app::app::app_state::AppStateStore;
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::ShellOptions;
 use helmsmith_desktop_app::app::views::center::TABS_AREA_ID;
 use helmsmith_desktop_app::app::views::chat_panel::chat_panel_id;
@@ -397,7 +397,7 @@ fn a_second_snapshot_never_restores_again(cx: &mut TestAppContext) {
     connect(cx, &shell, &both);
     assert_eq!(shell.text(cx), "[Mercury*,Venus]");
     for agent in both {
-        shell.dispatch(cx, Action::CloseTab(agent.id));
+        shell.dispatch(cx, Action::CloseTab(CenterTab::Chat(agent.id)));
     }
     assert_eq!(shell.text(cx), "");
     // Before the closes are saved, and after.

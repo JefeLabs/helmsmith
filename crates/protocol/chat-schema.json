@@ -1,0 +1,1419 @@
+{
+  "$defs": {
+    "ActionRunId": {
+      "description": "Identifies one run of a plugin's action.",
+      "type": "string"
+    },
+    "AgentId": {
+      "description": "Identifies an agent.",
+      "type": "string"
+    },
+    "Approval": {
+      "description": "A thing that waits for a yes or a no. The answer goes to the route its\nsubject already has.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "deadline": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ApprovalState"
+        },
+        "subject": {
+          "$ref": "#/$defs/ApprovalSubject"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject",
+        "title",
+        "summary",
+        "state",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "ApprovalState": {
+      "enum": [
+        "waiting",
+        "approved",
+        "rejected",
+        "expired",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "ApprovalSubject": {
+      "description": "What an approval is for.",
+      "oneOf": [
+        {
+          "description": "An action run, and the digest of the plan it would carry out.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/ActionRunId"
+            },
+            "planDigest": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "action_run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A step of a flow run.",
+          "properties": {
+            "runId": {
+              "$ref": "#/$defs/FlowRunId"
+            },
+            "step": {
+              "type": "string"
+            },
+            "type": {
+              "const": "flow_step",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "step"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Ask": {
+      "description": "A question from the agent, answered by an ordinary message.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "question": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "question",
+        "state",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "AskState": {
+      "enum": [
+        "waiting",
+        "answered"
+      ],
+      "type": "string"
+    },
+    "ByeReason": {
+      "description": "Why the daemon closes a stream.",
+      "oneOf": [
+        {
+          "const": "lagged",
+          "description": "The reader fell behind the turn.",
+          "type": "string"
+        },
+        {
+          "const": "agent_closed",
+          "description": "The agent was closed.",
+          "type": "string"
+        },
+        {
+          "const": "closing",
+          "description": "The daemon is closing.",
+          "type": "string"
+        }
+      ]
+    },
+    "ChatMessage": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "thought"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/Thought"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "tool_call"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/ToolCall"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "plan"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/PlanPart"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "todo"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/TodoList"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "artifact"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/ResourceLink"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "notice"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/Notice"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "approval"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/Approval"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "ask"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/Ask"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "step"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/StepPart"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/TaskPart"
+              }
+            }
+          }
+        }
+      ],
+      "description": "One row of an agent's chat. Its schema is written by hand, so that it\nties each `kind` to its part's shape.",
+      "properties": {
+        "agent_id": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the message is; `None` for a row stored before parts."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`."
+        },
+        "open": {
+          "default": false,
+          "description": "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+          "type": "boolean"
+        },
+        "part": {
+          "default": null,
+          "description": "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`]."
+        },
+        "rev": {
+          "default": 0,
+          "description": "The part's revision: 0 when it is stored, one more with each change.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "updated_at": {
+          "default": null,
+          "description": "When the part last changed.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "seq",
+        "role",
+        "text",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "ContentBlock": {
+      "oneOf": [
+        {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Diff": {
+      "description": "ACP's diff: a file's whole text before and after, with nothing of ours.",
+      "properties": {
+        "newText": {
+          "description": "The whole text after; never cut.",
+          "type": "string"
+        },
+        "oldText": {
+          "description": "The whole text before; always written, `null` for a new file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The file's absolute path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "newText"
+      ],
+      "type": "object"
+    },
+    "DiffsFolded": {
+      "properties": {
+        "added": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "EntryMeta": {
+      "description": "What is ours in a to-do entry. No `Debug`: it holds the program's words.",
+      "properties": {
+        "activeForm": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "taskId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "EntryStatus": {
+      "enum": [
+        "pending",
+        "in_progress",
+        "completed"
+      ],
+      "type": "string"
+    },
+    "FilePatch": {
+      "description": "One file's change as a unified diff, with its counts.",
+      "properties": {
+        "added": {
+          "description": "The lines added and removed, always whole.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cut": {
+          "description": "The patch was cut at its bound.",
+          "type": "boolean"
+        },
+        "patch": {
+          "description": "The unified diff of this one file; empty in the folded form.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "positions": {
+          "description": "The hunks' line numbers are the file's.",
+          "type": "boolean"
+        },
+        "removed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "textsOmitted": {
+          "description": "The file's `Diff` was left out because a text was too large.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "added",
+        "removed",
+        "cut",
+        "positions"
+      ],
+      "type": "object"
+    },
+    "FlowRunId": {
+      "description": "Identifies a flow run.",
+      "type": "string"
+    },
+    "FoldMeta": {
+      "description": "The `_meta` of a thought and a plan.",
+      "properties": {
+        "more": {
+          "description": "This is the folded form of a larger whole.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "more"
+      ],
+      "type": "object"
+    },
+    "IntentId": {
+      "description": "Identifies an intent.",
+      "type": "string"
+    },
+    "IntentState": {
+      "enum": [
+        "draft",
+        "complete",
+        "queued",
+        "sent",
+        "resolved"
+      ],
+      "type": "string"
+    },
+    "LinkMeta": {
+      "description": "What is ours in an artifact. No `Debug`: it holds a path.",
+      "properties": {
+        "more": {
+          "type": "boolean"
+        },
+        "relativePath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "relativePath",
+        "more"
+      ],
+      "type": "object"
+    },
+    "LinkType": {
+      "enum": [
+        "resource_link"
+      ],
+      "type": "string"
+    },
+    "LiveKind": {
+      "description": "The kinds of part that stream live before their row.",
+      "enum": [
+        "text",
+        "thought"
+      ],
+      "type": "string"
+    },
+    "Location": {
+      "properties": {
+        "line": {
+          "description": "Counted from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "MessageId": {
+      "description": "Identifies a chat message.",
+      "type": "string"
+    },
+    "Notice": {
+      "description": "The daemon's own sentence during a turn: ACP's `notice`.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/NoticeMeta"
+        },
+        "severity": {
+          "$ref": "#/$defs/NoticeSeverity"
+        },
+        "title": {
+          "description": "The sentence.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "severity",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "NoticeMeta": {
+      "description": "What is ours in a notice. No `Debug`, as with the other `_meta`s.",
+      "properties": {
+        "more": {
+          "type": "boolean"
+        },
+        "source": {
+          "description": "Who said it: `sandbox`, or `sign_in` (a line about the turn's\nsign-in).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "more"
+      ],
+      "type": "object"
+    },
+    "NoticeSeverity": {
+      "enum": [
+        "info",
+        "warning",
+        "error",
+        "other"
+      ],
+      "type": "string"
+    },
+    "PartKind": {
+      "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.\n\n`Unknown` is any word this build does not know, read from a newer peer.\nIt is only ever read: it is in neither [`PartKind::ALL`] nor the schema,\nand the daemon stores only the kinds it made.",
+      "enum": [
+        "text",
+        "thought",
+        "tool_call",
+        "plan",
+        "todo",
+        "artifact",
+        "notice",
+        "approval",
+        "ask",
+        "step",
+        "task"
+      ],
+      "type": "string"
+    },
+    "PlanEntry": {
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/EntryMeta"
+        },
+        "content": {
+          "type": "string"
+        },
+        "priority": {
+          "$ref": "#/$defs/Priority"
+        },
+        "status": {
+          "$ref": "#/$defs/EntryStatus"
+        }
+      },
+      "required": [
+        "content",
+        "priority",
+        "status",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "PlanForm": {
+      "enum": [
+        "markdown"
+      ],
+      "type": "string"
+    },
+    "PlanPart": {
+      "description": "A proposed plan: ACP's `plan_update` in its Markdown form.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "content": {
+          "description": "The plan's Markdown.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Always written; `null` for Claude Code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planId": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/PlanForm"
+        }
+      },
+      "required": [
+        "type",
+        "planId",
+        "content",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "Priority": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "ResourceLink": {
+      "description": "An artifact: ACP's `resource_link` content block.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/LinkMeta"
+        },
+        "mimeType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/LinkType"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "uri",
+        "name",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "Role": {
+      "enum": [
+        "user",
+        "assistant",
+        "tool"
+      ],
+      "type": "string"
+    },
+    "StepPart": {
+      "description": "One step of a flow run, as this agent works on it.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "attempt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "The step's kind in its flow.",
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "$ref": "#/$defs/FlowRunId"
+        },
+        "state": {
+          "$ref": "#/$defs/StepState"
+        },
+        "step": {
+          "description": "The step's name in its flow.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "step",
+        "kind",
+        "state",
+        "attempt",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "StepState": {
+      "description": "Where a step, or one attempt of it, is. `not_reached` is a step no edge\nchose before the run ended.",
+      "enum": [
+        "waiting",
+        "running",
+        "needs_you",
+        "done",
+        "failed",
+        "not_reached"
+      ],
+      "type": "string"
+    },
+    "SubAgent": {
+      "description": "What a sub-agent's call did.",
+      "properties": {
+        "durationMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toolUses": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "toolUses",
+        "durationMs"
+      ],
+      "type": "object"
+    },
+    "TaskPart": {
+      "description": "An intent that came out of this chat.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "intentId": {
+          "$ref": "#/$defs/IntentId"
+        },
+        "state": {
+          "$ref": "#/$defs/IntentState"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "intentId",
+        "title",
+        "state",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "Thought": {
+      "description": "A thought (ACP's `agent_thought_chunk`), stored whole when it ends.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "durationMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "estimatedTokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "`None` in the folded form; `Some(\"\")` when no text came.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "durationMs",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "TodoCounts": {
+      "properties": {
+        "all": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inProgress": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "done",
+        "inProgress",
+        "all"
+      ],
+      "type": "object"
+    },
+    "TodoList": {
+      "description": "The to-do list the agent keeps while it works: ACP's `plan` entries.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/TodoMeta"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/PlanEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "TodoMeta": {
+      "description": "What is ours in a to-do list. No `Debug`: it holds the program's words.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/TodoCounts"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "counts",
+        "more"
+      ],
+      "type": "object"
+    },
+    "ToolCall": {
+      "description": "A tool call (ACP's `ToolCall`), sent whole each time it changes.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/ToolCallMeta"
+        },
+        "content": {
+          "items": {
+            "$ref": "#/$defs/ToolCallContent"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/ToolKind"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "rawInput": true,
+        "rawOutput": true,
+        "status": {
+          "$ref": "#/$defs/ToolStatus"
+        },
+        "title": {
+          "description": "One line: the command, the path, the pattern.",
+          "type": "string"
+        },
+        "toolCallId": {
+          "description": "The program's own id for the call.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolCallId",
+        "title",
+        "kind",
+        "status",
+        "content",
+        "locations",
+        "_meta"
+      ],
+      "type": "object"
+    },
+    "ToolCallContent": {
+      "description": "An item of a tool call's `content`.",
+      "oneOf": [
+        {
+          "description": "A text output: `{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":…}}`.",
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/ContentBlock"
+            },
+            "type": {
+              "const": "content",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "content"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Diff",
+          "description": "A file's change, whole: `{\"type\":\"diff\",\"path\",\"oldText\",\"newText\"}`.",
+          "properties": {
+            "type": {
+              "const": "diff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ToolCallMeta": {
+      "description": "What is ours in a tool call. No `Debug`: it holds the program's words.",
+      "properties": {
+        "diffs": {
+          "description": "One patch per changed file whose change is known, on any tool call.",
+          "items": {
+            "$ref": "#/$defs/FilePatch"
+          },
+          "type": "array"
+        },
+        "diffsFolded": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiffsFolded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The patches a bound or the fold left out, summed."
+        },
+        "endedWithTurn": {
+          "description": "The turn ended while the call ran.",
+          "type": "boolean"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "moreFiles": {
+          "description": "Files the program changed but did not report.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool": {
+          "description": "The program's name for the tool (`Bash`, `Edit`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "more"
+      ],
+      "type": "object"
+    },
+    "ToolKind": {
+      "enum": [
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "switch_mode",
+        "other"
+      ],
+      "type": "string"
+    },
+    "ToolStatus": {
+      "enum": [
+        "pending",
+        "in_progress",
+        "completed",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "TurnError": {
+      "description": "A failed turn's error: a fixed code and a fixed sentence. The program's\nown words, when it gave any, are a stored row of the turn.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "TurnMode": {
+      "description": "What a turn of the person's may do: answer, write a plan, or work.",
+      "oneOf": [
+        {
+          "const": "ask",
+          "description": "Answers without changing files.",
+          "type": "string"
+        },
+        {
+          "const": "plan",
+          "description": "Writes a plan without changing files.",
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "Works in the agent's folder.",
+          "type": "string"
+        }
+      ]
+    },
+    "TurnOutcome": {
+      "description": "How a turn ended.",
+      "enum": [
+        "completed",
+        "stopped",
+        "failed"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One frame of an agent's chat stream.",
+  "oneOf": [
+    {
+      "description": "A turn began. Its id is the person's message that started it.",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/TurnMode"
+        },
+        "turn": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "type": {
+          "const": "turn_started",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "turn",
+        "mode"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "A stored row, new or changed.",
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/ChatMessage"
+        },
+        "type": {
+          "const": "part",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "A live text or thought begins, empty.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "kind": {
+          "$ref": "#/$defs/LiveKind"
+        },
+        "type": {
+          "const": "part_started",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "More of a live part.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "part_delta",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "A running thought's count of tokens. Drawn, never kept.",
+      "properties": {
+        "estimated_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "type": {
+          "const": "part_tokens",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "estimated_tokens"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The turn ended, after its last row.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/TurnOutcome"
+        },
+        "turn": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "type": {
+          "const": "turn_ended",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "turn",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The daemon closes the stream.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/ByeReason"
+        },
+        "type": {
+          "const": "bye",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "ChatFrame"
+}

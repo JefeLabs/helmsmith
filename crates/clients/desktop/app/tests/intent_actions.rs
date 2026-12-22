@@ -564,7 +564,7 @@ fn open_chat_selects_the_agent_and_opens_its_tab(cx: &mut TestAppContext) {
     let model = |cx: &mut TestAppContext| {
         opened.state.read_with(cx, |state, _| {
             let model = state.model();
-            (model.selected(), model.active_tab())
+            (model.selected(), model.active_agent())
         })
     };
     assert_eq!(model(cx), (None, None));

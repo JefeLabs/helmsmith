@@ -354,10 +354,9 @@ fn start_on(cx: &mut TestAppContext, opened: &Opened) -> bool {
 }
 
 fn tabs(cx: &mut TestAppContext, opened: &Opened) -> Vec<AgentId> {
-    opened
-        .services
-        .tabs
-        .read_with(cx, |tabs, _| tabs.tabs().to_vec())
+    opened.services.tabs.read_with(cx, |tabs, _| {
+        tabs.tabs().iter().map(|tab| tab.agent()).collect()
+    })
 }
 
 fn active(cx: &mut TestAppContext, opened: &Opened) -> Option<AgentId> {

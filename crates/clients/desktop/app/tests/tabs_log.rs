@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use common::ui::{agent, theme_state};
 use helmsmith_center_host::PixelRect;
-use helmsmith_desktop_app::app::model::Effect;
+use helmsmith_desktop_app::app::model::{CenterTab, Effect};
 use helmsmith_desktop_app::app::tabs::{PlaceholderHost, TabManager};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::DaemonToken;
@@ -97,21 +97,41 @@ fn the_placeholder_host_logs_the_page_and_the_redacted_script_never_the_token() 
         m.attach(&NoWindow).unwrap();
         m.on_bounds(rect(800.0));
         for a in &agents {
-            m.handle(Effect::OpenCenterTab(a.id), Some(a), conn())
-                .unwrap();
-        }
-        m.handle(Effect::FocusCenterTab(mercury.id), None, None)
+            m.handle(
+                Effect::OpenCenterTab(CenterTab::Chat(a.id)),
+                Some(a),
+                conn(),
+                None,
+            )
             .unwrap();
+        }
+        m.handle(
+            Effect::FocusCenterTab(CenterTab::Chat(mercury.id)),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         m.set_theme(theme_state(Appearance::Light));
         assert!(m.open_external("https://example.com/"));
         assert!(m
             .on_connection(Some((NEW_PORT, &NEW_TOKEN.into())), &lookup(&agents))
             .is_empty());
-        m.handle(Effect::CloseCenterTab(venus.id), None, None)
-            .unwrap();
+        m.handle(
+            Effect::CloseCenterTab(CenterTab::Chat(venus.id)),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         // Failures are logged by the shell with the error's text.
         let err = m
-            .handle(Effect::OpenCenterTab(venus.id), Some(&venus), None)
+            .handle(
+                Effect::OpenCenterTab(CenterTab::Chat(venus.id)),
+                Some(&venus),
+                None,
+                None,
+            )
             .unwrap_err();
         tracing::warn!(%err, ?err, "logged like the shell does");
     });

@@ -1,0 +1,46 @@
+[package]
+name = "helmsmith-web-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The system's web view in GPUI's native view, and the pages it loads from helmsmith://app."
+
+# The Cargo workspace's lints, copied, but for `unsafe_code`: denied here, so that
+# the one function that hands the web view to GPUI may allow it. An inherited
+# `forbid` could not be lowered. `tests/lints.rs` holds the two alike.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+cast_possible_wrap = "warn"
+missing_errors_doc = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+
+[dependencies]
+futures.workspace = true
+gpui-kit.workspace = true
+helmsmith-center-host.workspace = true
+helmsmith-theme.workspace = true
+# The window a host is attached to.
+raw-window-handle.workspace = true
+# A page's request for its menu.
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wry.workspace = true
+
+[dev-dependencies]
+# The tests of a document page's boot.
+helmsmith-protocol.workspace = true
+# The bare window's dock takes a tab dropped over a page as the app's does.
+helmsmith-desktop.workspace = true
+helmsmith-test-support.workspace = true
+tempfile.workspace = true
+toml.workspace = true

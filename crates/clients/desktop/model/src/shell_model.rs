@@ -22,6 +22,7 @@ use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::skill_packs::SkillPacks;
 use helmsmith_runtime_ssh::PathInUse;
 
+use super::center_tabs::{CenterTab, DocumentId};
 use super::connection::Connection;
 
 /// The shell's state that view models read. Holds open agents only.
@@ -30,8 +31,8 @@ pub struct ShellCore {
     agents: Vec<Agent>,
     repos: Vec<Repo>,
     selected: Option<AgentId>,
-    tabs: Vec<AgentId>,
-    active_tab: Option<AgentId>,
+    tabs: Vec<CenterTab>,
+    active_tab: Option<CenterTab>,
     connection: Connection,
     last_seq: Option<u64>,
     intents: Vec<Intent>,
@@ -78,12 +79,17 @@ impl ShellCore {
         self.selected
     }
 
-    pub fn tabs(&self) -> &[AgentId] {
+    pub fn tabs(&self) -> &[CenterTab] {
         &self.tabs
     }
 
-    pub fn active_tab(&self) -> Option<AgentId> {
+    pub fn active_tab(&self) -> Option<CenterTab> {
         self.active_tab
+    }
+
+    /// The agent of the active tab.
+    pub fn active_agent(&self) -> Option<AgentId> {
+        self.active_tab.map(CenterTab::agent)
     }
 
     pub fn connection(&self) -> Connection {
@@ -200,9 +206,9 @@ impl ShellCore {
 /// Work for the view layer after an action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    OpenCenterTab(AgentId),
-    CloseCenterTab(AgentId),
-    FocusCenterTab(AgentId),
+    OpenCenterTab(CenterTab),
+    CloseCenterTab(CenterTab),
+    FocusCenterTab(CenterTab),
     UpdateTabAccent(AgentId),
 }
 
@@ -250,15 +256,40 @@ impl ShellCore {
     pub fn open_tab(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
         if self.has_agent(id) {
             self.selected = Some(id);
-            if self.tabs.contains(&id) {
-                effects.push(Effect::FocusCenterTab(id));
+            let tab = CenterTab::Chat(id);
+            if self.tabs.contains(&tab) {
+                effects.push(Effect::FocusCenterTab(tab));
             } else {
-                self.tabs.push(id);
-                effects.push(Effect::OpenCenterTab(id));
+                self.tabs.push(tab);
+                effects.push(Effect::OpenCenterTab(tab));
             }
-            self.active_tab = Some(id);
+            self.active_tab = Some(tab);
         }
         self.has_agent(id)
+    }
+
+    /// Opens document tab `id` of agent `agent`, or shows it when it is open, and selects
+    /// the agent, as the tabs opened it (`Action::DocumentOpened`); nothing for an agent the
+    /// model does not have.
+    pub fn open_document(
+        &mut self,
+        agent: AgentId,
+        id: DocumentId,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        if !self.has_agent(agent) {
+            return false;
+        }
+        self.selected = Some(agent);
+        let tab = CenterTab::Document { agent, id };
+        if self.tabs.contains(&tab) {
+            effects.push(Effect::FocusCenterTab(tab));
+        } else {
+            self.tabs.push(tab);
+            effects.push(Effect::OpenCenterTab(tab));
+        }
+        self.active_tab = Some(tab);
+        true
     }
 
     /// Adds `repo`, or replaces the repository of its id.
@@ -432,7 +463,7 @@ impl ShellCore {
                     Some(existing) => {
                         let recolored = existing.color != agent.color;
                         *existing = agent;
-                        if recolored && self.tabs.contains(&id) {
+                        if recolored && self.tabs.iter().any(|tab| tab.agent() == id) {
                             effects.push(Effect::UpdateTabAccent(id));
                         }
                         true
@@ -524,12 +555,14 @@ impl ShellCore {
         let old_active = self
             .active_tab
             .and_then(|a| old.iter().position(|t| *t == a));
-        let (kept, gone): (Vec<AgentId>, Vec<AgentId>) =
-            old.iter().copied().partition(|id| self.has_agent(*id));
-        effects.extend(gone.iter().map(|id| Effect::CloseCenterTab(*id)));
+        let (kept, gone): (Vec<CenterTab>, Vec<CenterTab>) = old
+            .iter()
+            .copied()
+            .partition(|tab| self.has_agent(tab.agent()));
+        effects.extend(gone.iter().map(|tab| Effect::CloseCenterTab(*tab)));
         if let Some(at) = old_active {
             if !kept.contains(&old[at]) {
-                let survives = |id: &&AgentId| kept.contains(id);
+                let survives = |tab: &&CenterTab| kept.contains(tab);
                 let next = old[..at]
                     .iter()
                     .rev()
@@ -547,11 +580,19 @@ impl ShellCore {
         self.agents.iter().any(|a| a.id == id)
     }
 
-    /// Removes agent `id` and its tab; returns whether the model had it.
+    /// Removes agent `id` and every tab of it; returns whether the model had it.
     fn remove_agent(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
         let had = self.has_agent(id);
         self.agents.retain(|a| a.id != id);
-        self.close_tab(id, effects);
+        let tabs: Vec<CenterTab> = self
+            .tabs
+            .iter()
+            .copied()
+            .filter(|tab| tab.agent() == id)
+            .collect();
+        for tab in tabs {
+            self.close_tab(tab, effects);
+        }
         self.fix_selection();
         had
     }
@@ -562,9 +603,9 @@ impl ShellCore {
         }
     }
 
-    /// Closes `id`'s tab if open; returns whether it was. When it was
+    /// Closes tab `id` if open; returns whether it was. When it was
     /// active, the tab before it (else the one after) becomes active.
-    pub fn close_tab(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
+    pub fn close_tab(&mut self, id: CenterTab, effects: &mut Vec<Effect>) -> bool {
         let Some(index) = self.tabs.iter().position(|t| *t == id) else {
             return false;
         };
@@ -582,7 +623,7 @@ impl ShellCore {
 
     /// The tab that takes over from a removed one that sat at `index`: the
     /// one before it, else the one after.
-    fn neighbour(&self, index: usize) -> Option<AgentId> {
+    fn neighbour(&self, index: usize) -> Option<CenterTab> {
         index
             .checked_sub(1)
             .and_then(|i| self.tabs.get(i))
@@ -597,8 +638,8 @@ impl ShellCore {
     /// neighbour as for a close.
     pub fn revert_open(
         &mut self,
-        id: AgentId,
-        active: Option<AgentId>,
+        id: CenterTab,
+        active: Option<CenterTab>,
         selected: Option<AgentId>,
         effects: &mut Vec<Effect>,
     ) {

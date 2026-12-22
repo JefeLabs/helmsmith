@@ -848,6 +848,115 @@ pub async fn tracked_changes(
     Ok(parse_tracked(&name_status.stdout, &numstat.stdout))
 }
 
+/// What an entry of a commit's tree is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeEntryKind {
+    File,
+    Link,
+    Submodule,
+    Folder,
+}
+
+/// One entry of a commit's tree: what it is, its object's id, and a file's size in bytes (0
+/// for anything else).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeEntry {
+    pub kind: TreeEntryKind,
+    pub id: String,
+    pub size: u64,
+}
+
+/// What `path`, from the repository's top, names in commit (or tree) `start` of `folder`'s
+/// repository: `git ls-tree -z -l --full-tree`, with literal pathspecs, so `*` or `:(` in a
+/// path names itself. `None` when it names nothing. git never looks for a repository above
+/// `folder` ([`read_only`]), and `content` says how the copy's content is treated
+/// ([`ContentGit`]).
+///
+/// # Errors
+///
+/// `UnsafeArgument` for a `start` that starts with `-`; otherwise as [`start_of`].
+pub async fn entry_at(
+    folder: &Path,
+    start: &str,
+    path: &str,
+    content: &ContentGit,
+) -> Result<Option<TreeEntry>, GitError> {
+    refuse_option_like(start)?;
+    let guard = content.guard(folder, folder).await?;
+    let ran = read_only(
+        folder,
+        guard.as_ref(),
+        &[
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            "-l",
+            "--full-tree",
+            start,
+            "--",
+            path,
+        ],
+    )
+    .await?;
+    ran.ok()?;
+    let found = records(&ran.stdout).find_map(|record| tree_entry(record, path));
+    Ok(found)
+}
+
+/// One record of `ls-tree -z -l`, `<mode> <type> <id> <size>\t<path>`, when its path is
+/// `path`.
+fn tree_entry(record: &[u8], path: &str) -> Option<TreeEntry> {
+    let tab = record.iter().position(|b| *b == b'\t')?;
+    if &record[tab + 1..] != path.as_bytes() {
+        return None;
+    }
+    let head = std::str::from_utf8(&record[..tab]).ok()?;
+    let mut fields = head.split_whitespace();
+    let (mode, _, id, size) = (
+        fields.next()?,
+        fields.next()?,
+        fields.next()?,
+        fields.next()?,
+    );
+    let kind = match mode {
+        "100644" | "100755" => TreeEntryKind::File,
+        "120000" => TreeEntryKind::Link,
+        "160000" => TreeEntryKind::Submodule,
+        "040000" => TreeEntryKind::Folder,
+        _ => return None,
+    };
+    Some(TreeEntry {
+        kind,
+        id: id.to_owned(),
+        size: size.parse().unwrap_or(0),
+    })
+}
+
+/// At most `max_bytes` of blob `id` of `folder`'s repository (`git cat-file blob`, which runs
+/// no filter and no text conversion), its git run as [`read_only`] runs one.
+///
+/// # Errors
+///
+/// `UnsafeArgument` for an `id` that starts with `-`; otherwise as [`start_of`].
+pub async fn blob_at(
+    folder: &Path,
+    id: &str,
+    max_bytes: u64,
+    content: &ContentGit,
+) -> Result<Vec<u8>, GitError> {
+    refuse_option_like(id)?;
+    let guard = content.guard(folder, folder).await?;
+    let mut cmd = guarded_command(folder, guard.as_ref(), &["cat-file", "blob", id]);
+    stop_above(&mut cmd, folder);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    let ran = match run(cmd, local_timeout(), None, max_bytes).await {
+        Ok(ran) => ran,
+        Err(e) => return Err(not_started_in(folder, e).await),
+    };
+    ran.ok()?;
+    Ok(ran.stdout)
+}
+
 /// The files in `folder` that are neither tracked nor ignored (`git ls-files --others
 /// --exclude-standard -z`), each relative to it; a repository of its own inside it is one
 /// path, ending in `/`. A path that is not UTF-8 is left out. `content` says how the copy's

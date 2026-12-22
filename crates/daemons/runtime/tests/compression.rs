@@ -312,22 +312,101 @@ async fn events_websocket_upgrade_is_not_compressed_when_accept_encoding_is_sent
     assert_eq!(decoded["seq"], published.seq);
 }
 
+/// Posts `body` to `path` on `addr` over TCP and checks the stream: its first
+/// event (`first`) arrives well within the 400 ms the turn's first event
+/// waits, its head names `text/event-stream` and no `Content-Encoding`. The
+/// whole stream, read to its end.
+async fn sse_over_tcp(addr: std::net::SocketAddr, path: &str, body: &str, first: &str) -> String {
+    let mut stream = TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|e| panic!("no connection to the daemon: {e}"));
+    let req = format!(
+        "POST {path} HTTP/1.1\r\n\
+         Host: 127.0.0.1:{}\r\n\
+         Authorization: Bearer {TOKEN}\r\n\
+         Accept-Encoding: gzip, zstd\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n\
+         {body}",
+        addr.port(),
+        body.len()
+    );
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .unwrap_or_else(|e| panic!("the request was not written: {e}"));
+
+    // Read headers and initial SSE chunk well within the 400 ms turn delay.
+    let mut buf = Vec::new();
+    let mut tmp_buf = [0u8; 4096];
+    let started = Instant::now();
+    loop {
+        let n = tokio::time::timeout(Duration::from_millis(200), stream.read(&mut tmp_buf))
+            .await
+            .unwrap_or_else(|_| panic!("initial SSE response must not be buffered"))
+            .unwrap_or_else(|e| panic!("the stream did not read: {e}"));
+        assert!(n > 0, "stream closed before initial SSE chunk");
+        buf.extend_from_slice(&tmp_buf[..n]);
+        let text = String::from_utf8_lossy(&buf);
+        if text.contains(first) {
+            break;
+        }
+    }
+    assert!(
+        started.elapsed() < Duration::from_millis(350),
+        "initial SSE chunk arrived too late ({:?}), likely buffered",
+        started.elapsed()
+    );
+
+    let head_end = String::from_utf8_lossy(&buf)
+        .find("\r\n\r\n")
+        .unwrap_or_else(|| panic!("the response has no head"));
+    let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+    assert!(head.starts_with("http/1.1 200 ok"), "{head}");
+    assert!(head.contains("content-type: text/event-stream"), "{head}");
+    assert!(
+        !head.contains("content-encoding:"),
+        "SSE response must not set Content-Encoding: {head}"
+    );
+
+    // Drain remainder of stream until EOF.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let n = stream
+                .read(&mut tmp_buf)
+                .await
+                .unwrap_or_else(|e| panic!("the stream did not read: {e}"));
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp_buf[..n]);
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("SSE stream did not finish"));
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 #[tokio::test]
 async fn chat_sse_stream_is_uncompressed_and_unbuffered_over_tcp() {
     let tmp = TempDir::new().unwrap();
-    let harness = FakeHarness::scripted(vec![vec![
-        HarnessEvent::AssistantText {
-            text: "Hello".into(),
-        },
-        HarnessEvent::TurnCompleted {
-            session_id: "s1".into(),
-            is_error: false,
-            result_text: None,
-        },
-    ]])
-    // Delay each harness event by 400 ms so initial `start` / `start-step` SSE
-    // chunks MUST arrive immediately before the turn finishes.
-    .with_delay(Duration::from_millis(400));
+    let turn = || {
+        vec![
+            HarnessEvent::AssistantText {
+                text: "Hello".into(),
+            },
+            HarnessEvent::TurnCompleted {
+                session_id: "s1".into(),
+                is_error: false,
+                result_text: None,
+            },
+        ]
+    };
+    // Delay each harness event by 400 ms so the initial SSE chunks MUST
+    // arrive before the turn finishes. Two turns: one for each route.
+    let harness =
+        FakeHarness::scripted(vec![turn(), turn()]).with_delay(Duration::from_millis(400));
 
     let state = build_state(&tmp, harness).await;
     let repo_dir = tmp.path().join("chat-repo");
@@ -345,68 +424,28 @@ async fn chat_sse_stream_is_uncompressed_and_unbuffered_over_tcp() {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let body = json!({ "text": "hello" }).to_string();
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    let req = format!(
-        "POST /v1/agents/{}/chat HTTP/1.1\r\n\
-         Host: 127.0.0.1:{}\r\n\
-         Authorization: Bearer {TOKEN}\r\n\
-         Accept-Encoding: gzip, zstd\r\n\
-         Content-Type: application/json\r\n\
-         Content-Length: {}\r\n\
-         Connection: close\r\n\r\n\
-         {body}",
-        agent.id,
-        addr.port(),
-        body.len()
-    );
-    stream.write_all(req.as_bytes()).await.unwrap();
-
-    // Read headers and initial SSE chunk well within the 400 ms turn delay.
-    let mut buf = Vec::new();
-    let mut tmp_buf = [0u8; 4096];
-    let started = Instant::now();
-    loop {
-        let n = tokio::time::timeout(Duration::from_millis(200), stream.read(&mut tmp_buf))
-            .await
-            .expect("initial SSE response must not be buffered")
-            .unwrap();
-        assert!(n > 0, "stream closed before initial SSE chunk");
-        buf.extend_from_slice(&tmp_buf[..n]);
-        let text = String::from_utf8_lossy(&buf);
-        if text.contains("data: {\"type\":\"start\"") {
-            break;
-        }
-    }
-    assert!(
-        started.elapsed() < Duration::from_millis(350),
-        "initial SSE chunk arrived too late ({:?}), likely buffered",
-        started.elapsed()
-    );
-
-    let head_end = String::from_utf8_lossy(&buf).find("\r\n\r\n").unwrap();
-    let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
-    assert!(head.starts_with("http/1.1 200 ok"), "{head}");
-    assert!(head.contains("content-type: text/event-stream"), "{head}");
-    assert!(
-        !head.contains("content-encoding:"),
-        "SSE response must not set Content-Encoding: {head}"
-    );
-
-    // Drain remainder of stream until EOF and confirm full transcript is plaintext SSE.
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let n = stream.read(&mut tmp_buf).await.unwrap();
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&tmp_buf[..n]);
-        }
-    })
-    .await
-    .expect("SSE stream did not finish");
-
-    let full = String::from_utf8_lossy(&buf);
+    let path = format!("/v1/agents/{}/chat", agent.id);
+    let full = sse_over_tcp(addr, &path, &body, "data: {\"type\":\"start\"").await;
     assert!(full.contains("data: [DONE]\n\n"), "{full}");
+    assert!(full.contains("\"delta\":\"Hello\""), "{full}");
+
+    // The AG-UI route: `text/event-stream` with no AI SDK header, skipped by
+    // its media type alone.
+    let body = json!({
+        "threadId": agent.id.to_string(),
+        "runId": "run-1",
+        "messages": [{"id": "u1", "role": "user", "content": "hello"}]
+    })
+    .to_string();
+    let path = format!("/v1/agents/{}/chat/ag-ui", agent.id);
+    let full = sse_over_tcp(addr, &path, &body, "RUN_STARTED").await;
+    assert!(
+        !full
+            .to_ascii_lowercase()
+            .contains("x-vercel-ai-ui-message-stream"),
+        "{full}"
+    );
+    assert!(full.contains("\"type\":\"RUN_FINISHED\""), "{full}");
     assert!(full.contains("\"delta\":\"Hello\""), "{full}");
 }
 

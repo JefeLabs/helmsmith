@@ -404,7 +404,7 @@ mod tests {
        "installable": true, "install_url": null,
        "message": "This daemon cannot run agy yet.", "checked_at": "2026-11-29T10:00:00Z",
        "hold": null, "modes": ["agent"],
-       "models": [{"id": "gemini-4-carbon-medium", "label": "Gemini 4 Carbon (Medium)", "note": null}],
+       "models": [{"id": "gemini-4-carbon-medium", "label": "Gemini Carbon (Medium)", "note": null}],
        "efforts": [],
        "sign_in_variables": ["AGY_ADC_AUTH", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
        "sign_in_folder": null},

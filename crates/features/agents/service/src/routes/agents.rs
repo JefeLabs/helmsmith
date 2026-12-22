@@ -9,20 +9,22 @@ use axum::http::{header, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use helmsmith_chat_adapters::ag_ui::AgUi;
+use helmsmith_chat_adapters::ai_sdk::{AiSdk, STREAM_HEADER};
+use helmsmith_chat_adapters::{ChatEncoder, Flow, FrameView};
 use helmsmith_protocol::agent::{
-    Agent, AgentPatch, AgentState, ChatMessage, CloseAgentRequest, CreateAgentRequest,
-    DeliverAnswer, ListAgentsQuery, ListMessagesQuery, SendMessageRequest, TurnMode,
+    Agent, AgentPatch, ChatMessage, CloseAgentRequest, CreateAgentRequest, DeliverAnswer,
+    ListAgentsQuery, ListMessagesQuery, SendMessageRequest, TurnMode,
 };
-use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::chat::{AgUiRunInput, ByeReason, TurnError, TurnOutcome};
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::agent_files::AgentIntents;
 use crate::rows::agents::AgentRows;
 use crate::rows::messages::MessageRows;
-use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
 use crate::{AgentService, ServiceError};
-use helmsmith_kernel::events::{DeltaHub, DeltaItem, DeltaRx, EventBus, TurnDelta};
+use helmsmith_kernel::events::{DeltaHub, DeltaRx, EventBus, TurnDelta};
 use helmsmith_kernel::http::{
     agent_id, detached, json_body, not_found, parse_cursor, query, ApiBytes, ApiError, ApiPath,
     CursorKey, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_MESSAGE_LIMIT,
@@ -55,6 +57,7 @@ pub fn routes(state: AgentRoutes) -> Router {
         )
         .route("/v1/agents/{id}/messages/{seq}", get(get_message))
         .route("/v1/agents/{id}/chat", post(chat))
+        .route("/v1/agents/{id}/chat/ag-ui", post(ag_ui_chat))
         .with_state(state)
 }
 
@@ -206,9 +209,10 @@ pub(super) fn message_body(body: &Bytes) -> Result<(String, TurnMode), ApiError>
 
 /// Sends a message and streams the reply as an AI SDK UI message stream.
 ///
-/// The stream only observes the event bus; the turn runs in the service's own
-/// task, so dropping the response never cancels it. Subscribing happens before
-/// `send_message` so no delta is missed.
+/// The stream only reads the agent's hub, which carries the turn's frames in
+/// the order they happened; the turn runs in the service's own task, so
+/// dropping the response never cancels it. Subscribing happens before
+/// `send_message` so no frame is missed.
 pub(super) async fn chat(
     State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
@@ -216,11 +220,6 @@ pub(super) async fn chat(
 ) -> Result<Response, ApiError> {
     let id = agent_id(&id)?;
     let (text, mode) = message_body(&body)?;
-    // `subscribe(None)` cannot fail (only resuming with `since` can).
-    let sub = s
-        .bus
-        .subscribe(None)
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
     let deltas = s.deltas.subscribe(id);
     let svc = s.service.clone();
     let msg = detached(&s.tasks, async move {
@@ -231,7 +230,6 @@ pub(super) async fn chat(
     let stream = chat_stream(ChatStream::new(
         id,
         msg.id,
-        sub.live,
         deltas,
         Box::new(move || svc.turn_in_flight(id)),
     ));
@@ -249,232 +247,158 @@ pub(super) async fn chat(
         .into_response())
 }
 
+/// `POST /v1/agents/{id}/chat/ag-ui`: sends the last message of an AG-UI
+/// run's input, in its mode, and streams the turn as that run's AG-UI 1.0
+/// events. The input is read for its text and mode alone
+/// ([`AgUiRunInput::text_and_mode`]); a refusal is a 400 before any stream,
+/// as `/chat`'s errors are. As `/chat`, it subscribes to the hub before it
+/// sends, and dropping the response never cancels the turn. A client sends
+/// only its last message: the history is the agent's own, and a body over
+/// 1 MiB is refused (the AG-UI adapter's guide, `helmsmith_chat_adapters::ag_ui`).
+pub(super) async fn ag_ui_chat(
+    State(s): State<AgentRoutes>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Response, ApiError> {
+    let id = agent_id(&id)?;
+    let input: AgUiRunInput = json_body(&body)?;
+    let (text, mode) = input
+        .text_and_mode(id)
+        .map_err(|refusal| ApiError::new(StatusCode::BAD_REQUEST, refusal.code, refusal.message))?;
+    let deltas = s.deltas.subscribe(id);
+    let svc = s.service.clone();
+    let msg = detached(&s.tasks, async move {
+        svc.send_message_as(id, text, mode).await
+    })
+    .await?;
+    let svc = s.service;
+    let encoder = AgUi::new(&id.to_string(), &input.run_id);
+    let stream = chat_stream(ChatStream::with_encoder(
+        id,
+        msg.id,
+        deltas,
+        Box::new(move || svc.turn_in_flight(id)),
+        Box::new(encoder),
+    ));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
+}
+
 pub(super) const KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub(super) const KEEP_ALIVE_SSE: &str = ": keep-alive\n\n";
 
-/// The most bytes one `text-delta` or `reasoning-delta` carries: a longer
-/// text is sent as several of the same id, each cut at a character's
-/// boundary.
-pub(super) const DELTA_MAX: usize = 64 * 1024;
-
-/// What a chat stream has open: a text or a thought, by its row's id.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Open {
-    Text(MessageId),
-    Thought(MessageId),
-}
-
-/// Observes the event bus and per-agent delta hub for one chat turn and yields SSE strings.
+/// Reads the agent's hub for one chat turn and hands each frame of that
+/// turn to its encoder, which gives the SSE strings.
 pub(super) struct ChatStream {
     agent: AgentId,
-    live: broadcast::Receiver<Event>,
     deltas: DeltaRx,
-    deltas_closed: bool,
     in_flight: Box<dyn Fn() -> bool + Send>,
     pub(super) pending: VecDeque<String>,
-    open: Option<Open>,
-    /// Id of the user message that started this turn. Events of this agent
-    /// published before it were published by an earlier turn (it publishes
-    /// everything before releasing the agent, and our message is appended
-    /// after our reservation), so they are ignored until it is seen.
+    encoder: Box<dyn ChatEncoder + Send>,
+    /// Id of the user message that started this turn: only the frames of
+    /// this turn are read.
     fence: MessageId,
-    fenced: bool,
     finished: bool,
 }
 
 impl ChatStream {
+    /// The stream of the turn `fence` of `agent`, its frames encoded as the
+    /// AI SDK stream.
     pub(super) fn new(
         agent: AgentId,
         fence: MessageId,
-        live: broadcast::Receiver<Event>,
         deltas: DeltaRx,
         in_flight: Box<dyn Fn() -> bool + Send>,
     ) -> Self {
-        let mut me = Self {
+        let message_id = uuid::Uuid::new_v4().to_string();
+        Self::with_encoder(
             agent,
-            live,
-            deltas,
-            deltas_closed: false,
-            in_flight,
-            pending: VecDeque::new(),
-            open: None,
             fence,
-            fenced: false,
+            deltas,
+            in_flight,
+            Box::new(AiSdk::new(&message_id)),
+        )
+    }
+
+    /// The stream of the turn `fence` of `agent`, its frames encoded by
+    /// `encoder`, which has given what the stream begins with.
+    pub(super) fn with_encoder(
+        agent: AgentId,
+        fence: MessageId,
+        deltas: DeltaRx,
+        in_flight: Box<dyn Fn() -> bool + Send>,
+        mut encoder: Box<dyn ChatEncoder + Send>,
+    ) -> Self {
+        let mut opened = Vec::new();
+        encoder.open(&mut opened);
+        Self {
+            agent,
+            deltas,
+            in_flight,
+            pending: opened.into(),
+            encoder,
+            fence,
             finished: false,
-        };
-        me.push(&Chunk::Start {
-            message_id: uuid::Uuid::new_v4().to_string(),
-        });
-        me.push(&Chunk::StartStep);
-        me
-    }
-
-    fn push(&mut self, chunk: &Chunk) {
-        self.pending.push_back(chunk.to_sse());
-    }
-
-    fn finish(&mut self, error: Option<&str>) {
-        self.end_open();
-        if let Some(error) = error {
-            self.push(&Chunk::Error {
-                error_text: error.into(),
-            });
-        }
-        self.push(&Chunk::FinishStep);
-        self.push(&Chunk::Finish);
-        self.pending.push_back(DONE_SSE.to_string());
-        self.finished = true;
-    }
-
-    /// Ends the text or thought that is open, if one is.
-    fn end_open(&mut self) {
-        match self.open.take() {
-            Some(Open::Text(id)) => self.push(&Chunk::TextEnd { id: id.to_string() }),
-            Some(Open::Thought(id)) => self.push(&Chunk::ReasoningEnd { id: id.to_string() }),
-            None => {}
         }
     }
 
-    /// Opens `open`, ending what else is open; nothing when it is open.
-    fn open(&mut self, open: Open) {
-        if self.open == Some(open) {
+    /// Hands `frame` to the encoder; the stream is finished once the
+    /// encoder says so.
+    fn encode(&mut self, frame: &FrameView<'_>) {
+        if self.finished {
             return;
         }
-        self.end_open();
-        match open {
-            Open::Text(id) => self.push(&Chunk::TextStart { id: id.to_string() }),
-            Open::Thought(id) => self.push(&Chunk::ReasoningStart { id: id.to_string() }),
-        }
-        self.open = Some(open);
+        let mut out = Vec::new();
+        let flow = self.encoder.frame(frame, &mut out);
+        self.pending.extend(out);
+        self.finished = flow == Flow::Done;
     }
 
-    /// More of the text or thought `open`, opened first if it is not.
-    fn delta(&mut self, open: Open, text: &str) {
-        if text.is_empty() {
+    fn on_delta(&mut self, delta: &TurnDelta) {
+        if delta.agent_id != self.agent || delta.turn != Some(self.fence) {
             return;
         }
-        self.open(open);
-        for piece in pieces(text) {
-            let chunk = match open {
-                Open::Text(id) => Chunk::TextDelta {
-                    id: id.to_string(),
-                    delta: piece.to_owned(),
-                },
-                Open::Thought(id) => Chunk::ReasoningDelta {
-                    id: id.to_string(),
-                    delta: piece.to_owned(),
-                },
-            };
-            self.push(&chunk);
-        }
+        self.encode(&FrameView::of(&delta.frame));
     }
 
-    /// A part row; one with no kind or no part sends nothing. A new card
-    /// (`rev` 0) ends what is open first; a change of one written while a
-    /// text or a thought is open leaves it open, so its next delta goes on
-    /// under the same id.
-    fn part(&mut self, row: ChatMessage) {
-        let (Some(kind), Some(part)) = (row.kind, row.part) else {
-            return;
-        };
-        if row.rev == 0 {
-            self.end_open();
-        }
-        let data = PartData {
-            seq: row.seq,
-            rev: row.rev,
-            kind,
-            part,
-        };
-        self.push(&Chunk::DataPart {
-            id: row.id.to_string(),
-            data,
+    /// The route's own goodbye: the hub lagged or closed under the stream.
+    /// A close does not come while the stream is open: the `in_flight`
+    /// check holds the service, and so the hub. A daemon that stops ends the
+    /// turn instead, which ends the stream `failed`; a `closing` goodbye
+    /// needs a writer of its own on the hub.
+    fn bye(&mut self, reason: ByeReason) {
+        self.encode(&FrameView::Bye { reason });
+    }
+
+    /// The turn is gone with no end on the hub: it ends as a failed one.
+    fn vanished(&mut self) {
+        let error = TurnError::turn_failed();
+        let turn = self.fence.to_string();
+        self.encode(&FrameView::TurnEnded {
+            turn: turn.into(),
+            outcome: TurnOutcome::Failed,
+            error: Some(&error),
         });
     }
 
-    fn on_delta(&mut self, delta: TurnDelta) {
-        if delta.agent_id != self.agent || delta.message_id != self.fence {
-            return;
-        }
-        match delta.item {
-            DeltaItem::Text { id, text } => self.delta(Open::Text(id), &text),
-            DeltaItem::ThoughtStarted { id } => self.open(Open::Thought(id)),
-            DeltaItem::Thought { id, text } => self.delta(Open::Thought(id), &text),
-            DeltaItem::ThoughtTokens { id, estimated } => self.push(&Chunk::DataThinking {
-                id: id.to_string(),
-                data: ThinkingData {
-                    estimated_tokens: estimated,
-                },
-                transient: true,
-            }),
-            DeltaItem::Ended { id } => {
-                if matches!(self.open, Some(Open::Text(open) | Open::Thought(open)) if open == id) {
-                    self.end_open();
-                }
-            }
-            DeltaItem::Part(row) => self.part(*row),
-        }
-    }
-
+    /// Reads every frame already on the hub, until the stream finishes.
     fn drain_deltas(&mut self) {
-        loop {
+        while !self.finished {
             match self.deltas.try_recv() {
-                Ok(delta) => self.on_delta(delta),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                    self.finish(Some(LAGGED));
-                    return;
-                }
-                Err(_) => return,
+                Ok(delta) => self.on_delta(&delta),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => self.bye(ByeReason::Lagged),
+                Err(broadcast::error::TryRecvError::Closed) => self.bye(ByeReason::Closing),
+                Err(broadcast::error::TryRecvError::Empty) => return,
             }
         }
     }
-
-    fn on_event(&mut self, event: Event) {
-        match event.kind {
-            EventKind::MessageAppended(m) if m.agent_id == self.agent && m.id == self.fence => {
-                self.fenced = true;
-            }
-            _ if !self.fenced => {}
-            EventKind::AgentUpdated(agent) if agent.id == self.agent => match agent.state {
-                AgentState::Done => {
-                    self.drain_deltas();
-                    if !self.finished {
-                        self.finish(None);
-                    }
-                }
-                AgentState::Dead => {
-                    self.drain_deltas();
-                    if !self.finished {
-                        self.finish(Some(STOPPED));
-                    }
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
 }
-
-/// `text` in pieces of at most [`DELTA_MAX`] bytes, each cut at a
-/// character's boundary.
-fn pieces(mut text: &str) -> impl Iterator<Item = &str> {
-    std::iter::from_fn(move || {
-        if text.is_empty() {
-            return None;
-        }
-        let mut end = text.len().min(DELTA_MAX);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        let (piece, rest) = text.split_at(end);
-        text = rest;
-        Some(piece)
-    })
-}
-
-pub(super) const LAGGED: &str =
-    "The stream fell behind; the full reply will appear when the agent finishes.";
-pub(super) const STOPPED: &str = "The agent stopped unexpectedly.";
 
 pub(super) fn chat_stream(
     state: ChatStream,
@@ -490,45 +414,22 @@ pub(super) fn chat_stream(
                 return None;
             }
             tokio::select! {
-                received = st.live.recv() => match received {
-                    Ok(event) => st.on_event(event),
-                    Err(RecvError::Lagged(_)) => st.finish(Some(LAGGED)),
-                    Err(RecvError::Closed) => st.finish(Some("The event stream closed.")),
-                },
-                received = async {
-                    if st.deltas_closed {
-                        std::future::pending().await
-                    } else {
-                        st.deltas.recv().await
-                    }
-                } => match received {
-                    Ok(delta) => st.on_delta(delta),
-                    Err(RecvError::Lagged(_)) => st.finish(Some(LAGGED)),
-                    Err(RecvError::Closed) => {
-                        st.deltas_closed = true;
-                    }
+                received = st.deltas.recv() => match received {
+                    Ok(delta) => st.on_delta(&delta),
+                    Err(RecvError::Lagged(_)) => st.bye(ByeReason::Lagged),
+                    Err(RecvError::Closed) => st.bye(ByeReason::Closing),
                 },
                 _ = tick.tick() => {
-                    // Safety net: a turn that ended without a terminal event
-                    // must not leave the stream open forever. Check the turn
-                    // first, then drain what is already queued, so a turn
+                    // Safety net: a turn that ended without its end on the
+                    // hub must not leave the stream open forever. Check the
+                    // turn first, then drain what is already queued: a turn's
+                    // end is on the hub before its slot is free, so a turn
                     // that finished is never mislabeled.
                     if (st.in_flight)() {
                         st.pending.push_back(KEEP_ALIVE_SSE.to_string());
                     } else {
                         st.drain_deltas();
-                        while !st.finished {
-                            match st.live.try_recv() {
-                                Ok(event) => st.on_event(event),
-                                Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                                    st.finish(Some(LAGGED));
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                        if !st.finished {
-                            st.finish(Some(STOPPED));
-                        }
+                        st.vanished();
                     }
                 }
             }

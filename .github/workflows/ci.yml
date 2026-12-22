@@ -1,12 +1,14 @@
 # Continuous Integration — runs on every push to main and on every
 # pull request targeting main.
 #
-# Two parallel jobs split by toolchain:
+# Three parallel jobs split by toolchain:
 #
 #   - js: pnpm + Vitest + Biome + TypeScript
 #         Covers every workspace package — platform/ and apps/ — via recursive pnpm
 #         commands (which resolve packages from the workspace, so newly
 #         merged toolbox apps are covered automatically).
+#   - web: npm + Vitest + TypeScript for web/, the app's web client.
+#         web/ is not a pnpm workspace package, so the js job never reaches it.
 #   - controlplane: Maven + JDK 21
 #         Covers the Spring Boot Modulith controlplane.
 #
@@ -146,6 +148,44 @@ jobs:
         # network, no model. `pnpm -r test` above is unit-only for pritty.
         if: ${{ !cancelled() }}
         run: pnpm --filter @helmsmith/pritty test:e2e
+
+  # ── The app's web client — web/ ───────────────────────────────────────
+  #
+  # web/ is not a pnpm workspace package (it keeps its own npm lockfile), so
+  # the js job's recursive commands never reach it. Its tests read the
+  # daemon's golden streams through the real `ai` package, so a change to
+  # the daemon's chat stream that the SDK would refuse fails here.
+  web:
+    name: web — typecheck + vitest + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        # Install scripts are skipped: nothing in web/ needs one.
+        run: npm ci --ignore-scripts
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Vitest
+        run: npm test
+
+      - name: Build and check the bundle
+        run: npm run test:build
 
   # ── Java stack — controlplane ─────────────────────────────────────────
   #

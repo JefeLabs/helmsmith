@@ -47,7 +47,8 @@ pub async fn close_all_open(store: &Store) -> Result<(usize, usize), StoreError>
 
 /// The line a part's row holds as its `text`, read where a part cannot be
 /// drawn: `Bash: cargo test`, `Thought for 6 s`, `To-do: 3 of 7 done`,
-/// `Plan`, `Artifact: report.md`, or a notice's sentence.
+/// `Plan`, `Artifact: report.md`, a notice's sentence, an approval's title,
+/// the question asked, a flow step's name or an intent's title.
 pub fn plain_line(part: &Part) -> String {
     match part {
         Part::ToolCall(call) => tool_line(call),
@@ -63,6 +64,10 @@ pub fn plain_line(part: &Part) -> String {
         Part::Plan(_) => "Plan".to_owned(),
         Part::Artifact(link) => format!("Artifact: {}", link.name),
         Part::Notice(notice) => notice.title.clone(),
+        Part::Approval(approval) => approval.title.clone(),
+        Part::Ask(ask) => ask.question.clone(),
+        Part::Step(step) => step.step.clone(),
+        Part::Task(task) => task.title.clone(),
     }
 }
 
@@ -92,12 +97,19 @@ pub fn close(part: Part) -> Part {
 
 /// Whether the part's row stays open while its turn runs: a running tool
 /// call, the to-do list and an artifact do; a thought, a plan and a notice
-/// are done when written.
+/// are done when written. An approval, a question, a flow step and a task
+/// are not written by a turn.
 pub fn open_while_running(part: &Part) -> bool {
     match part {
         Part::ToolCall(call) => call.status.is_running(),
         Part::Todo(_) | Part::Artifact(_) => true,
-        Part::Thought(_) | Part::Plan(_) | Part::Notice(_) => false,
+        Part::Thought(_)
+        | Part::Plan(_)
+        | Part::Notice(_)
+        | Part::Approval(_)
+        | Part::Ask(_)
+        | Part::Step(_)
+        | Part::Task(_) => false,
     }
 }
 
@@ -183,7 +195,7 @@ mod tests {
     use helmsmith_protocol::parts::PartKind;
 
     use super::bound::{bound, text_item};
-    use super::fixtures::{call, file_patch, link, notice};
+    use super::fixtures::{approval, ask, call, file_patch, link, notice, step, task};
     use super::*;
     use crate::rows::agents::seeded;
     use crate::rows::messages::{stored_part_of, NewMessage};
@@ -308,6 +320,13 @@ mod tests {
         assert_eq!(plain_line(&Part::Plan(plan())), "Plan");
         assert_eq!(plain_line(&Part::Artifact(link())), "Artifact: report.md");
         assert_eq!(plain_line(&Part::Notice(notice())), "The branch is behind.");
+        assert_eq!(
+            plain_line(&Part::Approval(approval())),
+            "Merge octo/alpha#12"
+        );
+        assert_eq!(plain_line(&Part::Ask(ask())), "Which branch?");
+        assert_eq!(plain_line(&Part::Step(step())), "review");
+        assert_eq!(plain_line(&Part::Task(task())), "Add the export button");
     }
 
     #[test]
@@ -344,6 +363,15 @@ mod tests {
                 && !open_while_running(&Part::Notice(notice()))
         );
         assert!(!open_while_running(&thought_lasting(1)));
+        // None of these is written by a turn.
+        for part in [
+            Part::Approval(approval()),
+            Part::Ask(ask()),
+            Part::Step(step()),
+            Part::Task(task()),
+        ] {
+            assert!(!open_while_running(&part), "{part:?}");
+        }
     }
 
     /// A `tool_call` row of `agent` holding `part` as given.

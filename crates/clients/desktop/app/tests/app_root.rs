@@ -63,7 +63,7 @@ use helmsmith_desktop_app::app::limits_vm::NO_READINGS_TEXT;
 use helmsmith_desktop_app::app::link::{
     AssignError, DaemonPlace, LinkConfig, LinkError, LinkErrorKind, LinkFailure,
 };
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
 use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_desktop_app::app::secrets_vm::{RowTarget, NOT_SAID_YET_TEXT};
@@ -752,7 +752,7 @@ fn switching_closes_the_first_workspaces_tabs_and_never_reuses_an_id(cx: &mut Te
     });
     // The new shell numbers its tabs from 1 again, as the old one did.
     assert_eq!(
-        state.read_with(cx, |state, _| state.tab_id(venus.id)),
+        state.read_with(cx, |state, _| state.tab_id(CenterTab::Chat(venus.id))),
         Some(TabId(1))
     );
 
