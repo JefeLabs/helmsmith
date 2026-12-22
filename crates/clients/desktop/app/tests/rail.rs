@@ -14,6 +14,7 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::app_state::AppStateStore;
+use helmsmith_desktop_app::app::desktop_model::rail::AgentTool;
 use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
 use helmsmith_desktop_app::app::view_models::SettingsSection;
@@ -124,6 +125,26 @@ fn the_rail_lists_settings_then_intents(cx: &mut TestAppContext) {
             settings.bounds()
         );
     });
+}
+
+#[test]
+fn the_rail_lists_terminal_after_changed_files() {
+    let tools: Vec<RailEntry> = AgentTool::ALL.map(RailEntry::Agent).to_vec();
+    let at = |tool| {
+        tools
+            .iter()
+            .position(|entry| *entry == RailEntry::Agent(tool))
+    };
+    assert_eq!(
+        at(AgentTool::Terminal),
+        Some(at(AgentTool::ChangedFiles).unwrap_or(9) + 1)
+    );
+    let terminal = RailEntry::Agent(AgentTool::Terminal);
+    assert_eq!(terminal.label(), "Terminal");
+    assert_eq!(terminal.as_str(), "terminal");
+    assert_eq!(terminal.element_id(), "rail-terminal".into());
+    assert_eq!(RailEntry::parse("terminal"), Some(terminal));
+    assert!(AgentTool::Terminal.opens_a_tab());
 }
 
 #[gpui_kit::test]

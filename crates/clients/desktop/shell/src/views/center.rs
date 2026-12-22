@@ -16,7 +16,7 @@ use gpui_kit::{
 use helmsmith_center_host::PixelRect;
 
 use crate::model::CenterTab;
-use crate::registry::{CenterTabsFactory, DocumentTabs, Registry, TabKindInfo};
+use crate::registry::{CenterTabsFactory, DocumentTabs, Registry, TabKindInfo, TerminalTabs};
 use crate::shell_state::{report_center_bounds, ConnectionEvent, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
@@ -116,7 +116,16 @@ impl CenterPanel {
         ]);
         let focus = cx.focus_handle();
         let documents = registry.document_tabs_of();
-        let tabs = TabsArea::new(&services, focus.clone(), tabs, documents, window, cx);
+        let terminals = registry.terminal_tabs_of();
+        let tabs = TabsArea::new(
+            &services,
+            focus.clone(),
+            tabs,
+            documents,
+            terminals,
+            window,
+            cx,
+        );
         let mut this = Self {
             services,
             focus,
@@ -165,6 +174,11 @@ impl CenterPanel {
     /// Where the maker of document tabs is kept, as the registry gave it.
     pub fn document_tabs(&self) -> DocumentTabs {
         self.tabs.documents()
+    }
+
+    /// Where the terminal tabs are kept, as the registry gave it.
+    pub fn terminal_tabs(&self) -> TerminalTabs {
+        self.tabs.terminals()
     }
 
     /// The view of open tab `tab`.

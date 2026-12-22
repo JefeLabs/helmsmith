@@ -50,3 +50,5 @@ pub use helmsmith_programs_model::programs_vm;
 pub use helmsmith_repositories_model::{deliver_vm, hosts_vm, pull_request_vm};
 pub use helmsmith_secrets_model::secrets_vm;
 pub use helmsmith_sign_ins_model::sign_ins_vm;
+/// An agent's terminal tab.
+pub use helmsmith_terminals_desktop as terminals;

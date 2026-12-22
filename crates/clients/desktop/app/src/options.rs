@@ -27,6 +27,7 @@ use crate::app::shell::TabHostFactory;
 use crate::app::shell_state::{
     Clock, ConnectionInfoSource, Given, IsolationChosen, LinkFailureSource,
 };
+use crate::app::terminals::TerminalCommands;
 use crate::app::theme_adapter::SystemAppearanceSource;
 use crate::app::update::Updater;
 use helmsmith_theme::tokens::ThemeSet;
@@ -68,6 +69,8 @@ pub struct ShellOptions {
     pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     pub host_commands: Option<Rc<dyn HostCommands>>,
     pub sandbox_commands: Option<Rc<dyn SandboxCommands>>,
+    /// A terminal tab's commands (open, attach, close).
+    pub terminal_commands: Option<Rc<dyn TerminalCommands>>,
     pub notifier: Option<Rc<dyn Notifier>>,
     pub clock: Option<Clock>,
     /// The feedback draft's directory, capturer, file picker and frame hop.
@@ -115,6 +118,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             agent_tool_commands,
             host_commands,
             sandbox_commands,
+            terminal_commands,
             notifier,
             clock,
             feedback,
@@ -142,6 +146,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, agent_tool_commands);
         give(&mut given, host_commands);
         give(&mut given, sandbox_commands);
+        give(&mut given, terminal_commands);
         give(&mut given, feedback);
         Self {
             model,

@@ -38,6 +38,8 @@ pub use chat::{ReplyChunk, ReplyStream, REPLY_SILENCE};
 pub use events::EventStream;
 pub use feedback::FeedbackFile;
 pub use monitors::{AlertFilter, AlertStates, ShapeQuery};
+#[cfg(any(test, feature = "test-support"))]
+pub use terminals::{SentFrame, SentFrames};
 pub use terminals::{
     TerminalEvent, TerminalInput, TerminalOutput, TerminalSocket, TERMINAL_SILENCE,
 };

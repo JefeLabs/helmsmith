@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use helmsmith_desktop::settings::AppSettingsStore;
-use helmsmith_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
+use helmsmith_theme::state::{AppearanceSettings, OptionAsMeta, SidePaneText, ThemeChoice};
 
 fn names(dir: &std::path::Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
@@ -21,6 +21,7 @@ fn round_trip() {
         text_scale: 1.25,
         font: "mono".into(),
         side_pane_text: SidePaneText::Faint,
+        option_as_meta: OptionAsMeta::Right,
     };
     store.save(&s).unwrap();
     assert_eq!(store.load(), s);
@@ -282,4 +283,21 @@ mod runtime {
         assert!(runtime.set_system_appearance(Appearance::Dark).is_none());
         assert_eq!(runtime.state().theme, "smith-light");
     }
+}
+
+#[test]
+fn an_older_settings_file_has_option_as_meta_off_and_an_unknown_one_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = AppSettingsStore::new(dir.path());
+    let path = dir.path().join("app-settings.json");
+    std::fs::write(
+        &path,
+        r#"{"theme":"system","text_scale":1.0,"font":"system"}"#,
+    )
+    .unwrap();
+    assert_eq!(store.load().option_as_meta, OptionAsMeta::Off);
+    std::fs::write(&path, r#"{"option_as_meta":"middle"}"#).unwrap();
+    assert_eq!(store.load().option_as_meta, OptionAsMeta::Off);
+    std::fs::write(&path, r#"{"option_as_meta":"left"}"#).unwrap();
+    assert_eq!(store.load().option_as_meta, OptionAsMeta::Left);
 }

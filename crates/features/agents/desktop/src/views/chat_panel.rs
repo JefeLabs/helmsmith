@@ -1,7 +1,7 @@
 //! One open chat tab as a dock panel: the agent's chat with the agent bar above it, its own
 //! focus, and what it saves (`{"agent": "<uuid>"}` under the panel name `Chat`). It never
-//! zooms. While its agent is the active one, the chat's bounds are the web engine's
-//! rectangle; a press in it makes its agent the active one.
+//! zooms. While it is the active tab, the chat's bounds are the web engine's rectangle; a
+//! press in it makes it the active tab.
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::{v_flex, ElementExt as _};
@@ -14,7 +14,7 @@ use gpui_kit::{
 use helmsmith_protocol::ids::AgentId;
 use serde_json::json;
 
-use crate::model::Action;
+use crate::model::{Action, CenterTab};
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::{report_center_bounds, ShellDispatcher, ShellServices};
 use crate::view_models::tab_title;
@@ -147,19 +147,21 @@ impl Render for ChatPanel {
         let bar = self
             .bar
             .update(cx, |bar, cx| bar.element_for(agent, window, cx));
-        // Only the active agent's chat gives the web engine its rectangle.
+        // Only the active tab's chat gives the web engine its rectangle.
+        let tab = CenterTab::Chat(agent);
         let tabs = &self.services.tabs;
-        let report = (tabs.read(cx).active_agent() == Some(agent)).then(|| tabs.downgrade());
+        let report = (tabs.read(cx).active_tab() == Some(tab)).then(|| tabs.downgrade());
         let services = self.services.clone();
         v_flex()
             .id(chat_panel_id(agent))
             .test_support()
             .track_focus(&self.focus)
-            // A press anywhere in the chat, its transcript or its box, makes its agent the
-            // active one, so its group is the one last used. A focus change alone does not:
-            // the toolkit moves the keyboard to another tab by itself when one closes.
+            // A press anywhere in the chat, its transcript or its box, makes its tab the
+            // active one, so its group is the one last used, even when another tab of its
+            // agent was. A focus change alone does not: the toolkit moves the keyboard to
+            // another tab by itself when one closes.
             .capture_any_mouse_down(move |_, _, cx| {
-                if services.tabs.read(cx).active_agent() != Some(agent) {
+                if services.tabs.read(cx).active_tab() != Some(tab) {
                     ShellDispatcher::dispatch(&services, Action::OpenTab(agent), cx);
                 }
             })

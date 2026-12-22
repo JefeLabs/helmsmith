@@ -88,7 +88,7 @@ use crate::layout_store::{
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
 use crate::link::{DaemonLink, LinkConfig};
-use crate::model::{Action, ShellModel};
+use crate::model::{Action, CenterTab, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
 use crate::registry::{
@@ -771,7 +771,8 @@ impl Shell {
         let bottom_pane = cx.new(|_| BottomPane::new(bottom_tool));
         let watches = registry.make_watches(cx);
         let bottom_views = made_bottom_views(&registry, window, cx);
-        for tool in AgentTool::ALL {
+        // A tool that opens a center tab has no pane in the dock.
+        for tool in docked_tools() {
             made_dock_pane(
                 &registry,
                 RailEntry::Agent(tool).pane(),
@@ -783,7 +784,7 @@ impl Shell {
         let mut right_panels = vec![(RailEntry::Settings, PanelId::from(settings.entity_id()))];
         let registered = [RailEntry::Feedback, RailEntry::Intents]
             .into_iter()
-            .chain(AgentTool::ALL.map(RailEntry::Agent))
+            .chain(docked_tools().map(RailEntry::Agent))
             .filter_map(|entry| {
                 let pane = dock_pane_of(&dock_panes, entry.pane())?;
                 Some((entry, pane.panel.panel_id(cx)))
@@ -794,7 +795,7 @@ impl Shell {
         let shown = panel_of(&right_panels, services.chrome.read(cx).right_entry());
         let in_right_dock = [RailEntry::Feedback.pane(), RailEntry::Intents.pane()]
             .into_iter()
-            .chain(AgentTool::ALL.map(|tool| RailEntry::Agent(tool).pane()))
+            .chain(docked_tools().map(|tool| RailEntry::Agent(tool).pane()))
             .filter_map(|id| dock_pane_of(&dock_panes, id).map(|pane| pane.panel.clone()))
             .collect::<Vec<_>>();
         let tool_in_dock = dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.clone());
@@ -1262,11 +1263,37 @@ impl Shell {
     /// pane that held the focus gives it back to where it was before the
     /// pane took it, or to the shell when that is no longer drawn.
     pub fn select_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
+        if let RailEntry::Agent(tool) = entry {
+            if tool.opens_a_tab() {
+                self.open_terminal_tab(cx);
+                return;
+            }
+        }
         if self.rail_active(cx) == Some(entry) {
             self.close_rail_entry(entry, window, cx);
         } else {
             self.show_rail_entry(entry, window, cx);
         }
+    }
+
+    /// The rail's Terminal: the active agent's open terminal tab with the lowest slot is made
+    /// the active tab, else its first is opened. The dock is left as it is.
+    fn open_terminal_tab(&mut self, cx: &mut App) {
+        let tabs = self.services.tabs.read(cx);
+        let Some(agent) = tabs.active_agent() else {
+            return;
+        };
+        let slot = tabs
+            .tabs_of(agent)
+            .into_iter()
+            .filter_map(|tab| match tab {
+                CenterTab::Terminal { slot, .. } => Some(slot),
+                CenterTab::Chat(_) | CenterTab::Document { .. } => None,
+            })
+            .min()
+            .unwrap_or(0);
+        tracing::debug!(%agent, slot, "the rail opens a terminal tab");
+        ShellDispatcher::dispatch(&self.services, Action::OpenTerminal { agent, slot }, cx);
     }
 
     /// Closes the dock `entry` is shown in, while it is on screen; otherwise does nothing,
@@ -2096,6 +2123,14 @@ fn check_callbacks(registry: &Registry) {
         tracing::error!(watch = id.0, "a watch or its news not registered");
         debug_assert!(false, "a watch or its news not registered: {}", id.0);
     }
+}
+
+/// The agent's tools that live in the right dock, in the rail's order: every tool but those
+/// that open a center tab.
+fn docked_tools() -> impl Iterator<Item = AgentTool> {
+    AgentTool::ALL
+        .into_iter()
+        .filter(|tool| !tool.opens_a_tab())
 }
 
 /// The right-dock rail entry that opens the pane `pane`; a pane no entry

@@ -37,6 +37,7 @@ use common::root::{
 };
 use common::secrets::{api_error, design_overview};
 use common::sign_ins::{one_row, sign_ins_overview, SignInReply};
+use common::terminals::stand_in_terminals_at;
 use common::tools::{github_status, github_tools, item, page};
 use common::ui::{
     agent, allow_link_threads, dark_native, open_shell_options, painted_at, theme_state,
@@ -9814,4 +9815,53 @@ fn the_shell_learns_of_another_runtime_on_this_computer_when_the_list_changes(
     cx.run_until_parked();
     assert_eq!(listed_names(cx, &root), ["Local"]);
     assert!(!others_here(cx, &root), "told without a reopen");
+}
+
+/// Studio (`last_opened`): its first runtime this computer, then build box.
+fn write_studio_with_build_box(home: &Path) {
+    let list = json!({"version": 1, "last_opened": STUDIO,
+        "workspaces": [{"id": "local", "name": "Local", "runtime": {"kind": "local"}},
+                       {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local"},
+                        "more_runtimes": [build_box_runtime()]}]});
+    fs::write(home.join(WORKSPACES_FILE), list.to_string())
+        .unwrap_or_else(|e| panic!("the list was not written: {e}"));
+}
+
+/// A terminal belongs to the runtime, not to the window's shell: switching the runtime drops
+/// the shell and its tabs, and never closes the terminal behind a tab.
+#[gpui_kit::test]
+fn switching_the_runtime_closes_no_terminal(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
+    write_studio_with_build_box(home.path());
+    let mercury = agent("Mercury");
+    let held = mercury.clone();
+    let (shells, _) = offline_shells(home.path(), move |_| vec![held.clone()]);
+    let (window, root) = open_root_with(cx, home.path(), shells, false);
+    let slot = root.read_with(cx, |root, cx| {
+        root.shell()
+            .read(cx)
+            .center_panel()
+            .read(cx)
+            .terminal_tabs()
+    });
+    let recorded = stand_in_terminals_at(&slot, &[&mercury]);
+    shell_state(cx, &root).update(cx, |state, cx| {
+        state.dispatch(
+            Action::OpenTerminal {
+                agent: mercury.id,
+                slot: 0,
+            },
+            cx,
+        )
+    });
+    frame(cx, window);
+    assert_eq!(recorded.made().len(), 1, "the terminal tab was made");
+    let first = shell_state(cx, &root).downgrade();
+
+    show(cx, window, &root, &build_box());
+    assert!(
+        first.upgrade().is_none(),
+        "the first runtime's shell is gone"
+    );
+    assert_eq!(recorded.closed(), 0);
 }
