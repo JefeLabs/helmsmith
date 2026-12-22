@@ -368,6 +368,10 @@ impl ChatStream {
     }
 
     /// The route's own goodbye: the hub lagged or closed under the stream.
+    /// A close does not come while the stream is open: the `in_flight`
+    /// check holds the service, and so the hub. A daemon that stops ends the
+    /// turn instead, which ends the stream `failed`; a `closing` goodbye
+    /// needs a writer of its own on the hub.
     fn bye(&mut self, reason: ByeReason) {
         self.encode(&FrameView::Bye { reason });
     }
