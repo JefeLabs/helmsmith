@@ -2989,12 +2989,27 @@ async fn an_agy_agents_own_model_agy_does_not_know_fails_its_turn_and_says_so() 
 /// A model agy does not know, stored as agy's model in Agent defaults, fails
 /// each turn of an agent that has none of its own with the same sentence,
 /// and holds nothing of agy, however many turns it fails: it is the daemon's
-/// option, not agy failing. Once another is chosen, the next turn runs.
+/// option, not agy failing. Once another is chosen, the next turn runs. As
+/// agy 1.5.30 refused (a result line too) and as agy 1.6.1 does (its words
+/// and its list of models on stderr alone).
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unknown_agy_model_in_agent_defaults_never_holds_agy() {
-    let tmp = tempfile::tempdir().unwrap();
-    let agy = agy_refusing_the_unknown_model(tmp.path());
+    let on_stderr = helmsmith_test_support::agy_fixture("agy_model_refused_1_6_1.stderr");
+    let on_stderr = on_stderr.to_string_lossy().into_owned();
+    for words in [None, Some(on_stderr.as_str())] {
+        unknown_agy_model_in_agent_defaults(words).await;
+    }
+}
+
+/// [`an_unknown_agy_model_in_agent_defaults_never_holds_agy`], with agy's
+/// refusal on stderr alone, from the file `words`, when it is given.
+#[cfg(unix)]
+async fn unknown_agy_model_in_agent_defaults(words: Option<&str>) {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("makes a folder: {e}"));
+    let mut refuses = vec![("FAKE_AGY_REFUSE_MODEL", UNKNOWN_AGY_MODEL)];
+    refuses.extend(words.map(|words| ("FAKE_AGY_REFUSE_MODEL_WORDS", words)));
+    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &refuses);
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
     let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
     let set_model = |model: Option<&str>| {

@@ -992,6 +992,72 @@ async fn a_model_agy_does_not_know_fails_a_turn_and_a_pass_with_the_daemons_sent
     );
 }
 
+/// agy's refusals of [`UNKNOWN_MODEL`], by version: the fixture it printed
+/// on stdout, if any, and the one it printed on stderr. agy 1.5.30's were
+/// recorded (a result line, and the words with its list of models on
+/// stderr); agy 1.6.1's is the words alone on stderr, as seen on a real run
+/// (exit 1, no turn), followed by its list of models as `agy models` gives
+/// it: more lines than a failure's stderr tail keeps.
+const REFUSALS: [(&str, Option<&str>, &str); 2] = [
+    (
+        "1.5.30",
+        Some("agy_model_refused_1_5_30.jsonl"),
+        "agy_model_refused_1_5_30.stderr",
+    ),
+    ("1.6.1", None, "agy_model_refused_1_6_1.stderr"),
+];
+
+/// Whether `got` refuses the model once, as an option, before the end that
+/// says the daemon's sentence: an error result's, or a failure's.
+fn refused_with_the_sentence(got: &[HarnessEvent]) -> bool {
+    let refused: Vec<usize> = got
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, HarnessEvent::OptionRefused))
+        .map(|(at, _)| at)
+        .collect();
+    let ended = got.iter().position(|e| match e {
+        HarnessEvent::TurnCompleted {
+            is_error: true,
+            result_text: Some(text),
+            ..
+        } => text == UNKNOWN_MODEL_TEXT,
+        HarnessEvent::Failed { message } => message == UNKNOWN_MODEL_TEXT,
+        _ => false,
+    });
+    matches!((refused.as_slice(), ended), ([refused], Some(ended)) if refused < &ended)
+}
+
+#[tokio::test]
+async fn each_recorded_refusal_of_a_model_reads_as_the_daemons_sentence() {
+    for (version, stdout, stderr) in REFUSALS {
+        let words = std::fs::read_to_string(agy_fixture(stderr))
+            .unwrap_or_else(|e| panic!("{stderr}: {e}"));
+        let printed = stdout.map(fixture);
+        let mut vars = vec![
+            ("FAKE_AGY_STDERR", words.trim_end()),
+            ("FAKE_AGY_EXIT", "1"),
+        ];
+        vars.extend(printed.iter().map(|(name, value)| (*name, value.as_str())));
+        let env = setup(&vars);
+        assert!(
+            words.lines().count() > 20,
+            "{version}: its list is longer than the tail"
+        );
+        let mut turn = req(&env, "hello");
+        turn.model = Some(UNKNOWN_MODEL.into());
+        let got = run(&env, turn).await;
+        assert!(refused_with_the_sentence(&got), "{version}: {got:?}");
+        let mut pass = structured_req(&env);
+        pass.model = Some(UNKNOWN_MODEL.into());
+        let got = structured(&env, pass).await;
+        assert!(
+            matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_TEXT),
+            "{version}: {got:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_schema_file_that_cannot_be_written_fails_with_fixed_words() {
     let (name, value) = fixture("agy_stream_structured.jsonl");

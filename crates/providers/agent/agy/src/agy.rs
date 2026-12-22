@@ -15,13 +15,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::StreamExt;
-use helmsmith_agent_run::run::{self, FirstStep};
+use helmsmith_agent_run::run::{self, FirstStep, RunShape};
 use helmsmith_contracts::agent::{
     names_of, program_unsupported, sandbox_program_unsupported, AgyKeyUse, Harness, HarnessError,
     HarnessEvent, ProgramRun, StructuredRequest, StructuredResult, TurnPlace, TurnRequest,
 };
 use helmsmith_contracts::secret::agent_env::AgentEnv;
-use helmsmith_kernel::child_env::{agent_process_env, set_sandbox_env};
+use helmsmith_kernel::child_env::{agent_process_env, set_sandbox_env, STOP_GRACE};
 use helmsmith_kernel::paths::{ensure_private_real_dir, write_private_file, Paths};
 use helmsmith_kernel::process;
 use helmsmith_plugin_host::Secret;
@@ -30,7 +30,9 @@ use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_protocol::secrets::SignInRules;
 use serde_json::json;
 
-use super::agy_parser::{AgyLines, StructuredSlot};
+use super::agy_parser::{
+    with_model_refusal, AgyLines, ModelRefusalReader, RefusedModel, StructuredSlot,
+};
 
 /// What the runner's messages and log lines call agy.
 const WORD: &str = "agy";
@@ -302,7 +304,7 @@ impl AgyHarness {
             within: self.first_step,
             failure: first_step_sentence(&log),
         });
-        Ok(run::turn_events_with(child, line, parser, WORD, |_| None))
+        Ok(events_of(child, line, parser))
     }
 
     /// `run_structured` with `snapshot` as the daemon's environment.
@@ -351,7 +353,7 @@ impl AgyHarness {
             within: self.first_step,
             failure: NO_FIRST_STEP.to_owned(),
         });
-        let events = run::turn_events_with(child, line, parser, WORD, |_| None);
+        let events = events_of(child, line, parser);
         // Past the limit the stream is dropped, which stops agy's group.
         tokio::time::timeout(req.timeout, structured_end(events, &slot))
             .await
@@ -529,6 +531,27 @@ async fn structured_end(
         }
     }
     end.unwrap_or_else(|| Err(HarnessError::Failed(NO_RESULT.to_owned())))
+}
+
+/// A run's events, from `child` given `line` on stdin and read by `parser`:
+/// its stderr is read for agy's refusal of a model it does not know, which
+/// a failure before any result then says ([`with_model_refusal`]).
+fn events_of(
+    child: tokio::process::Child,
+    line: String,
+    parser: AgyLines,
+) -> BoxStream<'static, HarnessEvent> {
+    let refused = RefusedModel::default();
+    let shape = RunShape {
+        explain: |_| None,
+        stop_grace: STOP_GRACE,
+        stderr: Some(Box::new(ModelRefusalReader::new(refused.clone()))),
+        keep: None,
+    };
+    with_model_refusal(
+        run::turn_events_shaped(child, line, parser, WORD, shape),
+        refused,
+    )
 }
 
 /// The one line of stdin: the user's message as agy's stream-json input reads

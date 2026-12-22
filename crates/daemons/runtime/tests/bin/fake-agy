@@ -57,6 +57,9 @@
 #                            one `result` line with no conversation, the error on
 #                            stderr, exit 1, and stdin never read. Its arguments, its
 #                            folder and its environment's names are still recorded
+#   FAKE_AGY_REFUSE_MODEL_WORDS  a file: that refusal prints it on stderr, and nothing on
+#                            stdout, in place of the two lines above (a refusal on
+#                            stderr alone)
 #   FAKE_AGY_LOG_LINE        a line every run given --log-file writes there before
 #                            its made-up one (the real agy's log has lines a reader
 #                            could mistake for a reading)
@@ -172,6 +175,10 @@ if [ -n "$FAKE_AGY_ARGS_FILE" ]; then
 fi
 if [ -n "$FAKE_AGY_CWD_FILE" ]; then
   pwd -P > "$FAKE_AGY_CWD_FILE"
+fi
+if [ -n "$FAKE_AGY_REFUSE_MODEL" ] && [ "$model" = "$FAKE_AGY_REFUSE_MODEL" ] && [ -n "$FAKE_AGY_REFUSE_MODEL_WORDS" ]; then
+  cat "$FAKE_AGY_REFUSE_MODEL_WORDS" >&2
+  exit 1
 fi
 if [ -n "$FAKE_AGY_REFUSE_MODEL" ] && [ "$model" = "$FAKE_AGY_REFUSE_MODEL" ]; then
   # agy's words, the model's name in them; its list of models is cut to one.

@@ -3,8 +3,11 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use futures::stream::BoxStream;
+use futures::StreamExt;
 use helmsmith_agent_run::run::{FirstStep, RunParser};
 use helmsmith_contracts::agent::{HarnessEvent, Refusal};
+use helmsmith_contracts::isolation::{StderrLine, StderrSorter};
 use helmsmith_protocol::limits::TurnUsage;
 use serde_json::Value;
 
@@ -241,6 +244,77 @@ fn unknown_model_of(first: &str) -> Option<&str> {
             .filter(|model| !model.is_empty() && !model.contains(char::is_whitespace))
             .unwrap_or_default(),
     )
+}
+
+/// The model of agy's refusal of a model it does not know, as its stderr
+/// gave it, shared by the turn's stderr reader and its stream.
+pub(crate) type RefusedModel = Arc<Mutex<Option<String>>>;
+
+/// agy's stderr, read for its refusal of a model it does not know: every
+/// line is the program's, kept in the failure's tail as it was, and the
+/// first that refuses a model notes that model. agy writes its list of
+/// models after it, so the tail may no longer hold that line.
+pub(crate) struct ModelRefusalReader {
+    model: RefusedModel,
+}
+
+impl ModelRefusalReader {
+    /// A reader that notes the refused model in `model`.
+    pub(crate) fn new(model: RefusedModel) -> ModelRefusalReader {
+        ModelRefusalReader { model }
+    }
+}
+
+impl StderrSorter for ModelRefusalReader {
+    fn line(&mut self, line: &str) -> StderrLine {
+        if let Some(model) = unknown_model_of(line) {
+            self.model
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(|| model.to_owned());
+        }
+        StderrLine::Program
+    }
+
+    fn sentence(&self) -> Option<String> {
+        None
+    }
+}
+
+/// `events`, with a failure that comes before any result, of a run whose
+/// stderr refused a model (`refused`), said as a refused option: an
+/// [`HarnessEvent::OptionRefused`], then the failure with the daemon's
+/// sentence. A run whose result said so already passes as it was.
+pub(crate) fn with_model_refusal(
+    events: BoxStream<'static, HarnessEvent>,
+    refused: RefusedModel,
+) -> BoxStream<'static, HarnessEvent> {
+    let mut ended = false;
+    events
+        .flat_map(move |event| {
+            let model = match &event {
+                HarnessEvent::TurnCompleted { .. } => {
+                    ended = true;
+                    None
+                }
+                HarnessEvent::Failed { .. } if !ended => refused
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone(),
+                _ => None,
+            };
+            let said = match model {
+                Some(model) => vec![
+                    HarnessEvent::OptionRefused,
+                    HarnessEvent::Failed {
+                        message: unknown_model_text(&model),
+                    },
+                ],
+                None => vec![event],
+            };
+            futures::stream::iter(said)
+        })
+        .boxed()
 }
 
 /// The daemon's sentence for agy's refusal of `model` (empty when it could
