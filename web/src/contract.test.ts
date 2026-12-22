@@ -8,7 +8,41 @@ import { AGENT_STATES, ROLES, isAgentProgram, isAgentState, isRole } from "./gen
 import { makeTransport } from "./transport";
 
 const SSE_FIXTURE = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/ui_stream_golden.sse", import.meta.url));
+const CARDS_FIXTURE = fileURLToPath(
+  new URL("../../crates/daemons/runtime/tests/fixtures/ui_stream_cards_golden.sse", import.meta.url),
+);
 const WIRE_GOLDEN = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/wire_golden.json", import.meta.url));
+
+/** Reads an SSE golden through the app's own transport and the SDK's reader, as the app does. */
+async function readGolden(path: string): Promise<{ errors: unknown[]; last: UIMessage | undefined; count: number }> {
+  const bytes = readFileSync(path);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(bytes, {
+      status: 200,
+      headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" },
+    })) as typeof fetch;
+  try {
+    const transport = makeTransport({ baseUrl: "http://127.0.0.1:1", token: "t", agentId: "a" });
+    const chunks = await transport.sendMessages({
+      chatId: "c",
+      messageId: undefined,
+      trigger: "submit-message",
+      messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hi" }] }],
+      abortSignal: undefined,
+    });
+    const errors: unknown[] = [];
+    let last: UIMessage | undefined;
+    let count = 0;
+    for await (const m of readUIMessageStream({ stream: chunks, onError: (e) => errors.push(e), terminateOnError: true })) {
+      last = m;
+      count++;
+    }
+    return { errors, last, count };
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 
 describe("wire contract with the Rust encoder", () => {
   it("the SDK's own transport parser turns the golden stream into one assistant message", async () => {
@@ -23,38 +57,30 @@ describe("wire contract with the Rust encoder", () => {
       .join("");
     expect(expected.length).toBeGreaterThan(0);
 
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
-      new Response(bytes, {
-        status: 200,
-        headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" },
-      })) as typeof fetch;
-    try {
-      const transport = makeTransport({ baseUrl: "http://127.0.0.1:1", token: "t", agentId: "a" });
-      const chunks = await transport.sendMessages({
-        chatId: "c",
-        messageId: undefined,
-        trigger: "submit-message",
-        messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hi" }] }],
-        abortSignal: undefined,
-      });
-      const errors: unknown[] = [];
-      let last: UIMessage | undefined;
-      let count = 0;
-      for await (const m of readUIMessageStream({ stream: chunks, onError: (e) => errors.push(e), terminateOnError: true })) {
-        last = m;
-        count++;
-      }
-      expect(count).toBeGreaterThan(0);
-      expect(errors).toEqual([]);
-      expect(last?.role).toBe("assistant");
-      expect(last?.id).toBe("msg_golden");
-      const parts = last!.parts.filter((p) => p.type === "text");
-      expect(parts).toHaveLength(1);
-      expect((parts[0] as { text: string }).text).toBe(expected);
-    } finally {
-      globalThis.fetch = realFetch;
-    }
+    const { errors, last, count } = await readGolden(SSE_FIXTURE);
+    expect(count).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+    expect(last?.role).toBe("assistant");
+    expect(last?.id).toBe("msg_golden");
+    const parts = last!.parts.filter((p) => p.type === "text");
+    expect(parts).toHaveLength(1);
+    expect((parts[0] as { text: string }).text).toBe(expected);
+  });
+
+  it("the SDK's own reader turns the cards golden into one message with its parts", async () => {
+    const { errors, last, count } = await readGolden(CARDS_FIXTURE);
+    expect(count).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+    expect(last?.id).toBe("msg_cards");
+    const parts = last!.parts.filter((p) => p.type !== "step-start");
+    expect(parts.map((p) => p.type)).toEqual(["reasoning", "text", "data-part"]);
+    expect((parts[0] as { text: string }).text).toBe("Reading the tests first.");
+    expect((parts[1] as { text: string }).text).toBe("All 12 tests pass.");
+    const card = parts[2] as { id?: string; data: { rev: number; part: { status: string } } };
+    expect(card.id).toBe("m3");
+    expect(card.data.rev).toBe(1);
+    expect(card.data.part.status).toBe("completed");
+    expect(last!.parts.some((p) => p.type === "data-thinking")).toBe(false);
   });
 
   it("validates golden JSON fixtures generated from Rust wire types", () => {
