@@ -98,7 +98,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// terminal_unavailable, terminal_flow_step, terminal_folder_gone,
 /// terminal_limit, terminal_not_found, invalid_terminal_size,
 /// terminal_not_started and terminals_unavailable.
-pub const PROTOCOL: u32 = 27;
+/// 30: the skill packs: GET and PUT /v1/skill-packs, POST
+/// /v1/skill-packs/fetch and /v1/skill-packs/tags, the event
+/// skill_packs_updated.
+pub const PROTOCOL: u32 = 30;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
