@@ -72,6 +72,21 @@
       "dependencies": []
     },
     {
+      "name": "helmsmith-live-window",
+      "manifest_path": "/path/to/repo/crates/contracts/live-window/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-contracts",
       "manifest_path": "/path/to/repo/crates/contracts/providers/Cargo.toml",
       "features": {
@@ -186,6 +201,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
+          "name": "helmsmith-live-window",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/live-window"
         },
         {
           "name": "helmsmith-protocol",
@@ -698,6 +721,14 @@
           "path": "/path/to/repo/crates/features/limits/service"
         },
         {
+          "name": "helmsmith-live-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/live/service"
+        },
+        {
           "name": "helmsmith-monitors-service",
           "rename": null,
           "kind": null,
@@ -776,6 +807,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/features/sign-ins/service"
+        },
+        {
+          "name": "helmsmith-skill-packs-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/skill-packs/service"
         },
         {
           "name": "helmsmith-terminals-service",
@@ -1041,6 +1080,16 @@
           ],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/contracts/providers"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
         }
       ]
     },
@@ -1161,6 +1210,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/features/sign-ins/service"
+        },
+        {
+          "name": "helmsmith-skill-packs-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/skill-packs/service"
         },
         {
           "name": "helmsmith-terminals-service",
@@ -1914,6 +1971,39 @@
       ]
     },
     {
+      "name": "helmsmith-skill-packs-service",
+      "manifest_path": "/path/to/repo/crates/features/skill-packs/service/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-terminals-service",
       "manifest_path": "/path/to/repo/crates/features/terminals/service/Cargo.toml",
       "features": {},
@@ -2365,6 +2455,51 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-live-service",
+      "manifest_path": "/path/to/repo/crates/features/live/service/Cargo.toml",
+      "features": {
+        "test-util": [
+          "helmsmith-kernel/test-util"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-live-window",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/live-window"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-live-service",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/live/service"
         }
       ]
     },
@@ -4314,6 +4449,80 @@
       ]
     },
     {
+      "name": "helmsmith-skill-packs-model",
+      "manifest_path": "/path/to/repo/crates/features/skill-packs/model/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-skill-packs-desktop",
+      "manifest_path": "/path/to/repo/crates/features/skill-packs/desktop/Cargo.toml",
+      "features": {
+        "test-support": [
+          "helmsmith-desktop/test-support"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
+          "name": "helmsmith-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/shell"
+        },
+        {
+          "name": "helmsmith-desktop-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-skill-packs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/skill-packs/model"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-terminals-model",
       "manifest_path": "/path/to/repo/crates/features/terminals/model/Cargo.toml",
       "features": {},
@@ -4477,6 +4686,14 @@
           "path": "/path/to/repo/crates/features/sign-ins/model"
         },
         {
+          "name": "helmsmith-skill-packs-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/skill-packs/desktop"
+        },
+        {
           "name": "helmsmith-workspaces-desktop",
           "rename": null,
           "kind": "dev",
@@ -4505,6 +4722,7 @@
           "helmsmith-programs-desktop/test-support",
           "helmsmith-secrets-desktop/test-support",
           "helmsmith-sign-ins-desktop/test-support",
+          "helmsmith-skill-packs-desktop/test-support",
           "helmsmith-workspaces-desktop/test-support",
           "helmsmith-terminals-desktop/test-support"
         ]
@@ -4725,6 +4943,22 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/features/sign-ins/model"
+        },
+        {
+          "name": "helmsmith-skill-packs-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/skill-packs/desktop"
+        },
+        {
+          "name": "helmsmith-skill-packs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/skill-packs/model"
         },
         {
           "name": "helmsmith-terminals-desktop",

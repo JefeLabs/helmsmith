@@ -54,7 +54,9 @@ use gpui_kit::{
 use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
 use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
-use helmsmith_desktop_app::app::app_root::{AppRoot, AppRootOptions, ShellFactory, ShowWorkspaces};
+use helmsmith_desktop_app::app::app_root::{
+    AppRoot, AppRootOptions, RemoteOptions, ShellFactory, ShowWorkspaces,
+};
 use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::feedback::draft::DraftStore;
 use helmsmith_desktop_app::app::layout_store::{saved_left_pane, LayoutStore, MIN_WINDOW_SIZE};
@@ -9816,6 +9818,454 @@ fn the_shell_learns_of_another_runtime_on_this_computer_when_the_list_changes(
     cx.run_until_parked();
     assert_eq!(listed_names(cx, &root), ["Local"]);
     assert!(!others_here(cx, &root), "told without a reopen");
+}
+
+/// Skill packs commands that record each list sent and answer it as fetched,
+/// so no question is asked.
+#[derive(Default)]
+struct RecordedPushes {
+    puts: RefCell<Vec<Vec<helmsmith_protocol::skill_packs::SkillPackChoice>>>,
+}
+
+impl helmsmith_desktop_app::app::link::SkillPackCommands for RecordedPushes {
+    fn refresh_skill_packs(
+        &self,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<
+        helmsmith_protocol::skill_packs::SkillPacks,
+    > {
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::SkillPacks { packs: Vec::new() },
+        )))
+    }
+
+    fn put_skill_packs(
+        &self,
+        packs: Vec<helmsmith_protocol::skill_packs::SkillPackChoice>,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<
+        helmsmith_protocol::skill_packs::SkillPacks,
+    > {
+        self.puts.borrow_mut().push(packs);
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::SkillPacks { packs: Vec::new() },
+        )))
+    }
+
+    fn answer_skill_packs(
+        &self,
+        _: helmsmith_protocol::skill_packs::FetchSkillPacksRequest,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<
+        helmsmith_protocol::skill_packs::SkillPacks,
+    > {
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::SkillPacks { packs: Vec::new() },
+        )))
+    }
+
+    fn skill_pack_tags(
+        &self,
+        _: String,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<helmsmith_protocol::skill_packs::PackTags>
+    {
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::PackTags { tags: Vec::new() },
+        )))
+    }
+}
+
+/// Offline shells whose skill packs commands are `fake`.
+fn skill_pack_shells(home: &Path, fake: &Rc<RecordedPushes>) -> ShellFactory {
+    let (mut offline, _) = offline_options(home, |_| vec![]);
+    let fake = fake.clone();
+    Box::new(move |workspace, runtime, folder| {
+        TestOptions {
+            model: ShellModel::new(),
+            skill_pack_commands: Some(fake.clone()),
+            ..offline(workspace, runtime, folder)
+        }
+        .into()
+    })
+}
+
+fn shop_pack_choice() -> helmsmith_protocol::skill_packs::SkillPackChoice {
+    helmsmith_protocol::skill_packs::SkillPackChoice {
+        pin: helmsmith_protocol::skill_packs::SkillPackPin {
+            pack: "shop-pack".into(),
+            address: "https://git.example/shop/shop-pack.git".into(),
+            version: "1.0.0".into(),
+            commit: "a".repeat(40),
+        },
+        on: true,
+    }
+}
+
+/// Chooses `packs` in the shown shell's Settings, as its section does.
+fn choose_skill_packs(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    root: &Entity<AppRoot>,
+    packs: Option<Vec<helmsmith_protocol::skill_packs::SkillPackChoice>>,
+) {
+    let hook = root.read_with(cx, |root, cx| {
+        root.shell()
+            .read(cx)
+            .services()
+            .connection
+            .read(cx)
+            .skill_packs_chosen()
+    });
+    let hook = hook.unwrap_or_else(|| panic!("the root gives its shells the hook"));
+    cx.update_window(window.into(), |_, window, cx| hook(packs, window, cx))
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_workspace_s_skill_packs_are_pushed_at_each_connect_of_the_shown_runtime(
+    cx: &mut TestAppContext,
+) {
+    let home = tempfile::tempdir().unwrap();
+    write_list_keeping(home.path(), None, None);
+    let fake = Rc::new(RecordedPushes::default());
+    let (_window, root) = open_root_with(
+        cx,
+        home.path(),
+        skill_pack_shells(home.path(), &fake),
+        false,
+    );
+    assert!(fake.puts.borrow().is_empty(), "nothing before a connect");
+    connection(cx, &root, Connection::Connected);
+    assert_eq!(
+        *fake.puts.borrow(),
+        [helmsmith_protocol::skill_packs::default_choices()]
+    );
+    connection(cx, &root, Connection::Reconnecting);
+    connection(cx, &root, Connection::Connected);
+    assert_eq!(fake.puts.borrow().len(), 2, "pushed at each connect");
+}
+
+#[gpui_kit::test]
+fn a_list_changed_in_settings_is_saved_then_pushed(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    write_list_keeping(home.path(), None, None);
+    let fake = Rc::new(RecordedPushes::default());
+    let (window, root) = open_root_with(
+        cx,
+        home.path(),
+        skill_pack_shells(home.path(), &fake),
+        false,
+    );
+    connection(cx, &root, Connection::Connected);
+    choose_skill_packs(cx, window, &root, Some(vec![shop_pack_choice()]));
+    let saved = read_json(&home.path().join(WORKSPACES_FILE));
+    let studio = saved["workspaces"]
+        .as_array()
+        .and_then(|all| all.iter().find(|entry| entry["id"] == json!(STUDIO)))
+        .cloned()
+        .unwrap_or_else(|| panic!("Studio is listed: {saved}"));
+    assert_eq!(studio["skill_packs"][0]["pack"], "shop-pack", "{saved}");
+    assert_eq!(fake.puts.borrow().last(), Some(&vec![shop_pack_choice()]));
+    assert_eq!(fake.puts.borrow().len(), 2);
+    // The shell's Workspace record holds the new list, which Settings read.
+    let held = cx.update(|cx| {
+        let meta = root.read(cx).shell().read(cx).services().meta.clone();
+        meta.read(cx)
+            .workspace()
+            .map(|workspace| workspace.skill_packs())
+    });
+    assert_eq!(held, Some(vec![shop_pack_choice()]));
+}
+
+#[gpui_kit::test]
+fn a_read_only_list_pushes_nothing(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    write_list_keeping(home.path(), None, None);
+    let before = fs::read_to_string(home.path().join(WORKSPACES_FILE)).unwrap();
+    let fake = Rc::new(RecordedPushes::default());
+    let (window, root) =
+        open_root_with(cx, home.path(), skill_pack_shells(home.path(), &fake), true);
+    connection(cx, &root, Connection::Connected);
+    choose_skill_packs(cx, window, &root, Some(vec![shop_pack_choice()]));
+    assert!(fake.puts.borrow().is_empty());
+    assert_eq!(
+        fs::read_to_string(home.path().join(WORKSPACES_FILE)).unwrap(),
+        before
+    );
+}
+
+/// What a scripted side push was asked, and how it answers.
+#[derive(Default)]
+struct SideCalls {
+    /// Each call's runtime (its name in a sentence) and list, in order.
+    calls: std::sync::Mutex<
+        Vec<(
+            String,
+            Vec<helmsmith_protocol::skill_packs::SkillPackChoice>,
+        )>,
+    >,
+    /// The calls running now, and the most that ever ran at once.
+    running: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+    /// Calls whose future was dropped before it ended.
+    dropped: std::sync::atomic::AtomicUsize,
+    /// The answer for a runtime, by its name; `Sent` for any other.
+    answers: std::sync::Mutex<Vec<(String, helmsmith_desktop_app::app::link::SideOutcome)>>,
+    /// While set, every call waits until it is cleared.
+    hold: std::sync::atomic::AtomicBool,
+}
+
+/// Counts a call that has not ended when dropped.
+struct Running(Arc<SideCalls>, bool);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.0.running.fetch_sub(1, SeqCst);
+        if !self.1 {
+            self.0.dropped.fetch_add(1, SeqCst);
+        }
+    }
+}
+
+fn scripted_side_push(calls: &Arc<SideCalls>) -> helmsmith_desktop_app::app::app_root::SidePush {
+    use helmsmith_desktop_app::app::app_root::SideTarget;
+    use std::sync::atomic::Ordering::SeqCst;
+    let calls = Arc::clone(calls);
+    Arc::new(move |target, packs| {
+        let calls = Arc::clone(&calls);
+        Box::pin(async move {
+            let name = match target {
+                SideTarget::ThisComputer { .. } => "this computer".to_owned(),
+                SideTarget::Ssh { runtime, .. } => runtime,
+            };
+            calls
+                .calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((name.clone(), packs));
+            let now = calls.running.fetch_add(1, SeqCst) + 1;
+            calls.most.fetch_max(now, SeqCst);
+            let mut running = Running(Arc::clone(&calls), false);
+            while calls.hold.load(SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            running.1 = true;
+            calls
+                .answers
+                .lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .iter()
+                .find(|(runtime, _)| *runtime == name)
+                .map_or(
+                    helmsmith_desktop_app::app::link::SideOutcome::Sent,
+                    |(_, outcome)| outcome.clone(),
+                )
+        })
+    })
+}
+
+/// Studio (open) on this computer, with two more runtimes on other
+/// machines, "build box" and "gpu box", the second with `gpu` merged into
+/// its object; local and build box Workspaces besides.
+fn write_three_runtimes(home: &Path, gpu: Value) {
+    let mut gpu_box = far_runtime();
+    gpu_box["id"] = json!("5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e");
+    gpu_box["name"] = json!("gpu box");
+    gpu_box["destination"] = json!("dev@gpu.example");
+    gpu_box["https_address"] = json!("gpu.example");
+    if let (Some(object), Value::Object(more)) = (gpu_box.as_object_mut(), gpu) {
+        object.extend(more);
+    }
+    let list = json!({"version": 1, "last_opened": STUDIO,
+        "workspaces": [{"id": "local", "name": "Local", "runtime": {"kind": "local"}},
+                       {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local"},
+                        "more_runtimes": [build_box_runtime(), gpu_box]}]});
+    fs::write(home.join(WORKSPACES_FILE), list.to_string()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The root over offline shells, its side push `calls`'. The side push
+/// runs on the root's runner thread, so the test may wait for it.
+fn open_side(
+    cx: &mut TestAppContext,
+    home: &Path,
+    calls: &Arc<SideCalls>,
+) -> (WindowHandle<Root>, Entity<AppRoot>) {
+    allow_link_threads(cx);
+    let (shells, _) = offline_shells(home, |_| vec![]);
+    let (tab_host, _, _) = recording_engine();
+    let (window, root) = open_root(
+        cx,
+        AppRootOptions {
+            app_home: home.to_owned(),
+            tab_host: Some(tab_host),
+            shells,
+            list_read_only: false,
+            remote: RemoteOptions {
+                side_push: scripted_side_push(calls),
+                ..no_remote(home)
+            },
+        },
+    );
+    frame(cx, window);
+    (window, root)
+}
+
+/// Until the side push has been asked `n` calls in all and none runs.
+fn until_side_calls(cx: &mut TestAppContext, calls: &Arc<SideCalls>, n: usize) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        let asked = calls
+            .calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        if asked >= n && calls.running.load(SeqCst) == 0 {
+            // Let the round's end reach the root.
+            std::thread::sleep(Duration::from_millis(20));
+            cx.run_until_parked();
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{asked} side calls of {n}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn side_names(calls: &Arc<SideCalls>) -> Vec<String> {
+    calls
+        .calls
+        .lock()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn opening_a_workspace_sends_its_list_once_to_its_other_runtimes(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    write_three_runtimes(home.path(), json!({}));
+    let calls = Arc::new(SideCalls::default());
+    let (_window, _root) = open_side(cx, home.path(), &calls);
+    until_side_calls(cx, &calls, 2);
+    assert_eq!(side_names(&calls), ["build box", "gpu box"]);
+    assert!(calls
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(_, packs)| *packs == helmsmith_protocol::skill_packs::default_choices()));
+}
+
+#[gpui_kit::test]
+fn a_list_change_is_sent_to_every_other_usable_runtime_one_at_a_time(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let home = tempfile::tempdir().unwrap();
+    write_three_runtimes(home.path(), json!({}));
+    let calls = Arc::new(SideCalls::default());
+    let (window, root) = open_side(cx, home.path(), &calls);
+    until_side_calls(cx, &calls, 2);
+    calls.calls.lock().unwrap().clear();
+    choose_skill_packs(cx, window, &root, Some(vec![shop_pack_choice()]));
+    until_side_calls(cx, &calls, 2);
+    let asked = calls.calls.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        [
+            ("build box".to_owned(), vec![shop_pack_choice()]),
+            ("gpu box".to_owned(), vec![shop_pack_choice()]),
+        ]
+    );
+    assert_eq!(calls.most.load(SeqCst), 1, "never two at once");
+}
+
+#[gpui_kit::test]
+fn a_runtime_set_not_to_connect_or_kept_is_not_reached(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    // gpu box is set not to connect; a third, of a kind this version does
+    // not know, is kept and never reached.
+    write_three_runtimes(home.path(), json!({"connect": false}));
+    let mut list: Value =
+        serde_json::from_str(&fs::read_to_string(home.path().join(WORKSPACES_FILE)).unwrap())
+            .unwrap();
+    list["workspaces"][1]["more_runtimes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "6c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", "kind": "newer-kind"}));
+    fs::write(home.path().join(WORKSPACES_FILE), list.to_string()).unwrap();
+    let calls = Arc::new(SideCalls::default());
+    let (_window, _root) = open_side(cx, home.path(), &calls);
+    until_side_calls(cx, &calls, 1);
+    assert_eq!(side_names(&calls), ["build box"]);
+}
+
+#[gpui_kit::test]
+fn a_new_round_replaces_one_still_running(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let home = tempfile::tempdir().unwrap();
+    write_three_runtimes(home.path(), json!({}));
+    let calls = Arc::new(SideCalls::default());
+    calls.hold.store(true, SeqCst);
+    let (window, root) = open_side(cx, home.path(), &calls);
+    // The open's round waits in its first call.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while calls.calls.lock().unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the open's round began"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    choose_skill_packs(cx, window, &root, Some(vec![shop_pack_choice()]));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while calls.dropped.load(SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the old round was dropped"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    calls.hold.store(false, SeqCst);
+    until_side_calls(cx, &calls, 3);
+    let asked = calls.calls.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert_eq!(
+        asked[0].1,
+        helmsmith_protocol::skill_packs::default_choices()
+    );
+    assert_eq!(asked[1], ("build box".to_owned(), vec![shop_pack_choice()]));
+    assert_eq!(asked[2], ("gpu box".to_owned(), vec![shop_pack_choice()]));
+}
+
+#[gpui_kit::test]
+fn outcomes_reach_every_shell_through_skill_packs_elsewhere(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::link::SideOutcome;
+    let home = tempfile::tempdir().unwrap();
+    write_three_runtimes(home.path(), json!({}));
+    let calls = Arc::new(SideCalls::default());
+    calls
+        .answers
+        .lock()
+        .unwrap()
+        .push(("gpu box".to_owned(), SideOutcome::NotRunning));
+    let (_window, root) = open_side(cx, home.path(), &calls);
+    until_side_calls(cx, &calls, 2);
+    let elsewhere = cx.update(|cx| {
+        let connection = root.read(cx).shell().read(cx).services().connection.clone();
+        connection.read(cx).skill_packs_elsewhere(cx)
+    });
+    assert_eq!(
+        elsewhere.outcomes,
+        [
+            ("build box".to_owned(), SideOutcome::Sent),
+            ("gpu box".to_owned(), SideOutcome::NotRunning),
+        ]
+    );
 }
 
 /// Studio (`last_opened`): its first runtime this computer, then build box.

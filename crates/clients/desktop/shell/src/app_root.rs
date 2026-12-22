@@ -115,14 +115,17 @@ use helmsmith_runtime_ssh::{parse_address, BundleRoots, InstallKind, Remote};
 use crate::app_state::{AppStateStore, APP_STATE_FILE_NAME};
 use crate::engine::{Engine, OcclusionGuard, OverlayLayer};
 use crate::layout_store::TITLE_BAR_HEIGHT_REMS;
-use crate::link::{ConnectReads, LinkError};
+use crate::link::{ConnectReads, LinkError, SideOutcome};
 use crate::persistence::PersistenceWorker;
 use crate::registry::{Registry, ShellParts};
 use crate::remote_runner::RemoteRunner;
 use crate::shell::{
     ActualTextSize, LargerText, Shell, ShellOptions, ShowSignIns, SmallerText, TabHostFactory,
 };
-use crate::shell_state::{ConnectionEvent, Given, MakeStates, PushIsolation, ShellServices};
+use crate::shell_state::{
+    ConnectionEvent, Given, MakeStates, PushIsolation, PushSkillPacks, ShellServices,
+    SkillPacksElsewhereVm,
+};
 use crate::tabs::PlaceholderHost;
 use crate::view_models::{SettingsSection, StatusMessage};
 use crate::workspace_vm::{
@@ -255,6 +258,26 @@ pub type ShellFactory = Box<dyn FnMut(&Workspace, &Runtime, &Path) -> ShellOptio
 /// Builds the Remote of a runtime on another machine (or of the New form's values).
 pub type RemoteFactory = Box<dyn Fn(&SshRuntime) -> Arc<dyn Remote>>;
 
+/// Sends a Workspace's skill packs to a runtime that is not shown, without
+/// starting its daemon ([`crate::link::push_without_starting`]); tests bring
+/// their own.
+pub type SidePush = Arc<
+    dyn Fn(
+            SideTarget,
+            Vec<helmsmith_protocol::skill_packs::SkillPackChoice>,
+        ) -> futures::future::BoxFuture<'static, crate::link::SideOutcome>
+        + Send
+        + Sync,
+>;
+
+/// Where a side push goes: the daemon's home on this computer, or a runtime
+/// on another machine and its name in a sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SideTarget {
+    ThisComputer { home: PathBuf },
+    Ssh { ssh: SshRuntime, runtime: String },
+}
+
 /// How the root reaches another machine.
 pub struct RemoteOptions {
     /// The [`Remote`] of each runtime on another machine; `run`'s is over the
@@ -262,6 +285,8 @@ pub struct RemoteOptions {
     pub remotes: RemoteFactory,
     /// Where the daemon's bundles are found, for a copy to another machine.
     pub bundles: BundleRoots,
+    /// The side push of a Workspace's skill packs to its runtimes not shown.
+    pub side_push: SidePush,
 }
 
 /// How to build an [`AppRoot`].
@@ -359,6 +384,11 @@ pub struct AppRoot {
     /// The runtimes whose Isolation was chosen in Settings in this session:
     /// whatever the list keeps for them is forgotten, never pushed.
     isolation_chosen_here: HashSet<(WorkspaceId, RuntimeId)>,
+    /// The side push's round in flight: dropping it ends the round.
+    side_round: Option<futures::channel::oneshot::Sender<()>>,
+    /// The last outcome of a side push, per Workspace and runtime, for the
+    /// session: the runtime's name in a sentence, and how it ended.
+    side_outcomes: std::collections::HashMap<(WorkspaceId, RuntimeId), (String, SideOutcome)>,
     /// The shown shell's connection, heard for its connects; replaced with
     /// the shell.
     connection_watch: Subscription,
@@ -453,7 +483,7 @@ impl AppRoot {
             window,
             cx,
         );
-        let connection_watch = watch_connect(&shell, &workspace.id, &runtime.id, cx);
+        let connection_watch = watch_connect(&shell, &workspace.id, &runtime.id, window, cx);
         if let Some(notice) = notice {
             say_lasting(&shell, notice, cx);
         }
@@ -535,7 +565,7 @@ impl AppRoot {
                 }
             }),
         ];
-        let root = Self {
+        let mut root = Self {
             engine,
             app_home,
             shells,
@@ -568,11 +598,15 @@ impl AppRoot {
             saving_removal: None,
             isolation_pushes: HashSet::new(),
             isolation_chosen_here: HashSet::new(),
+            side_round: None,
+            side_outcomes: std::collections::HashMap::new(),
             connection_watch,
             released: false,
             _subscriptions: subscriptions,
         };
         root.tell_others_here(&root.open_id, cx);
+        let opened = root.open_id.clone();
+        root.side_push_round(&opened, cx);
         root
     }
 
@@ -1826,6 +1860,188 @@ impl AppRoot {
         .detach();
     }
 
+    /// Sends Workspace `workspace`'s skill packs to the daemon of the shell
+    /// shown, through the feature's push ([`PushSkillPacks`]): at each
+    /// connect, and after a change in Settings. Nothing is sent while the
+    /// list is read only (the person's list could not be kept), for a
+    /// Workspace not listed, or while the feature gives no push.
+    fn push_skill_packs(&self, workspace: &WorkspaceId, window: &mut Window, cx: &mut App) {
+        let services = self.shell.read(cx).services().clone();
+        self.push_skill_packs_to(workspace, &services, window, cx);
+    }
+
+    /// [`AppRoot::push_skill_packs`] to the shell whose `services` are given:
+    /// the one that connected, even when another has been built since.
+    fn push_skill_packs_to(
+        &self,
+        workspace: &WorkspaceId,
+        services: &ShellServices,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.store.is_read_only() {
+            return;
+        }
+        let Some(listed) = self.list.get(workspace) else {
+            return;
+        };
+        let packs = listed.skill_packs();
+        let Some(push) = services.expect_part::<PushSkillPacks>() else {
+            return;
+        };
+        push(packs, services, window, cx);
+    }
+
+    /// The skill packs were chosen in Settings for Workspace `workspace`
+    /// (`None`: the defaults): the list keeps them, is saved, and the new
+    /// list is pushed. Nothing changes while the list is read only; a save
+    /// that fails puts the list back and pushes nothing.
+    fn skill_packs_chosen(
+        &mut self,
+        workspace: &WorkspaceId,
+        packs: Option<Vec<helmsmith_protocol::skill_packs::SkillPackChoice>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.store.is_read_only() {
+            return;
+        }
+        let before = self.list.clone();
+        if !self.list.set_skill_packs(workspace, packs) {
+            return;
+        }
+        if self.save_change(before, cx).is_err() {
+            return;
+        }
+        self.push_skill_packs(workspace, window, cx);
+        self.side_push_round(workspace, cx);
+    }
+
+    /// Sends Workspace `workspace`'s skill packs to each of its usable
+    /// runtimes but the one shown that may connect, one at a time, on the
+    /// root's runner, without starting a daemon ([`SidePush`]). A round in
+    /// flight is dropped first, which ends its reach. Nothing is sent while
+    /// the list is read only. Each runtime's outcome is kept for the session
+    /// ([`AppRoot::elsewhere`]); the log gets its id and the outcome's name.
+    fn side_push_round(&mut self, workspace: &WorkspaceId, cx: &mut Context<Self>) {
+        self.side_round = None;
+        if self.store.is_read_only() {
+            return;
+        }
+        let Some(listed) = self.list.get(workspace) else {
+            return;
+        };
+        let packs = listed.skill_packs();
+        let targets: Vec<(RuntimeId, String, SideTarget)> = listed
+            .usable()
+            .filter(|runtime| runtime.id != self.shown && runtime.connect)
+            .map(|runtime| {
+                let target = match &runtime.place {
+                    Place::ThisComputer => SideTarget::ThisComputer {
+                        home: workspace_folder(&self.app_home, workspace),
+                    },
+                    Place::Ssh(ssh) => SideTarget::Ssh {
+                        ssh: ssh.clone(),
+                        runtime: runtime_in_sentence(runtime),
+                    },
+                };
+                (runtime.id.clone(), runtime_in_sentence(runtime), target)
+            })
+            .collect();
+        let Some(runner) = &self.runner else {
+            return;
+        };
+        if targets.is_empty() {
+            return;
+        }
+        let (stop, stopped) = futures::channel::oneshot::channel::<()>();
+        self.side_round = Some(stop);
+        let push = Arc::clone(&self.remote.side_push);
+        let work = async move {
+            let round = async move {
+                let mut outcomes = Vec::new();
+                for (id, name, place) in targets {
+                    let outcome = push(place, packs.clone()).await;
+                    outcomes.push((id, name, outcome));
+                }
+                outcomes
+            };
+            futures::pin_mut!(round);
+            match futures::future::select(stopped, round).await {
+                futures::future::Either::Left(_) => None,
+                futures::future::Either::Right((outcomes, _)) => Some(outcomes),
+            }
+        }
+        .boxed();
+        let answer = runner.run(work);
+        let workspace = workspace.clone();
+        cx.spawn(async move |root, cx| {
+            let Some(Some(outcomes)) = answer.await else {
+                return;
+            };
+            let _ = root.update(cx, |root, cx| root.side_pushed(&workspace, outcomes, cx));
+        })
+        .detach();
+    }
+
+    /// A side push's round ended: each runtime's outcome is kept, and the
+    /// shell's Settings read them again.
+    fn side_pushed(
+        &mut self,
+        workspace: &WorkspaceId,
+        outcomes: Vec<(RuntimeId, String, SideOutcome)>,
+        cx: &mut Context<Self>,
+    ) {
+        for (runtime, name, outcome) in outcomes {
+            tracing::info!(runtime = %runtime, outcome = outcome.name(),
+                "sent the skill packs to a runtime not shown");
+            self.side_outcomes
+                .insert((workspace.clone(), runtime), (name, outcome));
+        }
+        let connection = self.shell.read(cx).services().connection.clone();
+        connection.update(cx, |_, cx| cx.notify());
+    }
+
+    /// What Workspace `workspace`'s Settings say of its runtimes not shown:
+    /// each side push's last outcome, and each runtime that another
+    /// Workspace of the list may share.
+    pub fn elsewhere(&self, workspace: &WorkspaceId) -> SkillPacksElsewhereVm {
+        let Some(listed) = self.list.get(workspace) else {
+            return SkillPacksElsewhereVm::default();
+        };
+        let outcomes = listed
+            .usable()
+            .filter(|runtime| runtime.id != self.shown)
+            .filter_map(|runtime| {
+                self.side_outcomes
+                    .get(&(workspace.clone(), runtime.id.clone()))
+                    .cloned()
+            })
+            .collect();
+        let mut shared = Vec::new();
+        for runtime in listed.usable() {
+            let Place::Ssh(ssh) = &runtime.place else {
+                continue;
+            };
+            for other in self.list.workspaces() {
+                if &other.id == workspace {
+                    continue;
+                }
+                let same = other.usable().any(|theirs| match &theirs.place {
+                    Place::Ssh(their_ssh) => ssh.may_be_the_same_daemon(their_ssh),
+                    Place::ThisComputer => false,
+                });
+                if same {
+                    shared.push((
+                        runtime_in_sentence(runtime),
+                        shown_name_or_id(&other.name, &other.id),
+                    ));
+                }
+            }
+        }
+        SkillPacksElsewhereVm { outcomes, shared }
+    }
+
     /// An Isolation choice was sent from Settings on runtime `runtime` of
     /// Workspace `workspace`: what the list keeps for it is forgotten, and
     /// the runtime is remembered for the session, so that no later push or
@@ -2436,7 +2652,8 @@ impl AppRoot {
         // The Workspace the new shell is for: a switch makes it the open one
         // only once this returns.
         self.tell_others_here(&workspace.id, cx);
-        self.connection_watch = watch_connect(&self.shell, &workspace.id, &runtime.id, cx);
+        self.connection_watch = watch_connect(&self.shell, &workspace.id, &runtime.id, window, cx);
+        self.side_push_round(&workspace.id, cx);
         // Steps whose "Connect" row followed the shell that went follow
         // this one, when it is the same Workspace's.
         self.shell_built(why, cx);
@@ -2539,6 +2756,20 @@ fn build_shell(
             root.isolation_chosen_in_settings(&chosen_for.0, &chosen_for.1)
         });
     }));
+    // What its Settings say of the Workspace's runtimes not shown.
+    let (root, elsewhere_of) = (cx.weak_entity(), workspace.id.clone());
+    options.skill_packs_elsewhere = Some(Rc::new(move |cx: &App| {
+        root.upgrade()
+            .map(|root| root.read(cx).elsewhere(&elsewhere_of))
+            .unwrap_or_default()
+    }));
+    // Its Settings' skill packs are the Workspace's: kept, saved and pushed.
+    let (root, chosen_in) = (cx.weak_entity(), workspace.id.clone());
+    options.skill_packs_chosen = Some(Rc::new(move |packs, window, cx: &mut App| {
+        let _ = root.update(cx, |root, cx| {
+            root.skill_packs_chosen(&chosen_in, packs, window, cx);
+        });
+    }));
     // What the features keep on disk is written by the root's worker too.
     options.given.set(RootPersistence(persistence));
     let shell_host = engine.shell_host();
@@ -2565,25 +2796,36 @@ pub struct RootPersistence(pub Option<Arc<PersistenceWorker>>);
 
 /// Hears `shell`'s connection: each time it connects, the isolation the list
 /// keeps for runtime `runtime` of Workspace `workspace` is sent to its
-/// daemon ([`AppRoot::push_isolation`]). Held with the shell and replaced
+/// daemon ([`AppRoot::push_isolation`]), and so are the Workspace's skill
+/// packs ([`AppRoot::push_skill_packs`]). Held with the shell and replaced
 /// with it.
 fn watch_connect(
     shell: &Entity<Shell>,
     workspace: &WorkspaceId,
     runtime: &RuntimeId,
+    window: &mut Window,
     cx: &mut Context<AppRoot>,
 ) -> Subscription {
     let services = shell.read(cx).services().clone();
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
     let push = services.expect_part::<PushIsolation>();
-    cx.subscribe(
-        &services.connection,
-        move |root, _, event: &ConnectionEvent, cx| {
-            if matches!(event, ConnectionEvent::Connected) {
-                root.push_isolation((&workspace, &runtime), push.as_ref(), cx);
-            }
-        },
-    )
+    let handle = window.window_handle();
+    let connection = services.connection.clone();
+    cx.subscribe(&connection, move |root, _, event: &ConnectionEvent, cx| {
+        if matches!(event, ConnectionEvent::Connected) {
+            root.push_isolation((&workspace, &runtime), push.as_ref(), cx);
+            // In the window, once the update that connected has ended.
+            let (workspace, connected) = (workspace.clone(), services.clone());
+            cx.spawn(async move |root, cx| {
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    let _ = root.update(cx, |root, cx| {
+                        root.push_skill_packs_to(&workspace, &connected, window, cx);
+                    });
+                });
+            })
+            .detach();
+        }
+    })
 }
 
 /// The sentence for a value of `place` the file would not read back (a

@@ -49,6 +49,11 @@ use helmsmith_protocol::intent::{
     SetIntentProgramRequest,
 };
 use helmsmith_protocol::limits::{Limits, LimitsStatus};
+use helmsmith_protocol::live::{
+    EnumValue, LiveBatch, LiveClientFrame, LiveCode, LiveColumn, LiveData, LiveField,
+    LiveFieldType, LivePoints, LiveReset, LiveSeries, LiveServerFrame, LiveState, LiveSubscription,
+    LiveWindow, OrderKey, Shape, SourceDecl, Tone, Unit,
+};
 use helmsmith_protocol::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::palette::AgentColor;
@@ -82,6 +87,11 @@ use helmsmith_protocol::secrets::{
 use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
+use helmsmith_protocol::skill_packs::{
+    FetchAnswer, FetchSkillPacksRequest, PackRef, PackTag, PackTags, PackTagsRequest,
+    PutSkillPacksRequest, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
+    SkillPacks,
+};
 use helmsmith_protocol::terminal::{
     OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalKind, TerminalList,
     TerminalServerFrame, TerminalSize,
@@ -101,19 +111,21 @@ const CHAT_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/chat_golden
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
-const ROUTE_PLACES: [&str; 12] = [
+const ROUTE_PLACES: [&str; 14] = [
     "crates/daemons/runtime/src/api",
     "crates/features/agents/service/src/routes",
     "crates/features/feedback/service/src/routes",
     "crates/features/flows/service/src/routes",
     "crates/features/intents/service/src/routes",
     "crates/features/isolation/service/src/routes",
+    "crates/features/live/service/src/routes",
     "crates/features/monitors/service/src/routes",
     "crates/features/operations/service/src/routes",
     "crates/features/plugins/service/src/routes",
     "crates/features/repositories/service/src/routes",
     "crates/features/secrets/service/src/routes.rs",
     "crates/features/sign-ins/service/src/routes.rs",
+    "crates/features/skill-packs/service/src/routes.rs",
 ];
 
 /// The repository's folder: the nearest folder above `start` that holds
@@ -279,6 +291,7 @@ macro_rules! wire_types {
             Effort,
             EngineState,
             EntryKind,
+            EnumValue,
             ErrorBody,
             Event,
             EventKind,
@@ -288,6 +301,8 @@ macro_rules! wire_types {
             FeedbackRequest,
             FeedbackSettings,
             FeedbackTargets,
+            FetchAnswer,
+            FetchSkillPacksRequest,
             FileDiff,
             FileText,
             FlowErrorBody,
@@ -322,7 +337,21 @@ macro_rules! wire_types {
             ListAgentsQuery,
             ListIntentsQuery,
             ListMessagesQuery,
+            LiveBatch,
+            LiveClientFrame,
+            LiveCode,
+            LiveColumn,
+            LiveData,
+            LiveField,
+            LiveFieldType,
             LiveKind,
+            LivePoints,
+            LiveReset,
+            LiveSeries,
+            LiveServerFrame,
+            LiveState,
+            LiveSubscription,
+            LiveWindow,
             Monitor,
             MonitorFollowUp,
             Mute,
@@ -341,6 +370,11 @@ macro_rules! wire_types {
             OperationOutcome,
             OperationScope,
             OperationTarget,
+            OrderKey,
+            PackRef,
+            PackTag,
+            PackTags,
+            PackTagsRequest,
             Patch,
             PlanPart,
             PluginStatus,
@@ -351,6 +385,7 @@ macro_rules! wire_types {
             PromptOperation,
             PromptOperationOrigin,
             PullRequestDraft,
+            PutSkillPacksRequest,
             RecordIntentRequest,
             RecordLinks,
             RecordLinksQuery,
@@ -385,11 +420,18 @@ macro_rules! wire_types {
             SendMessageRequest,
             SetIntentProgramRequest,
             SetSourceControlRequest,
+            Shape,
             ShapeRecords,
             SignInAgentsRequest,
             SignInCheckRequest,
             SignInSettingsRequest,
             SignInsOverview,
+            SkillPackChoice,
+            SkillPackPin,
+            SkillPackState,
+            SkillPackStatus,
+            SkillPacks,
+            SourceDecl,
             StartFlowRunRequest,
             StartRunsRequest,
             StepDecisionRequest,
@@ -405,10 +447,12 @@ macro_rules! wire_types {
             TerminalSize,
             Thought,
             TodoList,
+            Tone,
             ToolCall,
             ToolInfo,
             TurnError,
             TurnOutcome,
+            Unit,
             Unplaced,
             UnplacedRoute,
             ValuesPage,
@@ -1460,19 +1504,21 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 13] = [
+    const ROUTE_CODE: [&str; 15] = [
         "crates/daemons/runtime/src/api",
         "crates/features/agents/service/src/routes",
         "crates/features/feedback/service/src/routes",
         "crates/features/flows/service/src/routes",
         "crates/features/intents/service/src/routes",
         "crates/features/isolation/service/src/routes",
+        "crates/features/live/service/src/routes",
         "crates/features/monitors/service/src/routes",
         "crates/features/operations/service/src/routes",
         "crates/features/plugins/service/src/routes",
         "crates/features/repositories/service/src/routes",
         "crates/features/secrets/service/src/routes.rs",
         "crates/features/sign-ins/service/src/routes.rs",
+        "crates/features/skill-packs/service/src/routes.rs",
         "crates/client/src/api",
     ];
 

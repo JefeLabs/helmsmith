@@ -27,6 +27,7 @@ helmsmith-isolation-service.workspace = true
 helmsmith-isolation-strands-box.workspace = true
 helmsmith-kernel.workspace = true
 helmsmith-limits-service.workspace = true
+helmsmith-live-service.workspace = true
 helmsmith-monitors-service.workspace = true
 helmsmith-operations-service.workspace = true
 helmsmith-plugin-host.workspace = true
@@ -37,6 +38,7 @@ helmsmith-protocol.workspace = true
 helmsmith-repositories-service.workspace = true
 helmsmith-secrets-service.workspace = true
 helmsmith-sign-ins-service.workspace = true
+helmsmith-skill-packs-service.workspace = true
 helmsmith-terminals-service.workspace = true
 async-trait.workspace = true
 axum.workspace = true
@@ -111,6 +113,11 @@ rustls = { workspace = true, features = ["tls12"] }
 [[test]]
 name = "api"
 path = "tests/api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "live_api"
+path = "tests/live_api.rs"
 required-features = ["test-util"]
 
 [[test]]

@@ -103,9 +103,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// never written; a chat message's part typed by its kind in the schema; the
 /// chat frames.
 /// 29: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
-/// 30: a terminal's kind (OpenTerminalRequest.kind, Terminal.kind), a shell or a sidekick, and
+/// 30: the skill packs: GET and PUT /v1/skill-packs, POST
+/// /v1/skill-packs/fetch and /v1/skill-packs/tags, the event
+/// skill_packs_updated.
+/// 31: live data: the socket GET /v1/live, its frames (subscribe,
+/// unsubscribe, reset, batch, state) and codes, the error live_unavailable,
+/// and the catalog's live_sources.
+/// 32: a terminal's kind (OpenTerminalRequest.kind, Terminal.kind), a shell or a sidekick, and
 /// the error sidekick_unavailable.
-pub const PROTOCOL: u32 = 30;
+pub const PROTOCOL: u32 = 32;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -127,6 +133,7 @@ pub mod icon;
 pub mod ids;
 pub mod intent;
 pub mod limits;
+pub mod live;
 pub mod monitor;
 pub mod overrides;
 pub mod palette;
@@ -137,6 +144,7 @@ pub mod prompt_operation;
 pub mod sandbox;
 pub mod secrets;
 pub mod sign_ins;
+pub mod skill_packs;
 pub mod terminal;
 /// The one rule for the characters a plugin's text may not show
 /// ([`text::hidden`]) and the line such a text is shown as ([`text::line`]),

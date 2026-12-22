@@ -187,6 +187,12 @@ impl Paths {
         self.home.join("plugins")
     }
 
+    /// The skill packs fetched for this runtime, one folder per pack and
+    /// commit: `skill_packs_dir()/<pack>/<commit>/`.
+    pub fn skill_packs_dir(&self) -> PathBuf {
+        self.home.join("skill-packs")
+    }
+
     /// Compiled WebAssembly components are cached here.
     pub fn wasm_cache_dir(&self) -> PathBuf {
         self.home.join("cache").join("wasm")
@@ -414,15 +420,25 @@ pub fn ensure_private_real_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Makes `dir` and writes a turn's settings file there, `<dir>/<uuid>.json`
-/// (0600, its folder 0700), holding `{"permissions":{"deny":deny}}`. The file
-/// is removed when what this answers is dropped.
+/// (0600, its folder 0700), holding `{"permissions":{"deny":deny}}`, and
+/// `"disableAllHooks":true` after it when `hooks_off` (an Ask or a Plan
+/// turn). The file is removed when what this answers is dropped.
 ///
 /// # Errors
 /// The folder or the file cannot be written.
-pub fn write_turn_settings(dir: &Path, deny: &[String]) -> io::Result<TurnSettingsFile> {
+pub fn write_turn_settings(
+    dir: &Path,
+    deny: &[String],
+    hooks_off: bool,
+) -> io::Result<TurnSettingsFile> {
     ensure_private_real_dir(dir)?;
     let path = dir.join(format!("{}.json", uuid::Uuid::new_v4()));
-    let text = serde_json::json!({ "permissions": { "deny": deny } }).to_string();
+    let permissions = serde_json::json!({ "deny": deny });
+    let text = if hooks_off {
+        format!(r#"{{"permissions":{permissions},"disableAllHooks":true}}"#)
+    } else {
+        format!(r#"{{"permissions":{permissions}}}"#)
+    };
     write_private_file(&path, text.as_bytes())?;
     Ok(TurnSettingsFile::adopt(path))
 }
@@ -772,8 +788,12 @@ mod tests {
     fn the_file_holds_the_rules_privately_and_goes_when_dropped() {
         let tmp = tempfile::TempDir::new().unwrap();
         let dir = tmp.path().join("turn-settings");
-        let file =
-            write_turn_settings(&dir, &["Bash(rm*)".to_owned(), "Read(//w/x)".to_owned()]).unwrap();
+        let file = write_turn_settings(
+            &dir,
+            &["Bash(rm*)".to_owned(), "Read(//w/x)".to_owned()],
+            false,
+        )
+        .unwrap();
         let text = std::fs::read_to_string(file.path()).unwrap();
         assert_eq!(
             text,
@@ -789,7 +809,22 @@ mod tests {
     #[test]
     fn the_file_prints_its_type_alone() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let file = write_turn_settings(&tmp.path().join("turn-settings"), &[]).unwrap();
+        let file = write_turn_settings(&tmp.path().join("turn-settings"), &[], false).unwrap();
         assert_eq!(format!("{file:?}"), "TurnSettingsFile");
+    }
+
+    #[test]
+    fn turn_settings_with_hooks_off_add_disable_all_hooks() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = write_turn_settings(
+            &tmp.path().join("turn-settings"),
+            &["Bash(rm*)".to_owned()],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(file.path()).unwrap(),
+            r#"{"permissions":{"deny":["Bash(rm*)"]},"disableAllHooks":true}"#
+        );
     }
 }

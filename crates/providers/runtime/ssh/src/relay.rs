@@ -1165,4 +1165,24 @@ mod tests {
             TcpGate::CorsPreflightForbidden
         ));
     }
+    /// The live socket takes its token from the header only: at the relay's
+    /// gate, a token in its address is no token.
+    #[test]
+    fn the_relay_s_gate_refuses_a_query_token_on_the_live_socket() {
+        let token = DaemonToken::new("T");
+        assert!(matches!(
+            classify_tcp_head(
+                b"GET /v1/live?token=T HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                Some(&token)
+            ),
+            TcpGate::Unauthorized
+        ));
+        assert!(matches!(
+            classify_tcp_head(
+                b"GET /v1/live HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer T\r\n\r\n",
+                Some(&token)
+            ),
+            TcpGate::Authorized
+        ));
+    }
 }

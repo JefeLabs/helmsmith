@@ -7,16 +7,19 @@
 mod api;
 mod ensure;
 mod error;
+pub mod live;
 
 pub use api::{
     AlertFilter, AlertStates, Client, EventStream, FeedbackFile, Health, PluginItemsParams,
     ReplyChunk, ReplyStream, ShapeQuery, TerminalEvent, TerminalInput, TerminalOutput,
-    TerminalSocket, ICON_TIMEOUT, LONG_OP_TOTAL_TIMEOUT, MAX_ANSWER_BYTES, MAX_MESSAGE_PAGES,
-    MESSAGE_PAGE, MUTATION_TIMEOUT, READ_TIMEOUT, REPLY_SILENCE, TERMINAL_SILENCE,
+    TerminalSocket, ICON_TIMEOUT, LIVE_SILENCE, LONG_OP_TOTAL_TIMEOUT, MAX_ANSWER_BYTES,
+    MAX_MESSAGE_PAGES, MESSAGE_PAGE, MUTATION_TIMEOUT, READ_TIMEOUT, REPLY_SILENCE,
+    TERMINAL_SILENCE,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use api::{SentFrame, SentFrames};
 pub use ensure::{
-    ensure_daemon, ensure_daemon_with, stop_daemon, EnsureError, SpawnOptions, UNKNOWN_VERSION,
+    ensure_daemon, ensure_daemon_with, running_daemon, stop_daemon, EnsureError, SpawnOptions,
+    UNKNOWN_VERSION,
 };
 pub use error::{ClientError, EventStreamError, TerminalStreamError};

@@ -35,6 +35,7 @@ use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE, MOVED_TO};
 use helmsmith_protocol::env::read_guard;
 use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_protocol::skill_packs::{default_choices, AddressRule};
 use helmsmith_runtime::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
 use helmsmith_runtime::api::{https_router, router, AppState};
 use helmsmith_runtime::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
@@ -53,6 +54,9 @@ use helmsmith_runtime::lifecycle::{
     remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
 use helmsmith_runtime::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
+use helmsmith_runtime::live::own::own_sources;
+use helmsmith_runtime::live::{LiveService, Registry};
+use helmsmith_runtime::live_inputs::DaemonLiveInputs;
 use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
 use helmsmith_runtime::move_home;
 use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
@@ -78,6 +82,9 @@ use helmsmith_runtime::secrets::SecretsService;
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
 use helmsmith_runtime::sign_ins::sources::DaemonSources;
 use helmsmith_runtime::sign_ins::{SignInService, SignInServiceHandle};
+use helmsmith_runtime::skill_packs::{
+    SkillPacksConfig, SkillPacksError, SkillPacksService, MAX_PACK_BYTES,
+};
 use helmsmith_runtime::store::Store;
 use helmsmith_runtime::tasks::TaskScope;
 use helmsmith_runtime::terminals::{
@@ -640,6 +647,7 @@ async fn run(
     // given up on after its timeout, so it ends). With every limit off none
     // is waited for; the sampler takes the first at once.
     limits.sample_at_start().await;
+    let skill_packs = open_skill_packs(&store, paths, &bus, &tasks).await;
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),
@@ -656,6 +664,8 @@ async fn run(
         // The secrets service stays in `AppState` for its own routes.
         agent_env: Some(Arc::new(sign_ins.clone())),
     });
+    // Before anything can run a turn.
+    service.set_skill_packs(skill_packs.clone());
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),
@@ -750,6 +760,20 @@ async fn run(
     )
     .await;
     let terminals = start_terminals(terminals, &store, &bus, &tasks)?;
+    // The live sources read CPU and memory through a probe of their own:
+    // a second reader of the limits monitor's would shorten the span of
+    // the mean that holds the queue.
+    let live = LiveService::new(
+        Registry::new(own_sources(
+            Arc::new(DaemonLiveInputs {
+                store: store.clone(),
+                limits: Some(limits.clone()),
+            }),
+            bus.clone(),
+            Arc::new(SysinfoProbe::new()),
+        )),
+        tasks.clone(),
+    );
     let state = AppState {
         service: service.clone(),
         intents,
@@ -766,6 +790,8 @@ async fn run(
         flows: Some(flows),
         flow_runs: Some(flow_runs),
         terminals: Some(terminals.clone()),
+        live: Some(live),
+        skill_packs,
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),
@@ -888,6 +914,42 @@ async fn settle_a_moved_home(store: &Store, paths: &Paths, engine: &ContainerEng
         folders.kept = true;
     }
     folders
+}
+
+/// The skill packs, with the default catalogue and https addresses only.
+/// Where the list cannot be read, the daemon starts without them: their
+/// routes answer 503 and no turn is given a pack. Only the failure's kind is
+/// logged.
+async fn open_skill_packs(
+    store: &Store,
+    paths: &Paths,
+    bus: &EventBus,
+    tasks: &TaskScope,
+) -> Option<SkillPacksService> {
+    let config = SkillPacksConfig {
+        store: store.clone(),
+        paths: paths.clone(),
+        bus: bus.clone(),
+        tasks: tasks.clone(),
+        catalogue: default_choices(),
+        rule: AddressRule::HttpsOnly,
+        fetch_within: git::FETCH_WITHIN,
+        max_bytes: MAX_PACK_BYTES,
+    };
+    match SkillPacksService::open(config).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            let kind = match &e {
+                SkillPacksError::Store(e) => e.class(),
+                _ => "other",
+            };
+            tracing::warn!(
+                kind,
+                "the skill packs could not be read; the daemon runs without them"
+            );
+            None
+        }
+    }
 }
 
 fn start_sign_ins(

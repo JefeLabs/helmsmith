@@ -1714,3 +1714,108 @@ fn an_isolation_this_version_never_sends_is_kept_as_it_came() {
         );
     }
 }
+
+fn shop_pack(on: bool) -> helmsmith_protocol::skill_packs::SkillPackChoice {
+    helmsmith_protocol::skill_packs::SkillPackChoice {
+        pin: helmsmith_protocol::skill_packs::SkillPackPin {
+            pack: "shop-pack".into(),
+            address: "https://git.example/shop/shop-pack.git".into(),
+            version: "1.0.0".into(),
+            commit: "a".repeat(40),
+        },
+        on,
+    }
+}
+
+#[test]
+fn a_workspace_with_no_skill_packs_key_has_the_defaults_and_is_written_without_it() {
+    let home = tempfile::tempdir().unwrap();
+    let mut store = WorkspacesStore::new(home.path());
+    let mut list = WorkspaceList::local_only();
+    let studio = list.add_local("Studio".into());
+    store.save(&list).unwrap();
+    let loaded = store.load().list;
+    let found = loaded.get(&studio).unwrap();
+    assert_eq!(
+        found.skill_packs(),
+        helmsmith_protocol::skill_packs::default_choices()
+    );
+    assert!(!found.keeps_skill_packs());
+    let written = read_json(&store.path());
+    assert!(
+        written["workspaces"][1].get("skill_packs").is_none(),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_changed_list_is_written_and_read_back() {
+    let home = tempfile::tempdir().unwrap();
+    let mut store = WorkspacesStore::new(home.path());
+    let mut list = WorkspaceList::local_only();
+    let studio = list.add_local("Studio".into());
+    assert!(list.set_skill_packs(&studio, Some(vec![shop_pack(false)])));
+    assert!(!list.set_skill_packs(&id(A), Some(Vec::new())));
+    store.save(&list).unwrap();
+    let written = read_json(&store.path());
+    assert_eq!(
+        written["workspaces"][1]["skill_packs"],
+        json!([{"pack": "shop-pack", "address": "https://git.example/shop/shop-pack.git",
+                "version": "1.0.0", "commit": "a".repeat(40), "on": false}])
+    );
+    let loaded = store.load().list;
+    assert_eq!(
+        loaded.get(&studio).unwrap().skill_packs(),
+        [shop_pack(false)]
+    );
+    assert_eq!(loaded, list);
+    // Back to the defaults: the key is left out again.
+    let mut list = loaded;
+    list.set_skill_packs(&studio, None);
+    store.save(&list).unwrap();
+    assert!(read_json(&store.path())["workspaces"][1]
+        .get("skill_packs")
+        .is_none());
+}
+
+#[test]
+fn a_skill_packs_value_that_does_not_read_is_kept_as_it_came() {
+    let home = tempfile::tempdir().unwrap();
+    let odd = json!({"packs": "from a newer app"});
+    write_file(
+        home.path(),
+        &json!({"version": 1, "last_opened": A, "workspaces": [
+            {"id": A, "name": "Studio", "skill_packs": odd, "runtime": {"kind": "local"}}]}),
+    );
+    let mut store = WorkspacesStore::new(home.path());
+    let loaded = store.load();
+    assert_eq!(loaded.notice, None);
+    let found = loaded.list.get(&id(A)).unwrap();
+    assert_eq!(
+        found.skill_packs(),
+        helmsmith_protocol::skill_packs::default_choices()
+    );
+    store.save(&loaded.list).unwrap();
+    let written = read_json(&store.path());
+    let entry = written["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == json!(A))
+        .unwrap();
+    assert_eq!(entry["skill_packs"], odd);
+    assert_eq!(keys(entry), ["id", "name", "skill_packs", "runtime"]);
+    // A list the person chose takes its place.
+    let mut list = loaded.list;
+    list.set_skill_packs(&id(A), Some(vec![shop_pack(true)]));
+    store.save(&list).unwrap();
+    let written = read_json(&store.path());
+    let entry = written["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == json!(A))
+        .unwrap();
+    assert_eq!(keys(entry), ["id", "name", "skill_packs", "runtime"]);
+    assert_eq!(entry["skill_packs"][0]["pack"], "shop-pack");
+}

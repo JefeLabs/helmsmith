@@ -1,0 +1,17 @@
+[package]
+name = "helmsmith-live-window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The window rule of a live subscription, shared by the daemon's views and
+# the client's mirrors so that both hold the same window: no clock, no I/O
+# and no log.
+[dependencies]
+helmsmith-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true

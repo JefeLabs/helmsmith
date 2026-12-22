@@ -14,6 +14,7 @@ pub use helmsmith_programs_desktop::link::programs;
 pub use helmsmith_repositories_desktop::link::hosts;
 pub use helmsmith_secrets_desktop::link::secrets;
 pub use helmsmith_sign_ins_desktop::link::sign_ins;
+pub use helmsmith_skill_packs_desktop::link::skill_packs;
 
 #[cfg(test)]
 mod guards;
@@ -32,5 +33,6 @@ pub use programs::{
 pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands, SandboxCommandsOf};
 pub use secrets::{SecretAnswer, SecretCommands, SecretCommandsOf};
 pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands, SignInCommandsOf};
+pub use skill_packs::{SkillPackAnswer, SkillPackCommands, SkillPackCommandsOf};
 pub use tools::{ToolCommands, ToolCommandsOf};
 pub use vocabulary::{VocabularyCommands, VocabularyCommandsOf, VocabularySaved};

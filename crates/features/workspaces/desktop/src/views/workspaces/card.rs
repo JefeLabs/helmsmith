@@ -155,6 +155,7 @@ use crate::registry::RuntimeInfoPart;
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::shell_state::sign_ins::SignInsOf;
+use crate::shell_state::skill_packs::{SkillPacksOf as _, SkillPacksState};
 use crate::shell_state::{
     AppearanceState, ChromeState, ConnectionState, IntentsState, ShellServices, SignInsState,
     WorkspaceAgentsState, WorkspaceMeta,
@@ -279,6 +280,7 @@ struct Slices {
     agents: Entity<WorkspaceAgentsState>,
     chrome: Entity<ChromeState>,
     sign_ins: Entity<SignInsState>,
+    skill_packs: Entity<SkillPacksState>,
 }
 
 /// The card of one shell's Workspace.
@@ -293,6 +295,7 @@ pub struct WorkspaceCard {
     agents: WeakEntity<WorkspaceAgentsState>,
     chrome: WeakEntity<ChromeState>,
     sign_ins: WeakEntity<SignInsState>,
+    skill_packs: WeakEntity<SkillPacksState>,
     /// The features' parts of the runtime's popover.
     runtime_info_parts: Rc<RefCell<Vec<RuntimeInfoPart>>>,
     fallback_workspace: Workspace,
@@ -403,6 +406,7 @@ impl WorkspaceCard {
             cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
             cx.observe(&services.sign_ins(), |_, _, cx| cx.notify()),
+            cx.observe(&services.skill_packs(), |_, _, cx| cx.notify()),
             escape,
         ];
         let button_bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
@@ -421,6 +425,7 @@ impl WorkspaceCard {
             agents: services.agents().downgrade(),
             chrome: services.chrome.downgrade(),
             sign_ins: services.sign_ins().downgrade(),
+            skill_packs: services.skill_packs().downgrade(),
             runtime_info_parts: services.runtime_info_parts(),
             info_focus: cx.focus_handle().tab_stop(true),
             workspace_focus: cx.focus_handle().tab_stop(true),
@@ -600,6 +605,7 @@ impl WorkspaceCard {
             agents: self.agents.upgrade()?,
             chrome: self.chrome.upgrade()?,
             sign_ins: self.sign_ins.upgrade()?,
+            skill_packs: self.skill_packs.upgrade()?,
         })
     }
 
@@ -681,6 +687,7 @@ impl Render for WorkspaceCard {
             agents,
             chrome,
             sign_ins,
+            skill_packs,
         }) = self.slices()
         else {
             // Nothing is drawn: Escape is no longer the popover's.
@@ -699,10 +706,14 @@ impl Render for WorkspaceCard {
             let overview = sign_ins.read(cx).sign_ins().filter(|_| connected);
             let agents = agents.read(cx);
             let parts = self.runtime_info_parts.borrow();
-            let info =
-                intents
-                    .read(cx)
-                    .runtime_info(conn, agents.agent_defaults(), overview, &parts);
+            let more = skill_packs.read(cx).info_actions();
+            let info = intents.read(cx).runtime_info(
+                conn,
+                agents.agent_defaults(),
+                overview,
+                &parts,
+                more,
+            );
             let held = info.as_ref().is_some_and(|info| info.held.is_some());
             let program_held = info.as_ref().is_some_and(|info| !info.programs.is_empty());
             let program = agents.default_program();
