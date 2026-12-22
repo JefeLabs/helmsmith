@@ -52,6 +52,12 @@ pub struct AgyLines {
     /// Whether any `step_update` line has been read: the first step's limit
     /// is over from then on, whatever the line gives.
     began: bool,
+    /// The model the daemon gave agy (`--model`): only a refusal of this
+    /// one is read as a refused option.
+    model: Option<String>,
+    /// Whether the run gave text or a tool use: a refusal after it is read
+    /// as any error.
+    worked: bool,
 }
 
 impl AgyLines {
@@ -64,6 +70,8 @@ impl AgyLines {
             slot: None,
             first: None,
             began: false,
+            model: None,
+            worked: false,
         }
     }
 
@@ -81,6 +89,11 @@ impl AgyLines {
             first: Some(step),
             ..self
         }
+    }
+
+    /// The same parser, for a run given `model` (`--model`), if any.
+    pub(crate) fn with_model(self, model: Option<String>) -> AgyLines {
+        AgyLines { model, ..self }
     }
 
     /// An `init` line: the run's id.
@@ -107,7 +120,11 @@ impl AgyLines {
         };
         match str_at(step, "step_type").as_deref() {
             Some("agent_response") => self.answer_step(step, new),
-            Some("tool") if new => tool_use(step).into_iter().collect(),
+            Some("tool") if new => {
+                let used = tool_use(step);
+                self.worked |= used.is_some();
+                used.into_iter().collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -123,6 +140,7 @@ impl AgyLines {
             if new {
                 events.push(HarnessEvent::TextBlockStarted);
             }
+            self.worked |= !text.trim().is_empty();
             events.push(HarnessEvent::AssistantText { text: text.into() });
         }
         if str_at(step, "state").as_deref() == Some("DONE") {
@@ -166,7 +184,11 @@ impl AgyLines {
                     events.push(HarnessEvent::Refusal(refusal));
                 }
                 let first = error.lines().next().unwrap_or_default();
-                let text = if let Some(model) = unknown_model_of(first) {
+                let refused = self
+                    .model
+                    .as_deref()
+                    .filter(|sent| !self.worked && refuses_model(first, sent));
+                let text = if let Some(model) = refused {
                     // The daemon's option, not agy failing: not counted.
                     events.push(HarnessEvent::OptionRefused);
                     Some(unknown_model_text(model))
@@ -246,32 +268,48 @@ fn unknown_model_of(first: &str) -> Option<&str> {
     )
 }
 
-/// The model of agy's refusal of a model it does not know, as its stderr
-/// gave it, shared by the turn's stderr reader and its stream.
+/// The words agy's refusal of a model begins with, on stdout and stderr.
+const INVALID_MODEL: &str = "invalid model selection";
+
+/// Whether `line` (an error's first line, or a line of stderr) is agy's
+/// refusal of `sent`, the very model the daemon gave it: a refusal that
+/// names another model is agy's own business, and is read as any error.
+fn refuses_model(line: &str, sent: &str) -> bool {
+    line.contains(INVALID_MODEL) && unknown_model_of(line) == Some(sent)
+}
+
+/// The model the daemon gave agy, once agy's stderr refused it: shared by
+/// the turn's stderr reader and its stream.
 pub(crate) type RefusedModel = Arc<Mutex<Option<String>>>;
 
-/// agy's stderr, read for its refusal of a model it does not know: every
-/// line is the program's, kept in the failure's tail as it was, and the
-/// first that refuses a model notes that model. agy writes its list of
-/// models after it, so the tail may no longer hold that line.
+/// agy's stderr, read for its refusal of the model the daemon gave it: every
+/// line is the program's, kept in the failure's tail as it was, and a line
+/// that refuses that model ([`refuses_model`]) notes it. agy writes its list
+/// of models after that line, so the tail may no longer hold it.
 pub(crate) struct ModelRefusalReader {
-    model: RefusedModel,
+    sent: Option<String>,
+    refused: RefusedModel,
 }
 
 impl ModelRefusalReader {
-    /// A reader that notes the refused model in `model`.
-    pub(crate) fn new(model: RefusedModel) -> ModelRefusalReader {
-        ModelRefusalReader { model }
+    /// A reader of a run given `sent` (`--model`), if any, that notes its
+    /// refusal in `refused`.
+    pub(crate) fn new(sent: Option<String>, refused: RefusedModel) -> ModelRefusalReader {
+        ModelRefusalReader { sent, refused }
     }
 }
 
 impl StderrSorter for ModelRefusalReader {
     fn line(&mut self, line: &str) -> StderrLine {
-        if let Some(model) = unknown_model_of(line) {
-            self.model
+        if let Some(sent) = self
+            .sent
+            .as_deref()
+            .filter(|sent| refuses_model(line, sent))
+        {
+            self.refused
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert_with(|| model.to_owned());
+                .get_or_insert_with(|| sent.to_owned());
         }
         StderrLine::Program
     }
@@ -281,15 +319,17 @@ impl StderrSorter for ModelRefusalReader {
     }
 }
 
-/// `events`, with a failure that comes before any result, of a run whose
-/// stderr refused a model (`refused`), said as a refused option: an
+/// `events`, with a failure of a run whose stderr refused the model it was
+/// given (`refused`), said as a refused option: an
 /// [`HarnessEvent::OptionRefused`], then the failure with the daemon's
-/// sentence. A run whose result said so already passes as it was.
+/// sentence. Only before any result (a run whose result said so already
+/// passes as it was) and before the run began (text, a tool use, a part or
+/// a call: a failure after that is any run's).
 pub(crate) fn with_model_refusal(
     events: BoxStream<'static, HarnessEvent>,
     refused: RefusedModel,
 ) -> BoxStream<'static, HarnessEvent> {
-    let mut ended = false;
+    let (mut ended, mut began) = (false, false);
     events
         .flat_map(move |event| {
             let model = match &event {
@@ -297,7 +337,17 @@ pub(crate) fn with_model_refusal(
                     ended = true;
                     None
                 }
-                HarnessEvent::Failed { .. } if !ended => refused
+                HarnessEvent::AssistantText { text } if !text.trim().is_empty() => {
+                    began = true;
+                    None
+                }
+                HarnessEvent::ToolUse { .. }
+                | HarnessEvent::Part(_)
+                | HarnessEvent::CallNotShown => {
+                    began = true;
+                    None
+                }
+                HarnessEvent::Failed { .. } if !ended && !began => refused
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone(),
@@ -659,6 +709,7 @@ mod tests {
     #[test]
     fn an_unknown_model_is_a_refused_option_with_the_daemons_sentence() {
         let got = AgyLines::turn()
+            .with_model(Some("gemini-3.8-flash-low".into()))
             .line(&unknown_model_line("gemini-3.8-flash-low"))
             .unwrap_or_else(|e| panic!("the line was not read: {e}"));
         assert_eq!(
@@ -679,6 +730,30 @@ mod tests {
         );
         // No refusal of the sign-in is read in it.
         assert!(!got.iter().any(|e| matches!(e, HarnessEvent::Refusal(_))));
+    }
+
+    #[test]
+    fn a_refusal_of_another_model_or_after_work_is_any_error() {
+        let refusal = unknown_model_line("gemini-3.8-flash-low");
+        let any_error = |got: &[HarnessEvent]| {
+            !got.contains(&HarnessEvent::OptionRefused)
+                && completed_text(got).starts_with("invalid model selection")
+        };
+        // Given another model, or none.
+        for sent in [Some("gemini-4-carbon-low"), None] {
+            let got = AgyLines::turn()
+                .with_model(sent.map(str::to_owned))
+                .line(&refusal)
+                .unwrap_or_else(|e| panic!("the line was not read: {e}"));
+            assert!(any_error(&got), "{sent:?}: {got:?}");
+        }
+        // Given that model, after an answer's text.
+        let mut lines = AgyLines::turn().with_model(Some("gemini-3.8-flash-low".into()));
+        let text = json!({"event":"step_update","step_update":{"step_index":1,
+            "step_type":"agent_response","state":"DONE","text_delta":"hi"}});
+        let mut got = events_of(&mut lines, &text.to_string());
+        got.extend(events_of(&mut lines, &refusal));
+        assert!(any_error(&got), "{got:?}");
     }
 
     #[test]

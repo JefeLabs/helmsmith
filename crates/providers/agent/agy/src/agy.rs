@@ -304,7 +304,12 @@ impl AgyHarness {
             within: self.first_step,
             failure: first_step_sentence(&log),
         });
-        Ok(events_of(child, line, parser))
+        Ok(events_of(
+            child,
+            line,
+            parser,
+            self.sent_model(req.model.as_ref()),
+        ))
     }
 
     /// `run_structured` with `snapshot` as the daemon's environment.
@@ -353,7 +358,7 @@ impl AgyHarness {
             within: self.first_step,
             failure: NO_FIRST_STEP.to_owned(),
         });
-        let events = events_of(child, line, parser);
+        let events = events_of(child, line, parser, self.sent_model(req.model.as_ref()));
         // Past the limit the stream is dropped, which stops agy's group.
         tokio::time::timeout(req.timeout, structured_end(events, &slot))
             .await
@@ -445,10 +450,15 @@ impl AgyHarness {
     /// `--model` and the request's model, else the default one; nothing when
     /// neither is set.
     fn model_args(&self, model: Option<&String>) -> Vec<String> {
-        model
-            .or(self.default_model.as_ref())
-            .map(|model| vec!["--model".to_owned(), model.clone()])
+        self.sent_model(model)
+            .map(|model| vec!["--model".to_owned(), model])
             .unwrap_or_default()
+    }
+
+    /// The model a run asking for `model` is given (`--model`): that one,
+    /// else agy's default, else none.
+    fn sent_model(&self, model: Option<&String>) -> Option<String> {
+        model.or(self.default_model.as_ref()).cloned()
     }
 }
 
@@ -533,19 +543,22 @@ async fn structured_end(
     end.unwrap_or_else(|| Err(HarnessError::Failed(NO_RESULT.to_owned())))
 }
 
-/// A run's events, from `child` given `line` on stdin and read by `parser`:
-/// its stderr is read for agy's refusal of a model it does not know, which
-/// a failure before any result then says ([`with_model_refusal`]).
+/// A run's events, from `child` given `line` on stdin and read by `parser`,
+/// given `sent` (`--model`), if any: its stdout and its stderr are read for
+/// agy's refusal of that very model, which a failure before the run began
+/// and before any result then says ([`with_model_refusal`]).
 fn events_of(
     child: tokio::process::Child,
     line: String,
     parser: AgyLines,
+    sent: Option<String>,
 ) -> BoxStream<'static, HarnessEvent> {
     let refused = RefusedModel::default();
+    let parser = parser.with_model(sent.clone());
     let shape = RunShape {
         explain: |_| None,
         stop_grace: STOP_GRACE,
-        stderr: Some(Box::new(ModelRefusalReader::new(refused.clone()))),
+        stderr: Some(Box::new(ModelRefusalReader::new(sent, refused.clone()))),
         keep: None,
     };
     with_model_refusal(

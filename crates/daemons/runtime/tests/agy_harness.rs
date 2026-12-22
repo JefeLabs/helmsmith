@@ -1058,6 +1058,61 @@ async fn each_recorded_refusal_of_a_model_reads_as_the_daemons_sentence() {
     }
 }
 
+/// Whether `got` ends as any failed run: no refused option, and a failure
+/// that keeps agy's exit status and its stderr's tail.
+fn failed_as_any_run(got: &[HarnessEvent]) -> bool {
+    !got.contains(&HarnessEvent::OptionRefused)
+        && matches!(got.last(), Some(HarnessEvent::Failed { message })
+            if message.starts_with("agy exited with") && message.contains("; stderr: "))
+}
+
+#[tokio::test]
+async fn a_refusal_of_another_model_on_stderr_is_any_failure() {
+    // agy refuses a model, but not the one this run was given.
+    let words = std::fs::read_to_string(agy_fixture("agy_model_refused_1_6_1.stderr"))
+        .unwrap_or_else(|e| panic!("the refusal: {e}"));
+    let env = setup(&[
+        ("FAKE_AGY_STDERR", words.trim_end()),
+        ("FAKE_AGY_EXIT", "1"),
+    ]);
+    let mut turn = req(&env, "hello");
+    turn.model = Some("gemini-4-carbon-low".into());
+    let got = run(&env, turn).await;
+    assert!(failed_as_any_run(&got), "{got:?}");
+}
+
+#[tokio::test]
+async fn a_refusal_on_stderr_after_the_run_began_is_any_failure() {
+    // The hello run's lines but its result: text first, then the refusal of
+    // this very model on stderr, and exit 1.
+    let hello = std::fs::read_to_string(agy_fixture("agy_stream_hello.jsonl"))
+        .unwrap_or_else(|e| panic!("the hello run: {e}"));
+    let began: String = hello
+        .lines()
+        .filter(|line| !line.contains(r#""event":"result""#))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let words = std::fs::read_to_string(agy_fixture("agy_model_refused_1_6_1.stderr"))
+        .unwrap_or_else(|e| panic!("the refusal: {e}"));
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+    let stdout = dir.path().join("began.jsonl");
+    std::fs::write(&stdout, began).unwrap_or_else(|e| panic!("the run's lines: {e}"));
+    let env = setup(&[
+        ("FAKE_AGY_FIXTURE", stdout.to_string_lossy().as_ref()),
+        ("FAKE_AGY_STDERR", words.trim_end()),
+        ("FAKE_AGY_EXIT", "1"),
+    ]);
+    let mut turn = req(&env, "hello");
+    turn.model = Some(UNKNOWN_MODEL.into());
+    let got = run(&env, turn).await;
+    assert!(
+        got.iter()
+            .any(|e| matches!(e, HarnessEvent::AssistantText { .. })),
+        "the run began: {got:?}"
+    );
+    assert!(failed_as_any_run(&got), "{got:?}");
+}
+
 #[tokio::test]
 async fn a_schema_file_that_cannot_be_written_fails_with_fixed_words() {
     let (name, value) = fixture("agy_stream_structured.jsonl");
