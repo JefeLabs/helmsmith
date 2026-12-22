@@ -213,6 +213,38 @@ impl PersistenceWorker {
         }
     }
 
+    /// Resolves once every write queued before it is made, or the worker
+    /// has stopped: with no time limit, and without marking the worker as
+    /// timed out, so waiting here never changes how the worker ends at quit.
+    /// For a reader that must see what was queued before it, off the UI
+    /// thread. A worker with no thread of its own is drained here.
+    pub fn settled(&self) -> impl Future<Output = ()> + Send + 'static {
+        let held = self
+            .thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none();
+        let (tx, rx) = oneshot::channel::<()>();
+        if held {
+            drain_queue(&self.queue);
+            let _ = tx.send(());
+        } else {
+            let (lock, cv) = &*self.queue;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.shutdown {
+                drop(guard);
+                let _ = tx.send(());
+            } else {
+                guard.flushes.push(tx);
+                cv.notify_one();
+            }
+        }
+        async move {
+            // A sender dropped means the worker ended: nothing is left to wait for.
+            let _ = rx.await;
+        }
+    }
+
     /// Drains all currently queued writes off the calling thread, bounded by
     /// `timeout`. Returns `true` if the queue flushed within `timeout`, `false`
     /// if `timeout` elapsed first.
@@ -571,6 +603,31 @@ mod tests {
             b"one-updated"
         );
         assert_eq!(fs::read(dir.path().join("second.txt")).unwrap(), b"two");
+    }
+
+    #[test]
+    fn settled_waits_for_what_was_queued_and_marks_no_time_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let worker = PersistenceWorker::start().unwrap();
+        worker.enqueue(
+            dir.path().to_path_buf(),
+            "queued.txt".to_owned(),
+            b"queued".to_vec(),
+            None,
+        );
+        block_on(worker.settled());
+        assert_eq!(fs::read(dir.path().join("queued.txt")).unwrap(), b"queued");
+        assert!(!worker.timed_out.load(Ordering::SeqCst));
+
+        let held = PersistenceWorker::held();
+        held.enqueue(
+            dir.path().to_path_buf(),
+            "held.txt".to_owned(),
+            b"held".to_vec(),
+            None,
+        );
+        block_on(held.settled());
+        assert_eq!(fs::read(dir.path().join("held.txt")).unwrap(), b"held");
     }
 
     #[test]

@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use helmsmith_desktop_model::atomic_file;
@@ -32,8 +31,6 @@ pub const APP_FLOWS_FOLDER: &str = "app-flows";
 pub const DRAFT_FORMAT: u32 = 1;
 /// The largest kept file read, in bytes.
 pub const MAX_KEPT_BYTES: u64 = 4 * 1024 * 1024;
-/// How long a load waits for the writes queued before it.
-const FLUSH_PATIENCE: Duration = Duration::from_secs(5);
 
 const DRAFTS: &str = "drafts";
 const LAYOUTS: &str = "layouts";
@@ -190,9 +187,9 @@ impl FlowFiles {
     /// It reads files: call it off the UI thread.
     pub async fn load(&self) -> Kept {
         if let Some(worker) = &self.worker {
-            if !worker.flush_async(FLUSH_PATIENCE).await {
-                tracing::warn!("the flow files queued before a load were not all written in time");
-            }
+            // No time limit: a limit reached would mark the shared worker,
+            // which then stops waiting for its writes at quit.
+            worker.settled().await;
         }
         let Some(folder) = &self.folder else {
             return Kept::default();

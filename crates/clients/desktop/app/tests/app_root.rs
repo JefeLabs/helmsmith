@@ -51,11 +51,13 @@ use gpui_kit::{
     VisualTestContext, WindowHandle,
 };
 use helmsmith_center_host::{CenterTabHost, HostCall, PixelRect, RecordingHost, TabId};
+use helmsmith_desktop_app::accessors::FlowsOf;
 use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
 use helmsmith_desktop_app::app::app_root::{AppRoot, AppRootOptions, ShellFactory, ShowWorkspaces};
 use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::feedback::draft::DraftStore;
+use helmsmith_desktop_app::app::flows_keep::FlowFiles;
 use helmsmith_desktop_app::app::layout_store::{saved_left_pane, LayoutStore, MIN_WINDOW_SIZE};
 use helmsmith_desktop_app::app::limits_vm::NO_READINGS_TEXT;
 use helmsmith_desktop_app::app::link::{
@@ -3260,6 +3262,45 @@ fn a_second_app_process_shows_the_list_and_says_once_that_it_is_not_saved(cx: &m
     assert_eq!(notices, [LIST_READ_ONLY_TEXT]);
     assert_eq!(rows_drawn(cx, window), 2);
     assert_eq!(fs::read(home.join(WORKSPACES_FILE)).unwrap(), written);
+}
+
+/// Whether the flows of the shell a root opens keep their drafts in memory
+/// only: its factory gives each shell its flows' files, as the app does,
+/// and `list_read_only` is as `run` passes it.
+fn flows_kept_in_memory(cx: &mut TestAppContext, list_read_only: bool) -> bool {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a temporary folder: {e}"));
+    let home = dir.path().to_owned();
+    write_list(&home, Value::Null);
+    let (mut options, _) = offline_options(&home, |_| Vec::new());
+    let shells: ShellFactory = Box::new(move |workspace, runtime, folder| {
+        let mut shell = options(workspace, runtime, folder);
+        shell.flow_files = Some(FlowFiles::new(folder, &runtime.id));
+        shell.into()
+    });
+    let (tab_host, _, _) = recording_engine();
+    let (_window, root) = open_root(
+        cx,
+        AppRootOptions {
+            app_home: home.clone(),
+            tab_host: Some(tab_host),
+            shells,
+            list_read_only,
+            remote: no_remote(&home),
+        },
+    );
+    cx.run_until_parked();
+    let services = shell_state(cx, &root).read_with(cx, |state, _| state.services().clone());
+    cx.update(|cx| services.flows().read(cx).in_memory())
+}
+
+#[gpui_kit::test]
+fn a_second_app_process_keeps_its_flow_drafts_in_memory(cx: &mut TestAppContext) {
+    assert!(flows_kept_in_memory(cx, true));
+}
+
+#[gpui_kit::test]
+fn the_app_process_that_holds_the_home_keeps_flow_drafts_on_disk(cx: &mut TestAppContext) {
+    assert!(!flows_kept_in_memory(cx, false));
 }
 
 #[gpui_kit::test]
