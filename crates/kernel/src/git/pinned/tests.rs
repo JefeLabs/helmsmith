@@ -268,7 +268,8 @@ async fn remote_tags_runs_in_its_scratch_folder_under_a_ceiling() {
         &git,
         &format!(
             "pwd -P > '{d}'\necho \"ceiling=$GIT_CEILING_DIRECTORIES\" >> '{d}'\n\
-             echo \"home=$HOME xdg=$XDG_CONFIG_HOME\" >> '{d}'\nexit 0",
+             echo \"home=$HOME xdg=$XDG_CONFIG_HOME\" >> '{d}'\n\
+             echo \"args=$*\" >> '{d}'\nexit 0",
             d = dump.display()
         ),
     );
@@ -295,6 +296,11 @@ async fn remote_tags_runs_in_its_scratch_folder_under_a_ceiling() {
         lines[2],
         format!("home={0} xdg={0}", scratch.display()),
         "git's home is the scratch folder"
+    );
+    assert!(
+        lines[3].contains("-c http.followRedirects=false"),
+        "{}",
+        lines[3]
     );
 }
 

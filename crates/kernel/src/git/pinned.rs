@@ -7,8 +7,8 @@
 //! system configuration (`GIT_CONFIG_GLOBAL=/dev/null`,
 //! `GIT_CONFIG_NOSYSTEM=1`), a home of its own (`HOME` and `XDG_CONFIG_HOME`
 //! an empty folder, so no `~/.netrc` login, attributes or ignore file of the
-//! person's is read), no credential helper, and only https (and `file://`
-//! where a test's rule allows it). No line of git's own output is
+//! person's is read), no credential helper, no redirect followed, and only
+//! https (and `file://` where a test's rule allows it). No line of git's own output is
 //! kept in an error, since git quotes addresses and folders.
 
 use helmsmith_protocol::skill_packs::{
@@ -89,6 +89,10 @@ fn pinned_command(cwd: &Path, home: &Path, args: &[&str], rule: AddressRule) -> 
         "protocol.allow=never",
         "-c",
         "protocol.https.allow=always",
+        // The host the person approved is the one fetched from: no redirect
+        // to another.
+        "-c",
+        "http.followRedirects=false",
     ];
     if rule == AddressRule::AlsoFile {
         all.extend(["-c", "protocol.file.allow=always"]);
