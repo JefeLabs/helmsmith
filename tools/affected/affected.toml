@@ -87,6 +87,7 @@ extra-edges = [
 "crates/features/plugins/service/src/embedded/*.toml" = ["helmsmith-desktop-app", "helmsmith-plugin-protocol", "helmsmith-runtime"]
 "crates/features/plugins/service/src/routes/**" = ["contractgen"]
 "crates/features/repositories/service/src/routes/**" = ["contractgen"]
+"crates/features/skill-packs/service/src/routes.rs" = ["contractgen"]
 "crates/providers/context/host/src/commands.rs" = ["helmsmith-runtime-ssh"]
 
 # desktop track

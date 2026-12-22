@@ -1,0 +1,298 @@
+//! The skill packs' routes through the daemon's router: the list, a new
+//! list, each refusal's code and sentence, and the event a change publishes.
+//! No git runs and nothing is fetched here.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use common::state::{app_state, Services};
+use helmsmith_agent_run::fake::FakeHarness;
+use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::skill_packs::{AddressRule, SkillPackChoice, SkillPackPin};
+use helmsmith_runtime::api::{router, AppState};
+use helmsmith_runtime::events::{DeltaHub, EventBus};
+use helmsmith_runtime::feedback::FeedbackService;
+use helmsmith_runtime::intents::rows::intents::repository_users;
+use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
+use helmsmith_runtime::paths::Paths;
+use helmsmith_runtime::plugins::{ManagerConfig, PluginManager};
+use helmsmith_runtime::repo_coord::RepoCoordinator;
+use helmsmith_runtime::secrets::SecretsService;
+use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
+use helmsmith_runtime::skill_packs::{SkillPacksConfig, SkillPacksService};
+use helmsmith_runtime::store::Store;
+use helmsmith_runtime::tasks::TaskScope;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const TOKEN: &str = "test-token-123";
+
+fn choice(pack: &str, address: &str) -> SkillPackChoice {
+    SkillPackChoice {
+        pin: SkillPackPin {
+            pack: pack.to_owned(),
+            address: address.to_owned(),
+            version: "1.0.0".to_owned(),
+            commit: "a".repeat(40),
+        },
+        on: true,
+    }
+}
+
+struct Fx {
+    _tmp: TempDir,
+    state: AppState,
+    paths: Paths,
+}
+
+impl Fx {
+    /// A daemon's state whose skill packs take `rule`'s addresses and offer
+    /// `shop-pack` until a list is sent.
+    async fn new(rule: AddressRule) -> Fx {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a temporary folder: {e}"));
+        let paths = Paths {
+            home: tmp.path().join("home"),
+        };
+        paths
+            .ensure_dirs()
+            .unwrap_or_else(|e| panic!("the home folder: {e}"));
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("a store: {e}"));
+        let bus = EventBus::new(64);
+        let deltas = DeltaHub::new();
+        let tasks = TaskScope::new();
+        let harness = FakeHarness::scripted(vec![]);
+        let repo_coord =
+            RepoCoordinator::new(store.clone(), paths.clone(), repository_users(&store));
+        let service = AgentService::new(AgentServiceConfig {
+            store: store.clone(),
+            bus: bus.clone(),
+            deltas: deltas.clone(),
+            harness: Arc::new(harness.clone()),
+            paths: paths.clone(),
+            quiet_after: Duration::from_secs(3600),
+            tasks: tasks.clone(),
+            repo_coord: repo_coord.clone(),
+            limits: None,
+            programs: None,
+            agent_env: None,
+        });
+        let intents = IntentService::new(IntentServiceConfig {
+            store: store.clone(),
+            bus: bus.clone(),
+            harness: Arc::new(harness),
+            agents: service.clone(),
+            paths: paths.clone(),
+            kicker: None,
+            tasks: tasks.clone(),
+        });
+        let plugins = PluginManager::start(
+            store.clone(),
+            bus.clone(),
+            Arc::new(StaticSecrets(Default::default())),
+            vec![],
+            ManagerConfig::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a plugin manager: {e}"));
+        let secrets = SecretsService::new(
+            &paths,
+            &[],
+            CommandFinder::new(Vec::new()),
+            bus.clone(),
+            None,
+        );
+        let feedback = FeedbackService::new(
+            store.clone(),
+            intents.clone(),
+            service.clone(),
+            repo_coord,
+            plugins.clone(),
+            paths.clone(),
+            tasks.clone(),
+        );
+        let skill_packs = SkillPacksService::open(SkillPacksConfig {
+            store: store.clone(),
+            paths: paths.clone(),
+            bus: bus.clone(),
+            tasks: tasks.clone(),
+            catalogue: vec![choice(
+                "shop-pack",
+                "https://git.example/shop/shop-pack.git",
+            )],
+            rule,
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the skill packs: {e}"));
+        let mut state = app_state(Services {
+            service,
+            intents,
+            feedback,
+            bus,
+            deltas,
+            store,
+            plugins,
+            secrets,
+            tasks,
+            token: TOKEN,
+        });
+        state.skill_packs = Some(skill_packs);
+        Fx {
+            _tmp: tmp,
+            state,
+            paths,
+        }
+    }
+
+    /// The answer to a request: the status and the body as JSON.
+    async fn call(&self, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+            .unwrap_or_else(|e| panic!("a request: {e}"));
+        let response = router(self.state.clone())
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|e| panic!("an answer: {e}"));
+        let status = response.status();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .unwrap_or_else(|e| panic!("a body: {e}"))
+            .to_bytes();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, json)
+    }
+}
+
+fn list_body(packs: &[SkillPackChoice]) -> Value {
+    json!({ "packs": packs })
+}
+
+#[tokio::test]
+async fn get_answers_the_catalogue_and_put_answers_the_new_list() {
+    let fx = Fx::new(AddressRule::AlsoFile).await;
+    let (status, body) = fx.call(Method::GET, "/v1/skill-packs", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["packs"][0]["pack"], "shop-pack");
+    assert_eq!(body["packs"][0]["state"], "not_asked");
+    assert_eq!(body["packs"].as_array().map(Vec::len), Some(1));
+
+    let list = [
+        choice("shop-skills", "file:///path/to/shop-skills"),
+        choice("shop-pack", "https://git.example/shop/shop-pack.git"),
+    ];
+    let (status, body) = fx
+        .call(Method::PUT, "/v1/skill-packs", Some(list_body(&list)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let packs: Vec<&str> = body["packs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a list: {body}"))
+        .iter()
+        .filter_map(|p| p["pack"].as_str())
+        .collect();
+    assert_eq!(packs, ["shop-skills", "shop-pack"]);
+    let (_, again) = fx.call(Method::GET, "/v1/skill-packs", None).await;
+    assert_eq!(again, body);
+}
+
+#[tokio::test]
+async fn put_with_a_bad_address_is_422_invalid_and_names_no_path() {
+    let fx = Fx::new(AddressRule::AlsoFile).await;
+    let address = "https://user@git.example/shop/secret-repo.git";
+    let (status, body) = fx
+        .call(
+            Method::PUT,
+            "/v1/skill-packs",
+            Some(list_body(&[choice("shop-pack", address)])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], "invalid");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert_eq!(
+        message,
+        "Use an https:// address with no user name, query or fragment."
+    );
+    assert!(!body.to_string().contains("secret-repo"));
+    let home = fx.paths.home.to_string_lossy().into_owned();
+    assert!(!body.to_string().contains(&home));
+}
+
+#[tokio::test]
+async fn put_publishes_skill_packs_updated() {
+    let fx = Fx::new(AddressRule::AlsoFile).await;
+    let mut events = fx
+        .state
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("a subscription: {e:?}"));
+    let (status, _) = fx
+        .call(
+            Method::PUT,
+            "/v1/skill-packs",
+            Some(list_body(&[choice(
+                "shop-pack",
+                "https://git.example/shop/shop-pack.git",
+            )])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let event = events
+        .live
+        .try_recv()
+        .unwrap_or_else(|e| panic!("an event: {e}"));
+    assert_eq!(event.kind, EventKind::SkillPacksUpdated {});
+}
+
+#[tokio::test]
+async fn a_file_address_is_refused_by_the_daemon_s_rule() {
+    let fx = Fx::new(AddressRule::HttpsOnly).await;
+    let (status, body) = fx
+        .call(
+            Method::PUT,
+            "/v1/skill-packs",
+            Some(list_body(&[choice(
+                "shop-pack",
+                "file:///path/to/shop-pack",
+            )])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], "invalid");
+}
+
+#[tokio::test]
+async fn without_the_service_the_routes_answer_503() {
+    let mut fx = Fx::new(AddressRule::AlsoFile).await;
+    fx.state.skill_packs = None;
+    for (method, body) in [(Method::GET, None), (Method::PUT, Some(list_body(&[])))] {
+        let (status, answer) = fx.call(method, "/v1/skill-packs", body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(answer["error"], "skill_packs_unavailable");
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_a_list_is_a_bad_request() {
+    let fx = Fx::new(AddressRule::AlsoFile).await;
+    let (status, body) = fx
+        .call(Method::PUT, "/v1/skill-packs", Some(json!({ "packs": 3 })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "bad_request");
+}

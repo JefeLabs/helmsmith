@@ -71,6 +71,10 @@ use helmsmith_protocol::secrets::{
 use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
+use helmsmith_protocol::skill_packs::{
+    PutSkillPacksRequest, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
+    SkillPacks,
+};
 use helmsmith_protocol::terminal::{
     OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalList, TerminalServerFrame,
     TerminalSize,
@@ -87,7 +91,7 @@ const WIRE_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/wire_golden
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
-const ROUTE_PLACES: [&str; 12] = [
+const ROUTE_PLACES: [&str; 13] = [
     "crates/daemons/runtime/src/api",
     "crates/features/agents/service/src/routes",
     "crates/features/feedback/service/src/routes",
@@ -100,6 +104,7 @@ const ROUTE_PLACES: [&str; 12] = [
     "crates/features/repositories/service/src/routes",
     "crates/features/secrets/service/src/routes.rs",
     "crates/features/sign-ins/service/src/routes.rs",
+    "crates/features/skill-packs/service/src/routes.rs",
 ];
 
 /// The repository's folder: the nearest folder above `start` that holds
@@ -308,6 +313,7 @@ macro_rules! wire_types {
             PromptOperation,
             PromptOperationOrigin,
             PullRequestDraft,
+            PutSkillPacksRequest,
             RecordIntentRequest,
             RecordLinks,
             RecordLinksQuery,
@@ -346,6 +352,11 @@ macro_rules! wire_types {
             SignInCheckRequest,
             SignInSettingsRequest,
             SignInsOverview,
+            SkillPackChoice,
+            SkillPackPin,
+            SkillPackState,
+            SkillPackStatus,
+            SkillPacks,
             StartFlowRunRequest,
             StartRunsRequest,
             StepDecisionRequest,
@@ -1043,7 +1054,7 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 13] = [
+    const ROUTE_CODE: [&str; 14] = [
         "crates/daemons/runtime/src/api",
         "crates/features/agents/service/src/routes",
         "crates/features/feedback/service/src/routes",
@@ -1056,6 +1067,7 @@ mod tests {
         "crates/features/repositories/service/src/routes",
         "crates/features/secrets/service/src/routes.rs",
         "crates/features/sign-ins/service/src/routes.rs",
+        "crates/features/skill-packs/service/src/routes.rs",
         "crates/client/src/api",
     ];
 

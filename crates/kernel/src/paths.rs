@@ -187,6 +187,12 @@ impl Paths {
         self.home.join("plugins")
     }
 
+    /// The skill packs fetched for this runtime, one folder per pack and
+    /// commit: `skill_packs_dir()/<pack>/<commit>/`.
+    pub fn skill_packs_dir(&self) -> PathBuf {
+        self.home.join("skill-packs")
+    }
+
     /// Compiled WebAssembly components are cached here.
     pub fn wasm_cache_dir(&self) -> PathBuf {
         self.home.join("cache").join("wasm")

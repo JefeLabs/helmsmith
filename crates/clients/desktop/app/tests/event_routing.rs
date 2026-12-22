@@ -162,6 +162,7 @@ impl Seed {
             },
             EventKind::LimitsUpdated(limits()),
             EventKind::SecretsUpdated {},
+            EventKind::SkillPacksUpdated {},
             EventKind::ActionRunUpdated(proposed(2, "i-2")),
             EventKind::ProgramsUpdated {},
             EventKind::AlertRaised(alert(2, "m1")),
@@ -227,6 +228,7 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::PromptOperationsUpdated {}
         | EventKind::OperationCallUpdated(_) => PLUGINS,
         EventKind::SecretsUpdated {}
+        | EventKind::SkillPacksUpdated {}
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
         | EventKind::FlowsChanged {}

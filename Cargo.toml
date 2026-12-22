@@ -38,6 +38,7 @@ members = [
     "crates/features/repositories/service",
     "crates/features/secrets/service",
     "crates/features/sign-ins/service",
+    "crates/features/skill-packs/service",
     "crates/features/terminals/service",
     "crates/providers/agent/agy",
     "crates/providers/agent/claude",
@@ -236,6 +237,7 @@ helmsmith-repositories-service = { path = "crates/features/repositories/service"
 helmsmith-runtime = { path = "crates/daemons/runtime" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
 helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }
+helmsmith-skill-packs-service = { path = "crates/features/skill-packs/service" }
 helmsmith-terminals-service = { path = "crates/features/terminals/service" }
 
 # desktop track
