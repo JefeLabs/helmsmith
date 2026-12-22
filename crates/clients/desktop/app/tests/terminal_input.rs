@@ -24,7 +24,9 @@ use helmsmith_desktop_app::app::model::{Action, CenterTab};
 use helmsmith_desktop_app::app::shell::{CloseActiveTab, ToggleAgentsPane};
 use helmsmith_desktop_app::app::terminals::keys::{Copy, Find, Paste};
 use helmsmith_desktop_app::app::terminals::search::FIND_COUNT_ID;
-use helmsmith_desktop_app::app::terminals::view::{terminal_grid_id, PASTE_TOO_LONG};
+use helmsmith_desktop_app::app::terminals::view::{
+    terminal_cells_id, terminal_grid_id, PASTE_TOO_LONG,
+};
 use helmsmith_desktop_app::app::terminals::{cell_metrics, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
@@ -306,7 +308,7 @@ fn focus_changes_are_reported_only_when_asked(cx: &mut TestAppContext) {
 impl Typing {
     /// The window position of the middle of shown cell `(col, line)`.
     fn cell(&self, cx: &mut TestAppContext, col: u16, line: u16) -> Point<Pixels> {
-        let grid = self.shell.bounds(cx, terminal_grid_id(self.mercury.id, 0));
+        let grid = self.shell.bounds(cx, terminal_cells_id(self.mercury.id, 0));
         let metrics = with_window(cx, self.shell.window, |window, cx| cell_metrics(window, cx));
         point(
             grid.origin.x + metrics.width * (f32::from(col) + 0.5),

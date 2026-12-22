@@ -24,7 +24,8 @@ use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::link::LinkError;
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::terminals::view::{
-    TerminalState, FLOW_STEP, NEW_TERMINAL_ID, REPLACED, TERMINAL_BAR_ID,
+    terminal_cells_id, terminal_grid_id, TerminalState, FLOW_STEP, NEW_TERMINAL_ID, REPLACED,
+    TERMINAL_BAR_ID, TERMINAL_PADDING,
 };
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
@@ -789,4 +790,19 @@ fn removing_an_agent_closes_its_terminals_and_asks_the_daemon(cx: &mut TestAppCo
     closed.sort();
     held.sort();
     assert_eq!(closed, held);
+}
+
+#[gpui_kit::test]
+fn the_text_keeps_off_the_tab_s_edges(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    let grid = scene
+        .shell
+        .bounds(cx, terminal_grid_id(scene.mercury.id, 0));
+    let cells = scene
+        .shell
+        .bounds(cx, terminal_cells_id(scene.mercury.id, 0));
+    assert_eq!(cells.left() - grid.left(), TERMINAL_PADDING);
+    assert_eq!(grid.right() - cells.right(), TERMINAL_PADDING);
+    assert!(cells.top() > grid.top(), "room above the first line");
 }

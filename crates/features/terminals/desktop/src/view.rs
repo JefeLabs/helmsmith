@@ -91,6 +91,15 @@ pub fn terminal_grid_id(agent: AgentId, slot: u8) -> ElementId {
     ElementId::Name(format!("terminal-grid-{agent}-{slot}").into())
 }
 
+/// Element id of the cells inside agent `agent`'s terminal `slot`'s grid, within its padding.
+pub fn terminal_cells_id(agent: AgentId, slot: u8) -> ElementId {
+    ElementId::Name(format!("terminal-cells-{agent}-{slot}").into())
+}
+
+/// The room between a terminal's text and its tab's edges: the left and right, and half of it
+/// above. The theme has no token for it.
+pub const TERMINAL_PADDING: Pixels = gpui_kit::px(8.);
+
 /// The bytes of output fed in one turn, before the view draws once.
 const DRAIN_BYTES: usize = 256 * 1024;
 
@@ -1264,7 +1273,17 @@ impl Render for TerminalView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(grid),
+                    // The text keeps off the tab's edges; the cells are measured inside.
+                    .pl(TERMINAL_PADDING)
+                    .pr(TERMINAL_PADDING)
+                    .pt(TERMINAL_PADDING / 2.)
+                    .child(
+                        div()
+                            .id(terminal_cells_id(self.agent, self.slot))
+                            .test_support()
+                            .size_full()
+                            .child(grid),
+                    ),
             )
     }
 }
