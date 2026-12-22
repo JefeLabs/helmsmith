@@ -72,6 +72,36 @@ impl Pack {
         setup_git(&self.work, &["rev-parse", "HEAD"])
     }
 
+    /// Commits the README's blob at each of `paths` besides what is there,
+    /// through the index alone (no file is written, so a path longer than a
+    /// file system takes is fine), and answers the commit.
+    fn commit_paths(&self, paths: &[String]) -> String {
+        use std::io::Write as _;
+        setup_git(&self.work, &["add", "-A"]);
+        let blob = setup_git(&self.work, &["hash-object", "-w", "README.txt"]);
+        let mut child = StdCommand::new("git")
+            .args(["update-index", "--add", "--index-info"])
+            .current_dir(&self.work)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut info = String::new();
+        for path in paths {
+            info.push_str(&format!("100644 {blob}\t{path}\n"));
+        }
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(info.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        setup_git(&self.work, &["commit", "-q", "-m", "paths"]);
+        setup_git(&self.work, &["rev-parse", "HEAD"])
+    }
+
     /// Makes (or brings up to date) the bare copy, and answers its address.
     fn publish(&self) -> String {
         if !self.bare.exists() {
@@ -530,7 +560,8 @@ fn a_listing_of_too_many_files_or_cut_at_its_limit_holds_too_many_files() {
 #[tokio::test]
 async fn a_tree_larger_than_the_limit_is_refused_before_checkout() {
     let pack = Pack::new();
-    std::fs::write(pack.work.join("big.bin"), vec![7_u8; 16 * 1024]).unwrap();
+    // Compressed, the fetch stays far under the limit; checked out, the file is over it.
+    std::fs::write(pack.work.join("big.bin"), vec![7_u8; 1024 * 1024]).unwrap();
     let commit = pack.commit("big");
     let address = pack.publish();
     let log = pack.tmp.path().join("checkouts");
@@ -552,7 +583,7 @@ async fn a_tree_larger_than_the_limit_is_refused_before_checkout() {
             &commit,
             AddressRule::AlsoFile,
             FETCH_WITHIN,
-            8 * 1024,
+            512 * 1024,
         ),
     )
     .await;
@@ -619,4 +650,108 @@ async fn a_fetch_that_receives_more_than_the_limit_is_stopped() {
     .await;
     assert_eq!(fetched, Err(PinnedError::TooLarge));
     assert!(!into.exists());
+}
+
+#[test]
+fn folders_count_with_files_and_cost_bytes_and_paths_are_bounded() {
+    // Two files in `a/b`: the folders `a` and `a/b` count and cost.
+    assert_eq!(
+        tree_bytes(b"100644 blob abc      1\ta/b/x\x00100644 blob abc      2\ta/b/y\x00"),
+        Ok(3 + 2 * FOLDER_COST)
+    );
+    // One file in each of many folders: files and folders together pass the cap.
+    let mut many = Vec::new();
+    for n in 0..FILES_MAX / 2 {
+        many.extend_from_slice(format!("100644 blob abc      0\td{n}/f\x00").as_bytes());
+    }
+    assert_eq!(tree_bytes(&many), Ok(FOLDER_COST * (FILES_MAX as u64 / 2)));
+    many.extend_from_slice(b"100644 blob abc      0\tlast/f\x00");
+    assert_eq!(tree_bytes(&many), Err(PinnedError::TooManyFiles));
+    // The deepest and the longest path taken, and one part or one byte more.
+    let deep = |parts: usize| vec!["d"; parts].join("/");
+    let listing = |path: &str| format!("100644 blob abc      0\t{path}\x00").into_bytes();
+    assert!(tree_bytes(&listing(&deep(PATH_PARTS_MAX))).is_ok());
+    assert_eq!(
+        tree_bytes(&listing(&deep(PATH_PARTS_MAX + 1))),
+        Err(PinnedError::PathTooLong)
+    );
+    let long = |bytes: usize| "x".repeat(bytes);
+    assert!(tree_bytes(&listing(&long(PATH_BYTES_MAX))).is_ok());
+    assert_eq!(
+        tree_bytes(&listing(&long(PATH_BYTES_MAX + 1))),
+        Err(PinnedError::PathTooLong)
+    );
+}
+
+#[test]
+fn each_folder_costs_bytes_to_the_watcher() {
+    let tmp = TempDir::new().unwrap();
+    for name in ["a", "a/b", "c"] {
+        std::fs::create_dir(tmp.path().join(name)).unwrap();
+    }
+    std::fs::write(tmp.path().join("a/b/f"), "12345").unwrap();
+    assert_eq!(folder_bytes(tmp.path()), 3 * FOLDER_COST + 5);
+}
+
+/// Fetches `commit` of `pack` with a git that notes each checkout, and
+/// answers the result and whether git checked anything out.
+async fn fetch_noting_checkouts(pack: &Pack, commit: &str) -> (Result<(), PinnedError>, bool) {
+    let address = pack.publish();
+    let log = pack.tmp.path().join("checkouts");
+    let git = pack.tmp.path().join("noting-git");
+    script(
+        &git,
+        &format!(
+            "for a in \"$@\"; do [ \"$a\" = checkout ] && echo checkout >> '{}'; done\nexec git \"$@\"",
+            log.display()
+        ),
+    );
+    let into = pack.fetch_folder();
+    parent_made(&into);
+    let fetched = with_git_program(
+        git,
+        fetch_pinned(
+            &into,
+            &address,
+            commit,
+            AddressRule::AlsoFile,
+            FETCH_WITHIN,
+            BIG,
+        ),
+    )
+    .await;
+    assert!(!into.exists(), "the refused fetch left its folder");
+    assert!(!template_of(&into).exists());
+    (fetched, log.exists())
+}
+
+#[tokio::test]
+async fn a_path_too_deep_is_refused_before_checkout() {
+    let pack = Pack::new();
+    let deep = format!("{}/f", vec!["d"; PATH_PARTS_MAX].join("/"));
+    let commit = pack.commit_paths(&[deep]);
+    let (fetched, checked_out) = fetch_noting_checkouts(&pack, &commit).await;
+    assert_eq!(fetched, Err(PinnedError::PathTooLong));
+    assert!(!checked_out, "git checked the commit out");
+}
+
+#[tokio::test]
+async fn a_path_too_long_is_refused_before_checkout() {
+    let pack = Pack::new();
+    let long = vec!["x".repeat(250); 5].join("/");
+    assert!(long.len() > PATH_BYTES_MAX);
+    let commit = pack.commit_paths(&[long]);
+    let (fetched, checked_out) = fetch_noting_checkouts(&pack, &commit).await;
+    assert_eq!(fetched, Err(PinnedError::PathTooLong));
+    assert!(!checked_out, "git checked the commit out");
+}
+
+#[tokio::test]
+async fn many_folders_are_refused_before_checkout() {
+    let pack = Pack::new();
+    let paths: Vec<String> = (0..=FILES_MAX / 2).map(|n| format!("d{n}/f")).collect();
+    let commit = pack.commit_paths(&paths);
+    let (fetched, checked_out) = fetch_noting_checkouts(&pack, &commit).await;
+    assert_eq!(fetched, Err(PinnedError::TooManyFiles));
+    assert!(!checked_out, "git checked the commit out");
 }

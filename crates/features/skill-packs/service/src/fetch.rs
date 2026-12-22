@@ -273,7 +273,10 @@ fn fetch_failure(pin: &SkillPackPin, e: &PinnedError, within: Duration, max_byte
         }
         PinnedError::HoldsLink => holds_link(pack),
         PinnedError::TooLarge => too_large(pack, max_bytes),
-        PinnedError::TooManyFiles => format!("{pack} holds more than {FILES_MAX} files."),
+        PinnedError::TooManyFiles => {
+            format!("{pack} holds more than {FILES_MAX} files and folders.")
+        }
+        PinnedError::PathTooLong => format!("{pack} holds a path too deep or too long."),
         PinnedError::Refused(_) => format!("Could not fetch {pack}: its pin was refused."),
     }
 }

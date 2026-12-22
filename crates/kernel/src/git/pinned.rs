@@ -14,7 +14,7 @@
 use helmsmith_protocol::skill_packs::{
     check_address, is_commit, is_version_label, AddressRule, PackTag,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use tokio::time::Instant;
 
@@ -26,9 +26,16 @@ pub const FETCH_WITHIN: Duration = Duration::from_secs(120);
 pub const TAGS_WITHIN: Duration = Duration::from_secs(30);
 /// The most tags [`remote_tags`] answers.
 pub const TAGS_MAX: usize = 50;
-/// The most files a pack's commit may hold: a tree of many empty files
-/// passes every size check.
+/// The most files and folders a pack's commit may hold together: a tree of
+/// many empty files, or of many folders, passes every size check.
 pub const FILES_MAX: usize = 10_000;
+/// The most parts one path of a pack's commit may have.
+pub const PATH_PARTS_MAX: usize = 32;
+/// The longest path a pack's commit may hold, in bytes.
+pub const PATH_BYTES_MAX: usize = 1024;
+/// What each folder counts for against a pack's limit, in bytes: a folder
+/// takes room of its own though it holds no file's bytes.
+const FOLDER_COST: u64 = 4096;
 
 /// How often the folder a fetch writes into is measured while git runs.
 const WATCH_EVERY: Duration = Duration::from_millis(100);
@@ -80,9 +87,13 @@ pub enum PinnedError {
     /// The commit's files, or what git received, are over the limit.
     #[error("the commit is larger than its limit")]
     TooLarge,
-    /// The commit holds more than [`FILES_MAX`] files.
+    /// The commit holds more than [`FILES_MAX`] files and folders.
     #[error("the commit holds too many files")]
     TooManyFiles,
+    /// A path of the commit has more than [`PATH_PARTS_MAX`] parts or
+    /// [`PATH_BYTES_MAX`] bytes.
+    #[error("the commit holds a path too deep or too long")]
+    PathTooLong,
 }
 
 /// A git command with none of the person's configuration, its home `home`
@@ -330,8 +341,10 @@ async fn run_watched(
     }
 }
 
-/// The size of every file under `folder`, read with `symlink_metadata` only:
-/// a link counts as itself and is never followed.
+/// The size of every file under `folder`, and [`FOLDER_COST`] for each
+/// folder under it, read with `symlink_metadata` only: a link counts as
+/// itself and is never followed. A flood of folders stops git as a flood of
+/// bytes does.
 fn folder_bytes(folder: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return 0;
@@ -339,39 +352,53 @@ fn folder_bytes(folder: &Path) -> u64 {
     entries
         .flatten()
         .map(|entry| match std::fs::symlink_metadata(entry.path()) {
-            Ok(meta) if meta.is_dir() => folder_bytes(&entry.path()),
+            Ok(meta) if meta.is_dir() => FOLDER_COST.saturating_add(folder_bytes(&entry.path())),
             Ok(meta) => meta.len(),
             Err(_) => 0,
         })
         .fold(0, u64::saturating_add)
 }
 
-/// The total size of the files `ls-tree -r -l -z` lists.
+/// The total size of the files `ls-tree -r -l -z` lists, and
+/// [`FOLDER_COST`] for each folder their paths name, as the checkout would
+/// write them.
 ///
 /// # Errors
 ///
 /// [`PinnedError::HoldsLink`] when it names a symbolic link (`120000`) or a
-/// submodule (`160000`); [`PinnedError::TooManyFiles`] when it lists more
-/// than [`FILES_MAX`] files, or was cut at its limit; `Git { code: None }`
-/// for an entry whose size cannot be read.
+/// submodule (`160000`); [`PinnedError::TooManyFiles`] when its files and
+/// folders together are more than [`FILES_MAX`], or it was cut at its limit;
+/// [`PinnedError::PathTooLong`] for a path of more than [`PATH_PARTS_MAX`]
+/// parts or [`PATH_BYTES_MAX`] bytes; `Git { code: None }` for an entry whose
+/// size or path cannot be read.
 fn tree_bytes(listing: &[u8]) -> Result<u64, PinnedError> {
     if listing.len() as u64 >= OUTPUT_MAX {
         return Err(PinnedError::TooManyFiles);
     }
     let mut total = 0_u64;
+    let mut folders: HashSet<&[u8]> = HashSet::new();
     for (at, entry) in listing
         .split(|&b| b == 0)
         .filter(|e| !e.is_empty())
         .enumerate()
     {
-        if at >= FILES_MAX {
-            return Err(PinnedError::TooManyFiles);
-        }
         if entry.starts_with(b"120000 ") || entry.starts_with(b"160000 ") {
             return Err(PinnedError::HoldsLink);
         }
         // `<mode> <type> <object> <size>\t<path>`, the size padded with spaces.
-        let head = entry.split(|&b| b == b'\t').next().unwrap_or_default();
+        let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
+            return Err(PinnedError::Git { code: None });
+        };
+        let (head, path) = (&entry[..tab], &entry[tab + 1..]);
+        if path.len() > PATH_BYTES_MAX || path.split(|&b| b == b'/').count() > PATH_PARTS_MAX {
+            return Err(PinnedError::PathTooLong);
+        }
+        for (slash, _) in path.iter().enumerate().filter(|(_, &b)| b == b'/') {
+            folders.insert(&path[..slash]);
+        }
+        if at + 1 + folders.len() > FILES_MAX {
+            return Err(PinnedError::TooManyFiles);
+        }
         let size = head
             .split(u8::is_ascii_whitespace)
             .filter(|field| !field.is_empty())
@@ -381,7 +408,8 @@ fn tree_bytes(listing: &[u8]) -> Result<u64, PinnedError> {
             .ok_or(PinnedError::Git { code: None })?;
         total = total.saturating_add(size);
     }
-    Ok(total)
+    let folders = u64::try_from(folders.len()).unwrap_or(u64::MAX);
+    Ok(total.saturating_add(folders.saturating_mul(FOLDER_COST)))
 }
 
 /// Reads the tags at `address`: each tag a pin can take (a version label
