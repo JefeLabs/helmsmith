@@ -47,7 +47,7 @@ A pack's hooks are code. Ask and Plan turns run with every hook off. Agent turns
 
 ## The empty data folder
 
-Claude Code leaves an empty folder for each pack, `plugins/data/<pack>-inline`, in the sign-in's configuration folder; it is the only thing a pack writes there. After the last turn running on that configuration folder ends, the daemon removes the `<pack>-inline` folders of the packs those turns were given that appeared during them and are still empty, with a plain `rmdir`. It never removes anything else, not even an empty `-inline` folder of a pack none of its turns was given.
+Claude Code makes a folder for each pack, `plugins/data/<pack>-inline`, in the sign-in's configuration folder. With packs that keep nothing, it stays empty and is the only thing written there; a pack's hook in an Agent turn may keep data in it. After the last turn running on that configuration folder ends, the daemon removes the `<pack>-inline` folders of the packs those turns were given that appeared during them and are still empty, with a plain `rmdir`. A folder a pack kept data in is not empty, and is left for good. It never removes anything else, not even an empty `-inline` folder of a pack none of its turns was given.
 
 ## In Settings
 
