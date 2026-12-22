@@ -1091,6 +1091,7 @@ impl AgentService {
             }
             if !in_container {
                 packs.plugin_dirs.push(pack.folder);
+                packs.names.push(pack.pack);
                 continue;
             }
             if pack.folder.to_str().is_none_or(|path| path.contains(':')) {
@@ -1099,6 +1100,7 @@ impl AgentService {
             }
             let inside = Path::new(PACKS_INSIDE).join(&pack.pack);
             packs.plugin_dirs.push(inside.clone());
+            packs.names.push(pack.pack);
             packs.mounts.push(PackMount {
                 host: pack.folder,
                 inside,

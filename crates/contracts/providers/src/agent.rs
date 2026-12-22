@@ -53,11 +53,13 @@ pub struct TurnRequest {
 }
 
 /// The skill packs of a turn: the folders the program is pointed at (one
-/// `--plugin-dir` each, in order), and for a container turn the host folders
-/// mounted read-only at those paths. `Debug` prints counts only.
+/// `--plugin-dir` each, in order), each pack's name in the same order, and
+/// for a container turn the host folders mounted read-only at those paths.
+/// `Debug` prints counts only.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct TurnPacks {
     pub plugin_dirs: Vec<PathBuf>,
+    pub names: Vec<String>,
     pub mounts: Vec<PackMount>,
 }
 
@@ -65,6 +67,7 @@ impl fmt::Debug for TurnPacks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TurnPacks")
             .field("plugin_dirs", &self.plugin_dirs.len())
+            .field("names", &self.names.len())
             .field("mounts", &self.mounts.len())
             .finish()
     }

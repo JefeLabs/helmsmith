@@ -745,7 +745,7 @@ impl Harness for ClaudeCodeHarness {
             .any(|arg| arg == "--plugin-dir")
             .then(|| config_folder_of(&cmd))
             .flatten()
-            .map(|config| plugin_data::watch(&config));
+            .map(|config| plugin_data::watch(&config, &req.packs.names));
         let keep = match (file, watch) {
             (None, None) => None,
             (file, watch) => Some(Box::new((file, watch)) as Box<dyn Send + Sync>),
@@ -1747,6 +1747,7 @@ mod tests {
                 PathBuf::from("/p/superpowers/c1"),
                 PathBuf::from("/p/mattpocock-skills/c2"),
             ],
+            names: vec!["superpowers".into(), "mattpocock-skills".into()],
             mounts: Vec::new(),
         };
         req
