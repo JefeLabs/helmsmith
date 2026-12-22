@@ -32,6 +32,15 @@ scripts/release/make-dmg.sh "$PWD/dist/Helmsmith.app" 0.1.0-team.1 "$PWD/dist"
 A dist build made on a developer's own Mac is for checking only. Releases are
 built in CI.
 
+### In CI
+
+A local dry run of this recipe on 2026-12-22, from a fresh clone at a detached
+HEAD under the home folder, took 419 s for `build-macos.sh` (12 cores, with
+other builds running, the dependency cache cold for these flags), and left
+3.7 GB in `target/`. The disk image was 67 MB. A hosted Mac runner has 3
+cores and about 14 GB of disk: expect a cold build there to take several
+times longer, and keep `target/` and the cargo registry within the disk.
+
 ## Environment
 
 | Variable | Read by | Meaning |
