@@ -26,6 +26,20 @@ pub struct PluginId(String);
 #[error("invalid plugin id {0:?}: use a lower-case letter, then 1 to 31 lower-case letters, digits or single '-', not ending in '-'")]
 pub struct PluginIdError(String);
 
+/// Reads the id alone, so that a reserved one is refused with its own
+/// sentence whatever else the manifest holds. A text that does not read even
+/// this far is left to the full parse, which says why.
+fn refuse_reserved_id(toml_text: &str) -> Result<(), ManifestError> {
+    #[derive(Deserialize)]
+    struct IdOnly {
+        id: String,
+    }
+    match toml::from_str::<IdOnly>(toml_text) {
+        Ok(IdOnly { id }) if is_reserved_plugin_id(&id) => Err(ManifestError::ReservedId(id)),
+        _ => Ok(()),
+    }
+}
+
 /// Ids no plugin may take: the owners of Helmsmith's own sources.
 pub const RESERVED_PLUGIN_IDS: [&str; 3] = ["own", "app", "helmsmith"];
 
@@ -1980,18 +1994,7 @@ impl Manifest {
     }
 
     pub fn parse(toml_text: &str) -> Result<Manifest, ManifestError> {
-        // The id alone first, so a reserved one is refused with its own
-        // sentence whatever else the manifest holds. A text that does not
-        // read even this far gets the full parse's error.
-        #[derive(Deserialize)]
-        struct IdOnly {
-            id: String,
-        }
-        if let Ok(IdOnly { id }) = toml::from_str::<IdOnly>(toml_text) {
-            if is_reserved_plugin_id(&id) {
-                return Err(ManifestError::ReservedId(id));
-            }
-        }
+        refuse_reserved_id(toml_text)?;
         let raw: RawManifest = toml::from_str(toml_text).map_err(|e| ManifestError::Toml {
             line: e.span().map(|span| {
                 toml_text[..span.start.min(toml_text.len())]
