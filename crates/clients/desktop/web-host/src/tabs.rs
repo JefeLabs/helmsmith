@@ -100,6 +100,8 @@ pub struct Tabs<P: TabPage + ?Sized> {
     documents: HashMap<TabId, TabEvent>,
     /// The listener of each kind of tab, the last one given; kept for a kind not opened yet.
     listeners: Vec<(TabKind, PageListener)>,
+    /// The text scale each tab's page booted with, until a theme is pushed.
+    booted_scales: HashMap<TabId, f64>,
     theme: Option<ThemeState>,
     redraw: bool,
 }
@@ -113,6 +115,7 @@ impl<P: TabPage + ?Sized> Tabs<P> {
             open: HashMap::new(),
             documents: HashMap::new(),
             listeners: Vec::new(),
+            booted_scales: HashMap::new(),
             theme: None,
             redraw: false,
         }
@@ -135,6 +138,7 @@ impl<P: TabPage + ?Sized> Tabs<P> {
         if !page_url_allowed(boot.page_url(), self.debug) {
             return Err(HostError::Engine("this page may not be loaded".into()));
         }
+        self.booted_scales.insert(spec.id, boot.text_scale());
         self.pending.push((spec, boot));
         Ok(())
     }
@@ -181,6 +185,7 @@ impl<P: TabPage + ?Sized> Tabs<P> {
         let kind = self.kind_of(id).cloned();
         self.pending.retain(|(spec, _)| spec.id != id);
         self.documents.remove(&id);
+        self.booted_scales.remove(&id);
         if self.open.remove(&id).is_some() {
             self.redraw = true;
         }
@@ -221,7 +226,7 @@ impl<P: TabPage + ?Sized> Tabs<P> {
         for open in self.open.values() {
             if let Some(page) = Self::ready_page(open) {
                 page.eval(&script);
-                Self::zoom(open, page, state);
+                Self::zoom(open, page, state.text_scale);
             }
         }
     }
@@ -264,7 +269,15 @@ impl<P: TabPage + ?Sized> Tabs<P> {
         };
         if let Some(theme) = &self.theme {
             page.eval(&theme_update_script(theme));
-            Self::zoom(open, &page, theme);
+        }
+        // The pushed theme's scale, else the one the page booted with.
+        let scale = self
+            .theme
+            .as_ref()
+            .map(|theme| theme.text_scale)
+            .or_else(|| self.booted_scales.get(&id).copied());
+        if let Some(scale) = scale {
+            Self::zoom(open, &page, scale);
         }
         if let Some(document) = self.documents.get(&id) {
             page.eval(&event_push_script(document));
@@ -316,6 +329,7 @@ impl<P: TabPage + ?Sized> Tabs<P> {
         self.open.clear();
         self.documents.clear();
         self.listeners.clear();
+        self.booted_scales.clear();
         self.redraw = true;
     }
 
@@ -324,9 +338,9 @@ impl<P: TabPage + ?Sized> Tabs<P> {
     }
 
     /// A feature's page follows Larger Text by its zoom; a document's page keeps its own.
-    fn zoom(open: &Open<P>, page: &Rc<P>, theme: &ThemeState) {
+    fn zoom(open: &Open<P>, page: &Rc<P>, scale: f64) {
         if matches!(open.kind, TabKind::Feature { .. }) {
-            page.zoom(theme.text_scale);
+            page.zoom(scale);
         }
     }
 }

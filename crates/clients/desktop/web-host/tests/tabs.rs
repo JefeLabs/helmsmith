@@ -526,3 +526,25 @@ fn a_listener_given_before_the_tab_opens_hears_ready() {
     let news = told(tabs.said(TabId(1), PageMessage::Ready), &heard);
     assert_eq!(news, PageNews::Said(PageMessage::Ready));
 }
+
+#[test]
+fn a_flow_page_opened_with_larger_text_zooms_at_its_first_ready() {
+    let mut tabs: Tabs<RecordingPage> = Tabs::new(false);
+    let mut larger = theme(Appearance::Dark);
+    larger.text_scale = 1.25;
+    let spec = TabSpec {
+        id: TabId(1),
+        kind: flow_kind("k1"),
+        title: "Flow: a".into(),
+    };
+    let boot =
+        feature_boot(&spec, &larger, "helmsmith://app").unwrap_or_else(|e| panic!("no boot: {e}"));
+    tabs.queue(spec, boot)
+        .unwrap_or_else(|e| panic!("not queued: {e}"));
+    tabs.take_pending();
+    let page = Rc::new(RecordingPage::default());
+    tabs.insert(TabId(1), flow_kind("k1"), page.clone());
+    // No theme was pushed: the page was booted with it.
+    tabs.ready(TabId(1));
+    assert_eq!(*page.zooms.borrow(), [1.25]);
+}

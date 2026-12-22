@@ -235,6 +235,8 @@ pub struct PageBoot {
     host_script: String,
     redacted_script: String,
     ipc_host_script: String,
+    /// The text scale of the theme the page boots with.
+    text_scale: f64,
 }
 
 impl PageBoot {
@@ -256,6 +258,12 @@ impl PageBoot {
     /// The tab's agent id; none for a feature's page.
     pub fn agent_id(&self) -> Option<&str> {
         self.agent_id.as_deref()
+    }
+
+    /// The text scale of the theme the page boots with: what a feature's page is zoomed by
+    /// until a theme is pushed.
+    pub fn text_scale(&self) -> f64 {
+        self.text_scale
     }
 
     /// The script to run at document start in interim direct-HTTP mode.
@@ -392,6 +400,7 @@ pub fn page_boot(
         host_script: script(&theme_json, &base_url, token, agent_id)?,
         redacted_script: script(&theme_json, &base_url, "REDACTED", agent_id)?,
         ipc_host_script: format!("window.__SMITH_THEME__={theme_json};"),
+        text_scale: theme.text_scale,
     })
 }
 
@@ -422,6 +431,7 @@ pub fn feature_boot(
         host_script: ipc_host_script.clone(),
         redacted_script: ipc_host_script.clone(),
         ipc_host_script,
+        text_scale: theme.text_scale,
     })
 }
 
