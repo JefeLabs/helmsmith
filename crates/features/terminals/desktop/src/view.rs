@@ -226,6 +226,8 @@ pub struct TerminalView {
     grid_bounds: Option<Bounds<Pixels>>,
     /// A press that selects is held.
     selecting: bool,
+    /// The press held opened a link.
+    link_clicked: bool,
     /// The link under the pointer while the link key is held: its shown line and columns.
     hovered_link: Option<HoveredLink>,
     /// A wheel's turn not yet a whole line.
@@ -291,6 +293,7 @@ impl TerminalView {
             dropped_copies: 0,
             grid_bounds: None,
             selecting: false,
+            link_clicked: false,
             hovered_link: None,
             wheel_rest: 0.0,
             wheel_out: Vec::new(),
@@ -935,12 +938,15 @@ impl TerminalView {
         let Some(at) = self.cell_at(event.position) else {
             return;
         };
-        if link_key(&event.modifiers) && event.button == MouseButton::Left {
-            // Only a web link ever opens: `link_at` gives no other.
-            if let Some(link) = self.screen.link_at(self.grid_point(at)) {
-                tracing::debug!("a terminal link opened");
-                cx.open_url(&link);
-            }
+        // Only a web link ever opens: `link_at` gives no other. A click of the link key
+        // anywhere else is an ordinary click (ctrl-click on Linux reaches a program).
+        let link = (link_key(&event.modifiers) && event.button == MouseButton::Left)
+            .then(|| self.screen.link_at(self.grid_point(at)))
+            .flatten();
+        if let Some(link) = link {
+            tracing::debug!("a terminal link opened");
+            cx.open_url(&link);
+            self.link_clicked = true;
             return;
         }
         if self.reports_mouse(&event.modifiers) {
@@ -996,6 +1002,10 @@ impl TerminalView {
     /// A release: reported when asked; a selection is kept, and copies nothing by itself.
     fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         self.selecting = false;
+        // The release of a link's click is the link's: no program heard its press.
+        if std::mem::take(&mut self.link_clicked) {
+            return;
+        }
         let Some(at) = self.cell_at(event.position) else {
             return;
         };

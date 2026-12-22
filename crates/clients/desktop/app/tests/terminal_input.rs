@@ -501,3 +501,23 @@ fn a_link_says_where_it_goes_before_a_click_opens_it(cx: &mut TestAppContext) {
     assert_eq!(bar(cx).as_deref(), Some("https://example.com/b"));
     assert_eq!(cx.opened_url(), None, "shown, not opened");
 }
+
+#[gpui_kit::test]
+fn a_link_key_click_is_the_program_s_off_a_link_and_the_link_s_on_one(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"\x1b[?1000h\x1b[?1006hplain https://example.com/x");
+    let _ = typing.fake.sent();
+    typing.click_with(cx, 1, 0, link_key());
+    assert_eq!(cx.opened_url(), None);
+    assert_eq!(
+        typing.fake.written().len(),
+        2,
+        "off a link, the program hears the press and the release"
+    );
+    typing.click_with(cx, 9, 0, link_key());
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/x"));
+    assert!(
+        typing.written().is_empty(),
+        "on a link, neither the press nor its release is reported"
+    );
+}
