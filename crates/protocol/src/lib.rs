@@ -98,7 +98,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// terminal_unavailable, terminal_flow_step, terminal_folder_gone,
 /// terminal_limit, terminal_not_found, invalid_terminal_size,
 /// terminal_not_started and terminals_unavailable.
-pub const PROTOCOL: u32 = 27;
+/// 28: live data: the socket GET /v1/live, its frames (subscribe,
+/// unsubscribe, reset, batch, state) and codes, the error live_unavailable,
+/// and the catalog's live_sources.
+pub const PROTOCOL: u32 = 28;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
