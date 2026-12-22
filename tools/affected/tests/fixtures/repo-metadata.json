@@ -8,6 +8,40 @@
       "dependencies": []
     },
     {
+      "name": "helmsmith-live-window",
+      "manifest_path": "/path/to/repo/crates/contracts/live-window/Cargo.toml",
+      "features": {},
+      "dependencies": [
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-protocol",
+      "manifest_path": "/path/to/repo/crates/protocol/Cargo.toml",
+      "features": {
+        "schema": [
+          "dep:schemars"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-plugin-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/contracts/plugin-protocol"
+        }
+      ]
+    },
+    {
       "name": "helmsmith-plugin-protocol",
       "manifest_path": "/path/to/repo/crates/contracts/plugin-protocol/Cargo.toml",
       "features": {
@@ -59,25 +93,6 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/protocol"
-        }
-      ]
-    },
-    {
-      "name": "helmsmith-protocol",
-      "manifest_path": "/path/to/repo/crates/protocol/Cargo.toml",
-      "features": {
-        "schema": [
-          "dep:schemars"
-        ]
-      },
-      "dependencies": [
-        {
-          "name": "helmsmith-plugin-protocol",
-          "rename": null,
-          "kind": null,
-          "features": [],
-          "uses_default_features": true,
-          "path": "/path/to/repo/crates/contracts/plugin-protocol"
         }
       ]
     },
