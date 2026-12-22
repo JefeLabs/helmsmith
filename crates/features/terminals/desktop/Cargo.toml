@@ -23,6 +23,10 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+# Which Option key is held, which GPUI does not tell.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics.workspace = true
+
 [features]
 # The shell link's test support, and the client's input with no socket.
 test-support = ["helmsmith-desktop/test-support", "helmsmith-client/test-support"]

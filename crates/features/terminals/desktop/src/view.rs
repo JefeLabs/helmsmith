@@ -31,8 +31,8 @@ use helmsmith_protocol::terminal::{Terminal, TerminalSize};
 use helmsmith_protocol::terminal::{MAX_FRAME_BYTES, MAX_TERMINALS_PER_AGENT};
 use helmsmith_terminals_model::{
     encode_key, encode_mouse, focus_report, grid_size_for, paste_bytes, wheel_as_keys, Copied,
-    GridPoint, GridSize, KeyPress, MouseAction, MouseButton as TermButton, MouseMods, Os, Palette,
-    Rgb, Screen, SelectKind, TermMode,
+    GridPoint, GridSize, KeyPress, MouseAction, MouseButton as TermButton, MouseMods, OptionAsMeta,
+    Os, Palette, Rgb, Screen, SelectKind, TermMode,
 };
 use helmsmith_theme::tokens::Appearance;
 
@@ -804,9 +804,20 @@ impl TerminalView {
             alt: keystroke.modifiers.alt,
             shift: keystroke.modifiers.shift,
             platform: keystroke.modifiers.platform,
+            alt_side: if keystroke.modifiers.alt {
+                crate::keys::alt_side()
+            } else {
+                None
+            },
         };
         let os = if cfg!(target_os = "macos") {
-            Os::MacOs
+            Os::MacOs(option_as_meta(
+                self.services
+                    .appearance
+                    .read(cx)
+                    .appearance_settings()
+                    .option_as_meta,
+            ))
         } else {
             Os::Other
         };
@@ -1359,6 +1370,17 @@ fn state_name(state: &TerminalState) -> &'static str {
         TerminalState::TakenOver => "taken over",
         TerminalState::Ended { .. } => "ended",
         TerminalState::Failed(_) => "failed",
+    }
+}
+
+/// The Settings choice as the key encoder reads it.
+fn option_as_meta(choice: helmsmith_theme::state::OptionAsMeta) -> OptionAsMeta {
+    use helmsmith_theme::state::OptionAsMeta as Choice;
+    match choice {
+        Choice::Off => OptionAsMeta::Off,
+        Choice::Left => OptionAsMeta::Left,
+        Choice::Right => OptionAsMeta::Right,
+        Choice::Both => OptionAsMeta::Both,
     }
 }
 

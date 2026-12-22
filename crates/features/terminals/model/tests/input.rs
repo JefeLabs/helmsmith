@@ -1,8 +1,8 @@
 //! Keys, mouse reports, focus reports and pastes, as the bytes a terminal sends.
 
 use helmsmith_terminals_model::{
-    encode_key, encode_mouse, focus_report, paste_bytes, wheel_as_keys, KeyPress, MouseAction,
-    MouseButton, MouseMods, Os, TermMode,
+    encode_key, encode_mouse, focus_report, paste_bytes, wheel_as_keys, AltSide, KeyPress,
+    MouseAction, MouseButton, MouseMods, OptionAsMeta, Os, TermMode,
 };
 
 fn key(key: &str) -> KeyPress<'_> {
@@ -13,6 +13,7 @@ fn key(key: &str) -> KeyPress<'_> {
         alt: false,
         shift: false,
         platform: false,
+        alt_side: None,
     }
 }
 
@@ -49,18 +50,19 @@ fn arrows_follow_the_cursor_key_mode() {
         alt: false,
         shift: false,
         platform: false,
+        alt_side: None,
     };
     assert_eq!(
-        encode_key(&up, TermMode::NONE, Os::MacOs),
+        encode_key(&up, TermMode::NONE, Os::MacOs(OptionAsMeta::Off)),
         Some(b"\x1b[A".to_vec())
     );
     assert_eq!(
-        encode_key(&up, TermMode::APP_CURSOR, Os::MacOs),
+        encode_key(&up, TermMode::APP_CURSOR, Os::MacOs(OptionAsMeta::Off)),
         Some(b"\x1bOA".to_vec())
     );
     let ctrl_up = KeyPress { ctrl: true, ..up };
     assert_eq!(
-        encode_key(&ctrl_up, TermMode::APP_CURSOR, Os::MacOs),
+        encode_key(&ctrl_up, TermMode::APP_CURSOR, Os::MacOs(OptionAsMeta::Off)),
         Some(b"\x1b[1;5A".to_vec())
     );
 }
@@ -116,7 +118,7 @@ fn ctrl_letters_and_symbols() {
     };
     assert_eq!(sends(&ctrl_shift_a), Some(vec![1]));
     assert_eq!(
-        encode_key(&ctrl("w"), TermMode::NONE, Os::MacOs),
+        encode_key(&ctrl("w"), TermMode::NONE, Os::MacOs(OptionAsMeta::Off)),
         Some(vec![23])
     );
 }
@@ -131,7 +133,10 @@ fn alt_is_meta_on_linux_only() {
         encode_key(&alt_b, TermMode::NONE, Os::Other),
         Some(b"\x1bb".to_vec())
     );
-    assert_eq!(encode_key(&alt_b, TermMode::NONE, Os::MacOs), None);
+    assert_eq!(
+        encode_key(&alt_b, TermMode::NONE, Os::MacOs(OptionAsMeta::Off)),
+        None
+    );
     // An alt key whose layout gives another character sends that character after ESC.
     let alt_at = KeyPress {
         alt: true,
@@ -158,12 +163,18 @@ fn platform_keys_and_plain_text_send_nothing_themselves() {
         platform: true,
         ..typed("c", "c")
     };
-    assert_eq!(encode_key(&cmd_c, TermMode::NONE, Os::MacOs), None);
+    assert_eq!(
+        encode_key(&cmd_c, TermMode::NONE, Os::MacOs(OptionAsMeta::Off)),
+        None
+    );
     let cmd_up = KeyPress {
         platform: true,
         ..key("up")
     };
-    assert_eq!(encode_key(&cmd_up, TermMode::NONE, Os::MacOs), None);
+    assert_eq!(
+        encode_key(&cmd_up, TermMode::NONE, Os::MacOs(OptionAsMeta::Off)),
+        None
+    );
     assert_eq!(sends(&typed("a", "a")), None);
     let shift_a = KeyPress {
         shift: true,
@@ -419,6 +430,95 @@ fn the_wheel_becomes_arrows_only_in_the_alternate_screen() {
     assert_eq!(wheel_as_keys(-3, TermMode::ALTERNATE_SCROLL), None);
     assert_eq!(
         wheel_as_keys(0, TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL),
+        None
+    );
+}
+
+/// Option (alt) with `key`, typing `key_char` on the layout, held on `side`.
+fn option<'a>(name: &'a str, key_char: &'a str, side: Option<AltSide>) -> KeyPress<'a> {
+    KeyPress {
+        alt: true,
+        alt_side: side,
+        ..typed(name, key_char)
+    }
+}
+
+#[test]
+fn option_sends_meta_only_from_the_sides_set() {
+    use AltSide::{Left, Right};
+    // Option-b types "∫" on a US layout.
+    let cases = [
+        (OptionAsMeta::Off, Some(Left), None),
+        (OptionAsMeta::Off, Some(Right), None),
+        (OptionAsMeta::Left, Some(Left), Some(b"\x1bb".to_vec())),
+        (OptionAsMeta::Left, Some(Right), None),
+        (OptionAsMeta::Right, Some(Left), None),
+        (OptionAsMeta::Right, Some(Right), Some(b"\x1bb".to_vec())),
+        (OptionAsMeta::Both, Some(Left), Some(b"\x1bb".to_vec())),
+        (OptionAsMeta::Both, Some(Right), Some(b"\x1bb".to_vec())),
+        // A side the system did not tell is Meta only when both are.
+        (OptionAsMeta::Left, None, None),
+        (OptionAsMeta::Both, None, Some(b"\x1bb".to_vec())),
+    ];
+    for (setting, side, sends) in cases {
+        let press = option("b", "∫", side);
+        assert_eq!(
+            encode_key(&press, TermMode::NONE, Os::MacOs(setting)),
+            sends,
+            "{setting:?} with {side:?}"
+        );
+    }
+}
+
+#[test]
+fn option_as_meta_sends_the_key_s_own_character_shifted_or_not() {
+    let both = Os::MacOs(OptionAsMeta::Both);
+    let side = Some(AltSide::Left);
+    let shifted = |name, key_char| KeyPress {
+        shift: true,
+        ..option(name, key_char, side)
+    };
+    assert_eq!(
+        encode_key(&shifted("b", "ı"), TermMode::NONE, both),
+        Some(b"\x1bB".to_vec())
+    );
+    assert_eq!(
+        encode_key(&shifted("1", "⁄"), TermMode::NONE, both),
+        Some(b"\x1b!".to_vec())
+    );
+    assert_eq!(
+        encode_key(&option(".", "≥", side), TermMode::NONE, both),
+        Some(b"\x1b.".to_vec())
+    );
+    // Keys with sequences of their own take Meta as before.
+    let enter = KeyPress {
+        alt: true,
+        alt_side: side,
+        ..key("enter")
+    };
+    assert_eq!(
+        encode_key(&enter, TermMode::NONE, both),
+        Some(b"\x1b\r".to_vec())
+    );
+    let left = KeyPress {
+        alt: true,
+        alt_side: side,
+        ..key("left")
+    };
+    assert_eq!(
+        encode_key(&left, TermMode::NONE, both),
+        Some(b"\x1b[1;3D".to_vec())
+    );
+}
+
+#[test]
+fn a_command_shortcut_is_never_meta() {
+    let press = KeyPress {
+        platform: true,
+        ..option("c", "ç", Some(AltSide::Left))
+    };
+    assert_eq!(
+        encode_key(&press, TermMode::NONE, Os::MacOs(OptionAsMeta::Both)),
         None
     );
 }

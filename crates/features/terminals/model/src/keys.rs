@@ -15,13 +15,47 @@ pub struct KeyPress<'a> {
     pub shift: bool,
     /// The command key on macOS, the super key elsewhere: it never reaches the shell.
     pub platform: bool,
+    /// Which Option key is held, when the system tells it (macOS).
+    pub alt_side: Option<AltSide>,
 }
 
-/// The system the app runs on: on macOS, Option types what the layout gives; elsewhere, Alt is
-/// Meta.
+/// The left or the right Option (Alt) key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AltSide {
+    Left,
+    Right,
+}
+
+/// Which Option key sends Meta on macOS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OptionAsMeta {
+    /// Neither: Option types its layout's character.
+    #[default]
+    Off,
+    Left,
+    Right,
+    Both,
+}
+
+impl OptionAsMeta {
+    /// Whether the Option key on `side` sends Meta. A side the system did not tell is Meta only
+    /// when both are.
+    #[must_use]
+    pub fn applies(self, side: Option<AltSide>) -> bool {
+        match self {
+            OptionAsMeta::Off => false,
+            OptionAsMeta::Both => true,
+            OptionAsMeta::Left => side == Some(AltSide::Left),
+            OptionAsMeta::Right => side == Some(AltSide::Right),
+        }
+    }
+}
+
+/// The system the app runs on: on macOS, Option types what the layout gives unless the
+/// setting makes it Meta for the side pressed; elsewhere, Alt is Meta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
-    MacOs,
+    MacOs(OptionAsMeta),
     Other,
 }
 
@@ -34,7 +68,11 @@ pub fn encode_key(press: &KeyPress<'_>, mode: TermMode, os: Os) -> Option<Vec<u8
     if press.platform {
         return None;
     }
-    let meta = press.alt && os == Os::Other;
+    let meta = press.alt
+        && match os {
+            Os::Other => true,
+            Os::MacOs(option) => option.applies(press.alt_side),
+        };
     if let Some(bytes) = named_key(press, mode, meta) {
         return bytes;
     }
@@ -42,15 +80,62 @@ pub fn encode_key(press: &KeyPress<'_>, mode: TermMode, os: Os) -> Option<Vec<u8
         let byte = control_byte(press.key)?;
         return Some(if meta { vec![ESC, byte] } else { vec![byte] });
     }
-    if meta {
-        let text = press
-            .key_char
-            .or_else(|| (press.key.chars().count() == 1).then_some(press.key))?;
-        let mut bytes = vec![ESC];
-        bytes.extend_from_slice(text.as_bytes());
-        return Some(bytes);
+    if !meta {
+        return None;
     }
-    None
+    let text = match os {
+        // The layout's Option character is not what Meta sends: the key's own character is,
+        // shifted when shift is held.
+        Os::MacOs(_) => meta_character(press.key, press.shift)?,
+        Os::Other => press
+            .key_char
+            .or_else(|| (press.key.chars().count() == 1).then_some(press.key))?
+            .to_owned(),
+    };
+    let mut bytes = vec![ESC];
+    bytes.extend_from_slice(text.as_bytes());
+    Some(bytes)
+}
+
+/// The character `key` types with shift held when `shift`, on a US layout: what Meta sends with
+/// it on macOS, where the layout's own Option character is not it.
+fn meta_character(key: &str, shift: bool) -> Option<String> {
+    if key == "space" {
+        return Some(" ".to_owned());
+    }
+    let mut chars = key.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    if !shift {
+        return Some(ch.to_string());
+    }
+    let shifted = match ch {
+        'a'..='z' => ch.to_ascii_uppercase(),
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        '`' => '~',
+        other => other,
+    };
+    Some(shifted.to_string())
 }
 
 /// xterm's modifier parameter: 1, plus 1 for shift, 2 for alt and 4 for ctrl.

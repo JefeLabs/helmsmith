@@ -58,6 +58,7 @@ use helmsmith_desktop_app::app::views::settings::{
     THEME_OPTIONS_ID, THEME_SYSTEM_LINE_ID, TURN_OFF_CANCEL_ID, TURN_OFF_CONFIRM_ID,
     TURN_OFF_DESCRIPTION_ID, TURN_OFF_TITLE_ID,
 };
+use helmsmith_desktop_app::app::views::settings::{OPTION_AS_META_ID, OPTION_AS_META_LABEL};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{
     AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,
@@ -67,7 +68,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::sandbox::SandboxChoice;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::regions::{soften, Part, RegionColors};
-use helmsmith_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
+use helmsmith_theme::state::{AppearanceSettings, OptionAsMeta, SidePaneText, ThemeChoice};
 use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
 /// Commands that record each add. An add answers with the next queued
@@ -2666,4 +2667,46 @@ fn a_late_add_on_a_runtime_on_another_machine_is_matched_there(cx: &mut TestAppC
     frame(cx, window);
     assert_eq!(path_error(cx, window), None);
     assert_eq!(path_value(cx, window), "");
+}
+
+/// The terminal's Option choice, as its radio group reads to assistive technology.
+fn option_as_meta_group(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+) -> Option<(Option<String>, Vec<String>)> {
+    with_window(cx, window, |window, _| {
+        let group = window.try_find(OPTION_AS_META_ID)?;
+        let radios = window
+            .within(OPTION_AS_META_ID)
+            .find_all_by_role(Role::RadioButton)
+            .iter()
+            .filter_map(|radio| radio.label().map(str::to_owned))
+            .collect();
+        Some((group.label().map(str::to_owned), radios))
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn option_sends_meta_is_chosen_in_the_terminal_group_and_saved(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (window, _, state) = Setup::new().home(home.path()).open(cx);
+    assert_eq!(
+        option_as_meta_group(cx, window),
+        Some((
+            Some(OPTION_AS_META_LABEL.to_owned()),
+            ["Off", "Left Option", "Right Option", "Both"]
+                .map(str::to_owned)
+                .to_vec(),
+        ))
+    );
+    assert!(
+        checked(cx, window, OPTION_AS_META_ID, "Off"),
+        "off by default"
+    );
+    choose(cx, window, OPTION_AS_META_ID, "Left Option");
+    assert!(checked(cx, window, OPTION_AS_META_ID, "Left Option"));
+    let held = state.read_with(cx, |s, _| s.appearance_settings().option_as_meta);
+    assert_eq!(held, OptionAsMeta::Left);
+    assert_eq!(saved(home.path()).option_as_meta, OptionAsMeta::Left);
 }

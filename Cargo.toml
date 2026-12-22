@@ -199,6 +199,9 @@ wry = "0.58.2"
 # parser are used, never its `tty` or `event_loop`: the daemon owns the PTY. Pinned
 # exactly: its API changes between releases; upgrade on purpose.
 alacritty_terminal = "=0.26.0"
+# Already in the lock through GPUI; the terminal reads which Option key is held (macOS), which
+# GPUI does not tell. Pinned exactly, as GPUI pins it.
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["CGEventSource", "CGEventTypes"] }
 # Window capture for feedback (crates/clients/desktop/capture). Pinned exactly: its platform
 # capture code changes between releases; upgrade on purpose.
 xcap = "=0.9.10"

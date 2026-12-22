@@ -5799,6 +5799,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-terminals-model",
  "helmsmith-theme",
+ "objc2-core-graphics",
  "serde_json",
  "tokio",
  "tracing",

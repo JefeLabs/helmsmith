@@ -31,6 +31,7 @@ use helmsmith_desktop_app::app::terminals::view::{
 use helmsmith_desktop_app::app::terminals::{cell_metrics, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
+use helmsmith_theme::state::OptionAsMeta;
 
 /// A shell holding Mercury, connected, with Mercury's first terminal tab open, its replay
 /// done, and the keyboard in its grid.
@@ -528,5 +529,54 @@ fn a_link_key_click_is_the_program_s_off_a_link_and_the_link_s_on_one(cx: &mut T
     assert!(
         typing.written().is_empty(),
         "on a link, neither the press nor its release is reported"
+    );
+}
+
+/// Sets which Option key sends Meta, as Settings does.
+fn set_option_as_meta(cx: &mut TestAppContext, typing: &Typing, choice: OptionAsMeta) {
+    typing.shell.state.update(cx, |state, cx| {
+        let mut settings = state.appearance_settings().clone();
+        settings.option_as_meta = choice;
+        state.set_appearance(settings, cx);
+    });
+    frame(cx, typing.shell.window);
+}
+
+/// On macOS, Option types its layout's character unless Settings makes it Meta: a simulated key
+/// names no side, so only `Both` applies to it.
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn option_sends_meta_when_settings_say_so(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.keys(cx, "alt-b");
+    assert!(typing.written().is_empty(), "off: Option is the layout's");
+    set_option_as_meta(cx, &typing, OptionAsMeta::Both);
+    typing.focus(cx);
+    typing.keys(cx, "alt-b alt-shift-b");
+    assert_eq!(
+        typing.fake.written(),
+        [b"\x1bb".to_vec(), b"\x1bB".to_vec()]
+    );
+    // A command shortcut is still the app's.
+    typing.keys(cx, "cmd-alt-b");
+    assert!(typing.written().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn option_as_meta_leaves_a_composition_alone(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    set_option_as_meta(cx, &typing, OptionAsMeta::Both);
+    typing.focus(cx);
+    let view = typing.view(cx);
+    typing.in_window(cx, |window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_and_mark_text_in_range(None, "か", None, window, cx);
+        });
+    });
+    typing.keys(cx, "alt-b");
+    assert!(
+        typing.written().is_empty(),
+        "a key while composing is the input method's"
     );
 }

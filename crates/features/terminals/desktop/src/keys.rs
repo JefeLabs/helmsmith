@@ -54,3 +54,26 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CloseFind, Some(FIND_CONTEXT)),
     ]);
 }
+
+/// Which Option key is held now, as the system tells it: GPUI says only that one is. `None`
+/// when neither, or off macOS.
+pub(crate) fn alt_side() -> Option<helmsmith_terminals_model::AltSide> {
+    #[cfg(target_os = "macos")]
+    {
+        use helmsmith_terminals_model::AltSide;
+        use objc2_core_graphics::{CGEventSource, CGEventSourceStateID};
+        // The device's own bits of the flags: `NX_DEVICELALTKEYMASK` and `NX_DEVICERALTKEYMASK`.
+        const LEFT_OPTION: u64 = 0x20;
+        const RIGHT_OPTION: u64 = 0x40;
+        let flags = CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).0;
+        match (flags & LEFT_OPTION != 0, flags & RIGHT_OPTION != 0) {
+            (true, false) => Some(AltSide::Left),
+            (false, true) => Some(AltSide::Right),
+            _ => None,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
