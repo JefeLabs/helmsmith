@@ -138,7 +138,15 @@ struct Inner {
     /// How many artifacts filing has staged, for the tests.
     #[cfg(test)]
     staged: std::sync::atomic::AtomicUsize,
+    /// Called with a candidate's key between its survey and its staging,
+    /// for the tests.
+    #[cfg(test)]
+    after_survey: Mutex<Option<AfterSurvey>>,
 }
+
+/// A test's hook between a candidate's survey and its staging.
+#[cfg(test)]
+type AfterSurvey = Box<dyn Fn(&str) + Send + Sync>;
 
 /// Whom an artifact belongs to: an intent, a group, or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -603,6 +611,8 @@ impl ArtifactsService {
                 fingerprints: Mutex::new(HashMap::new()),
                 #[cfg(test)]
                 staged: std::sync::atomic::AtomicUsize::new(0),
+                #[cfg(test)]
+                after_survey: Mutex::new(None),
             }),
         })
     }
@@ -824,6 +834,29 @@ impl ArtifactsService {
         self.inner
             .staged
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Calls the test's hook, if any, with a surveyed candidate's key.
+    fn after_survey(&self, _key: &str) {
+        #[cfg(test)]
+        if let Some(hook) = &*self
+            .inner
+            .after_survey
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            hook(_key);
+        }
+    }
+
+    /// Sets the test's hook between a candidate's survey and its staging.
+    #[cfg(test)]
+    pub(crate) fn set_after_survey(&self, hook: AfterSurvey) {
+        *self
+            .inner
+            .after_survey
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
     }
 
     /// How many artifacts filing has staged.

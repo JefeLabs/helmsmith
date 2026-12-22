@@ -25,7 +25,7 @@ use helmsmith_kernel::store::StoreError;
 use helmsmith_protocol::agent::{Agent, AgentState, Isolation};
 use helmsmith_protocol::artifacts::{
     check_manifest, clean_title, is_file_name, Artifact, ArtifactKind, ArtifactSource,
-    CheckedManifest, GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
+    CheckedManifest, FileRefusal, GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
@@ -345,33 +345,47 @@ fn survey(folder: &OwnedFd, candidate: Candidate) -> Result<Option<Survey>, &'st
     }
 }
 
-/// Stages one surveyed artifact. It blocks.
+/// What staging one artifact came to, and the bytes it read.
+struct Staged {
+    prepared: Result<Prepared, &'static str>,
+    read: u64,
+}
+
+/// Stages one surveyed artifact within `limits`, whose artifact limit is
+/// what is left of the filing's budget and the runtime's room. A file that
+/// passes it (one that grew since its survey) leaves the artifact for a
+/// later turn's end, never kept without the file. It blocks.
 fn stage(
     folder: &OwnedFd,
     key: SourceKey,
     plan: Plan,
     artifacts_dir: &Path,
     limits: StorageLimits,
-) -> Result<Prepared, &'static str> {
-    let mut staging =
-        Staging::create(artifacts_dir, limits).map_err(|_| "a staging folder could not be made")?;
-    match plan {
-        Plan::Doc((name, kind, untitled)) => {
-            if staging.add_from_dir(folder, name).is_err() {
-                staging.discard();
-                return Err("its document was refused");
+) -> Staged {
+    let mut staging = match Staging::create(artifacts_dir, limits) {
+        Ok(staging) => staging,
+        Err(_) => {
+            return Staged {
+                prepared: Err("a staging folder could not be made"),
+                read: 0,
             }
+        }
+    };
+    let (kind, title, step, criterion) = match plan {
+        Plan::Doc((name, kind, untitled)) => {
+            let copied = staging.add_from_dir(folder, name);
             let head = staging.read_kept(name, HEADING_READ).unwrap_or_default();
             let title =
                 heading_of(&String::from_utf8_lossy(&head)).unwrap_or_else(|| untitled.to_owned());
-            Ok(Prepared {
-                staging,
-                kind,
-                title,
-                step: None,
-                criterion: None,
-                key,
-            })
+            if copied.is_err() && !staging.refused_as(FileRefusal::ArtifactTooLarge) {
+                let read = staging.read_bytes();
+                staging.discard();
+                return Staged {
+                    prepared: Err("its document was refused"),
+                    read,
+                };
+            }
+            (kind, title, None, None)
         }
         Plan::Folder(sub, checked) => {
             for refused in checked.refused() {
@@ -381,15 +395,32 @@ fn stage(
                 // A refused file is listed as refused, and the rest is kept.
                 let _ = staging.add_from_dir(&sub, file);
             }
-            Ok(Prepared {
-                staging,
-                kind: checked.kind(),
-                title: checked.title().to_owned(),
-                step: checked.step().map(str::to_owned),
-                criterion: checked.criterion().map(str::to_owned),
-                key,
-            })
+            (
+                checked.kind(),
+                checked.title().to_owned(),
+                checked.step().map(str::to_owned),
+                checked.criterion().map(str::to_owned),
+            )
         }
+    };
+    let read = staging.read_bytes();
+    if staging.refused_as(FileRefusal::ArtifactTooLarge) {
+        staging.discard();
+        return Staged {
+            prepared: Err("it no longer fits this turn's end"),
+            read,
+        };
+    }
+    Staged {
+        prepared: Ok(Prepared {
+            staging,
+            kind,
+            title,
+            step,
+            criterion,
+            key,
+        }),
+        read,
     }
 }
 
@@ -477,6 +508,7 @@ impl ArtifactsService {
             }
         };
         walk.folders += usize::from(is_folder);
+        self.after_survey(&survey.key.stored());
         let remembered = (walk.owner, survey.key.stored());
         if self.fingerprint_of(&remembered) == Some(survey.fingerprint) {
             return true;
@@ -488,24 +520,32 @@ impl ArtifactsService {
             );
             return false;
         }
-        if !self.has_room_for(walk.id, survey.bytes).await {
+        let Some(room) = self.room_for(walk.id, survey.bytes).await else {
             return false;
-        }
-        walk.spent = walk.spent.saturating_add(survey.bytes);
+        };
         self.note_staged();
         let folder = Arc::clone(&walk.folder);
         let dir = self.inner.dir.clone();
-        let limits = self.inner.limits;
+        // The copy stops where the budget or the room ends, whatever the
+        // files hold by then.
+        let limits = StorageLimits {
+            artifact_bytes: room.min(self.inner.limits.artifact_bytes.saturating_sub(walk.spent)),
+            ..self.inner.limits
+        };
         let Survey { key, plan, .. } = survey;
         let staged =
             tokio::task::spawn_blocking(move || stage(&folder, key, plan, &dir, limits)).await;
-        let prepared = match staged {
-            Ok(Ok(prepared)) => prepared,
-            Ok(Err(why)) => {
+        let Ok(Staged { prepared, read }) = staged else {
+            return true;
+        };
+        // What was read is charged, the refused files' bytes included.
+        walk.spent = walk.spent.saturating_add(read);
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(why) => {
                 log_note(walk.id, &Note::NotFiled(why));
                 return true;
             }
-            Err(_) => return true,
         };
         match self.commit_prepared(walk.id, walk.owner, prepared).await {
             Filed::Added(artifact) => {
@@ -518,29 +558,26 @@ impl ArtifactsService {
         true
     }
 
-    /// Whether the runtime's artifacts have room for `bytes` more; at its
-    /// limit the filing stops with the commit's own refusal, copying
-    /// nothing.
-    async fn has_room_for(&self, id: AgentId, bytes: u64) -> bool {
+    /// The runtime's room left, when it holds `bytes` more; at its limit
+    /// the filing stops with the commit's own refusal, copying nothing.
+    async fn room_for(&self, id: AgentId, bytes: u64) -> Option<u64> {
         let total = match self.inner.store.reader().acquire().await {
             Ok(mut reader) => total_bytes_in(&mut reader).await,
             Err(e) => Err(StoreError::from(e)),
         };
+        let limit = self.inner.limits.total_bytes;
         match total {
-            Ok(total)
-                if total < self.inner.limits.total_bytes
-                    && total.saturating_add(bytes) <= self.inner.limits.total_bytes =>
-            {
-                true
+            Ok(total) if total < limit && total.saturating_add(bytes) <= limit => {
+                Some(limit - total)
             }
             Ok(_) => {
                 let e = ArtifactsError::NoRoom(RUNTIME_FULL);
                 tracing::warn!(agent_id = %id, class = e.class(), "{e}");
-                false
+                None
             }
             Err(e) => {
                 tracing::warn!(agent_id = %id, class = e.class(), "the artifacts' room could not be read");
-                false
+                None
             }
         }
     }

@@ -11,7 +11,7 @@
 use std::io::{self, BufReader, Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use futures::{Stream, StreamExt};
 use helmsmith_protocol::artifacts::{
@@ -170,6 +170,8 @@ pub struct Staging {
     /// A staged file could not be created or written: the whole artifact
     /// is not kept, so the next filing tries it again.
     disk_failed: bool,
+    /// Every byte read into it, the refused files' included.
+    read: u64,
 }
 
 impl Staging {
@@ -196,6 +198,7 @@ impl Staging {
             total: 0,
             placed: false,
             disk_failed: false,
+            read: 0,
         })
     }
 
@@ -213,6 +216,17 @@ impl Staging {
     /// The files refused so far, and why.
     pub fn refused(&self) -> &[RefusedFile] {
         &self.refused
+    }
+
+    /// Every byte read into the staging, the refused files' included: what a
+    /// filing is charged.
+    pub(crate) fn read_bytes(&self) -> u64 {
+        self.read
+    }
+
+    /// Whether a file was refused for `why`.
+    pub(crate) fn refused_as(&self, why: FileRefusal) -> bool {
+        self.refused.iter().any(|r| r.why == why.sentence())
     }
 
     /// Whether a staged file could not be created or written.
@@ -352,6 +366,7 @@ impl Staging {
         let created = self.note_disk(created)?;
         let mut target = tokio::fs::File::from_std(created);
         let disk = AtomicBool::new(false);
+        let read = AtomicU64::new(0);
         let on_disk = |_| {
             disk.store(true, Ordering::Relaxed);
             FileRefusal::Unreadable
@@ -361,6 +376,7 @@ impl Staging {
             while let Some(chunk) = chunks.next().await {
                 let chunk = chunk.map_err(|_| FileRefusal::Unreadable)?;
                 let bytes = chunk.as_ref();
+                read.fetch_add(bytes.len() as u64, Ordering::Relaxed);
                 incoming.take(bytes, &self.limits, self.total)?;
                 target.write_all(bytes).await.map_err(on_disk)?;
             }
@@ -369,6 +385,7 @@ impl Staging {
         }
         .await;
         drop(target);
+        self.read += read.load(Ordering::Relaxed);
         let checked = match copied {
             Ok(done) if media == Media::Json => {
                 let dir = self.dir_handle()?;
@@ -452,6 +469,7 @@ impl Staging {
         let mut target = self.note_disk(created)?;
         let mut chunk = vec![0; CHUNK];
         let disk = AtomicBool::new(false);
+        let read = AtomicU64::new(0);
         let on_disk = |_| {
             disk.store(true, Ordering::Relaxed);
             FileRefusal::Unreadable
@@ -464,6 +482,7 @@ impl Staging {
                 if n == 0 {
                     break;
                 }
+                read.fetch_add(n as u64, Ordering::Relaxed);
                 incoming.take(&chunk[..n], &self.limits, self.total)?;
                 target.write_all(&chunk[..n]).map_err(on_disk)?;
             }
@@ -476,6 +495,7 @@ impl Staging {
             Ok(done)
         })();
         drop(target);
+        self.read += read.load(Ordering::Relaxed);
         match copied {
             Ok((bytes, digest)) => {
                 self.keep(name, media, bytes, digest);

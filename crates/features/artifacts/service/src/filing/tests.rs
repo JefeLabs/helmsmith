@@ -914,3 +914,43 @@ async fn the_scope_s_cancel_ends_the_listener() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
+
+#[tokio::test]
+async fn a_file_that_grows_during_the_copy_stops_at_the_budget() {
+    let w = world_with(StorageLimits {
+        file_bytes: 1024,
+        artifact_bytes: 100,
+        owner_bytes: 4096,
+        total_bytes: 8192,
+    })
+    .await;
+    let agent = w.stored(AgentState::Idle).await;
+    write(
+        &folder(&agent).join("design.md"),
+        &format!("# Design\n{}", "d".repeat(51)),
+    );
+    let plan = folder(&agent).join("plan.md");
+    write(&plan, "# Plan\n");
+    // Once surveyed at 7 bytes, the plan grows to 90 before it is copied:
+    // with 60 bytes of the budget spent, it no longer fits.
+    let growing = plan.clone();
+    w.service.set_after_survey(Box::new(move |key| {
+        if key == "doc:plan.md" {
+            std::fs::write(&growing, format!("# Plan\n{}", "p".repeat(83))).unwrap();
+        }
+    }));
+    let filed = w.service.file_from(&agent).await;
+    let kinds: Vec<ArtifactKind> = filed.iter().map(|a| a.kind).collect();
+    assert_eq!(
+        kinds,
+        [ArtifactKind::Design],
+        "the grown plan passed the budget"
+    );
+    let kept: u64 = w
+        .of(&agent)
+        .await
+        .iter()
+        .flat_map(|a| a.files.iter().map(|f| f.bytes))
+        .sum();
+    assert!(kept <= 100, "{kept} bytes kept past a budget of 100");
+}
