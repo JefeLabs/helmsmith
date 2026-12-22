@@ -144,7 +144,7 @@ fn open_choosing(cx: &mut TestAppContext, chosen: Option<SkillPacksChosen>) -> O
 fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// Pushes the default list, as the app's root does at a connect.
@@ -154,11 +154,11 @@ fn push(cx: &mut TestAppContext, opened: &Opened) {
         .read_with(cx, |shell, _| shell.services().clone());
     let push = services
         .part::<PushSkillPacks>()
-        .expect("the feature provides its push");
+        .unwrap_or_else(|| panic!("the feature provides its push"));
     cx.update_window(opened.window.into(), |_, window, cx| {
         push(default_choices(), &services, window, cx);
     })
-    .unwrap();
+    .unwrap_or_else(|e| panic!("{e}"));
     frame(cx, opened.window);
 }
 
@@ -168,13 +168,13 @@ fn click(cx: &mut TestAppContext, opened: &Opened, id: impl Into<ElementId>) {
         window.render_frame(cx);
         window.click(id, cx);
     })
-    .unwrap();
+    .unwrap_or_else(|e| panic!("{e}"));
     frame(cx, opened.window);
 }
 
 fn press(cx: &mut TestAppContext, opened: &Opened, key: &str) {
     cx.update_window(opened.window.into(), |_, window, cx| window.press(key, cx))
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{e}"));
     frame(cx, opened.window);
 }
 
@@ -184,7 +184,7 @@ fn question_text(cx: &mut TestAppContext, opened: &Opened) -> Option<String> {
             .try_find(QUESTION_TEXT_ID)
             .and_then(|element| element.value().or(element.label()).map(str::to_owned))
     })
-    .unwrap()
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
@@ -199,7 +199,7 @@ fn calls(opened: &Opened) -> Vec<Call> {
 }
 
 fn info_notes(cx: &mut TestAppContext, opened: &Opened) -> Vec<String> {
-    let zone = FixedOffset::east_opt(0).unwrap();
+    let zone = FixedOffset::east_opt(0).unwrap_or_else(|| panic!("UTC is an offset"));
     opened.state.read_with(cx, |state, _| {
         given_lines(&runtime_info_parts(), state.model(), Utc::now(), &zone).notes
     })
@@ -416,7 +416,7 @@ fn label(cx: &mut TestAppContext, opened: &Opened, id: ElementId) -> Option<Stri
             .try_find(id)
             .and_then(|element| element.value().or(element.label()).map(str::to_owned))
     })
-    .unwrap()
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[gpui_kit::test]
@@ -458,4 +458,22 @@ fn settings_shows_each_pack_with_the_runtime_s_line_and_hands_a_change_to_the_ap
             packs: vec![asked_pins()[1].clone()],
         })]
     );
+}
+
+#[gpui_kit::test]
+fn a_push_while_the_question_is_open_stacks_no_second_one(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    {
+        let mut puts = opened.fake.puts.borrow_mut();
+        for _ in 0..3 {
+            puts.push_back(Reply::List(defaults_in(SkillPackState::NotAsked)));
+        }
+    }
+    push(cx, &opened);
+    push(cx, &opened);
+    assert_eq!(question_text(cx, &opened).as_deref(), Some(DESIGN_TEXT));
+    press(cx, &opened, "escape");
+    assert_eq!(question_text(cx, &opened), None, "one question was open");
+    push(cx, &opened);
+    assert_eq!(question_text(cx, &opened).as_deref(), Some(DESIGN_TEXT));
 }

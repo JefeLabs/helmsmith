@@ -9963,6 +9963,14 @@ fn a_list_changed_in_settings_is_saved_then_pushed(cx: &mut TestAppContext) {
     assert_eq!(studio["skill_packs"][0]["pack"], "shop-pack", "{saved}");
     assert_eq!(fake.puts.borrow().last(), Some(&vec![shop_pack_choice()]));
     assert_eq!(fake.puts.borrow().len(), 2);
+    // The shell's Workspace record holds the new list, which Settings read.
+    let held = cx.update(|cx| {
+        let meta = root.read(cx).shell().read(cx).services().meta.clone();
+        meta.read(cx)
+            .workspace()
+            .map(|workspace| workspace.skill_packs())
+    });
+    assert_eq!(held, Some(vec![shop_pack_choice()]));
 }
 
 #[gpui_kit::test]
@@ -10027,7 +10035,11 @@ fn scripted_side_push(calls: &Arc<SideCalls>) -> helmsmith_desktop_app::app::app
                 SideTarget::ThisComputer { .. } => "this computer".to_owned(),
                 SideTarget::Ssh { runtime, .. } => runtime,
             };
-            calls.calls.lock().unwrap().push((name.clone(), packs));
+            calls
+                .calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((name.clone(), packs));
             let now = calls.running.fetch_add(1, SeqCst) + 1;
             calls.most.fetch_max(now, SeqCst);
             let mut running = Running(Arc::clone(&calls), false);
@@ -10038,7 +10050,7 @@ fn scripted_side_push(calls: &Arc<SideCalls>) -> helmsmith_desktop_app::app::app
             calls
                 .answers
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| panic!("{e}"))
                 .iter()
                 .find(|(runtime, _)| *runtime == name)
                 .map_or(
@@ -10065,7 +10077,7 @@ fn write_three_runtimes(home: &Path, gpu: Value) {
         "workspaces": [{"id": "local", "name": "Local", "runtime": {"kind": "local"}},
                        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local"},
                         "more_runtimes": [build_box_runtime(), gpu_box]}]});
-    fs::write(home.join(WORKSPACES_FILE), list.to_string()).unwrap();
+    fs::write(home.join(WORKSPACES_FILE), list.to_string()).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// The root over offline shells, its side push `calls`'. The side push
@@ -10101,7 +10113,11 @@ fn until_side_calls(cx: &mut TestAppContext, calls: &Arc<SideCalls>, n: usize) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         cx.run_until_parked();
-        let asked = calls.calls.lock().unwrap().len();
+        let asked = calls
+            .calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
         if asked >= n && calls.running.load(SeqCst) == 0 {
             // Let the round's end reach the root.
             std::thread::sleep(Duration::from_millis(20));
@@ -10120,7 +10136,7 @@ fn side_names(calls: &Arc<SideCalls>) -> Vec<String> {
     calls
         .calls
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| panic!("{e}"))
         .iter()
         .map(|(name, _)| name.clone())
         .collect()

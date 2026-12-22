@@ -5493,6 +5493,7 @@ dependencies = [
  "helmsmith-secrets-model",
  "helmsmith-sign-ins-desktop",
  "helmsmith-sign-ins-model",
+ "helmsmith-skill-packs-desktop",
  "helmsmith-workspaces-desktop",
  "tracing",
 ]

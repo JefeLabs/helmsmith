@@ -960,3 +960,39 @@ fn a_held_program_marks_the_compact_card_until_its_hold_ends(cx: &mut TestAppCon
     dispatch(cx, &two, Action::ProgramsLoaded(ended()));
     assert!(!drawn(cx, two.window, CARD_RUNTIME_MARK_ID));
 }
+
+/// The skill packs' lines reach the runtime's info area the card draws: a
+/// refusal until a push is taken, and an older daemon.
+#[gpui_kit::test]
+fn the_skill_packs_lines_show_in_the_runtime_s_info_area(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let opened = open(cx, Value::Null);
+    let window = opened.window;
+    dispatch(
+        cx,
+        &opened,
+        Action::SkillPacksRefused("Two packs are named superpowers.".into()),
+    );
+    hover(cx, window, CARD_RUNTIME_ID);
+    wait(cx, window, REST);
+    let line = "This runtime did not take the skill packs: Two packs are named superpowers.";
+    assert!(
+        texts_within(cx, window, RUNTIME_INFO_ID).contains(&line.to_owned()),
+        "{:?}",
+        texts_within(cx, window, RUNTIME_INFO_ID)
+    );
+    dispatch(
+        cx,
+        &opened,
+        Action::SkillPacksPushed(helmsmith_protocol::skill_packs::SkillPacks { packs: vec![] }),
+    );
+    dispatch(cx, &opened, Action::SkillPacksOlder);
+    wait(cx, window, REST);
+    let lines = texts_within(cx, window, RUNTIME_INFO_ID);
+    assert!(!lines.contains(&line.to_owned()), "{lines:?}");
+    assert!(
+        lines
+            .contains(&"This runtime's daemon is older: upgrade it to use skill packs.".to_owned()),
+        "{lines:?}"
+    );
+}

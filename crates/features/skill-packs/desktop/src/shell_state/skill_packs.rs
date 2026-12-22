@@ -5,10 +5,11 @@
 //! a read at connect can land before the push, and would name the daemon's
 //! old pins. A push asks at most once. A `409` to the person's answer means
 //! the list changed since the question: the list is pushed again, and that
-//! push may ask again.
+//! push may ask again. While a question is open, a push asks nothing.
 
 use std::rc::Rc;
 
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{App, AppContext as _, Entity, Window};
 use helmsmith_client::ClientError;
 use helmsmith_desktop::views::question::{ask_or_decline, Question};
@@ -41,6 +42,8 @@ pub const NOT_NOW_ID: &str = "skill-packs-not-now";
 pub struct SkillPacksState {
     packs: Option<SkillPacks>,
     older: bool,
+    /// The daemon's refusal of the list last pushed, until a push is taken.
+    refused: Option<String>,
 }
 
 impl SkillPacksState {
@@ -54,21 +57,42 @@ impl SkillPacksState {
         self.older
     }
 
+    /// What the runtime's info area is told of the skill packs: whether
+    /// the daemon is older, and the refusal kept.
+    pub fn info_actions(&self) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if self.older {
+            actions.push(Action::SkillPacksOlder);
+        }
+        if let Some(sentence) = &self.refused {
+            actions.push(Action::SkillPacksRefused(sentence.clone()));
+        }
+        actions
+    }
+
     fn seed_from_model(&mut self, model: &ShellModel) {
         self.packs = model.skill_packs().cloned();
         self.older = model.skill_packs_older();
+        self.refused = model.skill_packs_refused().map(str::to_owned);
     }
 
     fn apply_action(&mut self, action: Action) -> bool {
+        let refused_before = self.refused.clone();
         let (packs, older) = match action {
-            Action::SkillPacksLoaded(packs) | Action::SkillPacksPushed(packs) => {
+            Action::SkillPacksLoaded(packs) => (Some(packs), false),
+            Action::SkillPacksPushed(packs) => {
+                self.refused = None;
                 (Some(packs), false)
             }
             Action::SkillPacksUnknown => (None, false),
             Action::SkillPacksOlder => (None, true),
+            Action::SkillPacksRefused(sentence) => {
+                self.refused = Some(sentence);
+                return self.refused != refused_before;
+            }
             _ => return false,
         };
-        let changed = self.packs != packs || self.older != older;
+        let changed = self.packs != packs || self.older != older || self.refused != refused_before;
         self.packs = packs;
         self.older = older;
         changed
@@ -86,8 +110,7 @@ impl SkillPacksOf for ShellServices {
     }
 }
 
-/// The skill packs' taker of the shell's own actions. A refusal changes
-/// nothing here: the runtime's info area reads it from the shell's model.
+/// The skill packs' taker of the shell's own actions.
 pub fn action_taker(state: &Entity<SkillPacksState>) -> ActionTaker {
     let (take, notify) = (state.downgrade(), state.downgrade());
     ActionTaker {
@@ -157,6 +180,11 @@ fn pushed(
         Ok(list) => {
             ShellDispatcher::dispatch(services, Action::SkillPacksPushed(list.clone()), cx);
             let runtime = services.meta.read(cx).runtime_name().to_owned();
+            // A question already open (this one, from an earlier push, or
+            // any other) is not stacked on: the next push asks again.
+            if window.has_active_dialog(cx) {
+                return;
+            }
             if let Some(question) = fetch_question(&runtime, &list) {
                 ask(question, packs, services, window, cx);
             }

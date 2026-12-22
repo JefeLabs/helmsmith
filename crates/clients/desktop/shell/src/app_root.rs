@@ -1866,6 +1866,19 @@ impl AppRoot {
     /// list is read only (the person's list could not be kept), for a
     /// Workspace not listed, or while the feature gives no push.
     fn push_skill_packs(&self, workspace: &WorkspaceId, window: &mut Window, cx: &mut App) {
+        let services = self.shell.read(cx).services().clone();
+        self.push_skill_packs_to(workspace, &services, window, cx);
+    }
+
+    /// [`AppRoot::push_skill_packs`] to the shell whose `services` are given:
+    /// the one that connected, even when another has been built since.
+    fn push_skill_packs_to(
+        &self,
+        workspace: &WorkspaceId,
+        services: &ShellServices,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         if self.store.is_read_only() {
             return;
         }
@@ -1873,11 +1886,10 @@ impl AppRoot {
             return;
         };
         let packs = listed.skill_packs();
-        let services = self.shell.read(cx).services().clone();
         let Some(push) = services.expect_part::<PushSkillPacks>() else {
             return;
         };
-        push(packs, &services, window, cx);
+        push(packs, services, window, cx);
     }
 
     /// The skill packs were chosen in Settings for Workspace `workspace`
@@ -2798,24 +2810,22 @@ fn watch_connect(
     let (workspace, runtime) = (workspace.clone(), runtime.clone());
     let push = services.expect_part::<PushIsolation>();
     let handle = window.window_handle();
-    cx.subscribe(
-        &services.connection,
-        move |root, _, event: &ConnectionEvent, cx| {
-            if matches!(event, ConnectionEvent::Connected) {
-                root.push_isolation((&workspace, &runtime), push.as_ref(), cx);
-                // In the window, once the update that connected has ended.
-                let workspace = workspace.clone();
-                cx.spawn(async move |root, cx| {
-                    let _ = cx.update_window(handle, |_, window, cx| {
-                        let _ = root.update(cx, |root, cx| {
-                            root.push_skill_packs(&workspace, window, cx);
-                        });
+    let connection = services.connection.clone();
+    cx.subscribe(&connection, move |root, _, event: &ConnectionEvent, cx| {
+        if matches!(event, ConnectionEvent::Connected) {
+            root.push_isolation((&workspace, &runtime), push.as_ref(), cx);
+            // In the window, once the update that connected has ended.
+            let (workspace, connected) = (workspace.clone(), services.clone());
+            cx.spawn(async move |root, cx| {
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    let _ = root.update(cx, |root, cx| {
+                        root.push_skill_packs_to(&workspace, &connected, window, cx);
                     });
-                })
-                .detach();
-            }
-        },
-    )
+                });
+            })
+            .detach();
+        }
+    })
 }
 
 /// The sentence for a value of `place` the file would not read back (a
