@@ -62,6 +62,15 @@ fixture shared "$U/Sha""red/x"
 run shared "$S/shared"
 expect "/Users/Shared is allowed" 0
 
+fixture agent "/ho""me/agent/repos/x"
+run agent "$S/agent"
+expect "/home/agent, the containers' agent home, is allowed" 0
+
+mkdir -p "$S/joined"
+printf 'abc\0%s\0def' "/ho""me/agent--x/ho""me/agent.Unavailable" > "$S/joined/blob"
+run joined --binary "$S/joined/blob"
+expect "an allowed home run together with the next string is allowed" 0
+
 fixture runner2 "$U/run""ner2/x"
 run runner2 "$S/runner2"
 expect "a name that only begins with runner is a home path" 1 "home path"

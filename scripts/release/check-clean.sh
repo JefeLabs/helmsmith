@@ -6,6 +6,8 @@
 # Looks in every file (folders are searched, .git skipped) for:
 #   home path     /Users/<name> (except /Users/runner and /Users/Shared, a
 #                 hosted runner's and macOS's shared folder) or /home/<name>
+#                 (except /home/agent, the agent user's home inside the
+#                 containers and sandboxes Helmsmith makes)
 #   email         an email address (except no-reply addresses and the
 #                 example.com / example.org placeholders)
 #   git identity  the value of `git config user.name` or `user.email`, when set
@@ -46,7 +48,8 @@ hits() {
   local f=$1
   text_of "$f" | grep -naoE "$HOME_RE" | awk -F: '{
       line = $1; sub(/^[^:]*:/, "")
-      if ($0 != "/Users/runner" && $0 != "/Users/Shared") print line "\thome path"
+      # An allowed home followed by "-" or "." is still that home: in a binary, strings run together.
+      if ($0 !~ /^(\/Users\/runner|\/Users\/Shared|\/home\/agent)([-.].*)?$/) print line "\thome path"
     }' || true
   [ "$binary" -eq 1 ] && return 0
   text_of "$f" | grep -naoE "$EMAIL_RE" | awk -F: '{

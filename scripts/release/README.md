@@ -59,4 +59,9 @@ bash scripts/release/tests/bundle.test.sh "$PWD"   # after build-macos.sh
 ```
 
 `bundle.test.sh` starts the bundled daemon only under `env -i`, on a scratch
-home, with the guard variables set and a stand-in `gh` first on `PATH`.
+home, with the guard variables set and stand-ins for `gh` and `work` first on
+`PATH`. It needs no network and runs no real agent program.
+
+`check-clean.sh` allows three homes that belong to no person: `/Users/runner`
+(a hosted runner), `/Users/Shared`, and `/home/agent` (the agent user inside
+the containers and sandboxes Helmsmith makes; the daemon names it).

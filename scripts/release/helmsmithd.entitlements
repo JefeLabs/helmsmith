@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The daemon runs WebAssembly plugins through wasmtime (cranelift), which
+       writes machine code and then runs it without MAP_JIT. Used only when
+       signing with a certificate (the hardened runtime). Unverified until the
+       first signed build: a wasm plugin that fails to load with a memory or
+       code-signing message points here. -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+</dict>
+</plist>
