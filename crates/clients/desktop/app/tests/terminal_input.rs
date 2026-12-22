@@ -31,6 +31,7 @@ use helmsmith_desktop_app::app::terminals::view::{
 use helmsmith_desktop_app::app::terminals::{cell_metrics, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_theme::state::OptionAsMeta;
 
 /// A shell holding Mercury, connected, with Mercury's first terminal tab open, its replay
@@ -61,6 +62,7 @@ impl Typing {
             Action::OpenTerminal {
                 agent: mercury.id,
                 slot: 0,
+                kind: TerminalKind::Shell,
             },
         );
         let typing = Typing {
@@ -597,6 +599,7 @@ fn hung(cx: &mut TestAppContext) -> Typing {
         Action::OpenTerminal {
             agent: mercury.id,
             slot: 0,
+            kind: TerminalKind::Shell,
         },
     );
     let typing = Typing {

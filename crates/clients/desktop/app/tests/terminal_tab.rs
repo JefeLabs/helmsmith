@@ -31,6 +31,7 @@ use helmsmith_desktop_app::app::terminals::{PipeError, TerminalPanel, TerminalVi
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::TerminalId;
+use helmsmith_protocol::terminal::TerminalKind;
 
 /// How long the shell waits after a change before it writes the layout.
 const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -70,6 +71,7 @@ impl Scene {
         Action::OpenTerminal {
             agent: self.mercury.id,
             slot,
+            kind: TerminalKind::Shell,
         }
     }
 
@@ -441,6 +443,7 @@ fn a_gone_terminal_answered_with(cx: &mut TestAppContext, code: &'static str) {
         Action::OpenTerminal {
             agent: mercury.id,
             slot: 0,
+            kind: TerminalKind::Shell,
         },
     );
     assert_eq!(fake.opens().len(), 1, "a new terminal");
@@ -628,6 +631,7 @@ fn no_terminal_opens_before_the_tab_has_a_size(cx: &mut TestAppContext) {
         Action::OpenTerminal {
             agent: mercury.id,
             slot: 0,
+            kind: TerminalKind::Shell,
         },
     );
     assert!(fake.opens().is_empty());
@@ -705,6 +709,7 @@ fn saved_with_a_terminal(
         Action::OpenTerminal {
             agent: agent.id,
             slot: 0,
+            kind: TerminalKind::Shell,
         },
     );
     shell.dispatch(cx, Action::OpenTab(agent.id));

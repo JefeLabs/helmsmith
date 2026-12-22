@@ -1,5 +1,6 @@
 //! An agent's terminal tab as a dock panel: the terminal's view, what it saves
-//! (`{"agent", "slot", "terminal"}` under the panel name `Terminal`), and the tab's title.
+//! (`{"agent", "slot", "terminal", "kind"}` under the panel name `Terminal`), and the tab's
+//! title.
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::{
@@ -10,9 +11,9 @@ use gpui_kit::{
 use helmsmith_desktop::registry::{SavedTerminal, TerminalTabsInfo};
 use helmsmith_desktop::shell_state::ShellServices;
 use helmsmith_desktop::view_models::tab_title;
-use helmsmith_desktop_model::center_tabs::terminal_title;
+use helmsmith_desktop_model::center_tabs::CenterTab;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::MAX_TERMINALS_PER_AGENT;
+use helmsmith_protocol::terminal::{TerminalKind, MAX_TERMINALS_PER_AGENT};
 use serde_json::json;
 
 use crate::view::{activate, TerminalView};
@@ -34,18 +35,20 @@ impl TerminalPanel {
     /// The persisted panel name. Never change it once shipped.
     pub const NAME: &'static str = "Terminal";
 
-    /// Agent `agent`'s terminal tab `slot`, attached to `saved` when it is given.
+    /// Agent `agent`'s terminal tab `slot` running `kind`, attached to `saved` when it is
+    /// given.
     pub fn new(
         agent: AgentId,
         slot: u8,
         saved: Option<TerminalId>,
+        kind: TerminalKind,
         services: ShellServices,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let view = {
             let services = services.clone();
-            cx.new(|cx| TerminalView::new(agent, slot, saved, services, window, cx))
+            cx.new(|cx| TerminalView::new(agent, slot, saved, kind, services, window, cx))
         };
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
@@ -74,8 +77,9 @@ impl TerminalPanel {
     }
 }
 
-/// What a saved terminal panel names: `{"agent": "<uuid>", "slot": n, "terminal": "<uuid>"?}`,
-/// its slot below the most terminals an agent has.
+/// What a saved terminal panel names: `{"agent": "<uuid>", "slot": n, "terminal": "<uuid>"?,
+/// "kind": "shell" | "sidekick"?}`, its slot below the most terminals an agent has. A kind left
+/// out, or one this app does not know, is a shell.
 pub fn terminal_saved_in(info: &PanelInfo) -> Option<SavedTerminal> {
     let PanelInfo::Panel(info) = info else {
         return None;
@@ -88,7 +92,11 @@ pub fn terminal_saved_in(info: &PanelInfo) -> Option<SavedTerminal> {
     let terminal = info
         .get("terminal")
         .and_then(|terminal| terminal.as_str()?.parse().ok());
-    Some((agent, slot, terminal))
+    let kind = info
+        .get("kind")
+        .and_then(|kind| serde_json::from_value(kind.clone()).ok())
+        .unwrap_or_default();
+    Some((agent, slot, terminal, kind))
 }
 
 /// As the app registers the terminal tab: its name and how a saved panel is read.
@@ -110,21 +118,28 @@ impl BasePanel for TerminalPanel {
 
     fn dump(&self, cx: &App) -> PanelState {
         let mut state = PanelState::new(Self::NAME);
-        let terminal = self.view.read(cx).terminal().map(|id| id.to_string());
+        let view = self.view.read(cx);
+        let terminal = view.terminal().map(|id| id.to_string());
         state.info = PanelInfo::panel(json!({
             "agent": self.agent.to_string(),
             "slot": self.slot,
             "terminal": terminal,
+            "kind": view.kind(),
         }));
         state
     }
 }
 
 impl Panel for TerminalPanel {
-    /// `Terminal · Mercury`, while the agent is known.
+    /// `Terminal · Mercury` or `Sidekick · Mercury`, while the agent is known.
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        let agent = self.services.tabs.read(cx).agent(self.agent, cx)?;
-        Some(terminal_title(&tab_title(&agent), self.slot).into())
+        let tabs = self.services.tabs.read(cx);
+        let agent = tabs.agent(self.agent, cx)?;
+        let tab = CenterTab::Terminal {
+            agent: self.agent,
+            slot: self.slot,
+        };
+        Some(tabs.terminal_title(tab, &tab_title(&agent)).into())
     }
 }
 
@@ -154,20 +169,31 @@ impl Render for TerminalPanel {
 mod tests {
     use gpui_kit::component::dock::PanelInfo;
     use helmsmith_protocol::ids::{AgentId, TerminalId};
+    use helmsmith_protocol::terminal::TerminalKind;
     use serde_json::json;
 
     use super::terminal_saved_in;
 
     #[test]
-    fn a_saved_terminal_names_its_agent_slot_and_terminal() {
+    fn a_saved_terminal_names_its_agent_slot_terminal_and_kind() {
         let (agent, terminal) = (AgentId::new(), TerminalId::new());
         let info = |value| PanelInfo::panel(value);
         let saved = info(
             json!({ "agent": agent.to_string(), "slot": 1, "terminal": terminal.to_string() }),
         );
-        assert_eq!(terminal_saved_in(&saved), Some((agent, 1, Some(terminal))));
+        let shell = TerminalKind::Shell;
+        assert_eq!(
+            terminal_saved_in(&saved),
+            Some((agent, 1, Some(terminal), shell)),
+            "a panel saved before kinds is a shell"
+        );
         let none = info(json!({ "agent": agent.to_string(), "slot": 0, "terminal": null }));
-        assert_eq!(terminal_saved_in(&none), Some((agent, 0, None)));
+        assert_eq!(terminal_saved_in(&none), Some((agent, 0, None, shell)));
+        let sidekick = info(json!({ "agent": agent.to_string(), "slot": 2, "kind": "sidekick" }));
+        let kept = Some((agent, 2, None, TerminalKind::Sidekick));
+        assert_eq!(terminal_saved_in(&sidekick), kept);
+        let unknown = info(json!({ "agent": agent.to_string(), "slot": 0, "kind": "repl" }));
+        assert_eq!(terminal_saved_in(&unknown), Some((agent, 0, None, shell)));
         for refused in [
             json!({ "agent": agent.to_string(), "slot": 4 }),
             json!({ "agent": agent.to_string(), "slot": 300 }),

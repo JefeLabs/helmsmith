@@ -19,7 +19,7 @@ use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalCommands as _, TerminalEvents};
 use helmsmith_protocol::agent::{AddSourceControl, Agent};
 use helmsmith_protocol::daemon::read_lockfile;
-use helmsmith_protocol::terminal::TerminalSize;
+use helmsmith_protocol::terminal::{TerminalKind, TerminalSize};
 use helmsmith_test_support::stand_in_shell;
 use tokio::sync::mpsc::Receiver;
 
@@ -130,7 +130,7 @@ async fn the_link_opens_attaches_writes_to_and_closes_a_terminal() {
     let size = TerminalSize { cols: 80, rows: 24 };
     let terminal = ok(
         "the open",
-        within("the open", link.open(agent.id, size)).await,
+        within("the open", link.open(agent.id, size, TerminalKind::Shell)).await,
     );
     let pipe = ok(
         "the attach",

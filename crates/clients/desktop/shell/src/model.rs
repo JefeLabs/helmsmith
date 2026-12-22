@@ -21,6 +21,7 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_runtime_ssh::PathInUse;
 
 pub use crate::desktop_model::center_tabs::{CenterTab, DocumentId};
@@ -72,11 +73,12 @@ pub enum Action {
         agent: AgentId,
         id: DocumentId,
     },
-    /// Opens agent `agent`'s terminal tab number `slot`, or shows it when it is open;
-    /// selects the agent.
+    /// Opens agent `agent`'s terminal tab number `slot` running `kind`, or shows it when it
+    /// is open (whatever it runs); selects the agent.
     OpenTerminal {
         agent: AgentId,
         slot: u8,
+        kind: TerminalKind,
     },
     RepoAdded(Repo),
     /// A repository as a change answers it (its source control turned on or
@@ -253,7 +255,7 @@ impl ShellModel {
             Action::DocumentOpened { agent, id } => {
                 self.core.open_document(agent, id, &mut effects)
             }
-            Action::OpenTerminal { agent, slot } => {
+            Action::OpenTerminal { agent, slot, .. } => {
                 self.core.open_terminal(agent, slot, &mut effects)
             }
             Action::RepoAdded(repo) => self.core.upsert_repo(repo),

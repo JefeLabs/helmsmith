@@ -30,7 +30,7 @@ use helmsmith_desktop::model::{Action, CenterTab, Connection};
 use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
 use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, Region};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use helmsmith_protocol::terminal::{MAX_FRAME_BYTES, MAX_TERMINALS_PER_AGENT};
 use helmsmith_terminals_model::{
     encode_key, encode_mouse, focus_report, grid_size_for, paste_bytes, wheel_as_keys, Copied,
@@ -202,6 +202,8 @@ struct Attached {
 pub struct TerminalView {
     agent: AgentId,
     slot: u8,
+    /// What it runs: a shell, or a sidekick.
+    kind: TerminalKind,
     services: ShellServices,
     screen: Screen,
     palette: Palette,
@@ -251,12 +253,13 @@ pub struct TerminalView {
 }
 
 impl TerminalView {
-    /// Agent `agent`'s terminal `slot`: attached to `saved` at once, else a new terminal once
-    /// it has a size.
+    /// Agent `agent`'s terminal `slot` running `kind`: attached to `saved` at once, else a new
+    /// terminal once it has a size.
     pub fn new(
         agent: AgentId,
         slot: u8,
         saved: Option<TerminalId>,
+        kind: TerminalKind,
         services: ShellServices,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -282,6 +285,7 @@ impl TerminalView {
         let mut this = Self {
             agent,
             slot,
+            kind,
             services,
             screen: Screen::new(GridSize { cols: 80, rows: 24 }, palette),
             palette,
@@ -325,6 +329,11 @@ impl TerminalView {
 
     pub fn terminal(&self) -> Option<TerminalId> {
         self.terminal
+    }
+
+    /// What it runs.
+    pub fn kind(&self) -> TerminalKind {
+        self.kind
     }
 
     pub fn notice(&self) -> Option<&'static str> {
@@ -404,7 +413,8 @@ impl TerminalView {
             return;
         }
         let commands = self.services.connection.read(cx).terminal_commands();
-        let Some(opening) = commands.map(|commands| commands.open(self.agent, wire_size(size)))
+        let Some(opening) =
+            commands.map(|commands| commands.open(self.agent, wire_size(size), self.kind))
         else {
             self.lost(cx);
             return;
@@ -1249,7 +1259,9 @@ impl TerminalView {
             })
             .on_click(move |_, _, cx| {
                 if let Some(slot) = next {
-                    ShellDispatcher::dispatch(&services, Action::OpenTerminal { agent, slot }, cx);
+                    let kind = TerminalKind::Shell;
+                    let open = Action::OpenTerminal { agent, slot, kind };
+                    ShellDispatcher::dispatch(&services, open, cx);
                 }
             });
         h_flex()
@@ -1504,7 +1516,8 @@ pub fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
         return;
     }
     if let CenterTab::Terminal { agent, slot } = tab {
-        ShellDispatcher::dispatch(services, Action::OpenTerminal { agent, slot }, cx);
+        let kind = services.tabs.read(cx).terminal_kind(tab);
+        ShellDispatcher::dispatch(services, Action::OpenTerminal { agent, slot, kind }, cx);
     }
 }
 

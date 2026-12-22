@@ -148,6 +148,7 @@ use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::{AgentDefaults, IntentState, Phase};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::plugin::ResourceItem;
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_protocol::{PROTOCOL, VERSION};
 use helmsmith_runtime_ssh::{Destination, ForwardReason, PathInUse, Remote, RemoteHome};
 use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
@@ -9850,6 +9851,7 @@ fn switching_the_runtime_closes_no_terminal(cx: &mut TestAppContext) {
             Action::OpenTerminal {
                 agent: mercury.id,
                 slot: 0,
+                kind: TerminalKind::Shell,
             },
             cx,
         )

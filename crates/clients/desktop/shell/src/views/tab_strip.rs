@@ -35,7 +35,7 @@ use gpui_kit::{
 };
 use helmsmith_theme::native::NativeTheme;
 
-use crate::desktop_model::center_tabs::{document_hover, document_title, terminal_title};
+use crate::desktop_model::center_tabs::{document_hover, document_title};
 use crate::model::CenterTab;
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
@@ -283,10 +283,10 @@ impl TabStrip {
                         ),
                         None => (SharedString::default(), None),
                     },
-                    CenterTab::Terminal { slot, .. } => (
+                    CenterTab::Terminal { .. } => (
                         known
                             .as_ref()
-                            .map(|agent| terminal_title(&tab_title(agent), slot).into())
+                            .map(|agent| tabs.terminal_title(tab, &tab_title(agent)).into())
                             .unwrap_or_default(),
                         None,
                     ),

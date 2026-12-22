@@ -72,6 +72,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::{CenterTabHost, TabId};
+use helmsmith_protocol::terminal::{TerminalKind, MAX_TERMINALS_PER_AGENT};
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
@@ -1276,24 +1277,39 @@ impl Shell {
         }
     }
 
-    /// The rail's Terminal: the active agent's open terminal tab with the lowest slot is made
-    /// the active tab, else its first is opened. The dock is left as it is.
+    /// The rail's Terminal: the active agent's open shell tab with the lowest slot is made the
+    /// active tab, else a shell is opened in its lowest free slot (with none free, its lowest
+    /// terminal tab is shown). A sidekick is never what the rail opens. The dock is left as it
+    /// is.
     fn open_terminal_tab(&mut self, cx: &mut App) {
         let tabs = self.services.tabs.read(cx);
         let Some(agent) = tabs.active_agent() else {
             return;
         };
-        let slot = tabs
+        let open: Vec<(u8, TerminalKind)> = tabs
             .tabs_of(agent)
             .into_iter()
             .filter_map(|tab| match tab {
-                CenterTab::Terminal { slot, .. } => Some(slot),
+                CenterTab::Terminal { slot, .. } => Some((slot, tabs.terminal_kind(tab))),
                 CenterTab::Chat(_) | CenterTab::Document { .. } => None,
             })
-            .min()
-            .unwrap_or(0);
+            .collect();
+        let shell = open
+            .iter()
+            .filter(|(_, kind)| *kind == TerminalKind::Shell)
+            .map(|(slot, _)| *slot)
+            .min();
+        let most = u8::try_from(MAX_TERMINALS_PER_AGENT).unwrap_or(u8::MAX);
+        let free = (0..most).find(|slot| open.iter().all(|(taken, _)| taken != slot));
+        let lowest = open.iter().map(|(slot, _)| *slot).min();
+        let slot = shell.or(free).or(lowest).unwrap_or(0);
         tracing::debug!(%agent, slot, "the rail opens a terminal tab");
-        ShellDispatcher::dispatch(&self.services, Action::OpenTerminal { agent, slot }, cx);
+        let kind = TerminalKind::Shell;
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::OpenTerminal { agent, slot, kind },
+            cx,
+        );
     }
 
     /// Closes the dock `entry` is shown in, while it is on screen; otherwise does nothing,
