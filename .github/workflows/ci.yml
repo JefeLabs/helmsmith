@@ -167,12 +167,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        # For flow-designer's library build, which the flow page reads from this repository.
+        uses: pnpm/action-setup@v6
+
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
+
+      - name: Build flow-designer's library
+        # web/ is outside the pnpm workspace; its flow page reads the package's own library build,
+        # platform/harness/flow-designer/dist-lib, through an alias. Every npm step below needs it.
+        working-directory: .
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts --filter @helmsmith/flow-designer... --filter helmsmith
+          pnpm --filter @helmsmith/flow-designer run build:lib
 
       - name: Install dependencies
         # Install scripts are skipped: nothing in web/ needs one.
