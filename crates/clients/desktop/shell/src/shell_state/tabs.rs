@@ -185,6 +185,15 @@ impl TabsState {
         self.selected
     }
 
+    /// The agent's open tabs, in the order they opened.
+    pub fn tabs_of(&self, agent: AgentId) -> Vec<CenterTab> {
+        self.tabs_list
+            .iter()
+            .copied()
+            .filter(|tab| tab.agent() == agent)
+            .collect()
+    }
+
     /// The open tabs, in the order they opened.
     pub fn tabs(&self) -> &[CenterTab] {
         &self.tabs_list
@@ -331,20 +340,14 @@ impl TabsState {
             Action::OpenTab(agent) => {
                 let open = self.has_agent(agent, cx);
                 if open {
-                    let id = CenterTab::Chat(agent);
-                    self.opening = (!self.tabs_list.contains(&id)).then_some(PendingOpen {
-                        id,
-                        active: self.active_tab,
-                        selected: self.selected,
-                    });
-                    self.selected = Some(agent);
-                    if self.tabs_list.contains(&id) {
-                        effects.push(Effect::FocusCenterTab(id));
-                    } else {
-                        self.tabs_list.push(id);
-                        effects.push(Effect::OpenCenterTab(id));
-                    }
-                    self.active_tab = Some(id);
+                    self.open_or_show(CenterTab::Chat(agent), &mut effects);
+                }
+                open
+            }
+            Action::OpenTerminal { agent, slot } => {
+                let open = self.has_agent(agent, cx);
+                if open {
+                    self.open_or_show(CenterTab::Terminal { agent, slot }, &mut effects);
                 }
                 open
             }
@@ -360,20 +363,7 @@ impl TabsState {
                             number
                         }
                     };
-                    let id = CenterTab::Document { agent, id: number };
-                    self.opening = (!self.tabs_list.contains(&id)).then_some(PendingOpen {
-                        id,
-                        active: self.active_tab,
-                        selected: self.selected,
-                    });
-                    self.selected = Some(agent);
-                    if self.tabs_list.contains(&id) {
-                        effects.push(Effect::FocusCenterTab(id));
-                    } else {
-                        self.tabs_list.push(id);
-                        effects.push(Effect::OpenCenterTab(id));
-                    }
-                    self.active_tab = Some(id);
+                    self.open_or_show(CenterTab::Document { agent, id: number }, &mut effects);
                     self.compat_actions
                         .push(Action::DocumentOpened { agent, id: number });
                 }
@@ -395,6 +385,24 @@ impl TabsState {
         self.run_effects(cx);
         self.opening = None;
         changed
+    }
+
+    /// Opens tab `id` of an agent the tabs hold, or shows it when it is open, and makes it the
+    /// active tab and its agent the selected one. An open is noted, so a failed one is undone.
+    fn open_or_show(&mut self, id: CenterTab, effects: &mut Vec<Effect>) {
+        self.opening = (!self.tabs_list.contains(&id)).then_some(PendingOpen {
+            id,
+            active: self.active_tab,
+            selected: self.selected,
+        });
+        self.selected = Some(id.agent());
+        if self.tabs_list.contains(&id) {
+            effects.push(Effect::FocusCenterTab(id));
+        } else {
+            self.tabs_list.push(id);
+            effects.push(Effect::OpenCenterTab(id));
+        }
+        self.active_tab = Some(id);
     }
 
     /// The agents' state replaced the agents (a snapshot); `has` tells which

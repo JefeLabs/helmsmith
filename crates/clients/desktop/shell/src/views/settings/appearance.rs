@@ -5,11 +5,12 @@
 
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use helmsmith_theme::state::{AppearanceSettings, SidePaneText};
+use helmsmith_theme::state::{AppearanceSettings, OptionAsMeta, SidePaneText};
 
 use super::radio_group::{
     caption, card_group, next_handle_index, radio_group, segment_group, sync_focus_handles,
@@ -20,7 +21,8 @@ use super::theme_gallery::{card_content, theme_card_id};
 use crate::shell_state::AppearanceState;
 use crate::view_models::{
     built_in_themes, font_options, missing_picture_colours, text_scale_label, text_size_presets,
-    theme_gallery, GalleryTheme, ThemeCardVm, SIDE_PANE_TEXT_OPTIONS, TEXT_SIZE_PRESETS,
+    theme_gallery, GalleryTheme, ThemeCardVm, OPTION_AS_META_OPTIONS, SIDE_PANE_TEXT_OPTIONS,
+    TEXT_SIZE_PRESETS,
 };
 
 /// Element id of the theme gallery (a radio group named "Theme"; its radios
@@ -55,6 +57,13 @@ pub const THEME_LABEL: &str = "Theme";
 pub const TEXT_SIZE_LABEL: &str = "Text size";
 pub const FONT_LABEL: &str = "Font";
 pub const SIDE_PANE_TEXT_LABEL: &str = "Side pane text";
+/// The heading of the terminal's settings.
+pub const TERMINAL_LABEL: &str = "Terminal";
+/// The name of the choice of which Option key sends Meta in a terminal.
+pub const OPTION_AS_META_LABEL: &str = "Option sends Meta";
+/// Element id of that choice (a radio group named "Option sends Meta"; its radios are `0..`).
+/// Drawn on macOS only: elsewhere Alt is always Meta.
+pub const OPTION_AS_META_ID: &str = "option-as-meta";
 
 pub struct AppearanceSection {
     appearance: Entity<AppearanceState>,
@@ -65,6 +74,7 @@ pub struct AppearanceSection {
     text_size_focus: Vec<FocusHandle>,
     font_focus: Vec<FocusHandle>,
     side_pane_text_focus: Vec<FocusHandle>,
+    option_as_meta_focus: Vec<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,6 +94,7 @@ impl AppearanceSection {
             text_size_focus: Vec::new(),
             font_focus: Vec::new(),
             side_pane_text_focus: Vec::new(),
+            option_as_meta_focus: Vec::new(),
             _subscriptions: Vec::new(),
         };
         section.sync_focus_handles(cx);
@@ -105,6 +116,11 @@ impl AppearanceSection {
         sync_focus_handles(
             &mut self.side_pane_text_focus,
             SIDE_PANE_TEXT_OPTIONS.len(),
+            cx,
+        );
+        sync_focus_handles(
+            &mut self.option_as_meta_focus,
+            OPTION_AS_META_OPTIONS.len(),
             cx,
         );
     }
@@ -204,6 +220,56 @@ impl AppearanceSection {
         tracing::debug!(choice = "Side pane text", next, "radio group arrow key");
         self.side_pane_text_focus[next].focus(window, cx);
         self.choose_side_pane_text(next, window, cx);
+    }
+
+    fn choose_option_as_meta(&mut self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(&(choice, _)) = OPTION_AS_META_OPTIONS.get(ix) else {
+            return;
+        };
+        tracing::debug!(?choice, "option as meta chosen");
+        self.change_appearance(|settings| settings.option_as_meta = choice, cx);
+    }
+
+    fn step_option_as_meta(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(next) = next_handle_index(&self.option_as_meta_focus, false, forward, window)
+        else {
+            return;
+        };
+        tracing::debug!(choice = "Option sends Meta", next, "radio group arrow key");
+        self.option_as_meta_focus[next].focus(window, cx);
+        self.choose_option_as_meta(next, window, cx);
+    }
+
+    /// The terminal's settings: which Option key sends Meta, `choice` checked.
+    fn terminal(
+        &self,
+        choice: OptionAsMeta,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let options = radios(
+            OPTION_AS_META_OPTIONS
+                .into_iter()
+                .map(|(option, label)| (label.to_owned(), option == choice)),
+        );
+        v_flex()
+            .gap_1p5()
+            .child(caption(TERMINAL_LABEL, paint))
+            .child(captioned(
+                OPTION_AS_META_LABEL,
+                paint,
+                segment_group(
+                    OPTION_AS_META_ID,
+                    OPTION_AS_META_LABEL,
+                    options,
+                    &self.option_as_meta_focus,
+                    false,
+                    paint,
+                    Self::choose_option_as_meta,
+                    Self::step_option_as_meta,
+                    cx,
+                ),
+            ))
     }
 
     /// The theme gallery under its caption, then the line that says what
@@ -342,6 +408,10 @@ impl Render for AppearanceSection {
                 ),
             ))
             .child(self.side_pane_text(settings.side_pane_text, &paint, cx))
+            // Elsewhere Alt is always Meta.
+            .when(cfg!(target_os = "macos"), |section| {
+                section.child(self.terminal(settings.option_as_meta, &paint, cx))
+            })
     }
 }
 

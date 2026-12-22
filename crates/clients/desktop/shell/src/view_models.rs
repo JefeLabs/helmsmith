@@ -13,7 +13,7 @@ use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_theme::regions::RegionColors;
-use helmsmith_theme::state::{SidePaneText, ThemeChoice};
+use helmsmith_theme::state::{OptionAsMeta, SidePaneText, ThemeChoice};
 use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
 
 pub use crate::desktop_model::banners::{
@@ -710,6 +710,14 @@ pub const SIDE_PANE_TEXT_OPTIONS: [(SidePaneText, &str); 4] = [
     (SidePaneText::Soft, "Soft"),
     (SidePaneText::Muted, "Muted"),
     (SidePaneText::Faint, "Faint"),
+];
+
+/// The choices of which Option key sends Meta in a terminal, by name.
+pub const OPTION_AS_META_OPTIONS: [(OptionAsMeta, &str); 4] = [
+    (OptionAsMeta::Off, "Off"),
+    (OptionAsMeta::Left, "Left Option"),
+    (OptionAsMeta::Right, "Right Option"),
+    (OptionAsMeta::Both, "Both"),
 ];
 
 /// One entry of the font choice.

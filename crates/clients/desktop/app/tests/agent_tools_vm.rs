@@ -13,8 +13,8 @@ use helmsmith_desktop_app::app::agent_tools_vm::{
     against_line, change_counts, change_mark, changed_files_title, changes_count, changes_view,
     child_path, copy_folder_names, copy_heading, copy_note, is_copy_folder, tool_light, tree_lines,
     turn_ended, AgentTool, ChangesView, FolderRead, ReadCue, ReadWatch, Seen, ToolLight,
-    ToolSubject, TreeLine, COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE, NO_AGENT,
-    NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, READ_FAILED, UNAVAILABLE,
+    ToolSubject, TreeLine, COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE, FLOW_STEP,
+    NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, READ_FAILED, UNAVAILABLE,
 };
 use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_protocol::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
@@ -46,6 +46,7 @@ fn light(tool: AgentTool, agent: &Agent, repo: Option<&Repo>, intent_known: bool
             agent,
             repo,
             intent_known,
+            flow_step: false,
         }),
     )
 }
@@ -62,18 +63,35 @@ fn sandboxed(name: &str, isolation: Isolation, provider: SandboxKind) -> Agent {
 }
 
 #[test]
-fn the_tools_are_intent_files_and_changed_files_in_that_order() {
+fn the_tools_are_intent_files_changed_files_and_terminal_in_that_order() {
     assert_eq!(
         AgentTool::ALL,
-        [AgentTool::Intent, AgentTool::Files, AgentTool::ChangedFiles]
+        [
+            AgentTool::Intent,
+            AgentTool::Files,
+            AgentTool::ChangedFiles,
+            AgentTool::Terminal
+        ]
     );
     let labels: Vec<&str> = AgentTool::ALL.iter().map(|tool| tool.label()).collect();
-    assert_eq!(labels, ["Intent", "Files", "Changed files"]);
+    assert_eq!(labels, ["Intent", "Files", "Changed files", "Terminal"]);
     let names: Vec<&str> = AgentTool::ALL
         .iter()
         .map(|tool| RailEntry::Agent(*tool).as_str())
         .collect();
-    assert_eq!(names, ["agent_intent", "files", "changed_files"]);
+    assert_eq!(
+        names,
+        ["agent_intent", "files", "changed_files", "terminal"]
+    );
+    let tabs: Vec<bool> = AgentTool::ALL
+        .iter()
+        .map(|tool| tool.opens_a_tab())
+        .collect();
+    assert_eq!(
+        tabs,
+        [false, false, false, true],
+        "only Terminal opens a tab"
+    );
     for tool in AgentTool::ALL {
         let entry = RailEntry::Agent(tool);
         assert_eq!(RailEntry::parse(entry.as_str()), Some(entry), "{tool:?}");
@@ -752,4 +770,56 @@ fn the_title_counts_only_the_files_drawn() {
         ChangesView::Line(NO_SOURCE_CONTROL)
     );
     assert_eq!(changes_count(&alone), 0);
+}
+
+/// `agent`'s Terminal light, `flow_step` as given.
+fn terminal_light(agent: &Agent, flow_step: bool) -> ToolLight {
+    tool_light(
+        AgentTool::Terminal,
+        Some(&ToolSubject {
+            agent,
+            repo: None,
+            intent_known: false,
+            flow_step,
+        }),
+    )
+}
+
+#[test]
+fn terminal_is_bright_unless_the_agent_is_in_a_container_or_a_sandbox() {
+    assert_eq!(terminal_light(&agent("Mercury"), false), ToolLight::Bright);
+    let container = Agent {
+        isolation: Isolation::Container,
+        ..agent("Venus")
+    };
+    assert_eq!(
+        terminal_light(&container, false),
+        ToolLight::Muted(UNAVAILABLE)
+    );
+    let boxed = Agent {
+        has_set: true,
+        ..sandboxed("Mars", Isolation::Worktree, SandboxKind::StrandsBox)
+    };
+    assert_eq!(terminal_light(&boxed, false), ToolLight::Muted(UNAVAILABLE));
+    assert_eq!(
+        tool_light(AgentTool::Terminal, None),
+        ToolLight::Muted(NO_AGENT)
+    );
+}
+
+#[test]
+fn terminal_is_muted_for_a_flow_run_s_step_agent() {
+    assert_eq!(
+        terminal_light(&agent("Mercury"), true),
+        ToolLight::Muted(FLOW_STEP)
+    );
+    let container = Agent {
+        isolation: Isolation::Container,
+        ..agent("Venus")
+    };
+    assert_eq!(
+        terminal_light(&container, true),
+        ToolLight::Muted(UNAVAILABLE),
+        "the container's sentence comes first"
+    );
 }

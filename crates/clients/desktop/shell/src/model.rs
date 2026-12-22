@@ -73,6 +73,12 @@ pub enum Action {
         agent: AgentId,
         id: DocumentId,
     },
+    /// Opens agent `agent`'s terminal tab number `slot`, or shows it when it is open;
+    /// selects the agent.
+    OpenTerminal {
+        agent: AgentId,
+        slot: u8,
+    },
     RepoAdded(Repo),
     /// A repository as a change answers it (its source control turned on or
     /// off): replaces the repository of that id. One the model does not have
@@ -175,6 +181,7 @@ impl Action {
             Self::RevertOpen { .. } => "RevertOpen",
             Self::OpenDocument { .. } => "OpenDocument",
             Self::DocumentOpened { .. } => "DocumentOpened",
+            Self::OpenTerminal { .. } => "OpenTerminal",
             Self::RepoAdded(_) => "RepoAdded",
             Self::RepoUpdated(_) => "RepoUpdated",
             Self::IntentsLoaded(_) => "IntentsLoaded",
@@ -264,6 +271,9 @@ impl ShellModel {
             Action::OpenDocument { .. } => false,
             Action::DocumentOpened { agent, id } => {
                 self.core.open_document(agent, id, &mut effects)
+            }
+            Action::OpenTerminal { agent, slot } => {
+                self.core.open_terminal(agent, slot, &mut effects)
             }
             Action::RepoAdded(repo) => self.core.upsert_repo(repo),
             Action::RepoUpdated(repo) => self.core.update_repo(repo),

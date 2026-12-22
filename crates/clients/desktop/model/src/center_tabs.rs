@@ -1,6 +1,7 @@
-//! The center's tabs: an agent's chat, or a document of its folder. A tab is an opaque key:
-//! a document is named by a number the tabs give it, so no path is in an effect, a log line
-//! or a tab's `Debug`.
+//! The center's tabs: an agent's chat, a document of its folder, or one of its terminals. A
+//! tab is an opaque key: a document is named by a number the tabs give it, so no path is in
+//! an effect, a log line or a tab's `Debug`; a terminal by its slot among the agent's
+//! terminal tabs.
 
 use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::ids::AgentId;
@@ -13,23 +14,34 @@ pub struct DocumentId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CenterTab {
     Chat(AgentId),
-    Document { agent: AgentId, id: DocumentId },
+    Document {
+        agent: AgentId,
+        id: DocumentId,
+    },
+    /// The agent's terminal tab number `slot`, from 0: the tab the rail opens is 0.
+    Terminal {
+        agent: AgentId,
+        slot: u8,
+    },
 }
 
 impl CenterTab {
     /// The agent the tab is of.
     pub fn agent(self) -> AgentId {
         match self {
-            Self::Chat(agent) | Self::Document { agent, .. } => agent,
+            Self::Chat(agent) | Self::Document { agent, .. } | Self::Terminal { agent, .. } => {
+                agent
+            }
         }
     }
 
     /// The tab's part of an element's id: a chat's is its agent's id, as it always was; a
-    /// document's `{agent}-doc-{id}`.
+    /// document's `{agent}-doc-{id}`; a terminal's `{agent}-term-{slot}`.
     pub fn element_key(self) -> String {
         match self {
             Self::Chat(agent) => agent.to_string(),
             Self::Document { agent, id } => format!("{agent}-doc-{}", id.0),
+            Self::Terminal { agent, slot } => format!("{agent}-term-{slot}"),
         }
     }
 
@@ -43,6 +55,14 @@ impl CenterTab {
 impl From<AgentId> for CenterTab {
     fn from(agent: AgentId) -> Self {
         Self::Chat(agent)
+    }
+}
+
+/// A terminal tab's title: `Terminal · Mercury`; from slot 1, `Terminal 2 · Mercury`.
+pub fn terminal_title(agent_title: &str, slot: u8) -> String {
+    match slot {
+        0 => format!("Terminal · {agent_title}"),
+        _ => format!("Terminal {} · {agent_title}", u16::from(slot) + 1),
     }
 }
 
@@ -89,6 +109,21 @@ mod tests {
         };
         assert_eq!(document.agent(), agent);
         assert_eq!(CenterTab::from(agent), CenterTab::Chat(agent));
+    }
+
+    #[test]
+    fn a_terminal_tab_knows_its_agent_and_its_key() {
+        let mercury = AgentId::new();
+        let tab = CenterTab::Terminal {
+            agent: mercury,
+            slot: 1,
+        };
+        assert_eq!(tab.agent(), mercury);
+        assert_eq!(tab.element_key(), format!("{mercury}-term-1"));
+        assert!(!tab.is_chat());
+        assert_eq!(terminal_title("Mercury", 0), "Terminal · Mercury");
+        assert_eq!(terminal_title("Mercury", 1), "Terminal 2 · Mercury");
+        assert_eq!(terminal_title("Mercury", 3), "Terminal 4 · Mercury");
     }
 
     #[test]

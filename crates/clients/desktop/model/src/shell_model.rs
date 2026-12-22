@@ -292,6 +292,33 @@ impl ShellCore {
         true
     }
 
+    /// The agent's open tabs, in tab order.
+    pub fn tabs_of(&self, agent: AgentId) -> Vec<CenterTab> {
+        self.tabs
+            .iter()
+            .copied()
+            .filter(|tab| tab.agent() == agent)
+            .collect()
+    }
+
+    /// Opens `CenterTab::Terminal { agent, slot }`, or focuses it when it is open, and selects
+    /// the agent; nothing for an agent the model does not have.
+    pub fn open_terminal(&mut self, agent: AgentId, slot: u8, effects: &mut Vec<Effect>) -> bool {
+        if !self.has_agent(agent) {
+            return false;
+        }
+        self.selected = Some(agent);
+        let tab = CenterTab::Terminal { agent, slot };
+        if self.tabs.contains(&tab) {
+            effects.push(Effect::FocusCenterTab(tab));
+        } else {
+            self.tabs.push(tab);
+            effects.push(Effect::OpenCenterTab(tab));
+        }
+        self.active_tab = Some(tab);
+        true
+    }
+
     /// Adds `repo`, or replaces the repository of its id.
     pub fn upsert_repo(&mut self, repo: Repo) -> bool {
         match self.repos.iter_mut().find(|r| r.id == repo.id) {

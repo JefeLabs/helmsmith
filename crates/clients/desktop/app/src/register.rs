@@ -78,6 +78,7 @@ use crate::app::shell_state::skill_packs::{action_taker as skill_packs_actions, 
 use crate::app::shell_state::{
     Given, IntentsState, ShellServices, StateParts, WorkspaceAgentsState,
 };
+use crate::app::terminals::{terminal_tabs_info, TerminalCommandsOf as _, TerminalPanel};
 use crate::app::tools_vm::{placement, Placement};
 use crate::app::view_models::SettingsSection;
 use crate::app::views::action_runs_watch::ActionRunsWatch;
@@ -171,11 +172,12 @@ pub type FeatureInit = fn(&mut App);
 
 /// Each feature's own setup of the app, by the feature's name, in the order
 /// [`init`] runs them.
-pub const FEATURE_INITS: [(&str, FeatureInit); 4] = [
+pub const FEATURE_INITS: [(&str, FeatureInit); 5] = [
     ("agents", crate::app::views::agents::init),
     ("settings", crate::app::views::settings::init),
     ("intents", crate::app::views::intents::init),
     ("feedback", crate::app::views::feedback::init),
+    ("terminals", crate::app::terminals::init),
 ];
 
 /// Sets the app up for the features, each in turn: the shell's own
@@ -230,6 +232,48 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
         let panel = cx.new(|cx| DocumentPanel::new(agent, id, document, services, window, cx));
         TabPane::new(panel, Box::new(|_| {}))
     }));
+    let s = services.clone();
+    registry.terminal_tabs(
+        terminal_tabs_info(),
+        Box::new(move |agent, slot, saved, window, cx| {
+            let services = s.clone();
+            let panel =
+                cx.new(|cx| TerminalPanel::new(agent, slot, saved, services.clone(), window, cx));
+            let closed = panel.downgrade();
+            TabPane::new(
+                panel,
+                Box::new(move |cx| close_terminal(&services, &closed, cx)),
+            )
+        }),
+    );
+}
+
+/// The tab of a terminal closed: the daemon is asked to end the terminal it had, and its
+/// answer is dropped. A close that fails leaves the daemon's own wait to end it.
+fn close_terminal(services: &ShellServices, panel: &WeakEntity<TerminalPanel>, cx: &mut App) {
+    let Some(panel) = panel.upgrade() else {
+        return;
+    };
+    let (agent, terminal) = {
+        let panel = panel.read(cx);
+        (panel.agent(), panel.view().read(cx).terminal())
+    };
+    let Some(terminal) = terminal else {
+        return;
+    };
+    let closing = services
+        .connection
+        .read(cx)
+        .terminal_commands()
+        .map(|commands| commands.close(agent, terminal));
+    if let Some(closing) = closing {
+        cx.spawn(async move |_| {
+            if let Err(error) = closing.await {
+                tracing::warn!(%agent, error = %error.logged(), "a terminal could not be closed");
+            }
+        })
+        .detach();
+    }
 }
 
 /// Makes each feature's state of a shell's state, in today's order: the

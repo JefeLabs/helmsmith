@@ -1061,3 +1061,72 @@ fn an_action_with_the_overview_prints_no_label_account_or_folder() {
         assert!(!printed.contains(secret), "{secret}");
     }
 }
+
+/// Agent `agent`'s terminal tab number `slot`.
+fn terminal(agent: &Agent, slot: u8) -> CenterTab {
+    CenterTab::Terminal {
+        agent: agent.id,
+        slot,
+    }
+}
+
+#[test]
+fn an_agent_holds_a_chat_and_a_terminal_tab_at_once() {
+    let mercury = agent("Mercury", 1);
+    let mut m = with(&[&mercury]);
+    m.apply(Action::OpenTab(mercury.id));
+    let fx = m.apply(Action::OpenTerminal {
+        agent: mercury.id,
+        slot: 0,
+    });
+    assert_eq!(fx, [Effect::OpenCenterTab(terminal(&mercury, 0))]);
+    assert_eq!(
+        m.tabs(),
+        [CenterTab::Chat(mercury.id), terminal(&mercury, 0)]
+    );
+    assert_eq!(m.tabs_of(mercury.id), m.tabs());
+    assert_eq!(m.active_tab(), Some(terminal(&mercury, 0)));
+    assert_eq!(m.active_agent(), Some(mercury.id));
+    assert_eq!(m.selected(), Some(mercury.id));
+    let again = m.apply(Action::OpenTerminal {
+        agent: mercury.id,
+        slot: 0,
+    });
+    assert_eq!(again, [Effect::FocusCenterTab(terminal(&mercury, 0))]);
+    let unknown = m.apply(Action::OpenTerminal {
+        agent: AgentId::new(),
+        slot: 0,
+    });
+    assert!(unknown.is_empty());
+    assert_eq!(m.tabs().len(), 2);
+}
+
+#[test]
+fn removing_an_agent_closes_every_tab_of_it() {
+    let (mercury, venus) = (agent("Mercury", 1), agent("Venus", 2));
+    let mut m = with(&[&mercury, &venus]);
+    m.apply(Action::OpenTab(venus.id));
+    m.apply(Action::OpenTab(mercury.id));
+    m.apply(Action::OpenTerminal {
+        agent: mercury.id,
+        slot: 0,
+    });
+    assert_eq!(m.tabs_of(venus.id), [CenterTab::Chat(venus.id)]);
+    let fx = m.apply(ev(
+        2,
+        EventKind::AgentClosed {
+            agent_id: mercury.id,
+        },
+    ));
+    assert_eq!(
+        fx,
+        [
+            Effect::CloseCenterTab(CenterTab::Chat(mercury.id)),
+            Effect::CloseCenterTab(terminal(&mercury, 0)),
+            Effect::FocusCenterTab(CenterTab::Chat(venus.id)),
+        ]
+    );
+    assert_eq!(m.tabs(), [CenterTab::Chat(venus.id)]);
+    assert_eq!(m.active_tab(), Some(CenterTab::Chat(venus.id)));
+    assert!(m.tabs_of(mercury.id).is_empty());
+}

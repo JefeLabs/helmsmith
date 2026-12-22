@@ -75,6 +75,54 @@ impl TerminalInput {
     }
 }
 
+/// A frame a terminal's input sent, as a test reads it.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SentFrame {
+    /// Bytes for the shell.
+    Input(Vec<u8>),
+    /// A new size.
+    Resize(TerminalSize),
+}
+
+/// What a test's [`TerminalInput`] sent, in order.
+#[cfg(any(test, feature = "test-support"))]
+pub struct SentFrames(mpsc::Receiver<Message>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl SentFrames {
+    /// The next frame sent, if one is waiting.
+    pub fn try_next(&mut self) -> Option<SentFrame> {
+        loop {
+            match self.0.try_recv().ok()? {
+                Message::Binary(bytes) => return Some(SentFrame::Input(bytes.to_vec())),
+                Message::Text(text) => {
+                    if let Ok(TerminalClientFrame::Resize { cols, rows }) =
+                        serde_json::from_str(text.as_str())
+                    {
+                        return Some(SentFrame::Resize(TerminalSize { cols, rows }));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Every frame waiting, in order.
+    pub fn drain(&mut self) -> Vec<SentFrame> {
+        std::iter::from_fn(|| self.try_next()).collect()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TerminalInput {
+    /// An input with no socket: what it sends waits in the [`SentFrames`] for a test to read.
+    pub fn for_test() -> (Self, SentFrames) {
+        let (to, sent) = mpsc::channel(4096);
+        (Self { to }, SentFrames(sent))
+    }
+}
+
 /// What a terminal's socket gives, its replay's length first. It ends after the terminal's
 /// end or a clean close; any other end of the socket is an error, then the end.
 pub struct TerminalOutput {
