@@ -502,8 +502,9 @@ impl TerminalView {
             _writer: writer,
             _reader: reader,
         });
-        // A saved terminal's size, or one changed while away, is given now.
-        if let Some(size) = self.measured.filter(|size| Some(*size) != self.sent_size) {
+        // Every attach gives the terminal this tab's size: another window may have given it its
+        // own meanwhile (a takeover), and a saved terminal was last some other size.
+        if let Some(size) = self.measured {
             self.send_size(size);
         }
     }

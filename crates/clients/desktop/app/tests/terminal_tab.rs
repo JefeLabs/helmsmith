@@ -414,6 +414,12 @@ fn taken_over_says_so_and_use_here_takes_it_back(cx: &mut TestAppContext) {
         helmsmith_desktop_app::app::terminals::view::USE_HERE_ID,
     );
     assert_eq!(scene.fake.attaches().len(), 2);
+    // The other window may have resized the terminal: this tab gives it its own size again.
+    let (_, opened) = scene.fake.opens()[0];
+    assert!(
+        scene.fake.sent().contains(&SentFrame::Resize(opened)),
+        "Use here sends the tab's size"
+    );
 }
 
 #[gpui_kit::test]
