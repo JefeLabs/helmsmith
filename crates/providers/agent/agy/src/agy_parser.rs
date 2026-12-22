@@ -163,8 +163,17 @@ impl AgyLines {
     fn result(&self, line: &Value) -> Vec<HarnessEvent> {
         let mut events = vec![HarnessEvent::Usage(self.usage)];
         let result = line.get("result").unwrap_or(&Value::Null);
-        let Some(session_id) =
-            str_at(result, "conversation_id").or_else(|| self.session_id.clone())
+        let error = str_at(result, "error").unwrap_or_default();
+        let first = error.lines().next().unwrap_or_default();
+        let refused = self
+            .model
+            .as_deref()
+            .filter(|sent| !self.worked && refuses_model(first, sent));
+        // A refusal of the model comes before any conversation: one that
+        // names none still ends the run, with no session.
+        let Some(session_id) = str_at(result, "conversation_id")
+            .or_else(|| self.session_id.clone())
+            .or_else(|| refused.map(|_| String::new()))
         else {
             return events;
         };
@@ -173,7 +182,6 @@ impl AgyLines {
             is_error,
             result_text,
         };
-        let error = str_at(result, "error").unwrap_or_default();
         match str_at(result, "status").as_deref() {
             Some("SUCCESS" | "WAITING") => {
                 events.push(completed(false, str_at(result, "response")))
@@ -188,11 +196,6 @@ impl AgyLines {
                 if let Some(refusal) = refusal_of(&error) {
                     events.push(HarnessEvent::Refusal(refusal));
                 }
-                let first = error.lines().next().unwrap_or_default();
-                let refused = self
-                    .model
-                    .as_deref()
-                    .filter(|sent| !self.worked && refuses_model(first, sent));
                 let text = if let Some(model) = refused {
                     // The daemon's option, not agy failing: not counted.
                     events.push(HarnessEvent::OptionRefused);
@@ -746,6 +749,25 @@ mod tests {
         );
         // No refusal of the sign-in is read in it.
         assert!(!got.iter().any(|e| matches!(e, HarnessEvent::Refusal(_))));
+    }
+
+    #[test]
+    fn a_refusal_that_names_no_conversation_still_ends_the_run() {
+        let mut refusal: Value = serde_json::from_str(&unknown_model_line("gemini-3.8-flash-low"))
+            .unwrap_or_else(|e| panic!("the line: {e}"));
+        if let Some(result) = refusal["result"].as_object_mut() {
+            result.remove("conversation_id");
+        }
+        let got = AgyLines::turn()
+            .with_model(Some("gemini-3.8-flash-low".into()))
+            .line(&refusal.to_string())
+            .unwrap_or_else(|e| panic!("the line was not read: {e}"));
+        assert!(got.contains(&HarnessEvent::OptionRefused), "{got:?}");
+        assert!(
+            matches!(got.last(), Some(HarnessEvent::TurnCompleted { session_id, is_error: true, .. })
+                if session_id.is_empty()),
+            "{got:?}"
+        );
     }
 
     #[test]
