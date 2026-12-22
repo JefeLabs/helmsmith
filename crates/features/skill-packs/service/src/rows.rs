@@ -221,7 +221,8 @@ impl SkillPackRows for Store {
         let done = sqlx::query(
             "UPDATE skill_packs SET fetched_commit = CASE WHEN ? IS NULL THEN commit_id END, \
              fetched_at = ?, failure = ? \
-             WHERE pack = ? AND commit_id = ? AND address = ? AND answered_commit = commit_id",
+             WHERE pack = ? AND commit_id = ? AND address = ? AND answered_commit = commit_id \
+             AND answer = 'fetch'",
         )
         .bind(failure.as_deref())
         .bind(fetched_at)

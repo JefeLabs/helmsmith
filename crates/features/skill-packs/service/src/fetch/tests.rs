@@ -483,6 +483,32 @@ async fn a_fetch_the_store_takes_replaces_the_earlier_copy() {
 }
 
 #[tokio::test]
+async fn not_now_said_while_the_fetch_runs_keeps_no_copy() {
+    let fx = Fx::new("shop-pack").await;
+    let commit = fx.commit("first");
+    let service = fx.open().await;
+    service.put(vec![fx.choice(&commit)]).await.unwrap();
+    let count = fx.tmp.path().join("fetches");
+    let release = fx.tmp.path().join("release");
+    let git = waiting_git(fx.tmp.path(), &count, &release);
+    let status = with_git_program(git, async {
+        let release = Release(release.clone());
+        service.answer(fetch(&fx.address(), &commit)).await.unwrap();
+        let mut not_now = fetch(&fx.address(), &commit);
+        not_now.answer = FetchAnswer::NotNow;
+        service.answer(not_now).await.unwrap();
+        drop(release);
+        settled(&service).await
+    })
+    .await;
+    assert_eq!(status.state, SkillPackState::NotNow, "{status:?}");
+    assert!(!fx.pack_dir().join(&commit).exists(), "the copy was kept");
+    assert!(fx.leftovers().is_empty(), "{:?}", fx.leftovers());
+    let rows = fx.store.skill_pack_rows().await.unwrap();
+    assert_eq!(rows[0].fetched_commit, None);
+}
+
+#[tokio::test]
 async fn an_answer_for_a_pin_not_in_the_list_or_off_is_not_approved() {
     let fx = Fx::new("shop-pack").await;
     let commit = fx.commit("first");
