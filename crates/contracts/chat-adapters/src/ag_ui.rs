@@ -212,7 +212,9 @@ impl AgUi {
     /// A tool call's revision: its Activity, then the standard call once
     /// its status is past `pending` (its input as the arguments, or `{}`
     /// when the part holds none, with `more` its part's own fold), and its
-    /// result once it has completed or failed.
+    /// result once it has completed or failed. The arguments are those of
+    /// the first revision past `pending`: input that comes in a later
+    /// revision is in that revision's Activity only.
     fn call_row(&mut self, row: &RowView<'_>, out: &mut Vec<String>) {
         push(out, activity(row, PartKind::ToolCall));
         let Some(part) = row.part else {
