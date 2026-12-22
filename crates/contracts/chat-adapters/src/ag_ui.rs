@@ -8,6 +8,18 @@
 //! part's `null` members included (a `null` inside a list is kept as it is,
 //! which the real client takes). Everything open is closed before the run
 //! ends.
+//!
+//! # For a client of the daemon's route
+//!
+//! `POST /v1/agents/{id}/chat/ag-ui` takes an AG-UI `RunAgentInput` whose
+//! `threadId` is the agent's id. The daemon reads only the last message,
+//! which must be the person's, and `forwardedProps.helmsmith.mode` (`ask`,
+//! `plan` or `agent`): the agent's own transcript is the history. A client
+//! sends only its last message, not the whole history as `HttpAgent` does by
+//! default: every body is at most 1 MiB, and a long chat's history passes
+//! that and is refused with a 413. Read the history from
+//! `GET /v1/agents/{id}/messages`. A `resume` is refused until a turn can
+//! wait for a person.
 
 use std::collections::{HashMap, HashSet};
 

@@ -252,7 +252,9 @@ pub(super) async fn chat(
 /// events. The input is read for its text and mode alone
 /// ([`AgUiRunInput::text_and_mode`]); a refusal is a 400 before any stream,
 /// as `/chat`'s errors are. As `/chat`, it subscribes to the hub before it
-/// sends, and dropping the response never cancels the turn.
+/// sends, and dropping the response never cancels the turn. A client sends
+/// only its last message: the history is the agent's own, and a body over
+/// 1 MiB is refused (the AG-UI adapter's guide, `helmsmith_chat_adapters::ag_ui`).
 pub(super) async fn ag_ui_chat(
     State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
