@@ -17,6 +17,7 @@ helmsmith-agent-agy.workspace = true
 helmsmith-agent-claude.workspace = true
 helmsmith-agent-run.workspace = true
 helmsmith-agents-service.workspace = true
+helmsmith-artifacts-service.workspace = true
 helmsmith-contracts.workspace = true
 helmsmith-feedback-service.workspace = true
 helmsmith-flow-spec.workspace = true
@@ -173,6 +174,11 @@ required-features = ["test-util"]
 [[test]]
 name = "secrets_api"
 path = "tests/secrets_api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "artifacts_api"
+path = "tests/artifacts_api.rs"
 required-features = ["test-util"]
 
 [[test]]

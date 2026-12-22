@@ -111,7 +111,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// and the catalog's live_sources.
 /// 32: a terminal's kind (OpenTerminalRequest.kind, Terminal.kind), a shell or a sidekick, and
 /// the error sidekick_unavailable.
-pub const PROTOCOL: u32 = 32;
+/// 33: the artifacts: GET and POST /v1/artifacts (a list of headers), GET
+/// /v1/artifacts/{id} and /v1/artifacts/{id}/files/{name}, the errors bad_manifest, too_large,
+/// artifact_not_found, file_not_found and artifacts_unavailable, the event
+/// artifact_added.
+pub const PROTOCOL: u32 = 33;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -121,6 +125,7 @@ pub(crate) mod schema_helpers;
 pub mod action;
 pub mod agent;
 pub mod agent_files;
+pub mod artifacts;
 pub mod chat;
 pub mod daemon;
 pub mod env;

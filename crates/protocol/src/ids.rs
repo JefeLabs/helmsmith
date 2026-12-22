@@ -107,6 +107,14 @@ id_type!(
     /// Identifies a terminal: a shell the daemon runs in an agent's folder.
     TerminalId
 );
+id_type!(
+    /// Identifies an artifact.
+    ArtifactId
+);
+id_type!(
+    /// Identifies a group of intents; the daemon gives it no meaning of its own.
+    GroupId
+);
 
 #[cfg(test)]
 mod tests {

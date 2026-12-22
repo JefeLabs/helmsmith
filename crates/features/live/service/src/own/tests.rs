@@ -671,6 +671,14 @@ fn every_kind_poisoned() -> Vec<EventKind> {
         )),
         EventKind::SignInsUpdated {},
         EventKind::SkillPacksUpdated {},
+        EventKind::ArtifactAdded(of(json!({
+            "id": "0b7e5c2a-3d41-4f8e-a6b9-2c1d0e9f8a77", "kind": "design", "group": null,
+            "intent": null, "step": POISON, "criterion": null, "made_by": {"agent": agent.id},
+            "made_at": "2026-12-26T09:00:00Z", "title": POISON,
+            "files": [{"name": POISON, "media": "text/markdown", "bytes": 1, "stored": "data"}],
+            "refused": [{"name": POISON, "why": POISON}], "supersedes": null, "body": null,
+            "made_from": "folder"
+        }))),
         EventKind::PromptOperationsUpdated {},
         EventKind::OperationCallUpdated(of(poisoned(OPERATION_CALL_JSON, &[&["reason"]]))),
         EventKind::FlowsChanged {},

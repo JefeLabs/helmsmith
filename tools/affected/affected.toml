@@ -85,6 +85,7 @@ extra-edges = [
 "crates/daemons/runtime/tests/bin/**" = ["helmsmith-agents-service", "helmsmith-client", "helmsmith-desktop-app", "helmsmith-sign-ins-service", "helmsmith-test-support"]
 "crates/daemons/runtime/tests/fixtures/**" = ["helmsmith-agent-agy", "helmsmith-agent-claude", "helmsmith-agents-service", "helmsmith-chat-adapters", "helmsmith-client", "helmsmith-limits-service", "helmsmith-protocol", "helmsmith-test-support"]
 "crates/features/agents/service/src/routes/**" = ["contractgen"]
+"crates/features/artifacts/service/src/routes.rs" = ["contractgen"]
 "crates/features/feedback/service/src/routes/**" = ["contractgen"]
 "crates/features/flows/service/src/routes/**" = ["contractgen"]
 "crates/features/intents/service/src/routes/**" = ["contractgen"]

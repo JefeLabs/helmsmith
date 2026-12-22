@@ -7,6 +7,7 @@
 
 pub mod actions;
 pub mod agents;
+pub mod artifacts;
 mod chat;
 pub mod events;
 pub mod feedback;
@@ -324,7 +325,7 @@ impl Client {
         let fut = async {
             let response = self.send_inner(request.timeout(timeout)).await?;
             let path = response.url().path().to_owned();
-            let body = answer_body(response, None).await?;
+            let body = answer_body(response, MAX_ANSWER_BYTES, None).await?;
             let len = body.len();
             let decoded = serde_json::from_slice::<T>(&body).map_err(|e| {
                 self.bound_error(ClientError::Decode {
@@ -333,6 +334,23 @@ impl Client {
                 })
             })?;
             Ok((decoded, len))
+        };
+        match tokio::time::timeout(timeout, fut).await {
+            Ok(res) => res,
+            Err(_) => Err(ClientError::Timeout),
+        }
+    }
+
+    /// The bytes a read answers, at most `limit`.
+    pub(crate) async fn fetch_bytes(
+        &self,
+        request: RequestBuilder,
+        limit: usize,
+    ) -> Result<Vec<u8>, ClientError> {
+        let timeout = self.timeouts.read;
+        let fut = async {
+            let response = self.send_inner(request.timeout(timeout)).await?;
+            answer_body(response, limit, None).await
         };
         match tokio::time::timeout(timeout, fut).await {
             Ok(res) => res,
@@ -349,7 +367,7 @@ impl Client {
         let fut = async {
             let response = self.send_inner(request.timeout(total)).await?;
             let path = response.url().path().to_owned();
-            let body = answer_body(response, Some(idle)).await?;
+            let body = answer_body(response, MAX_ANSWER_BYTES, Some(idle)).await?;
             serde_json::from_slice::<T>(&body).map_err(|e| {
                 self.bound_error(ClientError::Decode {
                     path,
@@ -384,7 +402,7 @@ impl Client {
         if status.is_success() {
             return Ok(response);
         }
-        let body = answer_body(response, None).await?;
+        let body = answer_body(response, MAX_ANSWER_BYTES, None).await?;
         Err(self.error_answer(status.as_u16(), &String::from_utf8_lossy(&body)))
     }
 
@@ -402,34 +420,34 @@ impl Client {
     }
 }
 
-/// The body of `response`, at most [`MAX_ANSWER_BYTES`].
+/// The body of `response`, at most `limit` bytes: [`MAX_ANSWER_BYTES`] for
+/// every answer but an artifact's file.
 async fn answer_body(
     response: reqwest::Response,
+    limit: usize,
     chunk_idle: Option<Duration>,
 ) -> Result<Vec<u8>, ClientError> {
     let length = response.content_length();
     let chunks = response
         .bytes_stream()
         .map(|chunk| chunk.map_err(from_reqwest));
-    capped(length, chunks, chunk_idle).await
+    capped(limit, length, chunks, chunk_idle).await
 }
 
-/// [`answer_body`]'s rule for an answer whose head says `length`, its body in `chunks`.
+/// [`answer_body`]'s rule for an answer whose head says `length`, its body in
+/// `chunks`, at most `limit` bytes.
 async fn capped<C: AsRef<[u8]>>(
+    limit: usize,
     length: Option<u64>,
     chunks: impl Stream<Item = Result<C, ClientError>>,
     chunk_idle: Option<Duration>,
 ) -> Result<Vec<u8>, ClientError> {
-    if length.is_some_and(|length| length > MAX_ANSWER_BYTES as u64) {
-        return Err(ClientError::ResponseTooLarge {
-            limit_bytes: MAX_ANSWER_BYTES,
-        });
+    if length.is_some_and(|length| length > limit as u64) {
+        return Err(ClientError::ResponseTooLarge { limit_bytes: limit });
     }
-    at_most(MAX_ANSWER_BYTES, chunks, chunk_idle)
+    at_most(limit, chunks, chunk_idle)
         .await?
-        .ok_or(ClientError::ResponseTooLarge {
-            limit_bytes: MAX_ANSWER_BYTES,
-        })
+        .ok_or(ClientError::ResponseTooLarge { limit_bytes: limit })
 }
 
 /// The body `chunks` give, or `None` once they hold more than `limit` bytes:
@@ -579,15 +597,47 @@ mod tests {
                 .inspect(|_| read.set(read.get() + 1))
         };
 
-        assert!(is_too_large(&capped(None, chunks(40), None).await));
+        assert!(is_too_large(
+            &capped(MAX_ANSWER_BYTES, None, chunks(40), None).await
+        ));
         assert_eq!(read.get(), 33, "32 MiB and one chunk of 40");
 
         read.set(0);
         let length = Some(MAX_ANSWER_BYTES as u64 + 1);
-        assert!(is_too_large(&capped(length, chunks(40), None).await));
+        assert!(is_too_large(
+            &capped(MAX_ANSWER_BYTES, length, chunks(40), None).await
+        ));
         assert_eq!(read.get(), 0, "none read when Content-Length is over");
 
-        let exact = capped(Some(MAX_ANSWER_BYTES as u64), chunks(32), None).await;
+        let exact = capped(
+            MAX_ANSWER_BYTES,
+            Some(MAX_ANSWER_BYTES as u64),
+            chunks(32),
+            None,
+        )
+        .await;
         assert_eq!(exact.unwrap().len(), MAX_ANSWER_BYTES);
+    }
+
+    /// An artifact's file is read with its own limit, 64 MiB: an answer
+    /// whose head says more is refused before a chunk is read, and 33 MiB is
+    /// read whole, which every other answer's 32 MiB still refuses.
+    #[tokio::test]
+    async fn capped_takes_its_limit() {
+        const MIB: usize = 1024 * 1024;
+        let chunks = |count: usize| {
+            futures::stream::iter((0..count).map(|_| Ok::<_, ClientError>(vec![b' '; MIB])))
+        };
+        let file_limit = artifacts::FILE_ANSWER_MAX;
+        let over = capped(file_limit, Some(65 * MIB as u64), chunks(65), None).await;
+        assert!(matches!(
+            over,
+            Err(ClientError::ResponseTooLarge { limit_bytes }) if limit_bytes == 64 * MIB
+        ));
+        let read = capped(file_limit, Some(33 * MIB as u64), chunks(33), None).await;
+        assert_eq!(read.unwrap().len(), 33 * MIB);
+        assert!(is_too_large(
+            &capped(MAX_ANSWER_BYTES, Some(33 * MIB as u64), chunks(33), None).await
+        ));
     }
 }

@@ -17,6 +17,11 @@ use helmsmith_protocol::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, DiffSide, EntryKind, FileDiff,
     FileText, FolderEntry, FolderListing,
 };
+use helmsmith_protocol::artifacts::{
+    AgentSpending, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, Artifacts,
+    ArtifactsQuery, CheckResult, Finding, GivenFile, GivenManifest, MadeBy, Media, NewArtifact,
+    RefusedFile, ReviewFindings, Severity, SpendingReport, Stored,
+};
 use helmsmith_protocol::chat::{
     AgUiMessage, AgUiRunInput, ByeReason, CHAT_VERSION, ChatFrame, LiveKind, TurnError, TurnOutcome,
 };
@@ -111,9 +116,10 @@ const CHAT_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/chat_golden
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
-const ROUTE_PLACES: [&str; 14] = [
+const ROUTE_PLACES: [&str; 15] = [
     "crates/daemons/runtime/src/api",
     "crates/features/agents/service/src/routes",
+    "crates/features/artifacts/service/src/routes.rs",
     "crates/features/feedback/service/src/routes",
     "crates/features/flows/service/src/routes",
     "crates/features/intents/service/src/routes",
@@ -252,6 +258,7 @@ macro_rules! wire_types {
             AgentPatch,
             AgentProgram,
             AgentSandbox,
+            AgentSpending,
             AgentState,
             AgentVariable,
             Alert,
@@ -259,6 +266,13 @@ macro_rules! wire_types {
             Approval,
             ApproveBatch,
             ApproveRun,
+            Artifact,
+            ArtifactBody,
+            ArtifactFile,
+            ArtifactKind,
+            ArtifactSource,
+            Artifacts,
+            ArtifactsQuery,
             Ask,
             BoxPolicy,
             BoxSettings,
@@ -274,6 +288,7 @@ macro_rules! wire_types {
             ChatFrame,
             ChatMessage,
             CheckRequest,
+            CheckResult,
             CloseAgentRequest,
             ClosesIssue,
             ContainerEngineStatus,
@@ -305,6 +320,7 @@ macro_rules! wire_types {
             FetchSkillPacksRequest,
             FileDiff,
             FileText,
+            Finding,
             FlowErrorBody,
             FlowList,
             FlowPullRequest,
@@ -315,6 +331,8 @@ macro_rules! wire_types {
             FlowRunSettings,
             FolderEntry,
             FolderListing,
+            GivenFile,
+            GivenManifest,
             Health,
             HostInfo,
             IdeaActionRequest,
@@ -352,9 +370,12 @@ macro_rules! wire_types {
             LiveState,
             LiveSubscription,
             LiveWindow,
+            MadeBy,
+            Media,
             Monitor,
             MonitorFollowUp,
             Mute,
+            NewArtifact,
             NewMonitor,
             NewPromptOperation,
             Notice,
@@ -391,6 +412,7 @@ macro_rules! wire_types {
             RecordLinksQuery,
             RecordState,
             RecordSummary,
+            RefusedFile,
             Repo,
             RepoHost,
             RepoHostState,
@@ -400,6 +422,7 @@ macro_rules! wire_types {
             ResourceLink,
             RetryFlowRunRequest,
             ReviewAction,
+            ReviewFindings,
             Role,
             RouteHeader,
             RouteKind,
@@ -420,6 +443,7 @@ macro_rules! wire_types {
             SendMessageRequest,
             SetIntentProgramRequest,
             SetSourceControlRequest,
+            Severity,
             Shape,
             ShapeRecords,
             SignInAgentsRequest,
@@ -432,11 +456,13 @@ macro_rules! wire_types {
             SkillPackStatus,
             SkillPacks,
             SourceDecl,
+            SpendingReport,
             StartFlowRunRequest,
             StartRunsRequest,
             StepDecisionRequest,
             StepMergeRequest,
             StepPart,
+            Stored,
             TaskPart,
             Terminal,
             TerminalClientFrame,
@@ -1504,9 +1530,10 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 15] = [
+    const ROUTE_CODE: [&str; 16] = [
         "crates/daemons/runtime/src/api",
         "crates/features/agents/service/src/routes",
+        "crates/features/artifacts/service/src/routes.rs",
         "crates/features/feedback/service/src/routes",
         "crates/features/flows/service/src/routes",
         "crates/features/intents/service/src/routes",

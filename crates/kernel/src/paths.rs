@@ -193,6 +193,12 @@ impl Paths {
         self.home.join("skill-packs")
     }
 
+    /// The artifacts this runtime keeps, one folder each, named by the
+    /// artifact's id: `artifacts_dir()/<id>/`, its manifest and its files.
+    pub fn artifacts_dir(&self) -> PathBuf {
+        self.home.join("artifacts")
+    }
+
     /// Compiled WebAssembly components are cached here.
     pub fn wasm_cache_dir(&self) -> PathBuf {
         self.home.join("cache").join("wasm")

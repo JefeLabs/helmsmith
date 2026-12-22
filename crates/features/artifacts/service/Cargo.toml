@@ -1,0 +1,38 @@
+[package]
+name = "helmsmith-artifacts-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The artifacts feature of the daemon: the artifacts an intent or a group
+# keeps, each a manifest and its files under the runtime's home, filed from
+# an agent's `.artifacts/` folder when its turn ends, added through their
+# routes, or made by the daemon. It depends on the protocol, the kernel and
+# the agents feature's rows only.
+[dependencies]
+helmsmith-agents-service.workspace = true
+helmsmith-kernel.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+helmsmith-agents-service = { workspace = true, features = ["test-util"] }
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

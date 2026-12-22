@@ -4600,6 +4600,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-artifacts-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "helmsmith-agents-service",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "helmsmith-capture"
 version = "0.1.0"
 dependencies = [
@@ -5630,6 +5653,7 @@ dependencies = [
  "helmsmith-agent-claude",
  "helmsmith-agent-run",
  "helmsmith-agents-service",
+ "helmsmith-artifacts-service",
  "helmsmith-client",
  "helmsmith-contracts",
  "helmsmith-feedback-service",

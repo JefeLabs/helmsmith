@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::ActionRun;
 use crate::agent::{Agent, ChatMessage};
+use crate::artifacts::Artifact;
 use crate::flow_run::FlowRun;
 use crate::ids::AgentId;
 use crate::intent::Intent;
@@ -79,6 +80,10 @@ pub enum EventKind {
     /// recorded, a fetch started or ended. It carries nothing; a client reads
     /// `GET /v1/skill-packs`.
     SkillPacksUpdated {},
+    /// An artifact was kept: filed from an agent's folder, added through the
+    /// route or made by the daemon. It carries the artifact without its body,
+    /// which `GET /v1/artifacts/{id}` gives.
+    ArtifactAdded(Artifact),
     /// A run of a plugin's action was proposed, or changed: its state, its
     /// plan, its approval or how it ended. It carries the run without its
     /// inputs, which only `GET /v1/action-runs/{id}` gives.
@@ -121,7 +126,7 @@ impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 23] = [
+    pub const TYPES: [&'static str; 24] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -135,6 +140,7 @@ impl EventKind {
         "limits_updated",
         "secrets_updated",
         "skill_packs_updated",
+        "artifact_added",
         "action_run_updated",
         "programs_updated",
         "alert_raised",
@@ -163,6 +169,7 @@ impl EventKind {
             EventKind::LimitsUpdated(_) => "limits_updated",
             EventKind::SecretsUpdated {} => "secrets_updated",
             EventKind::SkillPacksUpdated {} => "skill_packs_updated",
+            EventKind::ArtifactAdded(_) => "artifact_added",
             EventKind::ActionRunUpdated(_) => "action_run_updated",
             EventKind::ProgramsUpdated {} => "programs_updated",
             EventKind::AlertRaised(_) => "alert_raised",
@@ -388,6 +395,56 @@ mod tests {
     const RUN_ID: &str = "3c9e1f27-6a4d-4b58-8e02-7d1f5a9c3b64";
     const BATCH_ID: &str = "8f2a6d13-9b7e-4c05-a1d8-2e6c0f4b7a95";
     const DIGEST: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+
+    const ARTIFACT_ID: &str = "0b7e5c2a-3d41-4f8e-a6b9-2c1d0e9f8a77";
+
+    /// The artifact the event carries: no body, whatever the record holds.
+    const ARTIFACT_JSON: &str = concat!(
+        r#"{"id":"0b7e5c2a-3d41-4f8e-a6b9-2c1d0e9f8a77","kind":"check_result","group":null,"#,
+        r#""intent":"4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13","step":"s3","criterion":null,"#,
+        r#""made_by":{"agent":"6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10"},"#,
+        r#""made_at":"2026-12-26T09:00:00Z","title":"Tests","#,
+        r#""files":[{"name":"result.json","media":"application/json","bytes":61,"stored":"data"}],"#,
+        r#""refused":[{"name":"shot.svg","why":"not an image, a video, text or HTML"}],"#,
+        r#""supersedes":null,"body":null,"made_from":"folder"}"#
+    );
+
+    fn artifact() -> crate::artifacts::Artifact {
+        use crate::artifacts::{
+            Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, CheckResult,
+            MadeBy, Media, RefusedFile, Stored,
+        };
+        Artifact {
+            id: ARTIFACT_ID.parse().unwrap(),
+            kind: ArtifactKind::CheckResult,
+            group: None,
+            intent: Some(INTENT_ID.parse().unwrap()),
+            step: Some("s3".into()),
+            criterion: None,
+            made_by: MadeBy {
+                agent: Some(AGENT_ID.parse().unwrap()),
+            },
+            made_at: time("2026-12-26T09:00:00Z"),
+            title: "Tests".into(),
+            files: vec![ArtifactFile {
+                name: "result.json".into(),
+                media: Media::Json,
+                bytes: 61,
+                stored: Stored::Data,
+            }],
+            refused: vec![RefusedFile {
+                name: "shot.svg".into(),
+                why: "not an image, a video, text or HTML".into(),
+            }],
+            supersedes: None,
+            body: Some(ArtifactBody::Check(CheckResult {
+                command: "cargo test".into(),
+                exit: 0,
+                summary: "412 passed".into(),
+            })),
+            made_from: ArtifactSource::Folder,
+        }
+    }
 
     /// A run of `note` that sent its one request and is done, as an event
     /// carries it: without its inputs.
@@ -679,6 +736,14 @@ mod tests {
         ]
     }
 
+    /// The kinds of artifacts, with the exact JSON sent for them.
+    fn artifact_kinds() -> Vec<(EventKind, String)> {
+        vec![(
+            EventKind::ArtifactAdded(artifact().for_event()),
+            format!(r#"{{"type":"artifact_added","data":{ARTIFACT_JSON}}}"#),
+        )]
+    }
+
     /// The kinds of flow runs, with the exact JSON sent for them.
     fn run_kinds() -> Vec<(EventKind, String)> {
         vec![(
@@ -735,6 +800,7 @@ mod tests {
             .into_iter()
             .chain(operation_kinds())
             .chain(run_kinds())
+            .chain(artifact_kinds())
         {
             let event = Event {
                 seq: 7,
@@ -754,6 +820,7 @@ mod tests {
             .into_iter()
             .chain(operation_kinds())
             .chain(run_kinds())
+            .chain(artifact_kinds())
         {
             let value = serde_json::to_value(&kind).unwrap();
             assert_eq!(value["type"], Value::from(kind.type_name()));

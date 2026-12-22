@@ -511,8 +511,9 @@ impl ShellCore {
             | EventKind::MessageUpdated(_)
             | EventKind::TurnDelta { .. }
             | EventKind::SecretsUpdated {} => false,
-            // The skill packs' list is read again by whoever shows it.
-            EventKind::SkillPacksUpdated {} => false,
+            // The skill packs' list and the artifacts are read again by
+            // whoever shows them.
+            EventKind::SkillPacksUpdated {} | EventKind::ArtifactAdded(_) => false,
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,
