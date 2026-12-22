@@ -691,8 +691,11 @@ fn a_deleted_flow_with_no_edits_offers_close() {
     let banner = e.vm().banner.unwrap_or_else(|| panic!("a banner"));
     assert_eq!(banner.text, texts::DELETED);
     assert_eq!(banner.actions, vec![BannerAction::Close]);
-    // Close asks the page nothing.
-    assert_eq!(e.apply(BannerAction::Close.input()), vec![Effect::CloseTab]);
+    // Close asks the page nothing, and empties the draft.
+    assert_eq!(
+        e.apply(BannerAction::Close.input()),
+        vec![Effect::KeepDraft(None), Effect::CloseTab]
+    );
 }
 
 #[test]
@@ -899,7 +902,10 @@ fn a_deleted_flow_read_again_says_so() {
         e.vm().banner.map(|b| b.text),
         Some(texts::DELETED.to_owned())
     );
-    assert_eq!(e.apply(Input::Close), vec![Effect::CloseTab]);
+    assert_eq!(
+        e.apply(Input::Close),
+        vec![Effect::KeepDraft(None), Effect::CloseTab]
+    );
 
     let mut e = open(record("r1", A()));
     e.edit(B());
@@ -1277,4 +1283,59 @@ fn debug_prints_no_flow() {
     let out = e.apply(Input::Copy);
     let printed = format!("{out:?} {:?}", Input::SetDescription("sekrit-words".into()));
     assert!(!printed.contains("sekrit-words"), "{printed}");
+}
+
+#[test]
+fn save_asks_the_page_when_the_only_edit_is_being_typed() {
+    let mut e = open(record("r1", A()));
+    e.typing(Some("{ \"build\": "));
+    assert!(e.vm().can_save, "typed text can be saved");
+    let asked = e.apply(Input::Save);
+    assert!(matches!(
+        asked.as_slice(),
+        [
+            Effect::ToPage(FlowPageEvent::Ask { .. }),
+            Effect::WaitFor { .. }
+        ]
+    ));
+    // The page applies the field: the flow is B.
+    assert_eq!(saves(&e.answer_ask(B(), false)), vec![request(B(), "r1")]);
+}
+
+#[test]
+fn save_asks_the_page_even_before_it_said_anything_is_typed() {
+    let mut e = open(record("r1", A()));
+    assert!(!e.vm().can_save);
+    // Within the first 250 ms of typing, the app has heard nothing yet.
+    let asked = e.apply(Input::Save);
+    assert!(matches!(
+        asked.first(),
+        Some(Effect::ToPage(FlowPageEvent::Ask { .. }))
+    ));
+    assert_eq!(saves(&e.answer_ask(B(), false)), vec![request(B(), "r1")]);
+    // With nothing typed, the answer sends nothing.
+    let mut e = open(record("r1", A()));
+    e.apply(Input::Save);
+    assert_eq!(e.answer_ask(A(), false), vec![]);
+    assert!(!e.vm().saving);
+}
+
+#[test]
+fn text_typed_in_a_round_that_was_replaced_is_offered_to_copy() {
+    let mut e = open(record("r1", A()));
+    e.typing(Some("half"));
+    // The flow changed elsewhere with nothing unsaved: it opens anew, and
+    // the field the text was in is gone.
+    e.read_again(record("r2", C()));
+    assert_eq!(e.vm().typed.as_deref(), Some("half"));
+    assert_eq!(e.apply(Input::DismissTyped), vec![Effect::KeepDraft(None)]);
+}
+
+#[test]
+fn a_flow_that_comes_back_after_it_was_deleted_drops_the_banner() {
+    let mut e = open(record("r1", A()));
+    e.read_again_with(Err(refusal(FLOW_NOT_FOUND, "No flow is kept here.")));
+    assert!(e.vm().banner.is_some());
+    e.read_again(record("r2", A()));
+    assert!(e.vm().banner.is_none());
 }

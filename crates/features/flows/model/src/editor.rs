@@ -447,7 +447,7 @@ impl FlowEditor {
                 .unwrap_or_default()
                 .to_owned(),
             can_edit: self.opened && !self.meta.read_only && !self.cannot_show,
-            can_save: self.can_save(),
+            can_save: self.save_open() && (unsaved || self.live_typed.is_some()),
             saving: self.saving,
             unsaved,
             banner: self.banner(zone),
@@ -472,7 +472,15 @@ impl FlowEditor {
             }
     }
 
+    /// Whether a save may be sent: there are edits, and nothing stops it.
     fn can_save(&self) -> bool {
+        self.save_open() && self.unsaved()
+    }
+
+    /// Whether nothing stops a save: the flow is shown and editable, both
+    /// versions are not being compared, no save runs and no banner waits
+    /// for an answer. Edits may still be only in a field being typed in.
+    fn save_open(&self) -> bool {
         self.opened
             && !self.meta.read_only
             && !self.cannot_show
@@ -482,7 +490,6 @@ impl FlowEditor {
                 self.notice,
                 Some(Notice::DeletedWithEdits | Notice::Deleted | Notice::Replace(_))
             )
-            && self.unsaved()
     }
 
     fn place_text(&self) -> String {
@@ -597,6 +604,11 @@ impl FlowEditor {
     fn open_effects(&mut self) -> Vec<Effect> {
         self.round += 1;
         self.cannot_show = false;
+        // The field it was typed in is gone with the round: the text is
+        // offered to copy.
+        if let Some(typed) = self.live_typed.take() {
+            self.shown_typed = Some(typed);
+        }
         let mut out = vec![Effect::ToPage(FlowPageEvent::Open {
             round: self.round,
             flow: self.flow.clone(),
@@ -952,6 +964,13 @@ impl FlowEditor {
     /// The flow read again while it is shown.
     fn read_record(&mut self, record: FlowRecord, resave: bool, now: DateTime<Utc>) -> Vec<Effect> {
         self.take_meta(&record);
+        // The flow is here again.
+        if matches!(
+            self.notice,
+            Some(Notice::Deleted | Notice::DeletedWithEdits)
+        ) {
+            self.notice = None;
+        }
         let saved = Saved {
             revision: record.revision,
             flow: record.flow,
@@ -1037,15 +1056,20 @@ impl FlowEditor {
 
     // ------------------------------------------------------------- saving
 
+    /// Save asks the page first whenever it listens, edits or not: the
+    /// only edit may be text in a field, applied when the page is asked.
+    /// Its answer sends the save if there is then something to save.
     fn save(&mut self) -> Vec<Effect> {
-        if !self.can_save() || self.waiting.is_some() {
+        if !self.save_open() || self.waiting.is_some() {
             return Vec::new();
         }
         self.resave = Resave::Idle;
         if self.page_answers() {
             self.ask(Purpose::Save)
-        } else {
+        } else if self.unsaved() {
             self.send_save(false)
+        } else {
+            Vec::new()
         }
     }
 
@@ -1215,13 +1239,12 @@ impl FlowEditor {
     }
 
     fn close(&mut self) -> Vec<Effect> {
+        if self.notice == Some(Notice::Deleted) {
+            // A deleted flow with no edits: nothing to ask, nothing to keep.
+            return vec![Effect::KeepDraft(None), Effect::CloseTab];
+        }
         let second = matches!(self.waiting, Some((_, Purpose::Close)));
-        if !self.opened
-            || self.notice == Some(Notice::Deleted)
-            || self.close_refused
-            || second
-            || !self.page_answers()
-        {
+        if !self.opened || self.close_refused || second || !self.page_answers() {
             return vec![Effect::CloseTab];
         }
         self.ask(Purpose::Close)
