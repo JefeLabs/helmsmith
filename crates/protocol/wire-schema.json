@@ -3047,6 +3047,125 @@
       "description": "Answer to a question. Wire: `{\"option_id\":\"..\"}` or `{\"skip\":true}`.",
       "title": "AnswerInput"
     },
+    "Approval": {
+      "$defs": {
+        "ActionRunId": {
+          "description": "Identifies one run of a plugin's action.",
+          "type": "string"
+        },
+        "ApprovalState": {
+          "enum": [
+            "waiting",
+            "approved",
+            "rejected",
+            "expired",
+            "withdrawn"
+          ],
+          "type": "string"
+        },
+        "ApprovalSubject": {
+          "description": "What an approval is for.",
+          "oneOf": [
+            {
+              "description": "An action run, and the digest of the plan it would carry out.",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/ActionRunId"
+                },
+                "planDigest": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "action_run",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A step of a flow run.",
+              "properties": {
+                "runId": {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                "step": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "flow_step",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "runId",
+                "step"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FoldMeta": {
+          "description": "The `_meta` of a thought and a plan.",
+          "properties": {
+            "more": {
+              "description": "This is the folded form of a larger whole.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "more"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A thing that waits for a yes or a no. The answer goes to the route its\nsubject already has.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "deadline": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ApprovalState"
+        },
+        "subject": {
+          "$ref": "#/$defs/ApprovalSubject"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject",
+        "title",
+        "summary",
+        "state",
+        "_meta"
+      ],
+      "title": "Approval",
+      "type": "object"
+    },
     "ApproveBatch": {
       "$defs": {
         "ActionRunId": {
@@ -3099,6 +3218,50 @@
         }
       },
       "title": "ApproveRun",
+      "type": "object"
+    },
+    "Ask": {
+      "$defs": {
+        "AskState": {
+          "enum": [
+            "waiting",
+            "answered"
+          ],
+          "type": "string"
+        },
+        "FoldMeta": {
+          "description": "The `_meta` of a thought and a plan.",
+          "properties": {
+            "more": {
+              "description": "This is the folded form of a larger whole.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "more"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A question from the agent, answered by an ordinary message.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "question": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "question",
+        "state",
+        "_meta"
+      ],
+      "title": "Ask",
       "type": "object"
     },
     "BoxPolicy": {
@@ -4752,7 +4915,7 @@
           "type": "string"
         },
         "PartKind": {
-          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.\n\n`Unknown` is any word this build does not know, read from a newer peer.\nIt is only ever read: it is in neither [`PartKind::ALL`] nor the schema,\nand the daemon stores only the kinds it made.",
           "enum": [
             "text",
             "thought",
@@ -4760,7 +4923,11 @@
             "plan",
             "todo",
             "artifact",
-            "notice"
+            "notice",
+            "approval",
+            "ask",
+            "step",
+            "task"
           ],
           "type": "string"
         },
@@ -8988,7 +9155,7 @@
           ]
         },
         "PartKind": {
-          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.\n\n`Unknown` is any word this build does not know, read from a newer peer.\nIt is only ever read: it is in neither [`PartKind::ALL`] nor the schema,\nand the daemon stores only the kinds it made.",
           "enum": [
             "text",
             "thought",
@@ -8996,7 +9163,11 @@
             "plan",
             "todo",
             "artifact",
-            "notice"
+            "notice",
+            "approval",
+            "ask",
+            "step",
+            "task"
           ],
           "type": "string"
         },
@@ -12791,7 +12962,7 @@
           ]
         },
         "PartKind": {
-          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.\n\n`Unknown` is any word this build does not know, read from a newer peer.\nIt is only ever read: it is in neither [`PartKind::ALL`] nor the schema,\nand the daemon stores only the kinds it made.",
           "enum": [
             "text",
             "thought",
@@ -12799,7 +12970,11 @@
             "plan",
             "todo",
             "artifact",
-            "notice"
+            "notice",
+            "approval",
+            "ask",
+            "step",
+            "task"
           ],
           "type": "string"
         },
@@ -27143,6 +27318,136 @@
         "how"
       ],
       "title": "StepMergeRequest",
+      "type": "object"
+    },
+    "StepPart": {
+      "$defs": {
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FoldMeta": {
+          "description": "The `_meta` of a thought and a plan.",
+          "properties": {
+            "more": {
+              "description": "This is the folded form of a larger whole.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "more"
+          ],
+          "type": "object"
+        },
+        "StepState": {
+          "description": "Where a step, or one attempt of it, is. `not_reached` is a step no edge\nchose before the run ended.",
+          "enum": [
+            "waiting",
+            "running",
+            "needs_you",
+            "done",
+            "failed",
+            "not_reached"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One step of a flow run, as this agent works on it.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "attempt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "The step's kind in its flow.",
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "$ref": "#/$defs/FlowRunId"
+        },
+        "state": {
+          "$ref": "#/$defs/StepState"
+        },
+        "step": {
+          "description": "The step's name in its flow.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "step",
+        "kind",
+        "state",
+        "attempt",
+        "_meta"
+      ],
+      "title": "StepPart",
+      "type": "object"
+    },
+    "TaskPart": {
+      "$defs": {
+        "FoldMeta": {
+          "description": "The `_meta` of a thought and a plan.",
+          "properties": {
+            "more": {
+              "description": "This is the folded form of a larger whole.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "more"
+          ],
+          "type": "object"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "IntentState": {
+          "enum": [
+            "draft",
+            "complete",
+            "queued",
+            "sent",
+            "resolved"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An intent that came out of this chat.",
+      "properties": {
+        "_meta": {
+          "$ref": "#/$defs/FoldMeta"
+        },
+        "intentId": {
+          "$ref": "#/$defs/IntentId"
+        },
+        "state": {
+          "$ref": "#/$defs/IntentState"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "intentId",
+        "title",
+        "state",
+        "_meta"
+      ],
+      "title": "TaskPart",
       "type": "object"
     },
     "Terminal": {

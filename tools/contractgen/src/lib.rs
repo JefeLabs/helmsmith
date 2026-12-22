@@ -46,7 +46,7 @@ use helmsmith_protocol::limits::{Limits, LimitsStatus};
 use helmsmith_protocol::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
 use helmsmith_protocol::overrides::{PluginVocabulary, VocabularyOverrides};
 use helmsmith_protocol::palette::AgentColor;
-use helmsmith_protocol::parts::PartKind;
+use helmsmith_protocol::parts::{Approval, Ask, PartKind, StepPart, TaskPart};
 use helmsmith_protocol::plugin::{
     Catalog, InstallAnswer, InstallPlan, ItemsPage, ItemsQuery, PluginStatus, RecordLinks,
     RecordLinksQuery, ResourceItem, ToolInfo, ValuesPage, ValuesQuery,
@@ -137,7 +137,7 @@ const ALL_AGENT_STATES: [AgentState; 8] = [
 
 const ALL_ROLES: [Role; 3] = [Role::User, Role::Assistant, Role::Tool];
 
-const ALL_PART_KINDS: [PartKind; 7] = PartKind::ALL;
+const ALL_PART_KINDS: [PartKind; 11] = PartKind::ALL;
 
 fn agent_state_wire(state: AgentState) -> &'static str {
     match state {
@@ -211,8 +211,10 @@ macro_rules! wire_types {
             AgentVariable,
             Alert,
             AnswerInput,
+            Approval,
             ApproveBatch,
             ApproveRun,
+            Ask,
             BoxPolicy,
             BoxSettings,
             CallPreview,
@@ -350,6 +352,8 @@ macro_rules! wire_types {
             StartRunsRequest,
             StepDecisionRequest,
             StepMergeRequest,
+            StepPart,
+            TaskPart,
             Terminal,
             TerminalClientFrame,
             TerminalId,
