@@ -46,6 +46,8 @@ extra-edges = [
     ["themegen", "themegen"],
 
     # daemon track
+    # Its own tests are all that use it until the daemon does.
+    ["helmsmith-artifacts-service", "helmsmith-artifacts-service"],
     # The tests that start the built daemon (`daemon_bin()`).
     ["helmsmith-runtime", "helmsmith-desktop-app"],
     ["helmsmith-runtime", "helmsmith-client"],
