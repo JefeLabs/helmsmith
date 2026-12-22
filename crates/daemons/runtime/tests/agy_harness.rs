@@ -956,6 +956,42 @@ async fn an_error_result_fails_the_run() {
     );
 }
 
+/// A model agy does not know: agy refuses it before any turn.
+const UNKNOWN_MODEL: &str = "gemini-3.8-flash-low";
+
+/// What a turn or a pass on [`UNKNOWN_MODEL`] fails with.
+const UNKNOWN_MODEL_TEXT: &str = "agy does not know the model gemini-3.8-flash-low. Choose \
+     another model for this agent, or for agy in Agent defaults.";
+
+#[tokio::test]
+async fn a_model_agy_does_not_know_fails_a_turn_and_a_pass_with_the_daemons_sentence() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value), ("FAKE_AGY_REFUSE_MODEL", UNKNOWN_MODEL)]);
+    let mut turn = req(&env, "hello");
+    turn.model = Some(UNKNOWN_MODEL.into());
+    let got = run(&env, turn).await;
+    let refused = got
+        .iter()
+        .position(|e| matches!(e, HarnessEvent::OptionRefused));
+    let failed = got.iter().position(|e| {
+        matches!(e, HarnessEvent::TurnCompleted { is_error: true, result_text: Some(text), .. }
+            if text == UNKNOWN_MODEL_TEXT)
+    });
+    assert!(
+        matches!((refused, failed), (Some(refused), Some(failed)) if refused < failed),
+        "{got:?}"
+    );
+    // A polish pass fails with the same sentence, as a failure the program
+    // hold does not count (no refusal of the sign-in).
+    let mut pass = structured_req(&env);
+    pass.model = Some(UNKNOWN_MODEL.into());
+    let got = structured(&env, pass).await;
+    assert!(
+        matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_TEXT),
+        "{got:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_schema_file_that_cannot_be_written_fails_with_fixed_words() {
     let (name, value) = fixture("agy_stream_structured.jsonl");

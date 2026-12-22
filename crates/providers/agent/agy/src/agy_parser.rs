@@ -569,7 +569,7 @@ mod tests {
         }
     }
 
-    /// agy's refusal of `model`, before any turn, as agy 1.6.1 prints it:
+    /// agy's refusal of `model`, before any turn, as agy prints it:
     /// no conversation, its words, then its list of models.
     fn unknown_model_line(model: &str) -> String {
         let error = format!(
