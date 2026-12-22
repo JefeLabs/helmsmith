@@ -59,6 +59,8 @@ pub struct AgUi {
     kinds: HashMap<String, LiveKind>,
     /// The tool calls started, by their row's id, in order.
     calls: Vec<String>,
+    /// The same calls, to look one up.
+    started: HashSet<String>,
     /// The tool calls answered.
     answered: HashSet<String>,
 }
@@ -73,6 +75,7 @@ impl AgUi {
             open_thought: None,
             kinds: HashMap::new(),
             calls: Vec::new(),
+            started: HashSet::new(),
             answered: HashSet::new(),
         }
     }
@@ -217,7 +220,7 @@ impl AgUi {
         };
         let id = row.id.as_ref();
         let status = part["status"].as_str().unwrap_or("pending");
-        if status != "pending" && !self.calls.iter().any(|call| call == id) {
+        if status != "pending" && !self.started.contains(id) {
             let name = part["_meta"]["tool"].as_str().unwrap_or(row.text);
             push(
                 out,
@@ -234,10 +237,10 @@ impl AgUi {
             push(out, args);
             push(out, json!({"type": "TOOL_CALL_END", "toolCallId": id}));
             self.calls.push(id.to_owned());
+            self.started.insert(id.to_owned());
         }
         let ended = matches!(status, "completed" | "failed");
-        if ended && self.calls.iter().any(|call| call == id) && self.answered.insert(id.to_owned())
-        {
+        if ended && self.started.contains(id) && self.answered.insert(id.to_owned()) {
             let more = part["_meta"]["more"].as_bool().unwrap_or(false);
             push(out, result(id, &output_text(part), status, more));
         }
