@@ -957,9 +957,35 @@ struct GivenTourStep {
     note: String,
 }
 
-/// Checks a `code_tour`'s `tour.json`: 1 to 200 steps, each a repository
-/// name, a relative path in it that never climbs, a range of lines and a
-/// note.
+/// Whether a character may not stand in a tour's repository name or path:
+/// a backslash, a NUL, or a hidden or control character.
+fn unsafe_in_tour(c: char) -> bool {
+    c == '\\' || hidden(c)
+}
+
+/// Whether `repo` is one plain name: never `.` or `..`, and no `/`, `\`,
+/// `:`, NUL, or hidden or control character.
+fn is_plain_repo_name(repo: &str) -> bool {
+    !matches!(repo, "." | "..")
+        && !repo
+            .chars()
+            .any(|c| matches!(c, '/' | ':') || unsafe_in_tour(c))
+}
+
+/// Whether `file` is a path inside its repository: each of its parts a
+/// plain name (no `..`, `.`, root or prefix), with no backslash, NUL, or
+/// hidden or control character.
+fn is_inner_path(file: &str) -> bool {
+    !file.chars().any(unsafe_in_tour)
+        && std::path::Path::new(file)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+/// Checks a `code_tour`'s `tour.json`: 1 to 200 steps, each one plain
+/// repository name, a path inside it, a range of lines and a note. A
+/// reader of a step still matches its repository against the agent's own
+/// and checks the path stays inside it once resolved.
 ///
 /// # Errors
 ///
@@ -972,10 +998,9 @@ pub fn check_code_tour(bytes: &[u8]) -> Result<(), &'static str> {
         let file_chars = s.file.chars().count();
         let [from, to] = s.lines;
         (1..=TOUR_REPO_MAX_CHARS).contains(&repo_chars)
-            && !s.repo.contains('/')
+            && is_plain_repo_name(&s.repo)
             && (1..=TOUR_FILE_MAX_CHARS).contains(&file_chars)
-            && !s.file.starts_with('/')
-            && !s.file.split('/').any(|segment| segment == "..")
+            && is_inner_path(&s.file)
             && 1 <= from
             && from <= to
             && s.note.chars().count() <= TOUR_NOTE_MAX_CHARS
@@ -1232,6 +1257,52 @@ mod tests {
             br#"{"steps":[{"repo":"shop-web","file":"a","lines":[5,2],"note":""}]}"#,
         ] {
             assert_eq!(check_code_tour(bad), Err("tour.json is not a code tour."));
+        }
+    }
+
+    #[test]
+    fn a_tour_step_names_one_plain_repository_and_a_path_inside_it() {
+        let tour = |repo: &str, file: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "steps": [{"repo": repo, "file": file, "lines": [1, 2], "note": ""}]
+            }))
+            .unwrap()
+        };
+        assert_eq!(check_code_tour(&tour("shop-web", "src/a.rs")), Ok(()));
+        assert_eq!(
+            check_code_tour(&tour("shop-web", "./src/a.rs")),
+            Err("tour.json is not a code tour.")
+        );
+        for repo in [
+            ".",
+            "..",
+            "shop/web",
+            "shop\\web",
+            "c:shop",
+            "shop\0web",
+            "shop\u{202e}web",
+            "shop\tweb",
+        ] {
+            assert_eq!(
+                check_code_tour(&tour(repo, "a.rs")),
+                Err("tour.json is not a code tour."),
+                "{repo:?}"
+            );
+        }
+        for file in [
+            "a\\..\\b",
+            "a\0b",
+            "/etc/passwd",
+            "a/../b",
+            "a\u{200b}b",
+            "a\nb",
+            "a\\b",
+        ] {
+            assert_eq!(
+                check_code_tour(&tour("shop-web", file)),
+                Err("tour.json is not a code tour."),
+                "{file:?}"
+            );
         }
     }
 
