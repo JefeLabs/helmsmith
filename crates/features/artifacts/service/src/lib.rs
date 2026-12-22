@@ -132,10 +132,16 @@ struct Inner {
     /// The agents being filed, each with whether a turn's end came during
     /// its filing.
     filing: Mutex<HashMap<AgentId, bool>>,
+    /// What each owner's key was last filed from, so an unchanged artifact
+    /// is not copied again.
+    fingerprints: Mutex<HashMap<(Owner, String), [u8; 32]>>,
+    /// How many artifacts filing has staged, for the tests.
+    #[cfg(test)]
+    staged: std::sync::atomic::AtomicUsize,
 }
 
 /// Whom an artifact belongs to: an intent, a group, or both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Owner {
     intent: Option<IntentId>,
     group: Option<GroupId>,
@@ -590,6 +596,9 @@ impl ArtifactsService {
                 dir,
                 limits: config.limits,
                 filing: Mutex::new(HashMap::new()),
+                fingerprints: Mutex::new(HashMap::new()),
+                #[cfg(test)]
+                staged: std::sync::atomic::AtomicUsize::new(0),
             }),
         })
     }
@@ -803,6 +812,20 @@ impl ArtifactsService {
             }
         }
         Ok(None)
+    }
+
+    /// Counts an artifact filing stages, for the tests.
+    fn note_staged(&self) {
+        #[cfg(test)]
+        self.inner
+            .staged
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How many artifacts filing has staged.
+    #[cfg(test)]
+    pub(crate) fn staged_count(&self) -> usize {
+        self.inner.staged.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The group of `intent`, as the runtime knows it.

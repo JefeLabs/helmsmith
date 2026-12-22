@@ -122,6 +122,10 @@ impl World {
     }
 
     async fn with_bus(capacity: usize) -> World {
+        World::build(capacity, StorageLimits::default()).await
+    }
+
+    async fn build(capacity: usize, limits: StorageLimits) -> World {
         let tmp = tempfile::tempdir().unwrap();
         let (store, repo) = store_with_repo().await;
         let bus = EventBus::new(capacity);
@@ -135,7 +139,7 @@ impl World {
             bus: bus.clone(),
             tasks: tasks.clone(),
             intents: groups.clone(),
-            limits: StorageLimits::default(),
+            limits,
         })
         .await
         .unwrap();
@@ -608,9 +612,8 @@ async fn a_folder_of_many_entries_is_read_to_its_bound() {
     }
     let (log, _capturing) = Log::capture();
     assert!(w.service.file_from(&agent).await.is_empty());
-    let unread = log.lines("entries of an artifacts folder past the first 4096 were not read");
-    assert_eq!(unread.len(), 1);
-    assert!(unread[0].contains("unread=904"), "{unread:?}");
+    let more = log.lines("an artifacts folder holds more than 4096 entries");
+    assert_eq!(more.len(), 1);
 }
 
 #[tokio::test]
@@ -778,4 +781,86 @@ async fn a_bare_findings_md_is_a_review_with_its_findings() {
     assert_eq!(review.findings.len(), 2);
     assert_eq!(review.findings[0].line, Some(42));
     assert_eq!(review.unread_lines, 1);
+}
+
+/// A world whose service keeps artifacts within `limits`.
+async fn world_with(limits: StorageLimits) -> World {
+    World::build(256, limits).await
+}
+
+#[tokio::test]
+async fn an_unchanged_folder_copies_nothing_on_the_second_turn_end() {
+    let w = World::new().await;
+    let agent = w.stored(AgentState::Idle).await;
+    write(&folder(&agent).join("design.md"), "# Flow\n");
+    let tour = folder(&agent).join("tour");
+    write(&tour.join("tour.json"), TOUR);
+    manifest(&tour, "code_tour", &["tour.json"]);
+    assert_eq!(w.service.file_from(&agent).await.len(), 2);
+    let staged = w.service.staged_count();
+    assert_eq!(staged, 2);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    assert_eq!(
+        w.service.staged_count(),
+        staged,
+        "an unchanged artifact was copied again"
+    );
+    // A change is copied, and only it.
+    write(&folder(&agent).join("design.md"), "# Flow, again\n");
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+    assert_eq!(w.service.staged_count(), staged + 1);
+}
+
+#[tokio::test]
+async fn a_filing_past_its_budget_stops_at_the_budget() {
+    let w = world_with(StorageLimits {
+        file_bytes: 128,
+        artifact_bytes: 128,
+        owner_bytes: 1024,
+        total_bytes: 4096,
+    })
+    .await;
+    let agent = w.stored(AgentState::Idle).await;
+    for name in ["a", "b", "c"] {
+        let dir = folder(&agent).join(name);
+        write(
+            &dir.join("plan.md"),
+            &format!("# Plan {name}\n{}", "x".repeat(90)),
+        );
+        manifest(&dir, "plan", &["plan.md"]);
+    }
+    let (log, _capturing) = Log::capture();
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+    assert_eq!(w.service.staged_count(), 1, "staged past the budget");
+    assert_eq!(log.lines("a filing's budget was spent").len(), 1);
+    // The next turn end goes on where this one stopped.
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+    assert_eq!(w.of(&agent).await.len(), 3);
+}
+
+#[tokio::test]
+async fn at_the_runtime_s_limit_nothing_is_staged() {
+    let w = world_with(StorageLimits {
+        file_bytes: 1024,
+        artifact_bytes: 1024,
+        owner_bytes: 4096,
+        total_bytes: 100,
+    })
+    .await;
+    let first = w.stored(AgentState::Idle).await;
+    write(&folder(&first).join("design.md"), &"x".repeat(100));
+    assert_eq!(w.service.file_from(&first).await.len(), 1);
+    let agent = w.stored(AgentState::Idle).await;
+    write(&folder(&agent).join("design.md"), "# Flow\n");
+    let staged = w.service.staged_count();
+    let (log, _capturing) = Log::capture();
+    assert!(w.service.file_from(&agent).await.is_empty());
+    assert_eq!(
+        w.service.staged_count(),
+        staged,
+        "a file was copied at the limit"
+    );
+    let lines = log.lines("This runtime's artifacts are at their 32 GiB limit.");
+    assert_eq!(lines.len(), 1, "{lines:?}");
 }

@@ -18,24 +18,27 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_kernel::store::StoreError;
 use helmsmith_protocol::agent::{Agent, AgentState, Isolation};
 use helmsmith_protocol::artifacts::{
     check_manifest, clean_title, is_file_name, Artifact, ArtifactKind, ArtifactSource,
-    GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
+    CheckedManifest, GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
+use sha2::{Digest, Sha256};
 use tokio::sync::broadcast::{self, error::RecvError};
 
+use crate::rows::total_bytes_in;
 use crate::staging::{open_dir_no_follow, Staging};
 use crate::{
     ArtifactHeader, ArtifactsError, ArtifactsService, Committed, IntentGroup, Owner, SourceKey,
-    StorageLimits,
+    StorageLimits, RUNTIME_FULL,
 };
 
 /// The folder an agent leaves its artifacts in, in its unit's `worktree/`.
@@ -84,7 +87,7 @@ pub fn artifacts_folder_of(agent: &Agent) -> Option<PathBuf> {
         .then(|| agent.worktree_path.join(ARTIFACTS_FOLDER))
 }
 
-/// One artifact the walk staged, waiting for its commit.
+/// One artifact staged, waiting for its commit.
 struct Prepared {
     staging: Staging,
     kind: ArtifactKind,
@@ -94,28 +97,71 @@ struct Prepared {
     key: SourceKey,
 }
 
-/// What the walk saw that is logged once it returns, on the caller's
-/// thread. Each holds a fixed sentence or a count, never a name of the
-/// agent's.
+/// What the walk saw that is logged on the caller's thread. Each holds a
+/// fixed sentence or a count, never a name of the agent's.
 enum Note {
     NotFiled(&'static str),
     SkippedFolders(usize),
-    UnreadEntries(usize),
+    MoreEntries,
 }
 
+/// What may be an artifact in the folder: a bare document, or a
+/// sub-folder that may hold a manifest.
+enum Candidate {
+    Doc((&'static str, ArtifactKind, &'static str)),
+    Folder(String),
+}
+
+/// The artifacts folder, opened, and what may be an artifact in it.
 #[derive(Default)]
-struct Walk {
-    prepared: Vec<Prepared>,
+struct Scan {
+    folder: Option<OwnedFd>,
+    candidates: Vec<Candidate>,
     notes: Vec<Note>,
 }
 
+/// A candidate looked at without a byte of its files read: its key, what
+/// its files say on disk, their size, and what staging it needs.
+struct Survey {
+    key: SourceKey,
+    fingerprint: [u8; 32],
+    bytes: u64,
+    plan: Plan,
+}
+
+enum Plan {
+    Doc((&'static str, ArtifactKind, &'static str)),
+    Folder(OwnedFd, CheckedManifest),
+}
+
+/// One filing's progress through its candidates.
+struct Walking {
+    id: AgentId,
+    owner: Owner,
+    folder: Arc<OwnedFd>,
+    /// The bytes staged so far, against the filing's budget.
+    spent: u64,
+    /// The sub-folders read so far, of [`MAX_FOLDERS`].
+    folders: usize,
+    /// The sub-folders past [`MAX_FOLDERS`].
+    skipped: usize,
+    added: Vec<Artifact>,
+}
+
+/// What filing one artifact came to.
+enum Filed {
+    Added(Box<Artifact>),
+    Unchanged,
+    Refused,
+}
+
 /// The entries of `folder`, at most [`MAX_DIR_ENTRIES`], each with its
-/// type, never read through a link; and how many more there were.
-fn list(folder: &OwnedFd) -> (Vec<(String, FileType)>, usize) {
+/// type, never read through a link; and whether there were more. The
+/// listing stops at the first entry past the bound.
+fn list(folder: &OwnedFd) -> (Vec<(String, FileType)>, bool) {
     let mut entries = Vec::new();
-    let mut unread = 0;
     let Ok(mut dir) = Dir::read_from(folder) else {
-        return (entries, unread);
+        return (entries, false);
     };
     while let Some(Ok(entry)) = dir.read() {
         let Ok(name) = entry.file_name().to_str() else {
@@ -125,8 +171,7 @@ fn list(folder: &OwnedFd) -> (Vec<(String, FileType)>, usize) {
             continue;
         }
         if entries.len() == MAX_DIR_ENTRIES {
-            unread += 1;
-            continue;
+            return (entries, true);
         }
         let file_type = match entry.file_type() {
             FileType::Unknown => {
@@ -139,7 +184,7 @@ fn list(folder: &OwnedFd) -> (Vec<(String, FileType)>, usize) {
         };
         entries.push((name.to_owned(), file_type));
     }
-    (entries, unread)
+    (entries, false)
 }
 
 /// The first `# ` heading of `text`, cleaned, if it leaves anything.
@@ -148,30 +193,6 @@ fn heading_of(text: &str) -> Option<String> {
         .find_map(|line| line.strip_prefix("# "))
         .map(clean_title)
         .filter(|title| !title.is_empty())
-}
-
-/// Stages a bare document.
-fn prepare_document(
-    folder: &OwnedFd,
-    (name, kind, untitled): (&str, ArtifactKind, &str),
-    artifacts_dir: &Path,
-    limits: StorageLimits,
-) -> Result<Prepared, &'static str> {
-    let mut staging =
-        Staging::create(artifacts_dir, limits).map_err(|_| "a staging folder could not be made")?;
-    if staging.add_from_dir(folder, name).is_err() {
-        return Err("its document was refused");
-    }
-    let head = staging.read_kept(name, HEADING_READ).unwrap_or_default();
-    let title = heading_of(&String::from_utf8_lossy(&head)).unwrap_or_else(|| untitled.to_owned());
-    Ok(Prepared {
-        staging,
-        kind,
-        title,
-        step: None,
-        criterion: None,
-        key: SourceKey::Doc(name.to_owned()),
-    })
 }
 
 /// A sub-folder's `manifest.json`, read with no link followed and at most
@@ -203,85 +224,152 @@ fn read_manifest(sub: &OwnedFd) -> Result<Option<Vec<u8>>, &'static str> {
     Ok(Some(bytes))
 }
 
-/// Stages a sub-folder's artifact; `None` for a sub-folder that is not one.
-fn prepare_folder(
-    folder: &OwnedFd,
-    name: &str,
-    artifacts_dir: &Path,
-    limits: StorageLimits,
-) -> Result<Option<Prepared>, &'static str> {
-    // A folder swapped for a link since it was listed is skipped.
-    let Ok(sub) = open_dir_no_follow(Some(folder), Path::new(name)) else {
-        return Ok(None);
-    };
-    let Some(bytes) = read_manifest(&sub)? else {
-        return Ok(None);
-    };
-    let given: GivenManifest =
-        serde_json::from_slice(&bytes).map_err(|_| "its manifest is not an artifact's manifest")?;
-    let checked = check_manifest(&given, ArtifactSource::Folder)?;
-    let mut staging =
-        Staging::create(artifacts_dir, limits).map_err(|_| "a staging folder could not be made")?;
-    for refused in checked.refused() {
-        staging.push_refused(refused.clone());
-    }
-    for file in checked.files() {
-        // A refused file is listed as refused, and the rest is kept.
-        let _ = staging.add_from_dir(&sub, file);
-    }
-    Ok(Some(Prepared {
-        staging,
-        kind: checked.kind(),
-        title: checked.title().to_owned(),
-        step: checked.step().map(str::to_owned),
-        criterion: checked.criterion().map(str::to_owned),
-        key: SourceKey::Folder(name.to_owned()),
-    }))
-}
-
-/// Reads an agent's artifacts folder and stages what it holds. It blocks.
-fn walk(worktree: &Path, artifacts_dir: &Path, limits: StorageLimits) -> Walk {
-    let mut walk = Walk::default();
+/// Opens an agent's artifacts folder and lists what may be an artifact in
+/// it: the bare documents, then the sub-folders in name order. It blocks.
+fn scan(worktree: &Path) -> Scan {
+    let mut scan = Scan::default();
     let Ok(top) = open_dir_no_follow(None, worktree) else {
-        return walk;
+        return scan;
     };
     let Ok(folder) = open_dir_no_follow(Some(&top), Path::new(ARTIFACTS_FOLDER)) else {
-        return walk;
+        return scan;
     };
-    let (entries, unread) = list(&folder);
-    if unread > 0 {
-        walk.notes.push(Note::UnreadEntries(unread));
+    let (entries, more) = list(&folder);
+    if more {
+        scan.notes.push(Note::MoreEntries);
     }
     for document in DOCUMENTS {
         let present = entries
             .iter()
             .any(|(name, file_type)| name == document.0 && *file_type != FileType::Directory);
         if present {
-            match prepare_document(&folder, document, artifacts_dir, limits) {
-                Ok(prepared) => walk.prepared.push(prepared),
-                Err(why) => walk.notes.push(Note::NotFiled(why)),
-            }
+            scan.candidates.push(Candidate::Doc(document));
         }
     }
-    let mut subs: Vec<&str> = entries
-        .iter()
+    let mut subs: Vec<String> = entries
+        .into_iter()
         .filter(|(name, file_type)| *file_type == FileType::Directory && is_file_name(name))
-        .map(|(name, _)| name.as_str())
+        .map(|(name, _)| name)
         .collect();
     subs.sort_unstable();
-    if subs.len() > MAX_FOLDERS {
-        walk.notes
-            .push(Note::SkippedFolders(subs.len() - MAX_FOLDERS));
-        subs.truncate(MAX_FOLDERS);
-    }
-    for name in subs {
-        match prepare_folder(&folder, name, artifacts_dir, limits) {
-            Ok(Some(prepared)) => walk.prepared.push(prepared),
-            Ok(None) => {}
-            Err(why) => walk.notes.push(Note::NotFiled(why)),
+    scan.candidates
+        .extend(subs.into_iter().map(Candidate::Folder));
+    scan.folder = Some(folder);
+    scan
+}
+
+/// What `name` in `dir` is on disk, never through a link: its size, its
+/// modified time, its file number and its links, added to `digest`.
+/// Answers its size; nothing for a name not there.
+fn fingerprint_file(dir: &OwnedFd, name: &str, digest: &mut Sha256) -> u64 {
+    digest.update((name.len() as u64).to_le_bytes());
+    digest.update(name.as_bytes());
+    match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => {
+            let size = u64::try_from(stat.st_size).unwrap_or(0);
+            digest.update(size.to_le_bytes());
+            digest.update(stat.st_mtime.to_le_bytes());
+            digest.update(stat.st_mtime_nsec.to_le_bytes());
+            digest.update(stat.st_ino.to_le_bytes());
+            digest.update(u64::from(stat.st_nlink).to_le_bytes());
+            size
+        }
+        Err(_) => {
+            digest.update([0]);
+            0
         }
     }
-    walk
+}
+
+/// Looks at one candidate without reading its files: its key, its
+/// fingerprint and its size, and for a sub-folder its checked manifest.
+/// `None` for a sub-folder that is not an artifact. It blocks.
+fn survey(folder: &OwnedFd, candidate: Candidate) -> Result<Option<Survey>, &'static str> {
+    let mut digest = Sha256::new();
+    match candidate {
+        Candidate::Doc(document) => {
+            digest.update(b"doc");
+            let bytes = fingerprint_file(folder, document.0, &mut digest);
+            Ok(Some(Survey {
+                key: SourceKey::Doc(document.0.to_owned()),
+                fingerprint: digest.finalize().into(),
+                bytes,
+                plan: Plan::Doc(document),
+            }))
+        }
+        Candidate::Folder(name) => {
+            // A folder swapped for a link since it was listed is skipped.
+            let Ok(sub) = open_dir_no_follow(Some(folder), Path::new(&name)) else {
+                return Ok(None);
+            };
+            let Some(manifest) = read_manifest(&sub)? else {
+                return Ok(None);
+            };
+            let given: GivenManifest = serde_json::from_slice(&manifest)
+                .map_err(|_| "its manifest is not an artifact's manifest")?;
+            let checked = check_manifest(&given, ArtifactSource::Folder)?;
+            digest.update(b"folder");
+            digest.update(Sha256::digest(&manifest));
+            let mut bytes = 0u64;
+            for file in checked.files() {
+                bytes = bytes.saturating_add(fingerprint_file(&sub, file, &mut digest));
+            }
+            Ok(Some(Survey {
+                key: SourceKey::Folder(name),
+                fingerprint: digest.finalize().into(),
+                bytes,
+                plan: Plan::Folder(sub, checked),
+            }))
+        }
+    }
+}
+
+/// Stages one surveyed artifact. It blocks.
+fn stage(
+    folder: &OwnedFd,
+    key: SourceKey,
+    plan: Plan,
+    artifacts_dir: &Path,
+    limits: StorageLimits,
+) -> Result<Prepared, &'static str> {
+    let mut staging =
+        Staging::create(artifacts_dir, limits).map_err(|_| "a staging folder could not be made")?;
+    match plan {
+        Plan::Doc((name, kind, untitled)) => {
+            if staging.add_from_dir(folder, name).is_err() {
+                staging.discard();
+                return Err("its document was refused");
+            }
+            let head = staging.read_kept(name, HEADING_READ).unwrap_or_default();
+            let title =
+                heading_of(&String::from_utf8_lossy(&head)).unwrap_or_else(|| untitled.to_owned());
+            Ok(Prepared {
+                staging,
+                kind,
+                title,
+                step: None,
+                criterion: None,
+                key,
+            })
+        }
+        Plan::Folder(sub, checked) => {
+            for refused in checked.refused() {
+                staging.push_refused(refused.clone());
+            }
+            for file in checked.files() {
+                // A refused file is listed as refused, and the rest is kept.
+                let _ = staging.add_from_dir(&sub, file);
+            }
+            Ok(Prepared {
+                staging,
+                kind: checked.kind(),
+                title: checked.title().to_owned(),
+                step: checked.step().map(str::to_owned),
+                criterion: checked.criterion().map(str::to_owned),
+                key,
+            })
+        }
+    }
 }
 
 /// Logs what the walk saw, on the caller's thread.
@@ -295,10 +383,9 @@ fn log_note(id: AgentId, note: &Note) {
             skipped,
             "artifact folders past the first 32 were not read"
         ),
-        Note::UnreadEntries(unread) => tracing::info!(
+        Note::MoreEntries => tracing::info!(
             agent_id = %id,
-            unread,
-            "entries of an artifacts folder past the first 4096 were not read"
+            "an artifacts folder holds more than 4096 entries; the rest were not read"
         ),
     }
 }
@@ -319,23 +406,140 @@ impl ArtifactsService {
             return Vec::new();
         };
         let worktree = agent.worktree_path.clone();
-        let artifacts_dir = self.inner.dir.clone();
-        let limits = self.inner.limits;
-        let Ok(walk) =
-            tokio::task::spawn_blocking(move || walk(&worktree, &artifacts_dir, limits)).await
-        else {
+        let Ok(scan) = tokio::task::spawn_blocking(move || scan(&worktree)).await else {
             return Vec::new();
         };
-        for note in walk.notes {
-            log_note(id, &note);
+        for note in &scan.notes {
+            log_note(id, note);
         }
-        let mut added = Vec::new();
-        for prepared in walk.prepared {
-            if let Some(artifact) = self.commit_prepared(id, owner, prepared).await {
-                added.push(artifact);
+        let Some(folder) = scan.folder else {
+            return Vec::new();
+        };
+        let mut walk = Walking {
+            id,
+            owner,
+            folder: Arc::new(folder),
+            spent: 0,
+            folders: 0,
+            skipped: 0,
+            added: Vec::new(),
+        };
+        for candidate in scan.candidates {
+            if !self.file_candidate(&mut walk, candidate).await {
+                break;
             }
         }
-        added
+        if walk.skipped > 0 {
+            log_note(id, &Note::SkippedFolders(walk.skipped));
+        }
+        walk.added
+    }
+
+    /// Files one candidate of a filing, staging it only when it changed
+    /// since its last filing and fits the filing's budget and the
+    /// runtime's room. Answers whether the filing goes on.
+    async fn file_candidate(&self, walk: &mut Walking, candidate: Candidate) -> bool {
+        let is_folder = matches!(candidate, Candidate::Folder(_));
+        if is_folder && walk.folders == MAX_FOLDERS {
+            walk.skipped += 1;
+            return true;
+        }
+        let folder = Arc::clone(&walk.folder);
+        let surveyed = tokio::task::spawn_blocking(move || survey(&folder, candidate)).await;
+        let survey = match surveyed {
+            Ok(Ok(Some(survey))) => survey,
+            Ok(Ok(None)) | Err(_) => return true,
+            Ok(Err(why)) => {
+                walk.folders += usize::from(is_folder);
+                log_note(walk.id, &Note::NotFiled(why));
+                return true;
+            }
+        };
+        walk.folders += usize::from(is_folder);
+        let remembered = (walk.owner, survey.key.stored());
+        if self.fingerprint_of(&remembered) == Some(survey.fingerprint) {
+            return true;
+        }
+        if walk.spent.saturating_add(survey.bytes) > self.inner.limits.artifact_bytes {
+            tracing::info!(
+                agent_id = %walk.id,
+                "a filing's budget was spent; the rest waits for the next turn's end"
+            );
+            return false;
+        }
+        if !self.has_room_for(walk.id, survey.bytes).await {
+            return false;
+        }
+        walk.spent = walk.spent.saturating_add(survey.bytes);
+        self.note_staged();
+        let folder = Arc::clone(&walk.folder);
+        let dir = self.inner.dir.clone();
+        let limits = self.inner.limits;
+        let Survey { key, plan, .. } = survey;
+        let staged =
+            tokio::task::spawn_blocking(move || stage(&folder, key, plan, &dir, limits)).await;
+        let prepared = match staged {
+            Ok(Ok(prepared)) => prepared,
+            Ok(Err(why)) => {
+                log_note(walk.id, &Note::NotFiled(why));
+                return true;
+            }
+            Err(_) => return true,
+        };
+        match self.commit_prepared(walk.id, walk.owner, prepared).await {
+            Filed::Added(artifact) => {
+                self.remember(remembered, survey.fingerprint);
+                walk.added.push(*artifact);
+            }
+            Filed::Unchanged => self.remember(remembered, survey.fingerprint),
+            Filed::Refused => {}
+        }
+        true
+    }
+
+    /// Whether the runtime's artifacts have room for `bytes` more; at its
+    /// limit the filing stops with the commit's own refusal, copying
+    /// nothing.
+    async fn has_room_for(&self, id: AgentId, bytes: u64) -> bool {
+        let total = match self.inner.store.reader().acquire().await {
+            Ok(mut reader) => total_bytes_in(&mut reader).await,
+            Err(e) => Err(StoreError::from(e)),
+        };
+        match total {
+            Ok(total)
+                if total < self.inner.limits.total_bytes
+                    && total.saturating_add(bytes) <= self.inner.limits.total_bytes =>
+            {
+                true
+            }
+            Ok(_) => {
+                let e = ArtifactsError::NoRoom(RUNTIME_FULL);
+                tracing::warn!(agent_id = %id, class = e.class(), "{e}");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(agent_id = %id, class = e.class(), "the artifacts' room could not be read");
+                false
+            }
+        }
+    }
+
+    /// The fingerprint `key` was last filed with.
+    fn fingerprint_of(&self, key: &(Owner, String)) -> Option<[u8; 32]> {
+        self.inner
+            .fingerprints
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .copied()
+    }
+
+    fn remember(&self, key: (Owner, String), fingerprint: [u8; 32]) {
+        self.inner
+            .fingerprints
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, fingerprint);
     }
 
     /// The agent `id` read again, when its folder is one to read now: open,
@@ -384,13 +588,8 @@ impl ArtifactsService {
         })
     }
 
-    /// Commits one staged artifact of agent `id`; the artifact when added.
-    async fn commit_prepared(
-        &self,
-        id: AgentId,
-        owner: Owner,
-        prepared: Prepared,
-    ) -> Option<Artifact> {
+    /// Commits one staged artifact of agent `id`.
+    async fn commit_prepared(&self, id: AgentId, owner: Owner, prepared: Prepared) -> Filed {
         let header = ArtifactHeader::new(
             prepared.kind,
             ArtifactSource::Folder,
@@ -406,15 +605,15 @@ impl ArtifactsService {
             Err(e) => Err(e),
         };
         match committed {
-            Ok(Committed::Added(artifact)) => Some(artifact),
-            Ok(Committed::Unchanged(_)) => None,
+            Ok(Committed::Added(artifact)) => Filed::Added(Box::new(artifact)),
+            Ok(Committed::Unchanged(_)) => Filed::Unchanged,
             Err(e @ (ArtifactsError::BadManifest(_) | ArtifactsError::Invalid(_))) => {
                 tracing::info!(agent_id = %id, class = e.class(), "an artifact folder was not filed");
-                None
+                Filed::Refused
             }
             Err(e) => {
                 tracing::warn!(agent_id = %id, class = e.class(), "an artifact could not be kept");
-                None
+                Filed::Refused
             }
         }
     }
