@@ -42,7 +42,7 @@ use helmsmith_desktop_app::app::intent_vm::{intent_state_label, kind_label};
 use helmsmith_desktop_app::app::layout_store::MIN_WINDOW_SIZE;
 use helmsmith_desktop_app::app::link::AgentToolCommandsOf;
 use helmsmith_desktop_app::app::link::LinkError;
-use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::plugins_elements::tool_button_id;
 use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_desktop_app::app::shell::{
@@ -973,8 +973,8 @@ fn a_shown_tool_stays_and_says_why_when_the_agent_changes(cx: &mut TestAppContex
         "Mars's repository has no source control"
     );
 
-    w.dispatch(cx, Action::CloseTab(w.mars.id));
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mars.id)));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.rail_active(cx), Some(changed), "the panel stays");
     assert_eq!(
         w.text_of(cx, CHANGED_FILES_SENTENCE_ID).as_deref(),
@@ -1008,8 +1008,8 @@ fn a_muted_tool_s_button_still_closes_its_own_shown_panel(cx: &mut TestAppContex
 
     // Muted with no agent at all.
     w.click(cx, files.element_id());
-    w.dispatch(cx, Action::CloseTab(w.mars.id));
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mars.id)));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.rail_active(cx), Some(files), "the panel stays");
     assert_eq!(w.tooltip(cx, files.element_id()).as_deref(), Some(NO_AGENT));
     w.click(cx, files.element_id());
@@ -1030,7 +1030,7 @@ fn a_muted_tool_whose_panel_is_shown_keeps_its_tile(cx: &mut TestAppContext) {
     );
 
     // Every tab closed: Files is muted, and its panel is still shown.
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.tooltip(cx, files.element_id()).as_deref(), Some(NO_AGENT));
     assert_eq!(w.rail_active(cx), Some(files), "the panel stays");
     assert_eq!(
@@ -1410,7 +1410,7 @@ fn the_tree_is_drawn_only_while_files_applies_to_its_agent(cx: &mut TestAppConte
     w.show_files(cx, &w.mercury, root());
     assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
 
-    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    w.dispatch(cx, Action::CloseTab(CenterTab::Chat(w.mercury.id)));
     assert_eq!(w.rows(cx), Vec::<String>::new(), "no agent, no tree");
 
     // Shown on the same agent again: read again, the tree held drawn until the answer.

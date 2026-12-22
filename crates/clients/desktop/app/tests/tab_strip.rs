@@ -21,6 +21,7 @@ use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, ElementId, Hsla, MouseButton, Pixels, Role,
     TestAppContext,
 };
+use helmsmith_desktop_app::app::model::CenterTab;
 use helmsmith_desktop_app::app::theme_adapter::{agent_accent, srgb_to_hsla};
 use helmsmith_desktop_app::app::views::chat_panel::chat_panel_id;
 use helmsmith_desktop_app::app::views::tab_strip::{
@@ -268,7 +269,7 @@ fn the_split_button_is_disabled_on_a_one_tab_group_and_says_why(cx: &mut TestApp
     click(cx, window, split_button_id(first));
     assert_eq!(
         recorded(&strip),
-        [Recorded::Split(mercury.id)],
+        [Recorded::Split(CenterTab::Chat(mercury.id))],
         "the shown tab splits off"
     );
 }
@@ -289,19 +290,25 @@ fn a_tab_click_a_close_and_the_toggle_reach_the_actions(cx: &mut TestAppContext)
     );
 
     click(cx, window, tab_title_id(venus.id));
-    assert_eq!(recorded(&strip), [Recorded::Select(venus.id)]);
+    assert_eq!(
+        recorded(&strip),
+        [Recorded::Select(CenterTab::Chat(venus.id))]
+    );
     click(cx, window, close_button_id(venus.id));
     assert_eq!(
         recorded(&strip),
-        [Recorded::Select(venus.id), Recorded::Close(venus.id)],
+        [
+            Recorded::Select(CenterTab::Chat(venus.id)),
+            Recorded::Close(CenterTab::Chat(venus.id))
+        ],
         "a close selects nothing"
     );
     click(cx, window, TOGGLE_AGENTS_ID);
     assert_eq!(
         recorded(&strip),
         [
-            Recorded::Select(venus.id),
-            Recorded::Close(venus.id),
+            Recorded::Select(CenterTab::Chat(venus.id)),
+            Recorded::Close(CenterTab::Chat(venus.id)),
             Recorded::Toggle
         ]
     );
@@ -318,7 +325,10 @@ fn dragging_a_tab_reorders_it_and_moves_it_to_another_strip(cx: &mut TestAppCont
     let onto = bounds(cx, &strip, tab_id(mercury.id)).center();
     drag(cx, window, from, onto);
     assert_eq!(text(cx, &strip), "H([Venus*,Mercury] | [Mars*])");
-    assert_eq!(recorded(&strip), [Recorded::Drag(venus.id)]);
+    assert_eq!(
+        recorded(&strip),
+        [Recorded::Drag(CenterTab::Chat(venus.id))]
+    );
 
     let second = group(cx, &strip, 1);
     let from = bounds(cx, &strip, tab_title_id(mercury.id)).center();
@@ -327,7 +337,10 @@ fn dragging_a_tab_reorders_it_and_moves_it_to_another_strip(cx: &mut TestAppCont
     assert_eq!(text(cx, &strip), "H([Venus*] | [Mars,Mercury*])");
     assert_eq!(
         recorded(&strip),
-        [Recorded::Drag(venus.id), Recorded::Drag(mercury.id)]
+        [
+            Recorded::Drag(CenterTab::Chat(venus.id)),
+            Recorded::Drag(CenterTab::Chat(mercury.id))
+        ]
     );
 }
 
@@ -381,7 +394,7 @@ fn a_narrow_group_clips_scrolls_and_lists_its_tabs(cx: &mut TestAppContext) {
     click(cx, window, tab_id(mars.id));
     assert_eq!(
         recorded(&strip),
-        [Recorded::Select(mars.id)],
+        [Recorded::Select(CenterTab::Chat(mars.id))],
         "the narrow group's clip keeps the press off its own hidden tab"
     );
 
@@ -416,7 +429,7 @@ fn a_narrow_group_clips_scrolls_and_lists_its_tabs(cx: &mut TestAppContext) {
     click(cx, window, tab_id(mars.id));
     assert_eq!(
         recorded(&strip),
-        [Recorded::Select(mars.id)],
+        [Recorded::Select(CenterTab::Chat(mars.id))],
         "the narrow group's clip keeps the press off its own scrolled tabs"
     );
 
@@ -447,7 +460,10 @@ fn a_narrow_group_clips_scrolls_and_lists_its_tabs(cx: &mut TestAppContext) {
     frame(cx, window);
     assert_eq!(
         recorded(&strip),
-        [Recorded::Select(mars.id), Recorded::Select(narrow[1].id)]
+        [
+            Recorded::Select(CenterTab::Chat(mars.id)),
+            Recorded::Select(CenterTab::Chat(narrow[1].id))
+        ]
     );
 }
 

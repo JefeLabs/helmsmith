@@ -1764,10 +1764,10 @@ impl Shell {
     }
 
     fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.tabs.read(cx).active_agent() else {
+        let Some(active) = self.services.tabs.read(cx).active_tab() else {
             return;
         };
-        tracing::debug!(source = "shortcut", agent = %active, "close tab");
+        tracing::debug!(source = "shortcut", agent = %active.agent(), "close tab");
         ShellDispatcher::dispatch(&self.services, Action::CloseTab(active), cx);
     }
 
@@ -1793,7 +1793,7 @@ impl Shell {
                 drawn.as_slice()
             };
             let at = open
-                .active_agent()
+                .active_tab()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));
             match (tabs.len(), at) {
                 (0, _) => None,
@@ -1803,8 +1803,8 @@ impl Shell {
             }
         };
         if let Some(next) = next {
-            tracing::debug!(source = "shortcut", agent = %next, "switch tab");
-            ShellDispatcher::dispatch(&self.services, Action::OpenTab(next), cx);
+            tracing::debug!(source = "shortcut", agent = %next.agent(), "switch tab");
+            crate::views::tabs_area::activate(&self.services, next, cx);
         }
     }
 

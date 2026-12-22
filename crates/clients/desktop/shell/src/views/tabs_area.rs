@@ -26,6 +26,8 @@ use gpui_kit::{
 };
 use helmsmith_protocol::ids::AgentId;
 
+use crate::model::CenterTab;
+
 use crate::model::{Action, Connection};
 use crate::registry::{CenterTabs, CenterTabsFactory, TabPane};
 use crate::shell_state::{ShellDispatcher, ShellServices};
@@ -34,7 +36,7 @@ use crate::views::tab_layout::{
     arrangement_of, first_shown, group_count, layout_of, nearest_before, prune_saved_in,
     saved_tab_count, saved_tabs, settle_drop, GroupTabs, SavedNode, TabKind, TabKindInfo,
 };
-use crate::views::tab_strip::{AgentOf, TabStrip, TabStripActions, TabsAreaSkin, WindowAction};
+use crate::views::tab_strip::{TabOf, TabStrip, TabStripActions, TabsAreaSkin, WindowAction};
 
 /// Layout changes (a resize drag fires many) are written this long after the
 /// last one.
@@ -60,23 +62,30 @@ pub(crate) fn toggle_agents(services: &ShellServices) -> WindowAction {
 fn strip_actions(
     services: &ShellServices,
     center: WeakEntity<CenterPanel>,
-    dragged: Rc<Cell<Option<AgentId>>>,
+    dragged: Rc<Cell<Option<CenterTab>>>,
 ) -> TabStripActions {
     let (open, close) = (services.clone(), services.clone());
     TabStripActions {
-        select: Rc::new(move |agent, _, cx| {
-            ShellDispatcher::dispatch(&open, Action::OpenTab(agent), cx);
+        select: Rc::new(move |tab, _, cx| activate(&open, tab, cx)),
+        close: Rc::new(move |tab, _, cx| {
+            ShellDispatcher::dispatch(&close, Action::CloseTab(tab), cx);
         }),
-        close: Rc::new(move |agent, _, cx| {
-            ShellDispatcher::dispatch(&close, Action::CloseTab(agent), cx);
-        }),
-        split: Rc::new(move |agent, group, window, cx| {
+        split: Rc::new(move |tab, group, window, cx| {
             let _ = center.update(cx, |center, cx| {
-                center.tabs_mut().split(agent, group, window, cx);
+                center.tabs_mut().split(tab, group, window, cx);
             });
         }),
         toggle_agents: toggle_agents(services),
-        drag_started: Rc::new(move |agent, _| dragged.set(Some(agent))),
+        drag_started: Rc::new(move |tab, _| dragged.set(Some(tab))),
+    }
+}
+
+/// Makes `tab` the active tab: a chat is opened again, which shows it.
+pub(crate) fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
+    match tab {
+        CenterTab::Chat(agent) => ShellDispatcher::dispatch(services, Action::OpenTab(agent), cx),
+        // No document tab is opened yet.
+        CenterTab::Document { .. } => {}
     }
 }
 
@@ -94,25 +103,25 @@ fn first_group(tree: &PaneTree) -> Option<(NodeId, Option<PanelId>)> {
 pub(crate) struct TabsArea {
     area: Entity<DockArea>,
     services: ShellServices,
-    /// The panel of each open tab, by its agent.
-    panels: HashMap<AgentId, TabPane>,
-    /// Each open tab's agent, by its panel: what the strip reads.
-    agents: Rc<RefCell<HashMap<PanelId, AgentId>>>,
+    /// The panel of each open tab.
+    panels: HashMap<CenterTab, TabPane>,
+    /// Each open tab, by its panel: what the strip reads.
+    by_panel: Rc<RefCell<HashMap<PanelId, CenterTab>>>,
     /// The kind of tab saved and brought back, and what makes the tabs, as
     /// the feature registered them; none when no feature did.
     tabs: Option<(TabKindInfo, CenterTabs)>,
     /// The center's own focus, where the keyboard goes when the last tab closes.
     center_focus: FocusHandle,
-    /// The active agent the area last agreed with: its group is the group last used.
-    followed: Option<AgentId>,
+    /// The active tab the area last agreed with: its group is the group last used.
+    followed: Option<CenterTab>,
     /// The keyboard was in the tabs' area when a close made another tab the active one, so
     /// the next follow puts it in that tab.
     owes_focus: bool,
     /// The groups as the app last left them. A change of the area that is not in them was
     /// made by the person: a tab dropped.
     arranged: Vec<GroupTabs>,
-    /// The agent whose tab the person last started to drag, until a drop settles it.
-    dragged: Rc<Cell<Option<AgentId>>>,
+    /// The tab the person last started to drag, until a drop settles it.
+    dragged: Rc<Cell<Option<CenterTab>>>,
     /// The size the center was last painted at: the room the tabs' area has once connected,
     /// with no banner drawn above it.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -139,11 +148,11 @@ impl TabsArea {
         let dragged = Rc::new(Cell::new(None));
         let actions = strip_actions(services, cx.weak_entity(), dragged.clone());
         let strip_services = services.clone();
-        let agents: Rc<RefCell<HashMap<PanelId, AgentId>>> = Rc::default();
-        let read = agents.clone();
-        let agent_of: AgentOf = Rc::new(move |panel| read.borrow().get(&panel).copied());
+        let by_panel: Rc<RefCell<HashMap<PanelId, CenterTab>>> = Rc::default();
+        let read = by_panel.clone();
+        let tab_of: TabOf = Rc::new(move |panel| read.borrow().get(&panel).copied());
         let area = cx.new(|cx| {
-            let strip = TabStrip::reading(cx.weak_entity(), strip_services, actions, agent_of);
+            let strip = TabStrip::reading(cx.weak_entity(), strip_services, actions, tab_of);
             DockArea::new(AREA_NAME, Some(AREA_VERSION), window, cx)
                 .with_renderer(Rc::new(TabsAreaSkin::new(strip, cx)))
         });
@@ -161,7 +170,7 @@ impl TabsArea {
             area,
             services: services.clone(),
             panels: HashMap::new(),
-            agents,
+            by_panel,
             tabs,
             center_focus,
             followed: None,
@@ -243,11 +252,11 @@ impl TabsArea {
         let tabs = saved_tabs(node);
         let mut chats = HashMap::new();
         for &agent in &tabs {
-            let Some(tab) = self.make_tab(agent, window, cx) else {
+            let Some(tab) = self.make_tab(CenterTab::Chat(agent), window, cx) else {
                 return;
             };
             chats.insert(agent, tab.panel.clone());
-            self.keep_tab(agent, tab);
+            self.keep_tab(CenterTab::Chat(agent), tab);
         }
         let extent = self.room.get().unwrap_or_else(|| window.viewport_size());
         let mut make = |kind: TabKind, agent: AgentId| match (kind, chats.get(&agent)) {
@@ -301,27 +310,31 @@ impl TabsArea {
         }
     }
 
-    /// The panel of `agent`'s open tab.
-    pub(crate) fn panel(&self, agent: AgentId) -> Option<&TabPane> {
-        self.panels.get(&agent)
+    /// The panel of open tab `tab`.
+    pub(crate) fn panel(&self, tab: CenterTab) -> Option<&TabPane> {
+        self.panels.get(&tab)
     }
 
-    /// `agent`'s tab, made by the registered tabs; none when no feature
+    /// Tab `tab`'s panel: a chat made by the registered tabs; none when no feature
     /// registered them.
     fn make_tab(
         &self,
-        agent: AgentId,
+        tab: CenterTab,
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) -> Option<TabPane> {
         let (_, tabs) = self.tabs.as_ref()?;
-        Some((tabs.make)(agent, window, cx))
+        match tab {
+            CenterTab::Chat(agent) => Some((tabs.make)(agent, window, cx)),
+            // No document tab is opened yet.
+            CenterTab::Document { .. } => None,
+        }
     }
 
-    /// Keeps `tab` as `agent`'s open tab.
-    fn keep_tab(&mut self, agent: AgentId, tab: TabPane) {
-        self.agents.borrow_mut().insert(tab.id, agent);
-        self.panels.insert(agent, tab);
+    /// Keeps `pane` as open tab `tab`'s.
+    fn keep_tab(&mut self, tab: CenterTab, pane: TabPane) {
+        self.by_panel.borrow_mut().insert(pane.id, tab);
+        self.panels.insert(tab, pane);
     }
 
     /// Whether no tab is open.
@@ -335,7 +348,7 @@ impl TabsArea {
     pub(crate) fn follow(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
         let (tabs, active) = {
             let tabs = self.services.tabs.read(cx);
-            (tabs.tabs().to_vec(), tabs.active_agent())
+            (tabs.tabs().to_vec(), tabs.active_tab())
         };
         // Read before any change: the focus is judged by the frame last drawn.
         let owed = std::mem::take(&mut self.owes_focus);
@@ -345,7 +358,7 @@ impl TabsArea {
         if let Some(wanted) = wanted.filter(|wanted| Some(*wanted) != active) {
             self.owes_focus = ours;
             self.keep_arrangement(cx);
-            ShellDispatcher::dispatch(&self.services, Action::OpenTab(wanted), cx);
+            activate(&self.services, wanted, cx);
             return;
         }
         self.open_new(&tabs, window, cx);
@@ -384,13 +397,13 @@ impl TabsArea {
     }
 
     /// The id the area knows `agent`'s panel by.
-    fn panel_id(&self, agent: AgentId) -> Option<PanelId> {
+    fn panel_id(&self, agent: CenterTab) -> Option<PanelId> {
         self.panels.get(&agent).map(|tab| tab.id)
     }
 
     /// The open tabs in the order they are drawn: each group's strip, left to right, the groups
     /// depth first as the area nests them (left before right, top before bottom).
-    pub(crate) fn tab_order(&self, cx: &App) -> Vec<AgentId> {
+    pub(crate) fn tab_order(&self, cx: &App) -> Vec<CenterTab> {
         self.arrangement(cx)
             .into_iter()
             .flat_map(|group| group.tabs().to_vec())
@@ -401,7 +414,16 @@ impl TabsArea {
     /// each group shows, so each is read.
     fn keep_arrangement(&mut self, cx: &mut Context<CenterPanel>) {
         self.arranged = self.arrangement(cx);
-        let shown: Vec<AgentId> = self.arranged.iter().filter_map(GroupTabs::shown).collect();
+        // A group showing a document is not told.
+        let shown: Vec<AgentId> = self
+            .arranged
+            .iter()
+            .filter_map(GroupTabs::shown)
+            .filter_map(|tab| match tab {
+                CenterTab::Chat(agent) => Some(agent),
+                CenterTab::Document { .. } => None,
+            })
+            .collect();
         if let Some((_, tabs)) = &self.tabs {
             (tabs.shown)(shown, cx);
         }
@@ -409,7 +431,7 @@ impl TabsArea {
 
     /// The area's groups as they are now, each tab named by its agent.
     fn arrangement(&self, cx: &App) -> Vec<GroupTabs> {
-        let agents: HashMap<PanelId, AgentId> = self
+        let agents: HashMap<PanelId, CenterTab> = self
             .panels
             .iter()
             .map(|(agent, tab)| (tab.id, *agent))
@@ -428,11 +450,11 @@ impl TabsArea {
     /// that tab closed, and whether a tab it closed held the keyboard.
     fn close_gone(
         &mut self,
-        tabs: &[AgentId],
+        tabs: &[CenterTab],
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) -> (Option<u64>, bool) {
-        let gone: Vec<AgentId> = self
+        let gone: Vec<CenterTab> = self
             .panels
             .keys()
             .filter(|agent| !tabs.contains(agent))
@@ -448,7 +470,7 @@ impl TabsArea {
             let Some(tab) = self.panels.remove(&agent) else {
                 continue;
             };
-            self.agents.borrow_mut().remove(&tab.id);
+            self.by_panel.borrow_mut().remove(&tab.id);
             held_keyboard |= tab.panel.focus_handle(cx).contains_focused(window, cx);
             (tab.closing)(cx);
             let group = before.iter().find(|group| group.tabs().contains(&agent));
@@ -457,7 +479,7 @@ impl TabsArea {
             }
             (tab.remove)(&self.area, window, cx);
             if let Some(group) = group.filter(|group| group.shown() == Some(agent)) {
-                let still: Vec<AgentId> = group
+                let still: Vec<CenterTab> = group
                     .tabs()
                     .iter()
                     .filter(|tab| tabs.contains(tab))
@@ -474,8 +496,8 @@ impl TabsArea {
     fn show_before(
         &self,
         group: &GroupTabs,
-        left: AgentId,
-        still: &[AgentId],
+        left: CenterTab,
+        still: &[CenterTab],
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) {
@@ -491,7 +513,7 @@ impl TabsArea {
     /// the one last used.
     pub(crate) fn split(
         &mut self,
-        agent: AgentId,
+        agent: CenterTab,
         group: NodeId,
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
@@ -510,7 +532,7 @@ impl TabsArea {
             .update(cx, |area, cx| area.move_panel(moved, into, window, cx));
         let source = before.iter().find(|source| source.shown() == Some(agent));
         if let Some(source) = source {
-            let still: Vec<AgentId> = source
+            let still: Vec<CenterTab> = source
                 .tabs()
                 .iter()
                 .filter(|tab| **tab != agent)
@@ -551,23 +573,23 @@ impl TabsArea {
     /// area (`ours`), it goes to the active agent's tab.
     fn make_active(
         &mut self,
-        agent: AgentId,
+        tab: CenterTab,
         ours: bool,
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) {
-        if self.services.tabs.read(cx).active_agent() != Some(agent) {
-            ShellDispatcher::dispatch(&self.services, Action::OpenTab(agent), cx);
+        if self.services.tabs.read(cx).active_tab() != Some(tab) {
+            activate(&self.services, tab, cx);
         }
         if ours {
-            let active = self.services.tabs.read(cx).active_agent();
+            let active = self.services.tabs.read(cx).active_tab();
             self.hand_focus(active, window, cx);
         }
     }
 
     /// The agent to make active once the followed agent's tab closed in the group `node`: the
     /// tab that group shows now or, when the group closed with it, the first group's.
-    fn successor(&self, node: u64, cx: &App) -> Option<AgentId> {
+    fn successor(&self, node: u64, cx: &App) -> Option<CenterTab> {
         let now = self.arrangement(cx);
         now.iter()
             .find(|group| group.node() == node)
@@ -576,7 +598,7 @@ impl TabsArea {
     }
 
     /// Opens a tab for each agent of `tabs` that has none, in order.
-    fn open_new(&mut self, tabs: &[AgentId], window: &mut Window, cx: &mut Context<CenterPanel>) {
+    fn open_new(&mut self, tabs: &[CenterTab], window: &mut Window, cx: &mut Context<CenterPanel>) {
         for &agent in tabs {
             if self.panels.contains_key(&agent) {
                 continue;
@@ -623,7 +645,7 @@ impl TabsArea {
 
     /// Puts the keyboard in `active`'s tab, unless it is there already, or on the center when
     /// no tab is open.
-    fn hand_focus(&self, active: Option<AgentId>, window: &mut Window, cx: &mut App) {
+    fn hand_focus(&self, active: Option<CenterTab>, window: &mut Window, cx: &mut App) {
         match active.and_then(|agent| self.panels.get(&agent)) {
             Some(tab) => {
                 let focus = tab.panel.focus_handle(cx);

@@ -25,9 +25,9 @@ use gpui_kit::{
     Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use helmsmith_desktop::views::page_drop::PAGE_DROP_ID;
-use helmsmith_desktop_app::app::model::ShellModel;
+use helmsmith_desktop_app::app::model::{CenterTab, ShellModel};
 use helmsmith_desktop_app::app::views::tab_strip::{
-    tab_title_id, AgentOf, TabStrip, TabStripActions, TabsAreaSkin,
+    tab_title_id, TabOf, TabStrip, TabStripActions, TabsAreaSkin,
 };
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
@@ -123,16 +123,16 @@ fn scene(cx: &mut TestAppContext) -> Scene {
     let opened = cx.update(|cx| {
         gpui_kit::open_window(options, cx, |window, cx| {
             let mut layout = DockLayout::tabs();
-            let mut agents: HashMap<PanelId, AgentId> = HashMap::new();
+            let mut tabs: HashMap<PanelId, CenterTab> = HashMap::new();
             for agent in &pages {
                 let page = cx.new(|cx| Page {
                     agent: agent.clone(),
                     focus: cx.focus_handle(),
                 });
-                agents.insert(PanelId::from(page.entity_id()), agent.id);
+                tabs.insert(PanelId::from(page.entity_id()), CenterTab::Chat(agent.id));
                 layout = layout.panel_view(panel_handle(page), cx);
             }
-            let agent_of: AgentOf = Rc::new(move |panel| agents.get(&panel).copied());
+            let tab_of: TabOf = Rc::new(move |panel| tabs.get(&panel).copied());
             let actions = TabStripActions {
                 select: Rc::new(|_, _, _| {}),
                 close: Rc::new(|_, _, _| {}),
@@ -141,7 +141,7 @@ fn scene(cx: &mut TestAppContext) -> Scene {
                 drag_started: Rc::new(|_, _| {}),
             };
             let area = cx.new(|cx| {
-                let strip = TabStrip::reading(cx.weak_entity(), services, actions, agent_of);
+                let strip = TabStrip::reading(cx.weak_entity(), services, actions, tab_of);
                 DockArea::new("tabs", Some(1), window, cx)
                     .with_renderer(Rc::new(TabsAreaSkin::new(strip, cx)))
             });

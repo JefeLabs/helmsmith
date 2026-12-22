@@ -43,7 +43,7 @@ use helmsmith_desktop_app::app::agent_rows_vm::AgentMark;
 use helmsmith_desktop_app::app::app_state::{AppState, AppStateKey, AppStateStore};
 use helmsmith_desktop_app::app::layout_store::{COMPACT_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
 use helmsmith_desktop_app::app::link::{AgentCommands, LinkError};
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::operations::{OperationsAction, OperationsRead};
 use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_desktop_app::app::programs_vm::new_agent_item_text;
@@ -556,8 +556,8 @@ fn a_click_opens_a_row_s_tab_and_a_click_on_another_makes_its_tab_active(cx: &mu
     .unwrap();
     assert_eq!(selected(cx, &state), Some(venus.id));
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [venus.id]);
-        assert_eq!(state.model().active_tab(), Some(venus.id));
+        assert_eq!(state.model().tabs(), [CenterTab::Chat(venus.id)]);
+        assert_eq!(state.model().active_tab(), Some(CenterTab::Chat(venus.id)));
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -571,8 +571,14 @@ fn a_click_opens_a_row_s_tab_and_a_click_on_another_makes_its_tab_active(cx: &mu
     .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(state.model().selected(), Some(mercury.id));
-        assert_eq!(state.model().tabs(), [venus.id, mercury.id]);
-        assert_eq!(state.model().active_tab(), Some(mercury.id));
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(venus.id), CenterTab::Chat(mercury.id)]
+        );
+        assert_eq!(
+            state.model().active_tab(),
+            Some(CenterTab::Chat(mercury.id))
+        );
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.click(agent_row_id(venus.id), cx)
@@ -580,8 +586,11 @@ fn a_click_opens_a_row_s_tab_and_a_click_on_another_makes_its_tab_active(cx: &mu
     .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(state.model().selected(), Some(venus.id));
-        assert_eq!(state.model().tabs(), [venus.id, mercury.id]);
-        assert_eq!(state.model().active_tab(), Some(venus.id));
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(venus.id), CenterTab::Chat(mercury.id)]
+        );
+        assert_eq!(state.model().active_tab(), Some(CenterTab::Chat(venus.id)));
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.double_click(agent_row_id(mercury.id), cx)
@@ -589,8 +598,14 @@ fn a_click_opens_a_row_s_tab_and_a_click_on_another_makes_its_tab_active(cx: &mu
     .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(state.model().selected(), Some(mercury.id));
-        assert_eq!(state.model().tabs(), [venus.id, mercury.id]);
-        assert_eq!(state.model().active_tab(), Some(mercury.id));
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(venus.id), CenterTab::Chat(mercury.id)]
+        );
+        assert_eq!(
+            state.model().active_tab(),
+            Some(CenterTab::Chat(mercury.id))
+        );
     });
 }
 
@@ -629,10 +644,10 @@ fn arrows_move_the_selection_and_enter_opens_the_selected_row(cx: &mut TestAppCo
         assert_eq!(state.model().selected(), Some(venus.id));
         assert_eq!(
             state.model().tabs(),
-            [mercury.id, venus.id],
+            [CenterTab::Chat(mercury.id), CenterTab::Chat(venus.id)],
             "Enter opened Venus"
         );
-        assert_eq!(state.model().active_tab(), Some(venus.id));
+        assert_eq!(state.model().active_tab(), Some(CenterTab::Chat(venus.id)));
     });
 }
 
@@ -869,8 +884,8 @@ fn a_marker_opens_its_tab_on_click_or_enter(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(selected(cx, &state), Some(mars.id));
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [mars.id]);
-        assert_eq!(state.model().active_tab(), Some(mars.id));
+        assert_eq!(state.model().tabs(), [CenterTab::Chat(mars.id)]);
+        assert_eq!(state.model().active_tab(), Some(CenterTab::Chat(mars.id)));
     });
 
     cx.update_window(window.into(), |_, window, cx| {
@@ -878,9 +893,15 @@ fn a_marker_opens_its_tab_on_click_or_enter(cx: &mut TestAppContext) {
     })
     .unwrap();
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [mars.id, mercury.id]);
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(mars.id), CenterTab::Chat(mercury.id)]
+        );
         assert_eq!(state.model().selected(), Some(mercury.id));
-        assert_eq!(state.model().active_tab(), Some(mercury.id));
+        assert_eq!(
+            state.model().active_tab(),
+            Some(CenterTab::Chat(mercury.id))
+        );
     });
 
     cx.update_window(window.into(), |_, window, cx| {
@@ -888,8 +909,11 @@ fn a_marker_opens_its_tab_on_click_or_enter(cx: &mut TestAppContext) {
     })
     .unwrap();
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [mars.id, mercury.id]);
-        assert_eq!(state.model().active_tab(), Some(mars.id));
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(mars.id), CenterTab::Chat(mercury.id)]
+        );
+        assert_eq!(state.model().active_tab(), Some(CenterTab::Chat(mars.id)));
     });
 
     cx.update_window(window.into(), |_, window, cx| {
@@ -904,7 +928,7 @@ fn a_marker_opens_its_tab_on_click_or_enter(cx: &mut TestAppContext) {
         assert_eq!(state.model().selected(), Some(mercury.id));
         assert_eq!(
             state.model().active_tab(),
-            Some(mars.id),
+            Some(CenterTab::Chat(mars.id)),
             "an arrow only selects"
         );
     });
@@ -913,10 +937,13 @@ fn a_marker_opens_its_tab_on_click_or_enter(cx: &mut TestAppContext) {
     })
     .unwrap();
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [mars.id, mercury.id]);
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(mars.id), CenterTab::Chat(mercury.id)]
+        );
         assert_eq!(
             state.model().active_tab(),
-            Some(mercury.id),
+            Some(CenterTab::Chat(mercury.id)),
             "Enter opened Mercury"
         );
     });
@@ -1826,8 +1853,11 @@ fn new_agent_opens_the_created_agent_s_tab(cx: &mut TestAppContext) {
     agent_created(cx, &state, &created, 2);
     cx.run_until_parked();
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [created.id]);
-        assert_eq!(state.model().active_tab(), Some(created.id));
+        assert_eq!(state.model().tabs(), [CenterTab::Chat(created.id)]);
+        assert_eq!(
+            state.model().active_tab(),
+            Some(CenterTab::Chat(created.id))
+        );
         assert_eq!(state.model().selected(), Some(created.id));
     });
 }
@@ -1859,8 +1889,11 @@ fn new_agent_leaves_the_tabs_when_another_agent_was_chosen_meanwhile(cx: &mut Te
     agent_created(cx, &state, &venus, 2);
     cx.run_until_parked();
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [mercury.id]);
-        assert_eq!(state.model().active_tab(), Some(mercury.id));
+        assert_eq!(state.model().tabs(), [CenterTab::Chat(mercury.id)]);
+        assert_eq!(
+            state.model().active_tab(),
+            Some(CenterTab::Chat(mercury.id))
+        );
         assert_eq!(state.model().selected(), Some(mercury.id));
     });
 }
@@ -2976,18 +3009,25 @@ fn space_selects_the_focused_row_and_enter_opens_it(cx: &mut TestAppContext) {
         .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(state.model().selected(), Some(venus.id), "Space selected");
-        assert_eq!(state.model().tabs(), [mercury.id], "Space opens nothing");
-        assert_eq!(state.model().active_tab(), Some(mercury.id));
+        assert_eq!(
+            state.model().tabs(),
+            [CenterTab::Chat(mercury.id)],
+            "Space opens nothing"
+        );
+        assert_eq!(
+            state.model().active_tab(),
+            Some(CenterTab::Chat(mercury.id))
+        );
     });
     cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
         .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(
             state.model().tabs(),
-            [mercury.id, venus.id],
+            [CenterTab::Chat(mercury.id), CenterTab::Chat(venus.id)],
             "Enter opened it"
         );
-        assert_eq!(state.model().active_tab(), Some(venus.id));
+        assert_eq!(state.model().active_tab(), Some(CenterTab::Chat(venus.id)));
     });
 }
 

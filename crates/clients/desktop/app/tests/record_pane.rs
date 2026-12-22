@@ -57,7 +57,7 @@ use helmsmith_desktop_app::accessors::{AgentsOf, HostsOf, IntentsOf};
 use helmsmith_desktop_app::app::layout_store::{saved_dock, LayoutStore};
 use helmsmith_desktop_app::app::link::LinkError;
 use helmsmith_desktop_app::app::link::ToolCommandsOf;
-use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::plugins_elements::{host_action_id, tool_button_id};
 use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_desktop_app::app::record_actions_vm::{
@@ -1969,16 +1969,16 @@ fn status_text(cx: &mut TestAppContext, opened: &Opened) -> Option<String> {
 fn chat_open(cx: &mut TestAppContext, opened: &Opened, made: &Agent) -> bool {
     opened.state.read_with(cx, |state, _| {
         let model = state.model();
-        model.tabs().contains(&made.id)
-            && model.active_tab() == Some(made.id)
+        model.tabs().contains(&CenterTab::Chat(made.id))
+            && model.active_tab() == Some(CenterTab::Chat(made.id))
             && model.selected() == Some(made.id)
     })
 }
 
 fn tab_open(cx: &mut TestAppContext, opened: &Opened, made: &Agent) -> bool {
-    opened
-        .state
-        .read_with(cx, |state, _| state.model().tabs().contains(&made.id))
+    opened.state.read_with(cx, |state, _| {
+        state.model().tabs().contains(&CenterTab::Chat(made.id))
+    })
 }
 
 #[gpui_kit::test]

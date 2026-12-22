@@ -105,7 +105,9 @@ fn press(cx: &mut TestAppContext, window: WindowHandle<Root>, key: &str) {
 
 fn active(cx: &mut TestAppContext, state: &Entity<ShellState>) -> (Vec<AgentId>, Option<AgentId>) {
     state.read_with(cx, |state, _| {
-        (state.model().tabs().to_vec(), state.model().active_tab())
+        let model = state.model();
+        let agents = model.tabs().iter().map(|tab| tab.agent()).collect();
+        (agents, model.active_agent())
     })
 }
 

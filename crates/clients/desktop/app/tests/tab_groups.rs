@@ -22,7 +22,7 @@ use gpui_kit::component::input::TextareaState;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, Entity, Focusable as _, Pixels, Point, TestAppContext, Window};
 use helmsmith_center_host::PixelRect;
-use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::model::{Action, CenterTab};
 use helmsmith_desktop_app::app::shell::ShellOptions;
 use helmsmith_desktop_app::app::view_models::center_rect;
 use helmsmith_desktop_app::app::views::center::{EMPTY_HINT_ID, TABS_AREA_ID};
@@ -115,7 +115,7 @@ fn closing_the_shown_tab_shows_the_tab_before_in_its_group(cx: &mut TestAppConte
     assert_eq!(shell.text(cx), "H([Mercury,Venus*,Mars] | [Ceres*])");
     assert_eq!(shell.active(cx), Some(venus.id));
 
-    shell.dispatch(cx, Action::CloseTab(venus.id));
+    shell.dispatch(cx, Action::CloseTab(CenterTab::Chat(venus.id)));
     assert_eq!(shell.text(cx), "H([Mercury*,Mars] | [Ceres*])");
     assert_eq!(shell.active(cx), Some(mercury.id));
 }
@@ -164,7 +164,7 @@ fn the_last_close_leaves_the_empty_center_with_the_toggle_and_the_hint(cx: &mut 
     let shell = open_tabs_shell(cx, &[&mercury, &venus], &[&mercury, &venus]);
     shell.split(cx, &venus, 0, Placement::Right);
     for agent in [&mercury, &venus] {
-        shell.dispatch(cx, Action::CloseTab(agent.id));
+        shell.dispatch(cx, Action::CloseTab(CenterTab::Chat(agent.id)));
     }
     assert_eq!(shell.text(cx), "");
 
@@ -581,7 +581,7 @@ fn closing_the_active_tab_of_a_later_group_activates_the_tab_it_shows_next(
     shell.dispatch(cx, Action::OpenTab(venus.id));
 
     // The model alone would make Mercury, the tab opened before Venus, the active one.
-    shell.dispatch(cx, Action::CloseTab(venus.id));
+    shell.dispatch(cx, Action::CloseTab(CenterTab::Chat(venus.id)));
     assert_eq!(shell.text(cx), "H([Mercury,Ceres*] | [Mars*])");
     assert_eq!(shell.active(cx), Some(mars.id));
 }
@@ -599,7 +599,7 @@ fn closing_the_last_tab_of_a_later_group_activates_the_first_groups_shown_tab(
     assert_eq!(shell.text(cx), "H([Mercury,Mars,Ceres*] | [Venus*])");
 
     // The model alone would make Mercury, the tab opened before Venus, the active one.
-    shell.dispatch(cx, Action::CloseTab(venus.id));
+    shell.dispatch(cx, Action::CloseTab(CenterTab::Chat(venus.id)));
     assert_eq!(shell.text(cx), "[Mercury,Mars,Ceres*]");
     assert_eq!(shell.active(cx), Some(ceres.id));
 }

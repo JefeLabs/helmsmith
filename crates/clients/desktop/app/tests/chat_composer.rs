@@ -41,7 +41,7 @@ use helmsmith_client::{ClientError, ReplyChunk};
 use helmsmith_desktop_app::accessors::ChatsOf;
 use helmsmith_desktop_app::app::chat_vm::{status_sentence, LOST, STILL_WORKING};
 use helmsmith_desktop_app::app::link::LinkError;
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::tabs::SharedHost;
 use helmsmith_desktop_app::app::views::chat::{
@@ -113,7 +113,7 @@ impl Chat {
     }
 
     fn close_tab(&self, cx: &mut TestAppContext, id: AgentId) {
-        self.act(cx, Action::CloseTab(id));
+        self.act(cx, Action::CloseTab(CenterTab::Chat(id)));
     }
 
     /// `agent` in `state`, as the daemon tells it.

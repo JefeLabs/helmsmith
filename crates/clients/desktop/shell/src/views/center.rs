@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 
 use helmsmith_center_host::PixelRect;
-use helmsmith_protocol::ids::AgentId;
 
+use crate::model::CenterTab;
 use crate::registry::{CenterTabsFactory, Registry, TabKindInfo};
 use crate::shell_state::{report_center_bounds, ConnectionEvent, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -152,7 +152,7 @@ impl CenterPanel {
     /// The open tabs in the order they are drawn, the order Ctrl-Tab steps through: each
     /// group's strip, left to right, the groups depth first (left before right, top before
     /// bottom).
-    pub(crate) fn tab_order(&self, cx: &App) -> Vec<AgentId> {
+    pub(crate) fn tab_order(&self, cx: &App) -> Vec<CenterTab> {
         self.tabs.tab_order(cx)
     }
 
@@ -161,9 +161,9 @@ impl CenterPanel {
         &mut self.tabs
     }
 
-    /// The view of `agent`'s open tab.
-    pub fn tab_view(&self, agent: AgentId) -> Option<AnyView> {
-        self.tabs.panel(agent).map(|tab| tab.panel.view())
+    /// The view of open tab `tab`.
+    pub fn tab_view(&self, tab: impl Into<CenterTab>) -> Option<AnyView> {
+        self.tabs.panel(tab.into()).map(|pane| pane.panel.view())
     }
 
     /// The tabs' area's place with no tab open: the agents toggle where a strip would be and
