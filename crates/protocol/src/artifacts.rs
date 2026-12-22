@@ -555,6 +555,8 @@ pub enum FileRefusal {
     NotText,
     NotJson,
     Dropped,
+    /// A read or a write failed while it was copied.
+    Unreadable,
 }
 
 impl FileRefusal {
@@ -571,6 +573,7 @@ impl FileRefusal {
             FileRefusal::NotText => "not UTF-8 text",
             FileRefusal::NotJson => "not JSON",
             FileRefusal::Dropped => "Dropped to keep these artifacts within 4 GiB.",
+            FileRefusal::Unreadable => "could not be read",
         }
     }
 }
@@ -679,15 +682,63 @@ impl TextCheck {
     }
 }
 
-/// Checks that `from` reads as one JSON document, building no tree of it.
-/// serde_json's recursion limit stays on, so a document nested deeper than
-/// 128 is not JSON here.
+/// The deepest a JSON document may nest its arrays and objects.
+const JSON_MAX_DEPTH: usize = 128;
+
+/// Passes a JSON document's bytes through, failing once its arrays and
+/// objects nest deeper than [`JSON_MAX_DEPTH`]. Brackets inside strings are
+/// not counted.
+struct DepthLimited<R> {
+    inner: R,
+    depth: usize,
+    in_string: bool,
+    escaped: bool,
+}
+
+impl<R: Read> Read for DepthLimited<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        for &b in &buf[..n] {
+            if self.in_string {
+                if self.escaped {
+                    self.escaped = false;
+                } else if b == b'\\' {
+                    self.escaped = true;
+                } else if b == b'"' {
+                    self.in_string = false;
+                }
+                continue;
+            }
+            match b {
+                b'"' => self.in_string = true,
+                b'[' | b'{' => {
+                    self.depth += 1;
+                    if self.depth > JSON_MAX_DEPTH {
+                        return Err(std::io::Error::other("nested too deep"));
+                    }
+                }
+                b']' | b'}' => self.depth = self.depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        Ok(n)
+    }
+}
+
+/// Checks that `from` reads as one JSON document, building no tree of it,
+/// nested no deeper than 128.
 ///
 /// # Errors
 ///
 /// [`FileRefusal::NotJson`] when it does not.
 pub fn check_json<R: Read>(from: R) -> Result<(), FileRefusal> {
-    serde_json::from_reader::<_, serde::de::IgnoredAny>(from)
+    let limited = DepthLimited {
+        inner: from,
+        depth: 0,
+        in_string: false,
+        escaped: false,
+    };
+    serde_json::from_reader::<_, serde::de::IgnoredAny>(limited)
         .map(|_| ())
         .map_err(|_| FileRefusal::NotJson)
 }
@@ -1014,6 +1065,13 @@ mod tests {
             Err(FileRefusal::NotJson)
         );
         assert_eq!(check_json(&b"[0,0,0]"[..]), Ok(()));
+        let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(check_json(nested(128).as_bytes()), Ok(()));
+        assert_eq!(
+            check_json(nested(129).as_bytes()),
+            Err(FileRefusal::NotJson)
+        );
+        assert_eq!(check_json(&br#"["[[[[\"[", {"a": "}}}"}]"#[..]), Ok(()));
     }
 
     #[test]

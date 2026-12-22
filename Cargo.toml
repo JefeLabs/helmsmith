@@ -27,6 +27,7 @@ members = [
     # daemon track
     "crates/daemons/runtime",
     "crates/features/agents/service",
+    "crates/features/artifacts/service",
     "crates/features/feedback/service",
     "crates/features/flows/service",
     "crates/features/intents/service",
