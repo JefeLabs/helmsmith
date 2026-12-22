@@ -456,6 +456,47 @@ fn a_delta_over_64_kib_is_sent_in_pieces() {
 }
 
 #[test]
+fn a_text_that_never_streamed_is_sent_in_pieces_too() {
+    // A reply given only at the end, or a failure line, of 150,000 bytes.
+    let text = "€".repeat(50_000);
+    let frames = [
+        turn_started("u1"),
+        row(
+            "r1",
+            2,
+            0,
+            Role::Assistant,
+            Some(PartKind::Text),
+            &text,
+            None,
+        ),
+        ended("u1", TurnOutcome::Completed, None),
+    ];
+    let got = encode(&mut AgUi::new(THREAD, RUN), &frames);
+    let events = events(&got);
+    let contents: Vec<&str> = events
+        .iter()
+        .filter(|e| e["type"] == "TEXT_MESSAGE_CONTENT")
+        .map(|e| e["delta"].as_str().unwrap())
+        .collect();
+    let sizes: Vec<usize> = contents.iter().map(|c| c.len()).collect();
+    assert_eq!(sizes, [65_535, 65_535, 18_930]);
+    assert!(
+        contents.concat() == text,
+        "the pieces do not join to the row's text"
+    );
+    let starts = events
+        .iter()
+        .filter(|e| e["type"] == "TEXT_MESSAGE_START")
+        .count();
+    let ends = events
+        .iter()
+        .filter(|e| e["type"] == "TEXT_MESSAGE_END")
+        .count();
+    assert_eq!((starts, ends), (1, 1), "one message");
+}
+
+#[test]
 fn the_coverage_golden_holds_every_kind() {
     let events = golden_events(GOLDENS[1]);
     let types = types(&events);

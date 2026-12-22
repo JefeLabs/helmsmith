@@ -170,7 +170,8 @@ impl AgUi {
 
     /// A text row: the end of its live message; for a text that never
     /// streamed (a failure line, a reply given only at the end), the whole
-    /// message at once, its row's `seq` and `rev` in the start's metadata.
+    /// message at once, its row's `seq` and `rev` in the start's metadata and
+    /// its text in pieces of at most 64 KiB, as a live text's.
     fn text_row(&mut self, row: &RowView<'_>, out: &mut Vec<String>) {
         let id = row.id.as_ref();
         if self.open_text.as_deref() == Some(id) {
@@ -184,10 +185,12 @@ impl AgUi {
         let mut start = json!({"type": "TEXT_MESSAGE_START", "messageId": id, "role": "assistant"});
         set_metadata(&mut start, json!({"seq": row.seq, "rev": row.rev}));
         push(out, start);
-        push(
-            out,
-            json!({"type": "TEXT_MESSAGE_CONTENT", "messageId": id, "delta": row.text}),
-        );
+        for piece in pieces(row.text) {
+            push(
+                out,
+                json!({"type": "TEXT_MESSAGE_CONTENT", "messageId": id, "delta": piece}),
+            );
+        }
         push(out, json!({"type": "TEXT_MESSAGE_END", "messageId": id}));
     }
 
