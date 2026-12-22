@@ -24,7 +24,7 @@ use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::link::LinkError;
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::terminals::view::{
-    TerminalState, FLOW_STEP, REPLACED, TERMINAL_BAR_ID,
+    TerminalState, FLOW_STEP, NEW_TERMINAL_ID, REPLACED, TERMINAL_BAR_ID,
 };
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
@@ -113,6 +113,11 @@ impl Scene {
         let view = self.view(cx, 0);
         let held = cx.read(|cx| view.read(cx).terminal());
         held.unwrap_or_else(|| panic!("the tab holds a terminal"))
+    }
+
+    /// Whether the `+` of the shown terminal is drawn disabled.
+    fn plus_disabled(&self, cx: &mut TestAppContext) -> bool {
+        common::steps::disabled(cx, self.shell.window, NEW_TERMINAL_ID)
     }
 
     /// The bar's text as the last frame drew it.
@@ -592,4 +597,56 @@ fn close(cx: &mut TestAppContext, shell: TabsShell) {
         panic!("the shell's window: {e}");
     }
     cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn plus_opens_a_second_terminal_up_to_four(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    for _ in 0..3 {
+        assert!(!scene.plus_disabled(cx), "+ is enabled below four");
+        common::steps::click(cx, scene.shell.window, NEW_TERMINAL_ID);
+    }
+    assert_eq!(
+        scene.shell.text(cx),
+        "[Terminal · Mercury,Terminal 2 · Mercury,Terminal 3 · Mercury,Terminal 4 · Mercury*]"
+    );
+    assert_eq!(scene.fake.opens().len(), 4);
+    assert!(scene.plus_disabled(cx), "+ is disabled at four");
+    scene.shell.dispatch(cx, Action::CloseTab(scene.tab(1)));
+    assert!(!scene.plus_disabled(cx), "a slot is free again");
+    common::steps::click(cx, scene.shell.window, NEW_TERMINAL_ID);
+    assert_eq!(
+        scene.shell.text(cx),
+        "[Terminal · Mercury,Terminal 3 · Mercury,Terminal 4 · Mercury,Terminal 2 · Mercury*]",
+        "the lowest free slot"
+    );
+}
+
+#[gpui_kit::test]
+fn removing_an_agent_closes_its_terminals_and_asks_the_daemon(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_terminal(cx);
+    scene.shell.dispatch(cx, scene.opens(1));
+    let held: Vec<TerminalId> = [0, 1]
+        .into_iter()
+        .map(|slot| {
+            let view = scene.view(cx, slot);
+            cx.read(|cx| view.read(cx).terminal())
+                .unwrap_or_else(|| panic!("terminal {slot} is held"))
+        })
+        .collect();
+    scene.shell.dispatch(
+        cx,
+        Action::Event(helmsmith_protocol::event::Event {
+            seq: 2,
+            at: chrono::Utc::now(),
+            kind: helmsmith_protocol::event::EventKind::AgentClosed {
+                agent_id: scene.mercury.id,
+            },
+        }),
+    );
+    assert_eq!(scene.shell.text(cx), "");
+    let closed: Vec<TerminalId> = scene.fake.closes().into_iter().map(|(_, id)| id).collect();
+    assert_eq!(closed, held);
 }

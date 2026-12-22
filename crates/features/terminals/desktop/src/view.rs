@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui_kit::component::button::Button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -25,8 +27,8 @@ use helmsmith_desktop::model::{Action, CenterTab, Connection};
 use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
 use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, token_paint, Region};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::MAX_FRAME_BYTES;
 use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_protocol::terminal::{MAX_FRAME_BYTES, MAX_TERMINALS_PER_AGENT};
 use helmsmith_terminals_model::{
     encode_key, encode_mouse, focus_report, grid_size_for, paste_bytes, wheel_as_keys, Copied,
     GridPoint, GridSize, KeyPress, MouseAction, MouseButton as TermButton, MouseMods, Os, Palette,
@@ -74,6 +76,12 @@ const WHEEL_LINES: f32 = 3.0;
 pub const TERMINAL_BAR_ID: &str = "terminal-bar";
 /// Element id of the bar's `Use here`.
 pub const USE_HERE_ID: &str = "terminal-use-here";
+/// Element id of the bar's `+`.
+pub const NEW_TERMINAL_ID: &str = "terminal-new";
+/// The `+` button's tooltip.
+pub const NEW_TERMINAL: &str = "New terminal";
+/// The `+` button's tooltip at the cap.
+pub const AT_MOST_FOUR: &str = "An agent has at most 4 terminals.";
 
 /// Element id of agent `agent`'s terminal `slot`'s grid.
 pub fn terminal_grid_id(agent: AgentId, slot: u8) -> ElementId {
@@ -201,6 +209,8 @@ impl TerminalView {
         let subscriptions = vec![
             cx.on_focus_in(&focus, window, |this, _, _| this.focus_changed(true)),
             cx.on_focus_out(&focus, window, |this, _, _, _| this.focus_changed(false)),
+            // The `+` follows the agent's open terminal tabs.
+            cx.observe(&services.tabs, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |this, _, cx| {
                 this.connection_changed(cx)
             }),
@@ -1023,31 +1033,61 @@ impl TerminalView {
 /// The parts the view draws.
 impl TerminalView {
     /// The bar above the grid: the state's text or the notice, with `Use here` when taken over.
-    fn bar(&self, muted: gpui_kit::Hsla, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn bar(&self, muted: gpui_kit::Hsla, cx: &mut Context<Self>) -> impl IntoElement {
         let taken = self.state == TerminalState::TakenOver;
-        self.bar_text().map(|text| {
-            h_flex()
-                .id(TERMINAL_BAR_ID)
-                .test_support()
-                .aria_label(text.clone())
-                .flex_none()
-                .w_full()
-                .gap_2()
-                .items_center()
-                .px_3()
-                .py_1()
-                .text_sm()
-                .text_color(muted)
-                .child(div().flex_1().min_w_0().truncate().child(text))
-                .when(taken, |bar| {
-                    bar.child(
-                        Button::new(USE_HERE_ID)
-                            .label(USE_HERE)
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.use_here(cx))),
-                    )
+        let text = self.bar_text();
+        let next = self.next_slot(cx);
+        let (agent, services) = (self.agent, self.services.clone());
+        let new = Button::new(NEW_TERMINAL_ID)
+            .icon(IconName::Plus)
+            .ghost()
+            .xsmall()
+            .disabled(next.is_none())
+            .tooltip(if next.is_some() {
+                NEW_TERMINAL
+            } else {
+                AT_MOST_FOUR
+            })
+            .on_click(move |_, _, cx| {
+                if let Some(slot) = next {
+                    ShellDispatcher::dispatch(&services, Action::OpenTerminal { agent, slot }, cx);
+                }
+            });
+        h_flex()
+            .id(TERMINAL_BAR_ID)
+            .test_support()
+            .when_some(text.clone(), |bar, text| bar.aria_label(text))
+            .flex_none()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .px_3()
+            .py_1()
+            .text_sm()
+            .text_color(muted)
+            .child(div().flex_1().min_w_0().truncate().children(text))
+            .when(taken, |bar| {
+                bar.child(
+                    Button::new(USE_HERE_ID)
+                        .label(USE_HERE)
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.use_here(cx))),
+                )
+            })
+            .child(new)
+    }
+
+    /// The lowest slot of the agent's with no open tab, below the most an agent has.
+    fn next_slot(&self, cx: &App) -> Option<u8> {
+        let open = self.services.tabs.read(cx).tabs_of(self.agent);
+        (0..MAX_TERMINALS_PER_AGENT)
+            .filter_map(|slot| u8::try_from(slot).ok())
+            .find(|slot| {
+                !open.contains(&CenterTab::Terminal {
+                    agent: self.agent,
+                    slot: *slot,
                 })
-        })
+            })
     }
 
     /// The grid's canvas: it measures the grid as it is laid out, then paints the frame.
@@ -1127,7 +1167,7 @@ impl Render for TerminalView {
         v_flex()
             .size_full()
             .bg(surface)
-            .children(bar)
+            .child(bar)
             .children(find)
             .child(
                 div()

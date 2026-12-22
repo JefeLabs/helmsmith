@@ -12,6 +12,7 @@ pub enum AgentTool {
     Intent,
     Files,
     ChangedFiles,
+    Terminal,
 }
 
 /// How a tool is drawn: bright, or muted with the sentence that says why.
@@ -23,7 +24,12 @@ pub enum ToolLight {
 
 impl AgentTool {
     /// Every tool, in the rail's order.
-    pub const ALL: [AgentTool; 3] = [AgentTool::Intent, AgentTool::Files, AgentTool::ChangedFiles];
+    pub const ALL: [AgentTool; 4] = [
+        AgentTool::Intent,
+        AgentTool::Files,
+        AgentTool::ChangedFiles,
+        AgentTool::Terminal,
+    ];
 
     /// The rail's tooltip for a bright tool, and its panel's title.
     pub fn label(self) -> &'static str {
@@ -31,7 +37,13 @@ impl AgentTool {
             AgentTool::Intent => "Intent",
             AgentTool::Files => "Files",
             AgentTool::ChangedFiles => "Changed files",
+            AgentTool::Terminal => "Terminal",
         }
+    }
+
+    /// Whether the tool opens a center tab, not a right-dock panel.
+    pub fn opens_a_tab(self) -> bool {
+        matches!(self, AgentTool::Terminal)
     }
 }
 
