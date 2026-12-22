@@ -1041,7 +1041,7 @@ async fn each_program_s_status_lists_its_models_and_efforts() {
         .unwrap_or_else(|| panic!("agy lists no gemini-4-carbon-medium: {agy:?}"));
     assert_eq!(
         (carbon.label.as_str(), carbon.note.as_deref()),
-        ("Gemini 4 Carbon (Medium)", None)
+        ("Gemini Carbon (Medium)", None)
     );
     let flash: Vec<&str> = agy
         .models
