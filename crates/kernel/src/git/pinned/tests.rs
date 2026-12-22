@@ -516,6 +516,17 @@ fn a_listing_with_a_link_or_a_submodule_holds_a_link_and_sizes_add_up() {
     );
 }
 
+#[test]
+fn a_listing_of_too_many_files_or_cut_at_its_limit_holds_too_many_files() {
+    let entry = b"100644 blob abc      0\tf\x00";
+    let at_most = entry.repeat(FILES_MAX);
+    assert_eq!(tree_bytes(&at_most), Ok(0));
+    let one_more = entry.repeat(FILES_MAX + 1);
+    assert_eq!(tree_bytes(&one_more), Err(PinnedError::TooManyFiles));
+    let cut = vec![b'x'; usize::try_from(OUTPUT_MAX).unwrap()];
+    assert_eq!(tree_bytes(&cut), Err(PinnedError::TooManyFiles));
+}
+
 #[tokio::test]
 async fn a_tree_larger_than_the_limit_is_refused_before_checkout() {
     let pack = Pack::new();

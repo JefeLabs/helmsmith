@@ -26,6 +26,9 @@ pub const FETCH_WITHIN: Duration = Duration::from_secs(120);
 pub const TAGS_WITHIN: Duration = Duration::from_secs(30);
 /// The most tags [`remote_tags`] answers.
 pub const TAGS_MAX: usize = 50;
+/// The most files a pack's commit may hold: a tree of many empty files
+/// passes every size check.
+pub const FILES_MAX: usize = 10_000;
 
 /// How often the folder a fetch writes into is measured while git runs.
 const WATCH_EVERY: Duration = Duration::from_millis(100);
@@ -77,6 +80,9 @@ pub enum PinnedError {
     /// The commit's files, or what git received, are over the limit.
     #[error("the commit is larger than its limit")]
     TooLarge,
+    /// The commit holds more than [`FILES_MAX`] files.
+    #[error("the commit holds too many files")]
+    TooManyFiles,
 }
 
 /// A git command with none of the person's configuration, its home `home`
@@ -345,14 +351,22 @@ fn folder_bytes(folder: &Path) -> u64 {
 /// # Errors
 ///
 /// [`PinnedError::HoldsLink`] when it names a symbolic link (`120000`) or a
-/// submodule (`160000`), or was cut at its limit (what was cut is not
-/// known); `Git { code: None }` for an entry whose size cannot be read.
+/// submodule (`160000`); [`PinnedError::TooManyFiles`] when it lists more
+/// than [`FILES_MAX`] files, or was cut at its limit; `Git { code: None }`
+/// for an entry whose size cannot be read.
 fn tree_bytes(listing: &[u8]) -> Result<u64, PinnedError> {
     if listing.len() as u64 >= OUTPUT_MAX {
-        return Err(PinnedError::HoldsLink);
+        return Err(PinnedError::TooManyFiles);
     }
     let mut total = 0_u64;
-    for entry in listing.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+    for (at, entry) in listing
+        .split(|&b| b == 0)
+        .filter(|e| !e.is_empty())
+        .enumerate()
+    {
+        if at >= FILES_MAX {
+            return Err(PinnedError::TooManyFiles);
+        }
         if entry.starts_with(b"120000 ") || entry.starts_with(b"160000 ") {
             return Err(PinnedError::HoldsLink);
         }

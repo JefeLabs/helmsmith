@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Utc;
-use helmsmith_kernel::git::{self, fetch_pinned, remote_tags, PinnedError, TAGS_WITHIN};
+use helmsmith_kernel::git::{self, fetch_pinned, remote_tags, PinnedError, FILES_MAX, TAGS_WITHIN};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::skill_packs::{
     address_host, check_address, is_commit, is_pack_name, FetchAnswer, FetchSkillPacksRequest,
@@ -273,6 +273,7 @@ fn fetch_failure(pin: &SkillPackPin, e: &PinnedError, within: Duration, max_byte
         }
         PinnedError::HoldsLink => holds_link(pack),
         PinnedError::TooLarge => too_large(pack, max_bytes),
+        PinnedError::TooManyFiles => format!("{pack} holds more than {FILES_MAX} files."),
         PinnedError::Refused(_) => format!("Could not fetch {pack}: its pin was refused."),
     }
 }
