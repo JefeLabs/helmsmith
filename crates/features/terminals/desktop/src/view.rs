@@ -490,6 +490,9 @@ impl TerminalView {
     fn hold(&mut self, pipe: TerminalPipe, cx: &mut Context<Self>) {
         self.generation += 1;
         self.retries = 0;
+        // A synchronized update's timer belongs to the socket before: the new one's screen is
+        // reset by its replay, and arms its own.
+        self.sync_timer = None;
         let generation = self.generation;
         let TerminalPipe { mut events, input } = pipe;
         let (queue, mut sent) = unbounded::<Sent>();
