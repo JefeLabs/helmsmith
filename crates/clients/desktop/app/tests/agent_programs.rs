@@ -638,7 +638,7 @@ fn agys_model_menu_names_its_default_and_it_has_a_note_and_no_effort(cx: &mut Te
     let part = |part| program_part_id(AgentProgram::Agy, part);
     assert_eq!(
         label_of(cx, window, part(ProgramPart::Model)).as_deref(),
-        Some("Default (Gemini 4 Carbon (Medium))")
+        Some("Default (Gemini Carbon (Medium))")
     );
     assert_eq!(
         label_of(cx, window, part(ProgramPart::ModelNote)).as_deref(),
@@ -648,7 +648,7 @@ fn agys_model_menu_names_its_default_and_it_has_a_note_and_no_effort(cx: &mut Te
     click(cx, window, part(ProgramPart::Model));
     assert_eq!(
         menu_entry(cx, window, model_item_id(AgentProgram::Agy, 2)),
-        Some(("Gemini 4 Carbon (High)".into(), false))
+        Some(("Gemini Carbon (High)".into(), false))
     );
 }
 

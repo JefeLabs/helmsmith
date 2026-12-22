@@ -5073,8 +5073,8 @@ The three:
 agy's manifest also names the sign-in variables `AGY_ADC_AUTH`,
 `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`, and no folder (agy keeps its
 login in the keyring); the default model `gemini-4-carbon-medium`;
-`modes = ["agent"]`; its 24 models under agy's own names (such as
-`gemini-4-carbon-medium`, "Gemini 4 Carbon (Medium)"), and no `efforts`,
+`modes = ["agent"]`; its 23 models under agy's own names (such as
+`gemini-4-carbon-medium`, "Gemini Carbon (Medium)"), and no `efforts`,
 since agy has no thinking levels; `plan_windows = "own_run"`, with
 `plan_windows_args = ["-p", "/usage"]`; and
 `fixed_env = { AGY_CLI_DISABLE_AUTO_UPDATE = "true" }`. Codex's names

@@ -1452,7 +1452,7 @@ mod tests {
     fn a_model_is_the_agent_role_s_model_name() {
         for ok in [
             "opus",
-            "gemini-3.8-flash-medium",
+            "gemini-4-carbon-low",
             "claude-sonnet-5-5[1m]",
             "a/b:c@d.e_f",
         ] {

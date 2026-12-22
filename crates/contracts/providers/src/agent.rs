@@ -171,11 +171,12 @@ pub enum HarnessEvent {
     /// before the run's `TurnCompleted`. Internal: it is never stored or
     /// published.
     Stopped,
-    /// The program refused one of the turn's own options as unknown: the
-    /// program hold does not count it, unless the run began before it (text
-    /// or a tool use first), which then reads as any run's. Just before the
-    /// run's `Failed`, whose message is then the daemon's sentence. Internal:
-    /// it is never stored or published.
+    /// The program refused one of the turn's own options as unknown (one of
+    /// Claude Code's flags, or a model agy does not know): the program hold
+    /// does not count it, unless the run began before it (text or a tool use
+    /// first), which then reads as any run's. Just before the run's `Failed`
+    /// or, for agy, its error result, whose text is then the daemon's
+    /// sentence. Internal: it is never stored or published.
     OptionRefused,
     /// The program called a tool whose input gives no part (a call that
     /// makes no card, such as a tool search or a Plan turn's call of its

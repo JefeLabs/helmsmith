@@ -2738,16 +2738,13 @@ async fn a_model_that_is_not_a_model_name_is_refused_and_nothing_is_stored() {
     // A model name in every program is stored.
     let body = json!({"queue_limit": null, "programs": {
         "claude_code": {"model": "claude-sonnet-5-5[1m]"},
-        "agy": {"model": "gemini-3.8-flash-medium"},
+        "agy": {"model": "gemini-4-carbon-low"},
         "codex": {"model": "example-model"}}});
     let (status, answer) = fx
         .call(Method::PUT, "/v1/settings/agent-defaults", Some(body))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        answer["programs"]["agy"]["model"],
-        "gemini-3.8-flash-medium"
-    );
+    assert_eq!(answer["programs"]["agy"]["model"], "gemini-4-carbon-low");
 
     // Each program's model is checked, not Codex's alone, and a body that
     // is refused changes nothing of what the one before it stored.

@@ -52,6 +52,14 @@
 #   FAKE_AGY_USAGE_LOG       each `-p /usage` run appends "$*", one line
 #   FAKE_AGY_REFUSE_GEMINI_DIR  with --gemini_dir in argv: an agy that does not know
 #                            the flag (an error on stderr, exit 1)
+#   FAKE_AGY_REFUSE_MODEL    a turn given `--model` with this value is refused as agy
+#                            refuses a model it does not know, before any turn:
+#                            one `result` line with no conversation, the error on
+#                            stderr, exit 1, and stdin never read. Its arguments, its
+#                            folder and its environment's names are still recorded
+#   FAKE_AGY_REFUSE_MODEL_WORDS  a file: that refusal prints it on stderr, and nothing on
+#                            stdout, in place of the two lines above (a refusal on
+#                            stderr alone)
 #   FAKE_AGY_LOG_LINE        a line every run given --log-file writes there before
 #                            its made-up one (the real agy's log has lines a reader
 #                            could mistake for a reading)
@@ -72,6 +80,7 @@ fi
 log_file=""
 schema_file=""
 prompt=""
+model=""
 has_gemini_dir=""
 previous=""
 for a in "$@"; do
@@ -79,6 +88,7 @@ for a in "$@"; do
     --log-file) log_file="$a" ;;
     --json-schema) schema_file="$a" ;;
     -p) prompt="$a" ;;
+    --model) model="$a" ;;
   esac
   if [ "$a" = "--gemini_dir" ]; then has_gemini_dir=1; fi
   previous="$a"
@@ -165,6 +175,17 @@ if [ -n "$FAKE_AGY_ARGS_FILE" ]; then
 fi
 if [ -n "$FAKE_AGY_CWD_FILE" ]; then
   pwd -P > "$FAKE_AGY_CWD_FILE"
+fi
+if [ -n "$FAKE_AGY_REFUSE_MODEL" ] && [ "$model" = "$FAKE_AGY_REFUSE_MODEL" ] && [ -n "$FAKE_AGY_REFUSE_MODEL_WORDS" ]; then
+  cat "$FAKE_AGY_REFUSE_MODEL_WORDS" >&2
+  exit 1
+fi
+if [ -n "$FAKE_AGY_REFUSE_MODEL" ] && [ "$model" = "$FAKE_AGY_REFUSE_MODEL" ]; then
+  # agy's words, the model's name in them; its list of models is cut to one.
+  refused="invalid model selection (--model \\\"$model\\\" --effort \\\"\\\"): model $model is not recognized as a known model or custom model in settings"
+  printf '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"%s\\nAvailable models:\\n  Gemini Carbon (Medium)","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}}\n' "$refused"
+  printf 'error: invalid model selection (--model "%s" --effort ""): model %s is not recognized as a known model or custom model in settings\n' "$model" "$model" >&2
+  exit 1
 fi
 if [ -n "$FAKE_AGY_STDIN_FILE" ]; then
   cat > "$FAKE_AGY_STDIN_FILE"
