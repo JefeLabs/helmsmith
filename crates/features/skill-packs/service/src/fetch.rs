@@ -123,12 +123,14 @@ impl SkillPacksService {
         }
         let checkout = pack_dir.join(format!("{IN_PROGRESS}{}", uuid::Uuid::new_v4()));
         let within = self.inner.fetch_within;
+        let max_bytes = self.inner.max_bytes;
         if let Err(e) = fetch_pinned(
             &checkout,
             &pin.address,
             &pin.commit,
             self.inner.rule,
             within,
+            max_bytes,
         )
         .await
         {
@@ -137,9 +139,8 @@ impl SkillPacksService {
                 _ => None,
             };
             tracing::warn!(pack = %pack, code, "a skill pack's fetch failed");
-            return Err(fetch_failure(pin, &e, within));
+            return Err(fetch_failure(pin, &e, within, max_bytes));
         }
-        let max_bytes = self.inner.max_bytes;
         let checked = {
             let checkout = checkout.clone();
             let pack = pack.clone();
@@ -242,7 +243,7 @@ fn host_of(address: &str) -> &str {
 }
 
 /// The sentence of a fetch that failed.
-fn fetch_failure(pin: &SkillPackPin, e: &PinnedError, within: Duration) -> String {
+fn fetch_failure(pin: &SkillPackPin, e: &PinnedError, within: Duration, max_bytes: u64) -> String {
     let pack = &pin.pack;
     let host = host_of(&pin.address);
     match e {
@@ -260,12 +261,17 @@ fn fetch_failure(pin: &SkillPackPin, e: &PinnedError, within: Duration) -> Strin
             format!("{pack} at {short} is not the commit asked for.")
         }
         PinnedError::HoldsLink => holds_link(pack),
+        PinnedError::TooLarge => too_large(pack, max_bytes),
         PinnedError::Refused(_) => format!("Could not fetch {pack}: its pin was refused."),
     }
 }
 
 fn holds_link(pack: &str) -> String {
     format!("{pack} holds a link, which a skill pack may not.")
+}
+
+fn too_large(pack: &str, max_bytes: u64) -> String {
+    format!("{pack} is larger than {}.", spoken_bytes(max_bytes))
 }
 
 fn not_kept(pack: &str) -> String {
@@ -300,17 +306,24 @@ fn spoken_bytes(bytes: u64) -> String {
     }
 }
 
-/// Checks a checkout before it is put in place: no link anywhere in it (no
-/// link is followed), at most `max_bytes` with its `.git`, and a plugin
-/// manifest at its top that names `pack`. Then removes its `.git`.
+/// The most of a plugin manifest that is read; a longer one is not a
+/// manifest a pack may have.
+const MANIFEST_MAX: u64 = 64 * 1024;
+
+/// Checks a checkout before it is put in place, in this order: no link
+/// anywhere in it (no link is followed), at most `max_bytes` with its `.git`,
+/// and then a plugin manifest at its top, read up to [`MANIFEST_MAX`], that
+/// names `pack`. Then removes its `.git`.
 fn check_checkout(checkout: &Path, pack: &str, max_bytes: u64) -> Result<(), String> {
     let mut bytes = 0_u64;
     if !walk(checkout, &mut bytes) {
         return Err(holds_link(pack));
     }
+    if bytes > max_bytes {
+        return Err(too_large(pack, max_bytes));
+    }
     let manifest = checkout.join(".claude-plugin").join("plugin.json");
-    let named = std::fs::read(&manifest)
-        .ok()
+    let named = read_at_most(&manifest, MANIFEST_MAX)
         .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
         .is_some_and(|value| value.get("name").and_then(|n| n.as_str()) == Some(pack));
     if !named {
@@ -318,13 +331,20 @@ fn check_checkout(checkout: &Path, pack: &str, max_bytes: u64) -> Result<(), Str
             "No plugin named {pack} at the top of its repository."
         ));
     }
-    if bytes > max_bytes {
-        return Err(format!(
-            "{pack} is larger than {}.",
-            spoken_bytes(max_bytes)
-        ));
-    }
     std::fs::remove_dir_all(checkout.join(".git")).map_err(|_| not_kept(pack))
+}
+
+/// The whole of `file` when it holds at most `max` bytes; `None` when it is
+/// longer or cannot be read.
+fn read_at_most(file: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut text = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(max + 1)
+        .read_to_end(&mut text)
+        .ok()?;
+    (text.len() as u64 <= max).then_some(text)
 }
 
 /// Adds the size of every file under `folder` to `bytes`; false at the first

@@ -6,6 +6,9 @@ use tempfile::TempDir;
 use super::*;
 use crate::git::tests::script;
 
+/// A limit no test's pack comes near.
+const BIG: u64 = 64 * 1024 * 1024;
+
 /// git for a test's own setup, with none of the runner's configuration.
 fn setup_git(cwd: &Path, args: &[&str]) -> String {
     let out = StdCommand::new("git")
@@ -159,6 +162,7 @@ async fn fetches_the_pinned_commit_and_nothing_of_the_person_s_configuration() {
             &commit,
             AddressRule::AlsoFile,
             FETCH_WITHIN,
+            BIG,
         ),
     )
     .await;
@@ -189,6 +193,7 @@ async fn inherited_git_variables_do_not_reach_the_fetch() {
             &commit,
             AddressRule::HttpsOnly,
             FETCH_WITHIN,
+            BIG,
         ),
     )
     .await;
@@ -203,6 +208,7 @@ async fn inherited_git_variables_do_not_reach_the_fetch() {
             &commit,
             AddressRule::HttpsOnly,
             FETCH_WITHIN,
+            BIG,
         ),
     )
     .await;
@@ -294,7 +300,15 @@ async fn refuses_a_bad_address_or_commit_before_git_runs() {
     with_git_program(git, async {
         for bad in ["-uhttps://x", "ssh://git.example/shop", "https://u@h/a"] {
             assert_eq!(
-                fetch_pinned(&into, bad, &commit, AddressRule::HttpsOnly, FETCH_WITHIN).await,
+                fetch_pinned(
+                    &into,
+                    bad,
+                    &commit,
+                    AddressRule::HttpsOnly,
+                    FETCH_WITHIN,
+                    BIG
+                )
+                .await,
                 Err(PinnedError::Refused(ADDRESS_REFUSED)),
                 "{bad}"
             );
@@ -306,13 +320,21 @@ async fn refuses_a_bad_address_or_commit_before_git_runs() {
         }
         for bad in ["A".repeat(40), "a".repeat(39), "--upload-pack=x".to_owned()] {
             assert_eq!(
-                fetch_pinned(&into, good, &bad, AddressRule::HttpsOnly, FETCH_WITHIN).await,
+                fetch_pinned(&into, good, &bad, AddressRule::HttpsOnly, FETCH_WITHIN, BIG).await,
                 Err(PinnedError::Refused(NOT_A_COMMIT))
             );
         }
         std::fs::create_dir_all(&into).unwrap();
         assert!(matches!(
-            fetch_pinned(&into, good, &commit, AddressRule::HttpsOnly, FETCH_WITHIN).await,
+            fetch_pinned(
+                &into,
+                good,
+                &commit,
+                AddressRule::HttpsOnly,
+                FETCH_WITHIN,
+                BIG
+            )
+            .await,
             Err(PinnedError::Refused(_))
         ));
     })
@@ -333,6 +355,7 @@ async fn a_commit_the_remote_does_not_have_is_a_git_failure_and_leaves_no_folder
         &"b".repeat(40),
         AddressRule::AlsoFile,
         FETCH_WITHIN,
+        BIG,
     )
     .await;
     assert!(
@@ -388,6 +411,7 @@ async fn a_pack_holding_a_link_is_refused_before_checkout() {
         &commit,
         AddressRule::AlsoFile,
         FETCH_WITHIN,
+        BIG,
     )
     .await;
     assert_eq!(fetched, Err(PinnedError::HoldsLink));
@@ -417,6 +441,7 @@ async fn a_head_that_is_not_the_commit_is_not_that_commit() {
             &commit,
             AddressRule::AlsoFile,
             FETCH_WITHIN,
+            BIG,
         ),
     )
     .await;
@@ -459,8 +484,82 @@ fn a_tag_a_pin_cannot_take_is_dropped_and_versions_sort_by_number() {
 }
 
 #[test]
-fn a_listing_with_a_link_or_a_submodule_holds_a_link() {
-    assert!(holds_link(b"100644 blob abc\ta\x00120000 blob def\tb\x00"));
-    assert!(holds_link(b"160000 commit abc\tsub\x00"));
-    assert!(!holds_link(b"100644 blob abc\ta\x00100755 blob def\tb\x00"));
+fn a_listing_with_a_link_or_a_submodule_holds_a_link_and_sizes_add_up() {
+    assert_eq!(
+        tree_bytes(b"100644 blob abc     12\ta\x00120000 blob def      3\tb\x00"),
+        Err(PinnedError::HoldsLink)
+    );
+    assert_eq!(
+        tree_bytes(b"160000 commit abc       -\tsub\x00"),
+        Err(PinnedError::HoldsLink)
+    );
+    assert_eq!(
+        tree_bytes(b"100644 blob abc     12\ta\x00100755 blob def    300\tb\x00"),
+        Ok(312)
+    );
+}
+
+#[tokio::test]
+async fn a_tree_larger_than_the_limit_is_refused_before_checkout() {
+    let pack = Pack::new();
+    std::fs::write(pack.work.join("big.bin"), vec![7_u8; 16 * 1024]).unwrap();
+    let commit = pack.commit("big");
+    let address = pack.publish();
+    let log = pack.tmp.path().join("checkouts");
+    let git = pack.tmp.path().join("noting-git");
+    script(
+        &git,
+        &format!(
+            "for a in \"$@\"; do [ \"$a\" = checkout ] && echo checkout >> '{}'; done\nexec git \"$@\"",
+            log.display()
+        ),
+    );
+    let into = pack.fetch_folder();
+    parent_made(&into);
+    let fetched = with_git_program(
+        git,
+        fetch_pinned(
+            &into,
+            &address,
+            &commit,
+            AddressRule::AlsoFile,
+            FETCH_WITHIN,
+            8 * 1024,
+        ),
+    )
+    .await;
+    assert_eq!(fetched, Err(PinnedError::TooLarge));
+    assert!(!log.exists(), "git checked the commit out");
+    assert!(!into.exists());
+}
+
+#[tokio::test]
+async fn a_fetch_that_receives_more_than_the_limit_is_stopped() {
+    let pack = Pack::new();
+    let commit = pack.commit("first");
+    let address = pack.publish();
+    // For a fetch, a stand-in that writes 1 MiB where it runs and then waits.
+    let git = pack.tmp.path().join("flooding-git");
+    script(
+        &git,
+        "for a in \"$@\"; do\n  if [ \"$a\" = fetch ]; then head -c 1048576 /dev/zero > flood; sleep 30; exit 0; fi\n\
+         done\nexec git \"$@\"",
+    );
+    let into = pack.fetch_folder();
+    parent_made(&into);
+    // Without the measuring, the stand-in's wait would end in `TimedOut`.
+    let fetched = with_git_program(
+        git,
+        fetch_pinned(
+            &into,
+            &address,
+            &commit,
+            AddressRule::AlsoFile,
+            Duration::from_secs(60),
+            64 * 1024,
+        ),
+    )
+    .await;
+    assert_eq!(fetched, Err(PinnedError::TooLarge));
+    assert!(!into.exists());
 }

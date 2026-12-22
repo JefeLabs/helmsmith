@@ -25,6 +25,9 @@ pub const TAGS_WITHIN: Duration = Duration::from_secs(30);
 /// The most tags [`remote_tags`] answers.
 pub const TAGS_MAX: usize = 50;
 
+/// How often the folder a fetch writes into is measured while git runs.
+const WATCH_EVERY: Duration = Duration::from_millis(100);
+
 /// The refusal of a commit that is not a full commit id.
 pub const NOT_A_COMMIT: &str = "not a commit id";
 
@@ -61,6 +64,9 @@ pub enum PinnedError {
     /// The commit holds a symbolic link or a submodule.
     #[error("the commit holds a link or a submodule")]
     HoldsLink,
+    /// The commit's files, or what git received, are over the limit.
+    #[error("the commit is larger than its limit")]
+    TooLarge,
 }
 
 /// A git command with none of the person's configuration: see the module's
@@ -125,10 +131,12 @@ fn template_of(into: &Path) -> PathBuf {
 }
 
 /// Fetches `commit` from `address` into the new folder `into`, checks it out
-/// and checks that `HEAD` is that commit, all within `within`. The commit's
-/// tree is read before any file is written: a link or a submodule refuses
-/// it, and the checkout writes any link as a plain file all the same. On any
-/// failure `into` is removed.
+/// and checks that `HEAD` is that commit, all within `within`. While git
+/// fetches, `into` is measured, and git is stopped once it holds more than
+/// `max_bytes`. The commit's tree is read before any file is written: a link
+/// or a submodule refuses it, and so do files that add up to more than
+/// `max_bytes`; the checkout writes any link as a plain file all the same. On
+/// any failure `into` is removed.
 ///
 /// # Errors
 ///
@@ -141,6 +149,7 @@ pub async fn fetch_pinned(
     commit: &str,
     rule: AddressRule,
     within: Duration,
+    max_bytes: u64,
 ) -> Result<(), PinnedError> {
     let deadline = Instant::now() + within;
     check_address(address, rule).map_err(PinnedError::Refused)?;
@@ -162,7 +171,15 @@ pub async fn fetch_pinned(
     let template_arg = format!("--template={}", template.display());
     let init = pinned_command(parent, &["init", "--quiet", &template_arg, into_text], rule);
     let fetched = match run_pinned(init, deadline).await {
-        Ok(_) => checkout_pinned(into, address, commit, rule, deadline).await,
+        Ok(_) => {
+            let pin = Pin {
+                address,
+                commit,
+                rule,
+                max_bytes,
+            };
+            checkout_pinned(into, &pin, deadline).await
+        }
         Err(e) => Err(e),
     };
     let _ = tokio::fs::remove_dir(&template).await;
@@ -176,14 +193,22 @@ pub async fn fetch_pinned(
     fetched
 }
 
-/// The steps of [`fetch_pinned`] inside the repository it made.
-async fn checkout_pinned(
-    into: &Path,
-    address: &str,
-    commit: &str,
+/// What [`fetch_pinned`] fetches, and its limit.
+struct Pin<'a> {
+    address: &'a str,
+    commit: &'a str,
     rule: AddressRule,
-    deadline: Instant,
-) -> Result<(), PinnedError> {
+    max_bytes: u64,
+}
+
+/// The steps of [`fetch_pinned`] inside the repository it made.
+async fn checkout_pinned(into: &Path, pin: &Pin<'_>, deadline: Instant) -> Result<(), PinnedError> {
+    let Pin {
+        address,
+        commit,
+        rule,
+        max_bytes,
+    } = *pin;
     let fetch = [
         "fetch",
         "--quiet",
@@ -194,11 +219,12 @@ async fn checkout_pinned(
         address,
         commit,
     ];
-    run_pinned(pinned_command(into, &fetch, rule), deadline).await?;
-    let tree = ["ls-tree", "-r", "-z", "FETCH_HEAD"];
+    let fetching = pinned_command(into, &fetch, rule);
+    run_watched(fetching, deadline, into, max_bytes).await?;
+    let tree = ["ls-tree", "-r", "-l", "-z", "FETCH_HEAD"];
     let listed = run_pinned(pinned_command(into, &tree, rule), deadline).await?;
-    if holds_link(&listed.stdout) {
-        return Err(PinnedError::HoldsLink);
+    if tree_bytes(&listed.stdout)? > max_bytes {
+        return Err(PinnedError::TooLarge);
     }
     let checkout = [
         "-c",
@@ -218,16 +244,78 @@ async fn checkout_pinned(
     Ok(())
 }
 
-/// Whether `ls-tree -r -z` output names a symbolic link (`120000`) or a
-/// submodule (`160000`). Output cut at its limit counts as holding one, since
-/// what was cut is not known.
-fn holds_link(listing: &[u8]) -> bool {
-    if listing.len() as u64 >= OUTPUT_MAX {
-        return true;
+/// [`run_pinned`], measuring `folder` meanwhile: once it holds more than
+/// `max_bytes`, git is stopped with what it started (dropping the run kills
+/// its process group) and the answer is [`PinnedError::TooLarge`].
+async fn run_watched(
+    cmd: Command,
+    deadline: Instant,
+    folder: &Path,
+    max_bytes: u64,
+) -> Result<Ran, PinnedError> {
+    let run = run_pinned(cmd, deadline);
+    tokio::pin!(run);
+    let mut every = tokio::time::interval(WATCH_EVERY);
+    loop {
+        tokio::select! {
+            ran = &mut run => return ran,
+            _ = every.tick() => {
+                let measured = folder.to_owned();
+                let bytes = tokio::task::spawn_blocking(move || folder_bytes(&measured))
+                    .await
+                    .unwrap_or(0);
+                if bytes > max_bytes {
+                    return Err(PinnedError::TooLarge);
+                }
+            }
+        }
     }
-    listing
-        .split(|&b| b == 0)
-        .any(|entry| entry.starts_with(b"120000 ") || entry.starts_with(b"160000 "))
+}
+
+/// The size of every file under `folder`, read with `symlink_metadata` only:
+/// a link counts as itself and is never followed.
+fn folder_bytes(folder: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match std::fs::symlink_metadata(entry.path()) {
+            Ok(meta) if meta.is_dir() => folder_bytes(&entry.path()),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
+        })
+        .fold(0, u64::saturating_add)
+}
+
+/// The total size of the files `ls-tree -r -l -z` lists.
+///
+/// # Errors
+///
+/// [`PinnedError::HoldsLink`] when it names a symbolic link (`120000`) or a
+/// submodule (`160000`), or was cut at its limit (what was cut is not
+/// known); `Git { code: None }` for an entry whose size cannot be read.
+fn tree_bytes(listing: &[u8]) -> Result<u64, PinnedError> {
+    if listing.len() as u64 >= OUTPUT_MAX {
+        return Err(PinnedError::HoldsLink);
+    }
+    let mut total = 0_u64;
+    for entry in listing.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+        if entry.starts_with(b"120000 ") || entry.starts_with(b"160000 ") {
+            return Err(PinnedError::HoldsLink);
+        }
+        // `<mode> <type> <object> <size>\t<path>`, the size padded with spaces.
+        let head = entry.split(|&b| b == b'\t').next().unwrap_or_default();
+        let size = head
+            .split(u8::is_ascii_whitespace)
+            .filter(|field| !field.is_empty())
+            .nth(3)
+            .and_then(|field| std::str::from_utf8(field).ok())
+            .and_then(|field| field.parse::<u64>().ok())
+            .ok_or(PinnedError::Git { code: None })?;
+        total = total.saturating_add(size);
+    }
+    Ok(total)
 }
 
 /// Reads the tags at `address`: each tag a pin can take (a version label

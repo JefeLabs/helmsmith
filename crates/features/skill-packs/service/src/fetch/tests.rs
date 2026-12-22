@@ -574,6 +574,41 @@ fn a_checkout_holding_a_link_is_refused_by_the_walk_too() {
     );
 }
 
+/// A checkout made by hand whose manifest names `shop-pack` and is padded to
+/// 128 KiB.
+fn padded_checkout(tmp: &Path) -> PathBuf {
+    let checkout = tmp.join(".fetch-2");
+    std::fs::create_dir_all(checkout.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(checkout.join(".git")).unwrap();
+    let padding = " ".repeat(128 * 1024);
+    std::fs::write(
+        checkout.join(".claude-plugin/plugin.json"),
+        format!(r#"{{"name":"shop-pack"{padding}}}"#),
+    )
+    .unwrap();
+    checkout
+}
+
+#[test]
+fn the_size_is_checked_before_the_manifest_is_read() {
+    let tmp = TempDir::new().unwrap();
+    let checkout = padded_checkout(tmp.path());
+    assert_eq!(
+        super::check_checkout(&checkout, "shop-pack", 16 * 1024),
+        Err("shop-pack is larger than 16 KiB.".to_owned())
+    );
+}
+
+#[test]
+fn a_manifest_longer_than_its_limit_is_not_read() {
+    let tmp = TempDir::new().unwrap();
+    let checkout = padded_checkout(tmp.path());
+    assert_eq!(
+        super::check_checkout(&checkout, "shop-pack", MAX_PACK_BYTES),
+        Err("No plugin named shop-pack at the top of its repository.".to_owned())
+    );
+}
+
 #[tokio::test]
 async fn tags_are_read_in_a_scratch_folder_that_is_removed_and_a_failure_names_the_host_only() {
     let fx = Fx::new("shop-pack").await;
