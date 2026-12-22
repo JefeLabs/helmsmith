@@ -3,6 +3,7 @@
 //! feed with a waiting batch for each subscription.
 
 pub mod feeds;
+pub mod own;
 pub mod query;
 pub mod routes;
 pub mod service;

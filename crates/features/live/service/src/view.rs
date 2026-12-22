@@ -32,6 +32,9 @@ pub struct View {
     feed: FeedHandle,
     state: Mutex<ViewState>,
     stop: CancellationToken,
+    /// The test hook that holds the task back; kept even when unused, so the
+    /// task's end of it stays open.
+    #[cfg_attr(not(feature = "test-util"), allow(dead_code))]
     held_back: watch::Sender<bool>,
 }
 
