@@ -111,7 +111,12 @@ impl Figures {
         match &event.kind {
             EventKind::AgentCreated(a) | EventKind::AgentUpdated(a) => {
                 if let Some(agents) = &mut self.agents {
-                    agents.insert(a.id, a.state);
+                    // A closed agent's late update never counts it again.
+                    if a.closed_at.is_some() {
+                        agents.remove(&a.id);
+                    } else {
+                        agents.insert(a.id, a.state);
+                    }
                 }
             }
             EventKind::AgentClosed { agent_id } => {

@@ -409,9 +409,28 @@ async fn own_agent_s_fields_are_what_the_agents_route_serves() {
     let LiveServerFrame::Reset(reset) = next_frame(&mut client).await else {
         panic!("no reset");
     };
-    let LiveData::Rows(rows) = reset.data else {
+    let LiveData::Rows(mut rows) = reset.data else {
         panic!("not rows");
     };
+    assert_eq!(rows.len(), 2);
+    // A row the bus brings is held against the route too.
+    let repo = fx.get("/v1/repos").await[0]["id"].clone();
+    let (status, third) = fx
+        .call(
+            Method::POST,
+            "/v1/agents",
+            Some(json!({"repo_id": repo, "isolation": "folder"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{third}");
+    loop {
+        if let LiveServerFrame::Batch(batch) = next_frame(&mut client).await {
+            if let Some(row) = batch.rows.iter().find(|r| r[0] == third["id"]) {
+                rows.push(row.clone());
+                break;
+            }
+        }
+    }
     let listed = fx.get("/v1/agents").await;
     let listed: BTreeMap<String, Value> = listed
         .as_array()
@@ -419,7 +438,7 @@ async fn own_agent_s_fields_are_what_the_agents_route_serves() {
         .iter()
         .map(|a| (a["id"].as_str().unwrap_or_default().to_string(), a.clone()))
         .collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     let home = fx.tmp.path().to_string_lossy().into_owned();
     for row in &rows {
         let agent = &listed[row[0].as_str().unwrap_or_default()];
@@ -493,6 +512,7 @@ async fn own_runtime_s_figures_are_what_the_routes_serve() {
     let agents = agents.as_array().cloned().unwrap_or_default();
     let count = |state: &str| agents.iter().filter(|a| a["state"] == json!(state)).count() as f64;
     assert_eq!(figure("agents_idle"), Some(count("idle")));
+    assert_eq!(figure("agents_idle"), Some(1.0));
     assert_eq!(figure("agents_blocked"), Some(count("blocked")));
     assert_eq!(figure("agents_blocked"), Some(1.0));
     let queued = fx.get("/v1/intents?state=queued").await;

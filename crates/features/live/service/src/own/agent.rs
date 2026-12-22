@@ -175,6 +175,12 @@ impl Source for AgentSource {
             };
             match got {
                 Ok(event) => match event.kind {
+                    // A closed agent's late update never brings it back.
+                    EventKind::AgentCreated(a) | EventKind::AgentUpdated(a)
+                        if a.closed_at.is_some() =>
+                    {
+                        out.send(FeedUpdate::Remove(vec![a.id.to_string()]));
+                    }
                     EventKind::AgentCreated(a) | EventKind::AgentUpdated(a) => {
                         out.send(FeedUpdate::Upsert(vec![row(&a)]));
                     }

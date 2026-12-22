@@ -443,6 +443,36 @@ async fn the_agent_feed_reads_the_agents_and_follows_the_bus() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_closed_agent_s_late_update_does_not_bring_it_back() {
+    let bus = EventBus::new(64);
+    let mercury = agent("Mercury", AgentState::Working);
+    let inputs = FakeInputs::with(vec![mercury.clone()], vec![]);
+    let mut rows = run(source(AGENT_ID, inputs.clone(), &bus, probe()));
+    let figures = run(source(RUNTIME_ID, inputs, &bus, probe()));
+    settle().await;
+    rows.updates();
+    bus.publish(EventKind::AgentClosed {
+        agent_id: mercury.id,
+    });
+    let mut late = mercury.clone();
+    late.state = AgentState::Idle;
+    late.closed_at = Some(late.created_at);
+    bus.publish(EventKind::AgentUpdated(late));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let FeedState::Rows(held) = rows.state() else {
+        panic!("not rows");
+    };
+    assert!(held.is_empty(), "{held:?}");
+    assert!(rows
+        .updates()
+        .iter()
+        .all(|u| matches!(u, FeedUpdate::Remove(_))));
+    let p = figures.last();
+    assert_eq!(p.values[at("agents_idle")], Some(0.0));
+    assert_eq!(p.values[at("agents_working")], Some(0.0));
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_agents_list_that_fails_pauses_and_comes_back_with_a_reset() {
     let bus = EventBus::new(64);
     let inputs = FakeInputs::with(vec![], vec![]);
