@@ -4,8 +4,10 @@
 //! own type. Each event is one `data: {json}\n\n`; nothing follows the run's
 //! last event.
 //!
-//! An event never holds a JSON `null`: an empty option is left out, a part's
-//! `null` members included. Everything open is closed before the run ends.
+//! No member of an event is a JSON `null`: an empty option is left out, a
+//! part's `null` members included (a `null` inside a list is kept as it is,
+//! which the real client takes). Everything open is closed before the run
+//! ends.
 
 use std::collections::{HashMap, HashSet};
 
@@ -376,7 +378,8 @@ fn set_metadata(event: &mut Value, ours: Value) {
 }
 
 /// Writes `event` as one SSE event, its keys sorted at every level and every
-/// `null` member left out, so its bytes are the same in every build.
+/// object's `null` members left out, so its bytes are the same in every
+/// build.
 fn push(out: &mut Vec<String>, event: Value) {
     let event = without_nulls(event);
     out.push(format!("data: {event}\n\n"));

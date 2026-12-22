@@ -312,11 +312,16 @@ async fn close_open_rows_publishes_each_row_under_one_lock() {
         closed_at[0] + 1,
         "the two closed rows come together, in order: {order:?}"
     );
+    // The close took the lock first and held it across its writes: the
+    // notice, written meanwhile, waited until both rows were out.
     let notice_at = order
         .iter()
         .position(|o| *o == notice.id)
         .expect("the notice");
-    assert!(notice_at < closed_at[0] || notice_at > closed_at[1]);
+    assert!(
+        notice_at > closed_at[1],
+        "the notice came before the close ended: {order:?}"
+    );
 }
 
 #[tokio::test]

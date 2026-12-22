@@ -19,6 +19,7 @@ type Message = {
 
 type Run = {
   messages: Message[];
+  posted: Record<string, unknown>;
   logged: unknown[][];
   finished: Array<{ outcome: string }>;
   runErrors: Array<{ message: string; code?: string }>;
@@ -28,18 +29,27 @@ type Run = {
 
 /** Runs one golden through the real client's HttpAgent, its fetch answering the golden's bytes. */
 async function run(name: string): Promise<Run> {
-  const bytes = readFileSync(golden(name));
+  return runBytes(readFileSync(golden(name), "utf8"));
+}
+
+/** Runs `bytes` as a stream through the real client's HttpAgent, the person's message `hi` before it. */
+async function runBytes(bytes: string): Promise<Run> {
   const logged: unknown[][] = [];
   const warn = console.warn;
   const error = console.error;
   console.warn = (...args: unknown[]) => logged.push(["warn", ...args]);
   console.error = (...args: unknown[]) => logged.push(["error", ...args]);
+  let posted: Record<string, unknown> = {};
   const agent = new HttpAgent({
     url: "http://127.0.0.1:1/v1/agents/a1/chat/ag-ui",
     threadId: "a1",
-    fetch: async () => new Response(bytes, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    initialMessages: [{ id: "u1", role: "user", content: "hi" }],
+    fetch: async (_url, init) => {
+      posted = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return new Response(bytes, { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
   });
-  const out: Run = { messages: [], logged, finished: [], runErrors: [], failed: [], rejected: undefined };
+  const out: Run = { messages: [], posted: {}, logged, finished: [], runErrors: [], failed: [], rejected: undefined };
   try {
     await agent.runAgent(
       { runId: "run-1" },
@@ -61,7 +71,8 @@ async function run(name: string): Promise<Run> {
     console.warn = warn;
     console.error = error;
   }
-  out.messages = agent.messages as Message[];
+  out.messages = (agent.messages as Message[]).filter((m) => m.id !== "u1");
+  out.posted = posted;
   return out;
 }
 
@@ -96,13 +107,51 @@ describe("the AG-UI goldens through the real @ag-ui/client", () => {
     expect(result?.content).toBe("test result: ok. 12 passed");
   });
 
-  it("takes a card's events inside an open text and an open thought", async () => {
+  it("takes a call's start and result inside an open text, and a call's start inside an open thought", async () => {
     const { messages, logged } = await run("ag_ui_coverage_golden.sse");
     expect(logged).toEqual([]);
-    // m5 and m6 each took a call's revision between their two deltas.
+    // m4 started and was answered between m5's deltas; m7 started between m6's.
     expect(messages.find((m) => m.id === "m5")).toMatchObject({ role: "assistant", content: "Still going." });
-    expect(messages.find((m) => m.id === "m6")).toMatchObject({ role: "reasoning", content: "Hmm, and then." });
     expect(messages.find((m) => m.id === "m4:call")?.toolCalls?.[0]?.id).toBe("m4");
+    expect(messages.find((m) => m.id === "m4:result")).toMatchObject({ role: "tool", toolCallId: "m4" });
+    expect(messages.find((m) => m.id === "m6")).toMatchObject({ role: "reasoning", content: "Hmm, and then." });
+    expect(messages.find((m) => m.id === "m7:call")?.toolCalls?.[0]?.id).toBe("m7");
+    expect(messages.find((m) => m.id === "m7:result")).toMatchObject({ role: "tool", toolCallId: "m7" });
+  });
+
+  it("takes the daemon's keep-alive comments between events", async () => {
+    const text = readFileSync(golden("ag_ui_golden.sse"), "utf8");
+    const events = text.split("\n\n").filter((e) => e !== "");
+    // After the run's start, and in the middle of the text.
+    const middle = events.findIndex((e) => e.includes('"TEXT_MESSAGE_START"')) + 1;
+    const spliced = [...events.slice(0, 1), ": keep-alive", ...events.slice(1, middle), ": keep-alive", ...events.slice(middle)];
+    const plain = await run("ag_ui_golden.sse");
+    const alive = await runBytes(`${spliced.join("\n\n")}\n\n`);
+    expect(alive.logged).toEqual([]);
+    expect(alive.failed).toEqual([]);
+    expect(alive.finished).toEqual([{ outcome: "success" }]);
+    expect(alive.messages).toEqual(plain.messages);
+  });
+
+  it("reports a broken stream, so the checks above can fail", async () => {
+    const broken =
+      'data: {"type":"RUN_STARTED","threadId":"a1","runId":"run-1"}\n\n' +
+      'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"zz","delta":"x"}\n\n' +
+      'data: {"type":"RUN_FINISHED","threadId":"a1","runId":"run-1"}\n\n';
+    const r = await runBytes(broken);
+    expect(r.rejected).toBeDefined();
+    expect(r.failed).toHaveLength(1);
+    expect(r.logged.length).toBeGreaterThan(0);
+  });
+
+  it("posts the fields the daemon reads", async () => {
+    // The route reads threadId, runId, the last message, forwardedProps and resume; the rest is ignored.
+    const { posted } = await run("ag_ui_golden.sse");
+    expect(posted.threadId).toBe("a1");
+    expect(posted.runId).toBe("run-1");
+    expect(posted.messages).toEqual([{ id: "u1", role: "user", content: "hi" }]);
+    expect(posted.forwardedProps).toEqual({});
+    expect(posted.resume ?? []).toEqual([]);
   });
 
   it("holds the text, the reasoning, the call with its result, and one activity per kind", async () => {

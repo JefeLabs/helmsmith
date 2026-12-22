@@ -139,16 +139,16 @@ fn cards_golden() -> String {
 const CARD_IDS: [&str; 10] = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10"];
 
 /// Every kind and the sequences real turns make: a text and a thought; a
-/// call in three revisions; a call's revision while a text is open and
-/// while a thought is open; a row of every other kind, of an unknown kind
-/// and of none.
+/// call in three revisions; while a text is open, a call's start and then
+/// its result; while a thought is open, another call's start, and later a
+/// revision with no event of its own; a row of every other kind, of an
+/// unknown kind and of none.
 fn coverage_golden() -> String {
     let thought = example(PartKind::Thought);
     let pending = call("pending", false, "");
     let running = call("in_progress", true, "");
     let completed = call("completed", true, "test result: ok. 12 passed");
     let later = call("in_progress", true, "");
-    let later_too = call("in_progress", true, "");
     let parts: Vec<(PartKind, Value)> = PartKind::ALL
         .into_iter()
         .filter(|kind| {
@@ -187,13 +187,15 @@ fn coverage_golden() -> String {
         tool_row("m3", 4, 0, &pending),
         tool_row("m3", 4, 1, &running),
         tool_row("m3", 4, 2, &completed),
-        // A call's revision written while a text is open, then while a
-        // thought is open.
+        // A call's revisions written while a text is open: its start, then
+        // its result.
         tool_row("m4", 5, 0, &pending),
         started("m5", LiveKind::Text),
         delta("m5", "Still "),
-        tool_row("m4", 5, 1, &later),
-        delta("m5", "going."),
+        tool_row("m4", 5, 1, &running),
+        delta("m5", "going"),
+        tool_row("m4", 5, 2, &completed),
+        delta("m5", "."),
         row(
             "m5",
             6,
@@ -203,10 +205,15 @@ fn coverage_golden() -> String {
             "Still going.",
             None,
         ),
+        // Another call's start while a thought is open, then a revision of
+        // it that gives only its Activity.
+        tool_row("m7", 8, 0, &pending),
         started("m6", LiveKind::Thought),
         delta("m6", "Hmm, "),
-        tool_row("m4", 5, 2, &later_too),
-        delta("m6", "and then."),
+        tool_row("m7", 8, 1, &running),
+        delta("m6", "and "),
+        tool_row("m7", 8, 2, &later),
+        delta("m6", "then."),
         row(
             "m6",
             7,
@@ -217,7 +224,7 @@ fn coverage_golden() -> String {
             Some(&thought),
         ),
     ];
-    for (seq, ((kind, part), id)) in (8..).zip(parts.iter().zip(CARD_IDS)) {
+    for (seq, ((kind, part), id)) in (9..).zip(parts.iter().zip(CARD_IDS)) {
         frames.push(row(
             id,
             seq,
@@ -229,7 +236,7 @@ fn coverage_golden() -> String {
         ));
     }
     frames.push(row("b1", 20, 0, Role::Tool, None, "Bash: ls", None));
-    frames.push(tool_row("m4", 5, 3, &completed));
+    frames.push(tool_row("m7", 8, 3, &completed));
     frames.push(ended("u1", TurnOutcome::Completed, None));
     encode(&mut AgUi::new(THREAD, RUN), &frames)
 }
