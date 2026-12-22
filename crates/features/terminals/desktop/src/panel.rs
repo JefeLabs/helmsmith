@@ -40,12 +40,12 @@ impl TerminalPanel {
         slot: u8,
         saved: Option<TerminalId>,
         services: ShellServices,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let view = {
             let services = services.clone();
-            cx.new(|cx| TerminalView::new(agent, slot, saved, services, cx))
+            cx.new(|cx| TerminalView::new(agent, slot, saved, services, window, cx))
         };
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),

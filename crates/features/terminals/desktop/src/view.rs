@@ -11,10 +11,10 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    canvas, div, App, Bounds, ClipboardItem, Context, ElementId, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, Window,
+    canvas, div, App, Bounds, ClipboardItem, Context, ElementId, ElementInputHandler,
+    EntityInputHandler, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TestSupportExt as _, UTF16Selection, Window,
 };
 use helmsmith_client::{ClientError, TerminalEvent, TerminalStreamError};
 use helmsmith_desktop::link::LinkError;
@@ -23,10 +23,13 @@ use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
 use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, token_paint, Region};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{Terminal, TerminalSize};
-use helmsmith_terminals_model::{grid_size_for, Copied, GridSize, Palette, Rgb, Screen};
+use helmsmith_terminals_model::{
+    encode_key, focus_report, grid_size_for, Copied, GridSize, KeyPress, Os, Palette, Rgb, Screen,
+};
 use helmsmith_theme::tokens::Appearance;
 
-use crate::grid::paint_frame;
+use crate::grid::{paint_frame, paint_marked};
+use crate::keys::{ScrollPageDown, ScrollPageUp, KEY_CONTEXT};
 use crate::link::{PipeError, TerminalCommandsOf as _, TerminalPipe};
 use crate::metrics::{cell_metrics, CellMetrics};
 
@@ -153,6 +156,8 @@ pub struct TerminalView {
     retry: Option<Task<()>>,
     retries: usize,
     sync_timer: Option<Task<()>>,
+    /// Text the input method is composing: drawn at the cursor, never sent.
+    marked: Option<String>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -165,9 +170,13 @@ impl TerminalView {
         slot: u8,
         saved: Option<TerminalId>,
         services: ShellServices,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus = cx.focus_handle();
         let subscriptions = vec![
+            cx.on_focus_in(&focus, window, |this, _, _| this.focus_changed(true)),
+            cx.on_focus_out(&focus, window, |this, _, _, _| this.focus_changed(false)),
             cx.observe(&services.connection, |this, _, cx| {
                 this.connection_changed(cx)
             }),
@@ -198,7 +207,8 @@ impl TerminalView {
             retry: None,
             retries: 0,
             sync_timer: None,
-            focus: cx.focus_handle(),
+            marked: None,
+            focus,
             _subscriptions: subscriptions,
         };
         if let Some(terminal) = saved {
@@ -633,15 +643,76 @@ impl TerminalView {
         }
     }
 
-    /// `Enter` in an ended terminal starts a new one in the same tab.
+    /// A key in the grid. `Enter` in an ended terminal starts a new one in the same tab. While
+    /// the input method composes, every key is its own. Else a key that sends bytes of its
+    /// own sends them, scrolls to the live screen and drops the selection; a key that types
+    /// text is left to the input handler.
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if matches!(self.state, TerminalState::Ended { .. }) && event.keystroke.key == "enter" {
+        let keystroke = &event.keystroke;
+        if matches!(self.state, TerminalState::Ended { .. }) && keystroke.key == "enter" {
             self.terminal = None;
             self.notice = None;
             self.set_state(TerminalState::Starting, cx);
             self.start(cx);
             cx.stop_propagation();
+            return;
         }
+        if self.marked.is_some() {
+            return;
+        }
+        let press = KeyPress {
+            key: &keystroke.key,
+            key_char: keystroke.key_char.as_deref(),
+            ctrl: keystroke.modifiers.control,
+            alt: keystroke.modifiers.alt,
+            shift: keystroke.modifiers.shift,
+            platform: keystroke.modifiers.platform,
+        };
+        let os = if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else {
+            Os::Other
+        };
+        if let Some(bytes) = encode_key(&press, self.screen.mode(), os) {
+            self.typed(bytes, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Sends what the person typed: the view goes back to the live screen and the selection
+    /// goes.
+    fn typed(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        self.write(bytes);
+        self.screen.scroll_to_bottom();
+        self.screen.clear_selection();
+        cx.notify();
+    }
+
+    /// The grid took or lost the keyboard: told to a program that asked.
+    fn focus_changed(&mut self, focused: bool) {
+        if let Some(report) = focus_report(focused, self.screen.mode()) {
+            self.write(report);
+        }
+    }
+
+    /// Scrolls the scrollback by a screen less one line: up when `up`.
+    fn page(&mut self, up: bool, cx: &mut Context<Self>) {
+        let rows = i32::from(self.screen.frame().size.rows.saturating_sub(1).max(1));
+        self.screen.scroll_lines(if up { -rows } else { rows });
+        cx.notify();
+    }
+
+    /// The cursor's cell within the grid at `origin`.
+    fn cursor_bounds(&self, origin: gpui_kit::Point<Pixels>) -> Option<Bounds<Pixels>> {
+        let metrics = self.metrics?;
+        let cursor = self.screen.frame().cursor?;
+        Some(Bounds::new(
+            gpui_kit::point(
+                origin.x + metrics.width * f32::from(cursor.col),
+                origin.y + metrics.height * f32::from(cursor.line),
+            ),
+            gpui_kit::size(metrics.width, metrics.height),
+        ))
     }
 
     /// `Use here`: takes the terminal back from the other window.
@@ -688,20 +759,26 @@ impl Render for TerminalView {
                 })
         });
         let view = cx.entity().downgrade();
+        let (entity, focus) = (cx.entity(), self.focus.clone());
         let grid = canvas(
             move |bounds, window, cx| {
                 view.update(cx, |this, cx| {
                     this.measure(bounds, window, cx);
                     let metrics = this.metrics?;
                     let focused = this.focus.is_focused(window);
-                    Some((this.screen.frame(), metrics, this.palette, focused))
+                    let marked = this.marked.clone();
+                    Some((this.screen.frame(), metrics, this.palette, focused, marked))
                 })
                 .ok()
                 .flatten()
             },
-            |bounds, painted, window, cx| {
-                if let Some((frame, metrics, palette, focused)) = painted {
+            move |bounds, painted, window, cx| {
+                window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                if let Some((frame, metrics, palette, focused, marked)) = painted {
                     paint_frame(&frame, bounds, metrics, &palette, focused, window, cx);
+                    if let Some(marked) = marked {
+                        paint_marked(&frame, &marked, bounds, metrics, &palette, window, cx);
+                    }
                 }
             },
         )
@@ -711,6 +788,9 @@ impl Render for TerminalView {
                 .id(terminal_grid_id(self.agent, self.slot))
                 .test_support()
                 .track_focus(&self.focus)
+                .key_context(KEY_CONTEXT)
+                .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| this.page(true, cx)))
+                .on_action(cx.listener(|this, _: &ScrollPageDown, _, cx| this.page(false, cx)))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     this.key_down(event, cx);
                 }))
@@ -798,5 +878,101 @@ pub fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
     }
     if let CenterTab::Terminal { agent, slot } = tab {
         ShellDispatcher::dispatch(services, Action::OpenTerminal { agent, slot }, cx);
+    }
+}
+
+impl EntityInputHandler for TerminalView {
+    fn text_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        adjusted: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let marked: Vec<u16> = self.marked.as_ref()?.encode_utf16().collect();
+        let end = range.end.min(marked.len());
+        let start = range.start.min(end);
+        *adjusted = Some(start..end);
+        Some(String::from_utf16_lossy(&marked[start..end]))
+    }
+
+    /// An empty range at the end of the marked text.
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let end = self
+            .marked
+            .as_ref()
+            .map_or(0, |marked| marked.encode_utf16().count());
+        Some(UTF16Selection {
+            range: end..end,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.marked
+            .as_ref()
+            .map(|marked| 0..marked.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        cx.notify();
+    }
+
+    /// Typed or committed text: sent, and the marked text dropped.
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked = None;
+        if !text.is_empty() {
+            self.typed(text.as_bytes().to_vec(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Text the input method composes: kept and drawn, never sent.
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked = (!text.is_empty()).then(|| text.to_owned());
+        cx.notify();
+    }
+
+    /// The cursor's cell, so the candidate window sits at the cursor.
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        self.cursor_bounds(element_bounds.origin)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: gpui_kit::Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
     }
 }

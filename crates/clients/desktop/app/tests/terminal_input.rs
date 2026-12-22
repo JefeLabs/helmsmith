@@ -1,0 +1,275 @@
+//! What a person does in a terminal tab reaches the shell: typed text and keys in order, what
+//! an input method composes only once it is committed, focus changes when a program asks, and
+//! `ctrl-w` and `ctrl-b` though the app binds them. Headless (`#[gpui_kit::test]`): an offline
+//! shell with fake terminal commands, no daemon, no shell, no screen.
+//!
+//! Kit names are imported one by one: with `test-support` on, a glob import would bring in
+//! GPUI's `test` attribute and shadow the built-in `#[test]`.
+
+mod common;
+
+use std::rc::Rc;
+
+use common::steps::frame;
+use common::tab_groups::{open_tabs_shell_with, TabsShell};
+use common::terminals::FakeTerminals;
+use common::ui::agent;
+use gpui_kit::{
+    AppContext as _, Entity, EntityInputHandler as _, Focusable as _, KeyBinding, TestAppContext,
+};
+use helmsmith_client::TerminalEvent;
+use helmsmith_desktop_app::app::model::{Action, CenterTab};
+use helmsmith_desktop_app::app::shell::{CloseActiveTab, ToggleAgentsPane};
+use helmsmith_desktop_app::app::terminals::{TerminalPanel, TerminalView};
+use helmsmith_desktop_app::ShellOptions;
+use helmsmith_protocol::agent::Agent;
+
+/// A shell holding Mercury, connected, with Mercury's first terminal tab open, its replay
+/// done, and the keyboard in its grid.
+struct Typing {
+    shell: TabsShell,
+    mercury: Agent,
+    fake: Rc<FakeTerminals>,
+}
+
+impl Typing {
+    fn open(cx: &mut TestAppContext) -> Typing {
+        Self::open_with_chat(cx, false)
+    }
+
+    /// [`Typing::open`]; with Mercury's chat open beside the terminal when `chat`.
+    fn open_with_chat(cx: &mut TestAppContext, chat: bool) -> Typing {
+        let mercury = agent("Mercury");
+        let fake = Rc::new(FakeTerminals::default());
+        let options = ShellOptions {
+            terminal_commands: Some(fake.clone()),
+            ..Default::default()
+        };
+        let open: &[&Agent] = if chat { &[&mercury] } else { &[] };
+        let shell = open_tabs_shell_with(cx, options, (1200., 800.), &[&mercury], open);
+        shell.dispatch(
+            cx,
+            Action::OpenTerminal {
+                agent: mercury.id,
+                slot: 0,
+            },
+        );
+        let typing = Typing {
+            shell,
+            mercury,
+            fake,
+        };
+        typing.push(
+            cx,
+            TerminalEvent::Replay {
+                cut: false,
+                bytes: 0,
+            },
+        );
+        typing.focus(cx);
+        let _ = typing.fake.sent();
+        typing
+    }
+
+    fn view(&self, cx: &TestAppContext) -> Entity<TerminalView> {
+        let tab = CenterTab::Terminal {
+            agent: self.mercury.id,
+            slot: 0,
+        };
+        let found = cx.read(|cx| {
+            let center = self.shell.shell.read(cx).center_panel().read(cx);
+            let panel = center.tab_view(tab)?.downcast::<TerminalPanel>().ok()?;
+            Some(panel.read(cx).view().clone())
+        });
+        found.unwrap_or_else(|| panic!("the terminal tab is open"))
+    }
+
+    fn push(&self, cx: &mut TestAppContext, event: TerminalEvent) {
+        self.fake.push(Ok(event));
+        frame(cx, self.shell.window);
+    }
+
+    fn output(&self, cx: &mut TestAppContext, bytes: &[u8]) {
+        self.push(cx, TerminalEvent::Bytes(bytes.to_vec()));
+    }
+
+    /// Puts the keyboard in the terminal's grid.
+    fn focus(&self, cx: &mut TestAppContext) {
+        let view = self.view(cx);
+        self.in_window(cx, |window, cx| {
+            view.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    }
+
+    fn in_window(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) {
+        let done = cx.update_window(self.shell.window.into(), |_, window, cx| f(window, cx));
+        if let Err(e) = done {
+            panic!("the shell's window: {e}");
+        }
+        frame(cx, self.shell.window);
+    }
+
+    fn keys(&self, cx: &mut TestAppContext, keys: &str) {
+        cx.simulate_keystrokes(self.shell.window.into(), keys);
+        frame(cx, self.shell.window);
+    }
+
+    fn input(&self, cx: &mut TestAppContext, text: &str) {
+        cx.simulate_input(self.shell.window.into(), text);
+        frame(cx, self.shell.window);
+    }
+
+    /// The writes sent since the last read, joined.
+    fn written(&self) -> Vec<u8> {
+        self.fake.written().concat()
+    }
+
+    fn display_offset(&self, cx: &TestAppContext) -> usize {
+        let view = self.view(cx);
+        cx.read(|cx| view.read(cx).screen().frame().display_offset)
+    }
+}
+
+#[gpui_kit::test]
+fn typed_text_reaches_the_input(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.input(cx, "ls");
+    typing.keys(cx, "enter ctrl-c");
+    assert_eq!(typing.written(), b"ls\r\x03".to_vec());
+}
+
+#[gpui_kit::test]
+fn keys_and_replies_keep_their_order(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.input(cx, "a");
+    typing.output(cx, b"\x1b[6n");
+    typing.input(cx, "b");
+    assert_eq!(
+        typing.fake.written(),
+        [b"a".to_vec(), b"\x1b[1;1R".to_vec(), b"b".to_vec()]
+    );
+}
+
+#[gpui_kit::test]
+fn special_keys_send_their_sequences(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.keys(cx, "up ctrl-c tab f5 ctrl-/");
+    assert_eq!(
+        typing.fake.written(),
+        [
+            b"\x1b[A".to_vec(),
+            vec![3],
+            b"\t".to_vec(),
+            b"\x1b[15~".to_vec(),
+            vec![31]
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn ctrl_w_and_ctrl_b_reach_the_shell_not_the_app(cx: &mut TestAppContext) {
+    let typing = Typing::open_with_chat(cx, true);
+    // The shell's keys as Linux has them.
+    cx.update(|cx| {
+        cx.bind_keys([
+            KeyBinding::new(
+                "ctrl-w",
+                CloseActiveTab,
+                Some(helmsmith_desktop_app::app::shell::KEY_CONTEXT),
+            ),
+            KeyBinding::new(
+                "ctrl-b",
+                ToggleAgentsPane,
+                Some(helmsmith_desktop_app::app::shell::KEY_CONTEXT),
+            ),
+        ]);
+    });
+    let mode = |cx: &TestAppContext| cx.read(|cx| typing.shell.state.read(cx).left_pane_mode());
+    let before = mode(cx);
+    typing.focus(cx);
+    typing.keys(cx, "ctrl-w ctrl-b");
+    assert_eq!(typing.fake.written(), [vec![23], vec![2]]);
+    assert_eq!(typing.shell.text(cx), "[Mercury,Terminal · Mercury*]");
+    assert_eq!(mode(cx), before, "the agents pane did not move");
+
+    // In the chat, ctrl-w is the app's.
+    typing
+        .shell
+        .dispatch(cx, Action::OpenTab(typing.mercury.id));
+    let chat = typing.shell.panel(cx, &typing.mercury);
+    typing.in_window(cx, |window, cx| {
+        chat.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    typing.keys(cx, "ctrl-w");
+    assert_eq!(typing.shell.text(cx), "[Terminal · Mercury*]");
+}
+
+#[gpui_kit::test]
+fn ime_marked_text_is_not_sent_until_committed(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    let view = typing.view(cx);
+    typing.in_window(cx, |window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_and_mark_text_in_range(None, "か", None, window, cx);
+        });
+    });
+    assert!(typing.written().is_empty());
+    typing.keys(cx, "up");
+    assert!(
+        typing.written().is_empty(),
+        "a key while marked sends nothing"
+    );
+    typing.in_window(cx, |window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_text_in_range(None, "か", window, cx);
+        });
+    });
+    assert_eq!(typing.written(), "か".as_bytes().to_vec());
+    typing.keys(cx, "up");
+    assert_eq!(
+        typing.written(),
+        b"\x1b[A".to_vec(),
+        "keys again once committed"
+    );
+}
+
+#[gpui_kit::test]
+fn shift_page_keys_scroll_the_scrollback(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    let lines: String = (0..200).map(|n| format!("line {n}\r\n")).collect();
+    typing.output(cx, lines.as_bytes());
+    typing.keys(cx, "shift-pageup");
+    assert!(typing.display_offset(cx) > 0);
+    assert!(typing.written().is_empty());
+    typing.keys(cx, "shift-pagedown");
+    typing.keys(cx, "shift-pageup");
+    assert!(typing.display_offset(cx) > 0);
+    typing.input(cx, "a");
+    assert_eq!(
+        typing.display_offset(cx),
+        0,
+        "typing goes back to the live screen"
+    );
+}
+
+#[gpui_kit::test]
+fn focus_changes_are_reported_only_when_asked(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    // Focus changes are told only in a window that is active.
+    typing.in_window(cx, |window, _| window.activate_window());
+    typing.in_window(cx, |window, cx| window.blur(cx));
+    typing.focus(cx);
+    assert!(typing.written().is_empty(), "no report unasked");
+
+    typing.output(cx, b"\x1b[?1004h");
+    typing.in_window(cx, |window, cx| window.blur(cx));
+    typing.focus(cx);
+    assert_eq!(
+        typing.fake.written(),
+        [b"\x1b[O".to_vec(), b"\x1b[I".to_vec()]
+    );
+}

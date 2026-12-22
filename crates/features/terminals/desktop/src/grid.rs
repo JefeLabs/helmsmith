@@ -268,6 +268,47 @@ fn paint_cursor(
     }
 }
 
+/// Paints `marked`, the text an input method composes, over the cursor's cell, underlined.
+pub(crate) fn paint_marked(
+    frame: &Frame,
+    marked: &str,
+    bounds: Bounds<Pixels>,
+    metrics: CellMetrics,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(cursor) = frame.cursor else {
+        return;
+    };
+    let font_family = cx.theme().mono_font_family.clone();
+    let cells = Cells {
+        origin: bounds.origin,
+        metrics,
+    };
+    let style = helmsmith_terminals_model::CellStyle {
+        underline: true,
+        ..Default::default()
+    };
+    let segment = Segment {
+        col: cursor.col,
+        text: marked.to_owned(),
+        runs: vec![(marked.len(), style, palette.foreground)],
+    };
+    let width = u16::try_from(marked.chars().count()).unwrap_or(u16::MAX);
+    let behind = cells.span(cursor.line, cursor.col..cursor.col.saturating_add(width));
+    window.paint_quad(fill(behind, hsla(palette.background)));
+    paint_segment(
+        &segment,
+        &cells,
+        cursor.line,
+        &font_family,
+        None,
+        window,
+        cx,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use helmsmith_terminals_model::{

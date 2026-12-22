@@ -166,11 +166,12 @@ pub type FeatureInit = fn(&mut App);
 
 /// Each feature's own setup of the app, by the feature's name, in the order
 /// [`init`] runs them.
-pub const FEATURE_INITS: [(&str, FeatureInit); 4] = [
+pub const FEATURE_INITS: [(&str, FeatureInit); 5] = [
     ("agents", crate::app::views::agents::init),
     ("settings", crate::app::views::settings::init),
     ("intents", crate::app::views::intents::init),
     ("feedback", crate::app::views::feedback::init),
+    ("terminals", crate::app::terminals::init),
 ];
 
 /// Sets the app up for the features, each in turn: the shell's own
