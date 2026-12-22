@@ -57,6 +57,43 @@ pub struct TerminalConfig {
     /// daemon's environment.
     pub env: Vec<(OsString, OsString)>,
     pub limits: TerminalLimits,
+    /// The program a sidekick runs: the daemon's own Claude Code (`--claude-bin`). `None`:
+    /// this daemon starts no sidekick.
+    pub sidekick: Option<PathBuf>,
+}
+
+/// What a new terminal runs.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Launch {
+    /// The shell, as a login shell.
+    Shell,
+    /// A sidekick: [`TerminalConfig::sidekick`], with `env` (the program's own sign-in
+    /// variables, as a turn of it gets them) over the shell's environment. Never logged: the
+    /// values are secrets.
+    Sidekick { env: Vec<(OsString, OsString)> },
+}
+
+impl Launch {
+    /// The kind the wire names it by.
+    pub fn kind(&self) -> TerminalKind {
+        match self {
+            Self::Shell => TerminalKind::Shell,
+            Self::Sidekick { .. } => TerminalKind::Sidekick,
+        }
+    }
+}
+
+impl std::fmt::Debug for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A sidekick's variables are secrets: only their count is shown.
+        match self {
+            Self::Shell => f.write_str("Shell"),
+            Self::Sidekick { env } => f
+                .debug_struct("Sidekick")
+                .field("variables", &env.len())
+                .finish(),
+        }
+    }
 }
 
 /// How many terminals there may be, and how much of each is kept for how long.
@@ -110,6 +147,10 @@ pub enum TerminalError {
     /// The daemon has begun to stop: nothing would end a terminal opened now.
     #[error("this daemon runs no terminals")]
     Stopping,
+    /// A sidekick was asked for, and the runtime's Claude Code is not ready: its sign-in is
+    /// held or cannot be resolved, or this daemon has no program for it.
+    #[error("claude code is not ready on this runtime")]
+    SidekickUnavailable,
 }
 
 impl TerminalError {
@@ -124,6 +165,7 @@ impl TerminalError {
             Self::TakenOver => "terminal_taken_over",
             Self::NotStarted(_) => "terminal_not_started",
             Self::Stopping => "terminals_unavailable",
+            Self::SidekickUnavailable => "sidekick_unavailable",
         }
     }
 }
@@ -135,6 +177,7 @@ struct Entry {
     created_at: DateTime<Utc>,
     control: mpsc::Sender<Control>,
     input: TerminalInput,
+    kind: TerminalKind,
     _slot: Arc<Slot>,
 }
 
@@ -146,7 +189,7 @@ impl Entry {
             size: self.input.size(),
             created_at: self.created_at,
             attached: self.input.attached(),
-            kind: TerminalKind::Shell,
+            kind: self.kind,
         }
     }
 }
@@ -194,9 +237,13 @@ impl TerminalService {
         agent: AgentId,
         folder: &Path,
         size: TerminalSize,
+        launch: &Launch,
     ) -> Result<Terminal, TerminalError> {
         if !size.is_valid() {
             return Err(TerminalError::InvalidSize);
+        }
+        if matches!(launch, Launch::Sidekick { .. }) && self.0.config.sidekick.is_none() {
+            return Err(TerminalError::SidekickUnavailable);
         }
         // Without this the shell would start in the person's home and say nothing of it.
         if !folder.is_dir() {
@@ -221,26 +268,30 @@ impl TerminalService {
                 inner.table().retain(|entry| entry.id != id);
             }
         };
-        let (control, input) = session::spawn(config, id, folder, size, &slot, on_end).map_err(
-            |refused| match refused {
+        let (control, input) = session::spawn(config, id, folder, size, launch, &slot, on_end)
+            .map_err(|refused| match refused {
                 NotStarted::FolderGone => TerminalError::FolderGone,
                 NotStarted::Failed(kind) => {
                     tracing::warn!(agent_id = %agent, ?kind, "terminal_not_started");
                     TerminalError::NotStarted(kind)
                 }
-            },
-        )?;
+            })?;
         let entry = Entry {
             id,
             agent,
             created_at: Utc::now(),
             control,
             input,
+            kind: launch.kind(),
             _slot: slot,
         };
         let terminal = entry.terminal();
         table.push(entry);
-        tracing::info!(agent_id = %agent, terminal_id = %id, "a terminal opened");
+        let kind = match launch {
+            Launch::Shell => "shell",
+            Launch::Sidekick { .. } => "sidekick",
+        };
+        tracing::info!(agent_id = %agent, terminal_id = %id, kind, "a terminal opened");
         Ok(terminal)
     }
 

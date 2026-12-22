@@ -14,12 +14,13 @@ use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::intent::Intent;
 use helmsmith_protocol::terminal::{
-    OpenTerminalRequest, Terminal, TerminalList, TerminalSize, MAX_FRAME_BYTES,
+    OpenTerminalRequest, Terminal, TerminalKind, TerminalList, TerminalSize, MAX_FRAME_BYTES,
 };
-use helmsmith_terminals_service::{socket, TerminalService};
+use helmsmith_terminals_service::{socket, Launch, TerminalError, TerminalService};
 
 use super::agent_files::AgentIntents;
 use crate::error::TerminalRefusal;
@@ -68,17 +69,40 @@ impl TerminalRoutes {
         }
     }
 
-    /// Opens a terminal in the folder of the agent `id`, which holds every working copy of
-    /// an agent with a set.
+    /// What a terminal of `kind` runs. A sidekick gets the runtime's Claude Code sign-in, as
+    /// a turn of it would; one that is held or cannot be resolved refuses it with
+    /// `sidekick_unavailable`, whose sentence names no sign-in.
+    async fn launch(&self, kind: TerminalKind) -> Result<Launch, TerminalRefusal> {
+        match kind {
+            TerminalKind::Shell => Ok(Launch::Shell),
+            TerminalKind::Sidekick => {
+                let env = self
+                    .service
+                    .agent_env(AgentProgram::ClaudeCode)
+                    .await
+                    .map_err(|_| TerminalError::SidekickUnavailable)?;
+                let env = env
+                    .iter()
+                    .map(|(name, value)| (name.into(), value.expose().into()))
+                    .collect();
+                Ok(Launch::Sidekick { env })
+            }
+        }
+    }
+
+    /// Opens a terminal of `kind` in the folder of the agent `id`, which holds every working
+    /// copy of an agent with a set.
     async fn open(
         &self,
         terminals: &TerminalService,
         id: AgentId,
         size: TerminalSize,
+        kind: TerminalKind,
     ) -> Result<Terminal, ServiceError> {
         let agent = self.agent(id).await?;
+        let launch = self.launch(kind).await?;
         let opened = terminals
-            .open(id, &agent.worktree_path, size)
+            .open(id, &agent.worktree_path, size, &launch)
             .map_err(TerminalRefusal::from)?;
         // An agent closed meanwhile may have had its terminals ended before this one was
         // there, and nothing would end this one with it.
@@ -111,14 +135,16 @@ async fn open(
 ) -> Result<(StatusCode, Json<Terminal>), ApiError> {
     let terminals = s.terminals().map_err(ServiceError::from)?;
     let id = agent_id(&id)?;
-    let OpenTerminalRequest { size, .. } = read_body(&body, || {
-        ApiError::bad_request("the body is a terminal's size: {\"size\": {\"cols\", \"rows\"}}")
+    let OpenTerminalRequest { size, kind } = read_body(&body, || {
+        ApiError::bad_request(
+            "the body is a terminal's size and kind: {\"size\": {\"cols\", \"rows\"}, \
+             \"kind\": \"shell\" | \"sidekick\"}",
+        )
     })?;
     let routes = s.clone();
-    detached(
-        &s.tasks,
-        async move { routes.open(&terminals, id, size).await },
-    )
+    detached(&s.tasks, async move {
+        routes.open(&terminals, id, size, kind).await
+    })
     .await
     .map(|opened| (StatusCode::CREATED, Json(opened)))
 }

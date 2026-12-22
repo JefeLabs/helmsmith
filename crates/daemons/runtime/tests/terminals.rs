@@ -15,6 +15,7 @@ mod flow_steps;
 mod flows_support;
 
 use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -29,7 +30,8 @@ use helmsmith_protocol::agent::{AddSourceControl, Agent, Isolation};
 use helmsmith_protocol::daemon::read_lockfile;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{
-    Terminal, TerminalList, TerminalServerFrame, CLOSE_TAKEN_OVER, MAX_TERMINALS_PER_AGENT,
+    Terminal, TerminalKind, TerminalList, TerminalServerFrame, CLOSE_TAKEN_OVER,
+    MAX_TERMINALS_PER_AGENT,
 };
 use helmsmith_protocol::VERSION;
 use helmsmith_runtime::agents::rows::agents::AgentRows;
@@ -52,6 +54,23 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 const ECHO: &str =
     "printf 'ready\\n'; printf 'dir:%s\\n' \"$(pwd -P)\"; env; printf 'printed\\n'; \
                     while IFS= read -r line; do printf 'got:%s\\n' \"$line\"; done";
+/// A sidekick's stand-in, given as `--claude-bin`: run with no argument, as a sidekick is, it
+/// prints its folder and its environment; run with any (the daemon's own checks of it), it is
+/// the stand-in every test daemon is given.
+fn sidekick_stand_in(home: &TestHome) -> std::path::PathBuf {
+    let body = format!(
+        "if [ \"$#\" -gt 0 ]; then exec '{}' \"$@\"; fi; \
+         printf 'sidekick:%s\\n' \"$(pwd -P)\"; env; printf 'sidekick-ready\\n'; \
+         while IFS= read -r line; do \
+         if [ \"$line\" = exit-marker ]; then exit 3; fi; printf 'got:%s\\n' \"$line\"; done",
+        fake_claude().display()
+    );
+    shell_script(&home.scratch().join("claude"), &body)
+}
+
+/// The daemon's variable a test's Claude Code sign-in is read from.
+const SIGN_IN: &str = "SIDEKICK_TEST_SIGN_IN";
+
 /// Prints without end.
 const FLOOD: &str = "while :; do printf '%01024d\\n' 0; done";
 
@@ -69,13 +88,38 @@ struct World {
 
 impl World {
     async fn start(shell: &str) -> World {
+        Self::started(shell, false, None).await
+    }
+
+    /// [`World::start`], with [`sidekick_stand_in`] as the daemon's Claude Code, whose
+    /// sign-in sets `CLAUDE_CONFIG_DIR` from the daemon's variable `sign_in` names.
+    async fn with_sidekick(shell: &str, sign_in: &str) -> World {
+        Self::started(shell, true, Some(sign_in)).await
+    }
+
+    async fn started(shell: &str, sidekick: bool, sign_in: Option<&str>) -> World {
         let home = TestHome::new();
         let shell = shell_script(&home.scratch().join("shell"), shell);
+        if let Some(variable) = sign_in {
+            // The daemon makes its home only when there is none: one made here is private.
+            std::fs::create_dir_all(home.path()).must();
+            let private = std::fs::Permissions::from_mode(0o700);
+            std::fs::set_permissions(home.path(), private).must();
+            let file = home.path().join("secrets.toml");
+            let table = format!("[agent_env]\nCLAUDE_CONFIG_DIR = {{ env = \"{variable}\" }}\n");
+            std::fs::write(&file, table).must();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).must();
+        }
         let person = home.scratch().join("person");
         std::fs::create_dir(&person).must();
+        let claude = if sidekick {
+            sidekick_stand_in(&home)
+        } else {
+            fake_claude().to_owned()
+        };
         let mut args: Vec<OsString> = vec![
             "--claude-bin".into(),
-            fake_claude().into(),
+            claude.into(),
             "--idle-timeout-secs".into(),
             "120".into(),
             "--terminal-shell".into(),
@@ -91,6 +135,7 @@ impl World {
                     "canary-secret".into(),
                 ),
                 ("HELMSMITH_GIT_TOKEN".into(), "canary-token".into()),
+                (SIGN_IN.into(), "/scratch/claude-config".into()),
             ],
         });
         let deadline = Instant::now() + READY_PATIENCE;
@@ -139,9 +184,18 @@ impl World {
     }
 
     async fn open(&self) -> Terminal {
-        let (status, body) = self
-            .ask("POST", &self.terminals(), Some(size(80, 24)))
-            .await;
+        self.open_with(size(80, 24)).await
+    }
+
+    /// A sidekick: `POST` with the kind.
+    async fn open_sidekick(&self) -> Terminal {
+        let mut body = size(80, 24);
+        body["kind"] = json!("sidekick");
+        self.open_with(body).await
+    }
+
+    async fn open_with(&self, body: Value) -> Terminal {
+        let (status, body) = self.ask("POST", &self.terminals(), Some(body)).await;
         assert_eq!(status, 201, "{}", body["error"]);
         serde_json::from_value(body).must()
     }
@@ -281,6 +335,74 @@ async fn a_terminal_opens_in_the_agent_s_folder_and_echoes() {
     let listed = world.list().await;
     assert_eq!(listed.len(), 1);
     assert!(listed[0].id == opened.id && listed[0].attached);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sidekick_runs_claude_code_in_the_agent_s_folder_with_its_sign_in() {
+    let world = World::with_sidekick(ECHO, SIGN_IN).await;
+    let opened = world.open_sidekick().await;
+    assert_eq!(opened.kind, TerminalKind::Sidekick);
+
+    let (mut socket, replayed) = world.attach(opened.id).await;
+    socket.write("hello-marker\r").await;
+    let text = socket.read_until(replayed, "got:hello-marker").await;
+    let folder = std::fs::canonicalize(&world.agent.worktree_path).unwrap();
+    let folder = format!("sidekick:{}\r\n", folder.display());
+    assert!(text.contains(&folder), "it runs in the agent's folder");
+    assert!(text.contains("CLAUDE_CONFIG_DIR="), "its sign-in");
+    assert!(!text.contains("canary"), "a daemon's secret reached it");
+    assert!(
+        !text.contains("HELMSMITH_"),
+        "a daemon's variable reached it"
+    );
+    let listed = world.list().await;
+    assert_eq!(listed[0].kind, TerminalKind::Sidekick);
+
+    // A shell beside it is a shell still, and gets no sign-in.
+    let shell = world.open().await;
+    assert_eq!(shell.kind, TerminalKind::Shell);
+    let (mut socket, replayed) = world.attach(shell.id).await;
+    socket.write("shell-marker\r").await;
+    let text = socket.read_until(replayed, "got:shell-marker").await;
+    assert!(
+        !text.contains("CLAUDE_CONFIG_DIR"),
+        "a shell got the sign-in"
+    );
+    let log = world.home.log();
+    assert!(log.contains("kind=\"sidekick\"") || log.contains("kind=sidekick"));
+    assert!(
+        !log.contains("hello-marker"),
+        "the log holds what was typed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_cannot_be_resolved_refuses_a_sidekick() {
+    let world = World::with_sidekick(ECHO, "SIDEKICK_TEST_NOT_SET").await;
+    let mut body = size(80, 24);
+    body["kind"] = json!("sidekick");
+    let (status, body) = world.ask("POST", &world.terminals(), Some(body)).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (409, &json!("sidekick_unavailable"))
+    );
+    assert!(world.list().await.is_empty(), "nothing was started");
+    assert_eq!(world.open().await.kind, TerminalKind::Shell);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sidekick_s_end_is_its_program_s() {
+    let world = World::with_sidekick(ECHO, SIGN_IN).await;
+    let opened = world.open_sidekick().await;
+    let (mut socket, replayed) = world.attach(opened.id).await;
+    socket.read_until(replayed, "sidekick-ready").await;
+    socket.write("exit-marker\r").await;
+    let (last, code) = socket.ended().await;
+    let last: TerminalServerFrame = serde_json::from_str(&last).must();
+    assert_eq!(
+        (last, code),
+        (TerminalServerFrame::Ended { code: Some(3) }, 1000)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -550,6 +672,7 @@ fn terminals() -> TerminalService {
         shell: stand_in_shell().to_owned(),
         env: terminal_process_env(path),
         limits: TerminalLimits::default(),
+        sidekick: None,
     })
 }
 
@@ -607,4 +730,23 @@ async fn a_container_agent_is_refused_and_a_daemon_with_no_terminals_says_so() {
     let app = router(state);
     let refused = (409, json!("terminal_unavailable"));
     assert_eq!(opened(&app, contained.id).await, refused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_with_no_claude_code_refuses_a_sidekick() {
+    let s = in_process().await;
+    let persons = s.fx.agents.create_agent(s.web.id).await.unwrap();
+    let mut state = state_with_runs(&s).await;
+    state.terminals = Some(terminals());
+    let app = router(state);
+    let path = terminals_of(persons.id);
+    let mut body = size(80, 24);
+    body["kind"] = json!("sidekick");
+    let (status, body) = call(&app, Method::POST, &path, Some(body)).await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (409, json!("sidekick_unavailable"))
+    );
+    // A shell is still there to open.
+    assert_eq!(opened(&app, persons.id).await.0, 201);
 }

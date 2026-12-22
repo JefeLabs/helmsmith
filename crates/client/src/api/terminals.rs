@@ -164,8 +164,8 @@ impl Client {
     ///
     /// The daemon's refusal (`terminal_unavailable`, `terminal_flow_step`,
     /// `terminal_folder_gone`, `terminal_limit`, `invalid_terminal_size`,
-    /// `terminal_not_started`, `terminals_unavailable`, and an agent's own) or the
-    /// transport's.
+    /// `terminal_not_started`, `terminals_unavailable`, `sidekick_unavailable`, and an
+    /// agent's own) or the transport's.
     pub async fn open_terminal(
         &self,
         agent: AgentId,

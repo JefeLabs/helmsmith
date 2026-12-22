@@ -1,7 +1,7 @@
 //! One terminal: a shell in a PTY, the two threads that read and write it, and the pump,
 //! the one task that owns what is kept of its output and ends it.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::ring::Ring;
-use crate::{TerminalConfig, TerminalError};
+use crate::{Launch, TerminalConfig, TerminalError};
 
 /// How long after a terminal has ended its threads may still run before the log says
 /// `terminal_threads_linger`.
@@ -333,6 +333,7 @@ pub(crate) fn spawn(
     id: TerminalId,
     folder: &Path,
     size: TerminalSize,
+    launch: &Launch,
     slot: &Arc<Slot>,
     on_end: impl FnOnce() + Send + 'static,
 ) -> Result<(mpsc::Sender<Control>, TerminalInput), NotStarted> {
@@ -362,7 +363,7 @@ pub(crate) fn spawn(
     let starting = process::starting();
     let child = pty
         .slave
-        .spawn_command(command(config, folder))
+        .spawn_command(command(config, folder, launch))
         .map_err(|e| {
             input.end();
             kind_of(&e)
@@ -431,19 +432,32 @@ pub(crate) fn open_pty(size: TerminalSize) -> Result<PtyPair, io::ErrorKind> {
         .map_err(|e| kind_of(&e))
 }
 
-/// The shell of `config` as a login shell in `folder`, with the configured environment and
-/// nothing else. The caller has seen that `folder` is one.
-fn command(config: &TerminalConfig, folder: &Path) -> CommandBuilder {
-    // The system's own shell goes into the folder first, and only there becomes the shell:
+/// What `launch` runs in `folder`: the shell of `config` as a login shell, or a sidekick's
+/// program with no argument (a fresh session), with the configured environment and, for a
+/// sidekick, its own variables over it; nothing else. The caller has seen that `folder` is
+/// one, and that a sidekick has a program.
+fn command(config: &TerminalConfig, folder: &Path, launch: &Launch) -> CommandBuilder {
+    // The system's own shell goes into the folder first, and only there becomes the program:
     // a folder that is gone by then ends it with its own code. Given a folder that is not
     // there, `portable-pty` would start in the person's home without a word.
+    let (program, script, extra): (&Path, String, &[(OsString, OsString)]) = match launch {
+        Launch::Shell => (
+            &config.shell,
+            format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\" -l"),
+            &[],
+        ),
+        Launch::Sidekick { env } => (
+            config.sidekick.as_deref().unwrap_or(&config.shell),
+            format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\""),
+            env,
+        ),
+    };
     let mut command = CommandBuilder::new("/bin/sh");
-    let script = format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\" -l");
     command.args([OsStr::new("-c"), OsStr::new(&script)]);
-    command.args([config.shell.as_os_str(), folder.as_os_str()]);
+    command.args([program.as_os_str(), folder.as_os_str()]);
     // A builder starts from this process's own environment.
     command.env_clear();
-    for (name, value) in &config.env {
+    for (name, value) in config.env.iter().chain(extra) {
         command.env(name, value);
     }
     command.env("SHELL", &config.shell);
