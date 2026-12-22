@@ -4227,6 +4227,7 @@ name = "helmsmith-chat-adapters"
 version = "0.1.0"
 dependencies = [
  "helmsmith-protocol",
+ "jsonschema",
  "serde",
  "serde_json",
  "sha2 0.10.9",
