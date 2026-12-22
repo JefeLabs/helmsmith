@@ -908,7 +908,7 @@ impl AgentService {
     async fn turn_folders_of(
         &self,
         agent: &Agent,
-        place: &TurnPlace,
+        (place, mode): (&TurnPlace, TurnMode),
         fence: MessageId,
     ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
         if let Some(copies) = sandbox_set_copies(agent, place).await {
@@ -921,7 +921,9 @@ impl AgentService {
             None
         };
         let (cwd, _) = turn_folders(agent, start.as_deref());
-        let copies = self.turn_copies(agent, &fence, start.as_deref()).await?;
+        let copies = self
+            .turn_copies(agent, &fence, start.as_deref(), mode)
+            .await?;
         Ok(copies.map(|copies| (cwd, copies)))
     }
 
@@ -934,12 +936,14 @@ impl AgentService {
     /// turn's links are made from the set's folder. For a Claude Code agent alone, the other
     /// copies' deny rules, but META's, are gathered ([`gather_deny`]) into a file of the
     /// turn's own; a file that cannot be written is the inner error, so the program never runs
-    /// without the rules gathered for it.
+    /// without the rules gathered for it. An Ask or a Plan turn's file also turns every hook
+    /// off, as its line's own `--settings` would.
     async fn turn_copies(
         &self,
         agent: &Agent,
         fence: &MessageId,
         start: Option<&str>,
+        mode: TurnMode,
     ) -> Result<Result<TurnCopies, SettingsUnwritten>, ServiceError> {
         let Some(start) = start else {
             return Ok(Ok(TurnCopies::default()));
@@ -969,7 +973,7 @@ impl AgentService {
             return Ok(Ok(copies));
         }
         let dir = self.inner.paths.turn_settings_dir();
-        match write_turn_settings(&dir, &gathered.deny) {
+        match write_turn_settings(&dir, &gathered.deny, mode != TurnMode::Agent) {
             Ok(file) => {
                 copies.settings_file = Some(file.path().to_owned());
                 copies.keep = Some(Arc::new(file));
@@ -1141,7 +1145,10 @@ impl AgentService {
             // A failure that is the model's own holds no program.
             watch.own_model();
         }
-        let (cwd, copies) = match self.turn_folders_of(&agent, &place, message_id).await? {
+        let (cwd, copies) = match self
+            .turn_folders_of(&agent, (&place, mode), message_id)
+            .await?
+        {
             Ok(folders) => folders,
             // As a program that could not be started ends its turn.
             Err(SettingsUnwritten) => {

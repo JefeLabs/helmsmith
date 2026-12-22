@@ -244,8 +244,17 @@ fn build_args_with(req: &TurnRequest, plugin_dir: bool) -> Vec<String> {
             folder.to_string_lossy().into_owned(),
         ]);
     }
-    if let Some(file) = &req.copies.settings_file {
-        args.extend(["--settings".to_owned(), file.to_string_lossy().into_owned()]);
+    match &req.copies.settings_file {
+        Some(file) => {
+            args.extend(["--settings".to_owned(), file.to_string_lossy().into_owned()]);
+        }
+        // An Ask or a Plan turn runs no hook: a pack's hooks are code, and
+        // those turns promise to change nothing. With a file, the file says
+        // so ([`write_turn_settings`]): the line holds one `--settings`.
+        None if req.mode != TurnMode::Agent => {
+            args.extend(["--settings".to_owned(), HOOKS_OFF_SETTINGS.to_owned()]);
+        }
+        None => {}
     }
     if plugin_dir {
         for folder in &req.packs.plugin_dirs {
@@ -264,6 +273,9 @@ fn build_args_with(req: &TurnRequest, plugin_dir: bool) -> Vec<String> {
 /// The oldest Claude Code a turn gives `--thinking-display summarized`: the
 /// oldest version known to take it.
 pub const MIN_THINKING_DISPLAY_VERSION: semver::Version = semver::Version::new(2, 1, 341);
+
+/// The settings an Ask or a Plan turn with no settings file is given inline.
+const HOOKS_OFF_SETTINGS: &str = r#"{"disableAllHooks":true}"#;
 
 /// The oldest Claude Code a turn gives `--plugin-dir`: the oldest version
 /// seen to load a pack that way.
@@ -935,12 +947,24 @@ mod tests {
             "project,local",
         ];
         let end = ["--resume", "s-1", "--model", "opus", "--effort", "high"];
+        let hooks_off = ["--settings", r#"{"disableAllHooks":true}"#];
         for (mode, line) in [(TurnMode::Plan, &plan[..]), (TurnMode::Ask, &ask[..])] {
-            let plain: Vec<&str> = start.iter().chain(line).copied().collect();
+            let plain: Vec<&str> = start
+                .iter()
+                .chain(line)
+                .chain(&hooks_off)
+                .copied()
+                .collect();
             assert_eq!(build_args(&turn_in(mode, None, None)), plain, "{mode:?}");
             let mut req = turn_in(mode, Some("s-1"), Some("opus"));
             req.effort = Some(Effort::High);
-            let full: Vec<&str> = plain.iter().chain(&end).copied().collect();
+            let full: Vec<&str> = start
+                .iter()
+                .chain(line)
+                .chain(&end)
+                .chain(&hooks_off)
+                .copied()
+                .collect();
             let args = build_args(&req);
             assert_eq!(args, full, "{mode:?}");
             assert!(
@@ -1475,7 +1499,17 @@ mod tests {
     /// A sandboxed turn's place of `kind`, its run built as `sandbox_place`
     /// builds it: `made_with: None`.
     fn sandbox_place(kind: SandboxKind) -> TurnPlace {
-        use helmsmith_contracts::isolation::fake::FakeSandbox;
+        sandbox_place_over(
+            kind,
+            Arc::new(helmsmith_contracts::isolation::fake::FakeSandbox::new()),
+        )
+    }
+
+    /// As [`sandbox_place`], over `adapter`.
+    fn sandbox_place_over(
+        kind: SandboxKind,
+        adapter: Arc<helmsmith_contracts::isolation::fake::FakeSandbox>,
+    ) -> TurnPlace {
         use helmsmith_contracts::isolation::{SandboxRun, SandboxedAgent};
         use helmsmith_protocol::agent::Isolation;
         use helmsmith_protocol::ids::AgentId;
@@ -1501,7 +1535,7 @@ mod tests {
                 others: Vec::new(),
                 copy_grants: Vec::new(),
             },
-            adapter: Arc::new(FakeSandbox::new()),
+            adapter,
             routes: helmsmith_contracts::isolation::routes::RouteTable::default(),
             env: AgentEnv::default(),
             run_id: OnceLock::new(),
@@ -1754,5 +1788,71 @@ mod tests {
             assert!(!h.turn_options(&sandbox_place(kind), req.mode).plugin_dir);
         }
         assert!(!build_args(&req).iter().any(|arg| arg == "--plugin-dir"));
+    }
+
+    #[test]
+    fn an_agent_turn_s_line_has_no_settings_and_a_file_is_the_one_settings() {
+        assert!(!build_args(&turn(None, None, None))
+            .iter()
+            .any(|arg| arg == "--settings"));
+        for mode in TurnMode::ALL {
+            let mut req = turn_in(mode, None, None);
+            req.copies.settings_file = Some(PathBuf::from("/run/turn-settings/a.json"));
+            let args = build_args(&req);
+            let at: Vec<usize> = args
+                .iter()
+                .enumerate()
+                .filter(|(_, arg)| *arg == "--settings")
+                .map(|(at, _)| at)
+                .collect();
+            assert_eq!(at.len(), 1, "{mode:?}: {args:?}");
+            assert_eq!(args[at[0] + 1], "/run/turn-settings/a.json", "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_container_and_each_sandbox_s_ask_line_carries_hooks_off() {
+        use helmsmith_contracts::isolation::fake::FakeCall;
+        let hooks_off = ["--settings", r#"{"disableAllHooks":true}"#];
+        let harness = harness_at(Some(Version::new(2, 1, 348)));
+        for mode in [TurnMode::Ask, TurnMode::Plan] {
+            let req = TurnRequest {
+                place: container_place(),
+                ..turn_in(mode, None, None)
+            };
+            let cmd = harness
+                .container_command_from(&req, &container_run(), os(&[("PATH", "/usr/bin")]))
+                .unwrap();
+            let args: Vec<String> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                args.windows(2).any(|pair| pair == hooks_off),
+                "{mode:?}: {args:?}"
+            );
+            for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+                let fake = Arc::new(helmsmith_contracts::isolation::fake::FakeSandbox::new());
+                let place = sandbox_place_over(kind, fake.clone());
+                let TurnPlace::Sandboxed(run) = &place else {
+                    unreachable!("a sandboxed place")
+                };
+                let req = TurnRequest {
+                    place: place.clone(),
+                    ..turn_in(mode, None, None)
+                };
+                let _ = harness.sandboxed_command(&req, run);
+                let given = fake.calls().into_iter().find_map(|call| match call {
+                    FakeCall::TurnCommand { args, .. } => Some(args),
+                    _ => None,
+                });
+                let given = given.unwrap();
+                assert!(
+                    given.windows(2).any(|pair| pair == hooks_off),
+                    "{mode:?} {kind:?}: {given:?}"
+                );
+            }
+        }
     }
 }

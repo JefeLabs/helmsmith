@@ -709,8 +709,12 @@ async fn a_turn_s_settings_file_outlives_claude() {
         ("FAKE_CLAUDE_PID_FILE", claude_pid.to_str().unwrap()),
         ("FAKE_CLAUDE_TERM_FILE", asked.to_str().unwrap()),
     ]);
-    let file =
-        write_turn_settings(&dir.path().join("turn-settings"), &["Bash(rm*)".to_owned()]).unwrap();
+    let file = write_turn_settings(
+        &dir.path().join("turn-settings"),
+        &["Bash(rm*)".to_owned()],
+        false,
+    )
+    .unwrap();
     let path = file.path().to_owned();
     let mut r = req(env.dir.path(), None);
     r.copies = TurnCopies {
@@ -2051,5 +2055,60 @@ async fn a_plan_turn_s_plan_reaches_the_events_without_its_folder() {
             .iter()
             .all(|p| !format!("{}", part_json(p)).contains("/config")),
         "a part holds the configuration folder"
+    );
+}
+
+/// An Ask turn given a settings file names it with the line's one `--settings`, and the file,
+/// written with hooks off, turns every hook off beside its rules.
+#[tokio::test]
+async fn a_turn_with_a_settings_file_has_one_settings_and_the_file_holds_hooks_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(&[("FAKE_CLAUDE_FIXTURE", FIXTURE)]);
+    let file = write_turn_settings(
+        &dir.path().join("turn-settings"),
+        &["Bash(rm*)".to_owned()],
+        true,
+    )
+    .unwrap();
+    let path = file.path().to_owned();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        r#"{"permissions":{"deny":["Bash(rm*)"]},"disableAllHooks":true}"#
+    );
+    let mut r = TurnRequest {
+        mode: TurnMode::Ask,
+        ..req(env.dir.path(), None)
+    };
+    r.copies = TurnCopies {
+        settings_file: Some(path.clone()),
+        keep: Some(Arc::new(file)),
+        ..TurnCopies::default()
+    };
+    collect_within(&env, r, PATIENCE).await;
+    let args = std::fs::read_to_string(env.args_file()).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    let at: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, arg)| **arg == "--settings")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(at.len(), 1, "{args:?}");
+    assert_eq!(args[at[0] + 1], path.to_str().unwrap());
+}
+
+/// An Agent turn's file is what it was: its rules alone.
+#[test]
+fn an_agent_turn_s_file_is_what_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_turn_settings(
+        &dir.path().join("turn-settings"),
+        &["Bash(rm*)".to_owned()],
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(file.path()).unwrap(),
+        r#"{"permissions":{"deny":["Bash(rm*)"]}}"#
     );
 }
