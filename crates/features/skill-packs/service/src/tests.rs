@@ -218,3 +218,67 @@ async fn put_publishes_skill_packs_updated() {
         helmsmith_protocol::event::EventKind::SkillPacksUpdated {}
     );
 }
+
+/// Two packs fetched at their pins, in the order given, with the skills
+/// fixtures' contents.
+async fn two_ready_packs(fx: &Fx, order: [&str; 2]) -> SkillPacksService {
+    let commits = [('1', "shop-pack"), ('2', "shop-skills")];
+    let mut choices = Vec::new();
+    for pack in order {
+        let digit = commits.iter().find(|(_, p)| *p == pack).unwrap().0;
+        choices.push(choice(pack, digit));
+    }
+    fx.store.replace_skill_packs(&choices).await.unwrap();
+    for (digit, pack) in commits {
+        set_row(&fx.store, pack, Some(FetchAnswer::Fetch), true, None).await;
+        let folder = fx.make_folder(pack, digit);
+        if pack == "shop-pack" {
+            crate::skills::tests::shop_pack(&folder);
+        } else {
+            crate::skills::tests::shop_skills(&folder);
+        }
+    }
+    fx.open().await
+}
+
+fn shown(skills: &[crate::ResolvedSkill]) -> Vec<String> {
+    skills
+        .iter()
+        .map(|s| format!("{}:{}", s.pack, s.name))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_first_pack_in_the_list_wins_and_alternatives_are_tried_in_order() {
+    use helmsmith_protocol::skill_packs::WorkRole;
+    let fx = Fx::new().await;
+    let service = two_ready_packs(&fx, ["shop-pack", "shop-skills"]).await;
+    assert_eq!(
+        shown(&service.skills_for(WorkRole::Builder)),
+        ["shop-pack:test-driven-development"]
+    );
+    let fx = Fx::new().await;
+    let service = two_ready_packs(&fx, ["shop-skills", "shop-pack"]).await;
+    assert_eq!(
+        shown(&service.skills_for(WorkRole::Builder)),
+        ["shop-skills:tdd"]
+    );
+    assert_eq!(
+        shown(&service.skills_for(WorkRole::ChiefOfStaff)),
+        ["shop-pack:brainstorming", "shop-skills:grilling"]
+    );
+}
+
+#[tokio::test]
+async fn an_entry_no_pack_holds_is_skipped() {
+    use helmsmith_protocol::skill_packs::WorkRole;
+    let fx = Fx::new().await;
+    let service = two_ready_packs(&fx, ["shop-pack", "shop-skills"]).await;
+    assert!(service.skills_for(WorkRole::Merger).is_empty());
+    assert_eq!(
+        shown(&service.skills_for(WorkRole::Designer)),
+        ["shop-pack:brainstorming"]
+    );
+    let text = crate::skill_text(&service.skills_for(WorkRole::Designer)).unwrap();
+    assert!(text.contains("## shop-pack:brainstorming\n\n# Brainstorm\n\nAsk."));
+}

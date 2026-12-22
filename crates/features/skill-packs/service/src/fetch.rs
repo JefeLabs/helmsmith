@@ -335,7 +335,7 @@ fn check_checkout(checkout: &Path, pack: &str, max_bytes: u64) -> Result<(), Str
 
 /// The whole of `file` when it holds at most `max` bytes; `None` when it is
 /// longer or cannot be read.
-fn read_at_most(file: &Path, max: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_at_most(file: &Path, max: u64) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let mut text = Vec::new();
     std::fs::File::open(file)

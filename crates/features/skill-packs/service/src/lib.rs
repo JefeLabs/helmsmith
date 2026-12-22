@@ -20,6 +20,11 @@
 mod fetch;
 pub mod routes;
 pub mod rows;
+mod skills;
+mod text;
+
+pub use skills::{find_skills, role_skills, FoundSkill, ResolvedSkill, MAX_SKILLS};
+pub use text::{excerpt, needs_skill_text, skill_text, CUT_LINE, SKILL_TEXT_MAX};
 
 use std::collections::HashSet;
 use std::fmt;
