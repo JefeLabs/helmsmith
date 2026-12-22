@@ -1,6 +1,7 @@
-//! What the shell logs as a document tab opens, shows its content and closes: never its path,
-//! which is the person's own. Headless (`#[gpui_kit::test]`): an offline shell with a fake
-//! connection, its document panels a stand-in.
+//! What the shell and the document's panel log as a document tab opens, reads, shows its
+//! content and closes: never its path, which is the person's own. Headless
+//! (`#[gpui_kit::test]`): an offline shell with a fake connection, the app's own document
+//! panel, and a fake of the agent's reads whose refusal quotes the path.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log line, one record of
 //! whether anyone wants it, shared by every thread, so a line another test's thread made
@@ -10,13 +11,18 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::documents::{document_ids, file, stand_in_documents};
-use common::tab_groups::open_tabs_shell;
-use common::ui::agent;
+use common::agent_tools::FakeAgentTools;
+use common::documents::{document_ids, file};
+use common::steps::{click, frame};
+use common::tab_groups::TabsShell;
+use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::TestAppContext;
 use helmsmith_center_host::DocumentContent;
-use helmsmith_desktop_app::app::model::{Action, CenterTab};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
+use helmsmith_desktop_app::app::views::document_panel::DOCUMENT_REFRESH_ID;
+use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent_files::FileText;
+use std::rc::Rc;
 
 /// Collects formatted `tracing` output.
 #[derive(Clone, Default)]
@@ -52,9 +58,35 @@ fn document_tabs_log_no_path(cx: &mut TestAppContext) {
     let _listening = tracing::subscriber::set_default(subscriber);
 
     let mercury = agent("Mercury");
-    let shell = open_tabs_shell(cx, &[&mercury], &[&mercury]);
-    stand_in_documents(cx, &shell);
     let path = "src/secret-folder/private-name.rs";
+    let tools = Rc::new(FakeAgentTools::default());
+    // Each read is refused, its message quoting the path, as a daemon's might.
+    for code in ["invalid_path", "program_held"] {
+        let refused = FakeAgentTools::api_error(409, code, &format!("no such file: {path}"));
+        tools.answer_file(mercury.id, path, Err(refused));
+    }
+    let options = ShellOptions {
+        connection_info: Some(fake_connection()),
+        agent_tool_commands: Some(tools.clone()),
+        ..Default::default()
+    };
+    let (window, opened) = open_shell_options(cx, options, (1200., 800.));
+    let state = opened.read_with(cx, |shell, _| shell.state().clone());
+    let shell = TabsShell {
+        window,
+        shell: opened,
+        state,
+    };
+    shell.dispatch(
+        cx,
+        Action::Snapshot {
+            agents: vec![mercury.clone()],
+            repos: Vec::new(),
+            latest_seq: 1,
+        },
+    );
+    shell.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    shell.dispatch(cx, Action::OpenTab(mercury.id));
     shell.dispatch(
         cx,
         Action::OpenDocument {
@@ -62,6 +94,9 @@ fn document_tabs_log_no_path(cx: &mut TestAppContext) {
             document: file(path),
         },
     );
+    // The second read, its refusal worded for the page.
+    click(cx, shell.window, DOCUMENT_REFRESH_ID);
+    frame(cx, shell.window);
     let id = document_ids(cx, &shell)[0];
     let tab = CenterTab::Document {
         agent: mercury.id,
@@ -87,6 +122,10 @@ fn document_tabs_log_no_path(cx: &mut TestAppContext) {
 
     let log = captured.text();
     assert!(!log.is_empty(), "the shell logged its effects");
+    assert!(
+        log.contains("cannot read a document"),
+        "the panel logged its failed reads"
+    );
     assert!(
         !log.contains("secret-folder"),
         "no folder of the path is logged"
