@@ -50,9 +50,13 @@ fn setup_git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-/// A shell script at `path`.
+/// A stand-in script at `path`, with the guard line every stand-in has.
 fn script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(
+        path,
+        format!("#!/bin/sh\n[ -z \"$STAND_IN_WARM_UP\" ] || exit 0\n{body}\n"),
+    )
+    .unwrap();
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 }
 
@@ -541,6 +545,76 @@ async fn open_sweeps_leftovers_and_follows_no_link_at_any_level() {
     }
     assert!(dir.join("Notes.txt").is_file());
     assert!(!dir.join("empty-pack").exists());
+}
+
+#[test]
+fn a_checkout_holding_a_link_is_refused_by_the_walk_too() {
+    // A checkout git made cannot hold a link (its tree is refused first, and
+    // links are written as files): the walk is the last guard, so it is shown
+    // on a folder made by hand.
+    let tmp = TempDir::new().unwrap();
+    let checkout = tmp.path().join(".fetch-1");
+    std::fs::create_dir_all(checkout.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(checkout.join(".git")).unwrap();
+    std::fs::write(
+        checkout.join(".claude-plugin/plugin.json"),
+        r#"{"name":"shop-pack"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        super::check_checkout(&checkout, "shop-pack", MAX_PACK_BYTES),
+        Ok(())
+    );
+    assert!(!checkout.join(".git").exists());
+    std::fs::create_dir_all(checkout.join("skills/deep")).unwrap();
+    std::os::unix::fs::symlink("/tmp", checkout.join("skills/deep/x")).unwrap();
+    assert_eq!(
+        super::check_checkout(&checkout, "shop-pack", MAX_PACK_BYTES),
+        Err("shop-pack holds a link, which a skill pack may not.".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn tags_are_read_in_a_scratch_folder_that_is_removed_and_a_failure_names_the_host_only() {
+    let fx = Fx::new("shop-pack").await;
+    let service = fx.open().await;
+    let address = "file:///path/to/shop-pack";
+    let listing = fx.tmp.path().join("listing-git");
+    script(
+        &listing,
+        &format!(
+            "printf '{c}\\trefs/tags/v1.0.0\\n{c}\\trefs/tags/release/x\\n'\nexit 0",
+            c = "a".repeat(40)
+        ),
+    );
+    let tags = with_git_program(listing, service.tags(address))
+        .await
+        .unwrap();
+    let names: Vec<&str> = tags.tags.iter().map(|t| t.tag.as_str()).collect();
+    assert_eq!(names, ["v1.0.0"]);
+    let failing = fx.tmp.path().join("failing-git");
+    script(
+        &failing,
+        "echo 'fatal: /path/to/shop-pack is private' >&2\nexit 128",
+    );
+    let failed = with_git_program(failing, service.tags(address)).await;
+    match failed {
+        Err(SkillPacksError::TagsFailed(sentence)) => assert_eq!(
+            sentence,
+            "Could not read the tags at this computer (git exited with 128)."
+        ),
+        other => panic!("not a tags failure: {other:?}"),
+    }
+    let left: Vec<_> = std::fs::read_dir(fx.paths.skill_packs_dir())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(matches!(
+        service.tags("ssh://git.example/shop").await,
+        Err(SkillPacksError::Invalid(_))
+    ));
 }
 
 #[test]
