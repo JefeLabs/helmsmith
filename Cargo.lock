@@ -4168,6 +4168,7 @@ dependencies = [
  "helmsmith-agent-claude",
  "helmsmith-agent-run",
  "helmsmith-agents-service",
+ "helmsmith-chat-adapters",
  "helmsmith-contracts",
  "helmsmith-isolation-service",
  "helmsmith-kernel",
@@ -4219,6 +4220,17 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "helmsmith-chat-adapters"
+version = "0.1.0"
+dependencies = [
+ "helmsmith-protocol",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -5094,6 +5106,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "helmsmith-plugin-protocol",
+ "jsonschema",
  "schemars",
  "serde",
  "serde_json",

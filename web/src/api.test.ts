@@ -101,7 +101,8 @@ describe("getMessages", () => {
     expect(f.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
-  it("caps the page count", async () => {
+  // A million messages in 1,000 pages: about 2 s on a quiet machine, past 5 s under load.
+  it("caps the page count", { timeout: 30_000 }, async () => {
     let n = 0;
     const f = stub(() => {
       const base = n++ * 1000;
