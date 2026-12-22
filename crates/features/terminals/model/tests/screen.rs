@@ -424,3 +424,23 @@ fn an_osc_string_within_its_bound_is_whole() {
     let copied = screen.take_copied().map(|copied| copied.text.len());
     assert_eq!(copied, Some((MAX_OSC_BYTES - 16) / 4 * 3));
 }
+
+#[test]
+fn matches_are_found_again_once_for_many_feeds() {
+    let mut screen = screen(20, 8);
+    screen.feed(b"foo\r\n");
+    assert_eq!(screen.search("foo"), 1);
+    for _ in 0..3 {
+        screen.feed(b"foo\r\n");
+    }
+    assert_eq!(
+        screen.frame().matches.len(),
+        1,
+        "not found again on each feed"
+    );
+    screen.update_search();
+    assert_eq!(screen.frame().matches.len(), 4);
+    // A move finds them again first.
+    screen.feed(b"foo");
+    assert_eq!(screen.next_match(true), Some((0, 5)));
+}

@@ -523,6 +523,8 @@ impl TerminalView {
                 break;
             }
         }
+        // An open find bar's matches are found again once a drain, never once a chunk.
+        self.screen.update_search();
         self.arm_sync_timer(cx);
         cx.notify();
     }
@@ -638,6 +640,7 @@ impl TerminalView {
                 this.sync_timer = None;
                 if this.screen.sync_deadline().is_some() {
                     this.screen.flush_sync();
+                    this.screen.update_search();
                     this.answer(cx);
                     cx.notify();
                 }

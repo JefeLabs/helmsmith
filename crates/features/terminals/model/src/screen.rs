@@ -175,6 +175,8 @@ pub struct Screen {
     size: GridSize,
     cell_px: (u16, u16),
     search: Option<SearchState>,
+    /// Output came since the search's matches were found.
+    search_stale: bool,
     osc: OscGuard,
 }
 
@@ -229,6 +231,7 @@ impl Screen {
             size,
             cell_px: (0, 0),
             search: None,
+            search_stale: false,
             osc: OscGuard::default(),
         }
     }
@@ -242,7 +245,7 @@ impl Screen {
     pub fn feed(&mut self, bytes: &[u8]) {
         let bytes = self.osc.pass(bytes);
         self.processor.advance(&mut self.term, &bytes);
-        self.refresh_search();
+        self.search_stale = true;
     }
 
     /// Feeds replayed bytes: drawn as `feed` draws them, with replies and copies switched off,
@@ -271,7 +274,7 @@ impl Screen {
     pub fn flush_sync(&mut self) {
         if self.sync_deadline().is_some() {
             self.processor.stop_sync(&mut self.term);
-            self.refresh_search();
+            self.search_stale = true;
         }
     }
 
@@ -303,7 +306,7 @@ impl Screen {
         if size != self.size {
             self.size = size;
             self.term.resize(size);
-            self.refresh_search();
+            self.search_stale = true;
         }
     }
 
@@ -380,7 +383,7 @@ impl Screen {
             matches: Vec::new(),
             current: None,
         });
-        self.refresh_search();
+        self.rescan_search();
         self.search
             .as_ref()
             .map_or(0, |search| search.matches.len())
@@ -388,6 +391,7 @@ impl Screen {
 
     /// Moves to the next or the previous match, scrolling it into view; its index and the count.
     pub fn next_match(&mut self, forward: bool) -> Option<(usize, usize)> {
+        self.update_search();
         let search = self.search.as_mut()?;
         let count = search.matches.len();
         if count == 0 {
@@ -685,8 +689,18 @@ impl Screen {
             .collect()
     }
 
-    /// Finds the search's matches again, after the grid changed.
-    fn refresh_search(&mut self) {
+    /// Finds the search's matches again when output came since they were found: once for any
+    /// number of feeds, so a caller feeding many chunks finds them once, after the last.
+    /// Nothing while no search runs.
+    pub fn update_search(&mut self) {
+        if self.search_stale {
+            self.rescan_search();
+        }
+    }
+
+    /// Finds the search's matches again, in the whole grid.
+    fn rescan_search(&mut self) {
+        self.search_stale = false;
         let Some(search) = self.search.as_mut() else {
             return;
         };
