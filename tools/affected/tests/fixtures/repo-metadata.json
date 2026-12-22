@@ -4422,6 +4422,14 @@
           "path": "/path/to/repo/crates/features/sign-ins/model"
         },
         {
+          "name": "helmsmith-skill-packs-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/skill-packs/desktop"
+        },
+        {
           "name": "helmsmith-workspaces-desktop",
           "rename": null,
           "kind": "dev",
