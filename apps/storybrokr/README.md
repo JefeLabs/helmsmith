@@ -1,6 +1,6 @@
 # @helmsmith/storybrokr
 
-> Where storybrokr sits in a feature's life (leased per worktree by `work start --story`, swept at finish and retire): [The life of a worktree](https://github.com/JefeLabs/helmsmith/blob/main/docs/work-lifecycle.md).
+> Where storybrokr sits in a feature's life (leased per worktree by `work start --story`, swept at finish and retire): see [The life of a worktree](#the-life-of-a-worktree) below.
 
 Brokers a throwaway Storybook that contains just one component — and the
 components it imports — from a repo's existing `.storybook/` config. A local
@@ -244,3 +244,17 @@ machine:
 CI runs the same install step before `test:e2e`.
 
 A component may be a folder, a story or module file, or a bare stem (`src/Button/Button`); a stem resolves to its module file, or to its stories file when that is all there is.
+
+## The life of a worktree
+
+One feature's arc through `work` (@helmsmith/workbrokr), storybrokr and pritty. storybrokr's parts are steps 2, 4 and 6:
+
+1. **Start the area.** `work start --area <area>` creates the area's worktree on a `<type>/<area>` branch, merged up to date with the base branch (never rebased), and leases a slot when the work is full-stack (frontend work takes none).
+2. **Tasks, in parallel.** `work start --task <task>` cuts a worktree per task, on `<type>/<area>--<task>`, from the area branch, each scoped to its part of the area so two tasks cannot write the same files. A frontend task with `--story` gets its own storybrokr Storybook.
+3. **Commit.** The repository's hooks refuse commits to protected branches, outside the task's scope, or to shared files another effort has locked.
+4. **Converge.** `work finish --task <task> --into-area` merges each task into the area branch and stops its Storybook.
+5. **Publish.** `work pr` pushes the area branch, then hands over to `pritty pr --no-push`, which opens or updates the pull request with the repository's conventions (its template, labels and reviewers).
+6. **Finish.** `work finish --area <area>` pushes what is new, stops the area's services, releases its leases and stops its Storybook; the worktree stays for review fixes. Review and merge happen on GitHub, by people: the tools never rebase and never merge a pull request.
+7. **Clean up.** After the merge, `work retire --area <area>` archives the effort, removes the worktree and deletes the merged branches. `work start` reaps expired leases first, and `work audit` reports anything forgotten.
+
+Everything between `work start` and `work retire` is recorded in one registry, so `work status` shows where an effort stands, after a crash too.
