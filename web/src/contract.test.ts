@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { readUIMessageStream, type UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { decodeTabEvent } from "./api";
+import { CHAT_FRAME_TYPES, CHAT_PART_KINDS } from "./generated/chat";
 import { AGENT_STATES, ROLES, isAgentProgram, isAgentState, isRole } from "./generated/wire";
 import { makeTransport } from "./transport";
 
@@ -11,6 +12,7 @@ const SSE_FIXTURE = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fi
 const CARDS_FIXTURE = fileURLToPath(
   new URL("../../crates/daemons/runtime/tests/fixtures/ui_stream_cards_golden.sse", import.meta.url),
 );
+const CHAT_GOLDEN = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/chat_golden.jsonl", import.meta.url));
 const WIRE_GOLDEN = fileURLToPath(new URL("../../crates/daemons/runtime/tests/fixtures/wire_golden.json", import.meta.url));
 
 /** Reads an SSE golden through the app's own transport and the SDK's reader, as the app does. */
@@ -105,5 +107,21 @@ describe("wire contract with the Rust encoder", () => {
     expect(typeof doc.error.error).toBe("string");
     expect(typeof doc.error.message).toBe("string");
     expect(typeof doc.health.schema_hash).toBe("string");
+  });
+
+  // Both lists and the golden come from contractgen: a tripwire for a hand edit, not a proof.
+  it("the chat golden uses only the frame types and kinds chat.ts names", () => {
+    const lines = readFileSync(CHAT_GOLDEN, "utf8").trimEnd().split("\n");
+    expect(lines.length).toBeGreaterThan(0);
+    const frameTypes: ReadonlySet<string> = new Set(CHAT_FRAME_TYPES);
+    const kinds: ReadonlySet<string> = new Set(CHAT_PART_KINDS);
+    for (const line of lines) {
+      const frame = JSON.parse(line) as { type: string; message?: { kind?: string | null } };
+      expect(frameTypes.has(frame.type)).toBe(true);
+      const kind = frame.message?.kind;
+      if (kind !== undefined && kind !== null) {
+        expect(kinds.has(kind)).toBe(true);
+      }
+    }
   });
 });

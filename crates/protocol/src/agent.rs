@@ -768,18 +768,15 @@ pub enum Role {
     Tool,
 }
 
+/// One row of an agent's chat. Its schema is written by hand, so that it
+/// ties each `kind` to its part's shape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChatMessage {
     pub id: MessageId,
     pub agent_id: AgentId,
     pub seq: u64,
     pub role: Role,
     pub text: String,
-    #[cfg_attr(
-        feature = "schema",
-        schemars(schema_with = "crate::schema_helpers::date_time")
-    )]
     pub created_at: DateTime<Utc>,
     /// The mode the person sent the message in; on the person's messages
     /// only. `None` on a message stored before modes, which ran as `agent`.
@@ -802,11 +799,153 @@ pub struct ChatMessage {
     pub rev: u64,
     /// When the part last changed.
     #[serde(default)]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(schema_with = "crate::schema_helpers::opt_date_time")
-    )]
     pub updated_at: Option<DateTime<Utc>>,
+}
+
+/// `ChatMessage`'s schema: its fields as a derive would write them, and one
+/// `if`/`then` per written kind that ties `part` to that kind's shape. A row
+/// with no kind (stored before parts, or a bare tool line) matches no `if`,
+/// so its `part` is free. A schemars transform could not do this: it gets
+/// the finished schema and no generator to register the parts' shapes in.
+#[cfg(feature = "schema")]
+mod chat_message_schema {
+    use std::borrow::Cow;
+
+    use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
+    use serde_json::{json, Map, Value};
+
+    use super::{ChatMessage, Role, TurnMode};
+    use crate::ids::{AgentId, MessageId};
+    use crate::parts::{
+        Approval, Ask, Notice, PartKind, PlanPart, ResourceLink, StepPart, TaskPart, Thought,
+        TodoList, ToolCall,
+    };
+
+    /// The shape of the part a message of `kind` holds: JSON `null` for a
+    /// text, which has none; `None` for `Unknown`, which is never written.
+    fn part_schema(kind: PartKind, generator: &mut SchemaGenerator) -> Option<Schema> {
+        Some(match kind {
+            PartKind::Text => json_schema!({"type": "null"}),
+            PartKind::Thought => generator.subschema_for::<Thought>(),
+            PartKind::ToolCall => generator.subschema_for::<ToolCall>(),
+            PartKind::Plan => generator.subschema_for::<PlanPart>(),
+            PartKind::Todo => generator.subschema_for::<TodoList>(),
+            PartKind::Artifact => generator.subschema_for::<ResourceLink>(),
+            PartKind::Notice => generator.subschema_for::<Notice>(),
+            PartKind::Approval => generator.subschema_for::<Approval>(),
+            PartKind::Ask => generator.subschema_for::<Ask>(),
+            PartKind::Step => generator.subschema_for::<StepPart>(),
+            PartKind::Task => generator.subschema_for::<TaskPart>(),
+            PartKind::Unknown => return None,
+        })
+    }
+
+    /// An optional field's schema as a derive writes it: the type or null.
+    fn nullable(schema: Schema) -> Value {
+        json!({"anyOf": [schema, {"type": "null"}]})
+    }
+
+    /// `schema` with a default and a description.
+    fn described(mut schema: Value, default: Value, description: &str) -> Value {
+        if let Some(object) = schema.as_object_mut() {
+            object.insert("default".to_owned(), default);
+            object.insert("description".to_owned(), json!(description));
+        }
+        schema
+    }
+
+    impl JsonSchema for ChatMessage {
+        fn schema_name() -> Cow<'static, str> {
+            "ChatMessage".into()
+        }
+
+        fn schema_id() -> Cow<'static, str> {
+            concat!(module_path!(), "::ChatMessage").into()
+        }
+
+        fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+            let mut properties = Map::new();
+            properties.insert("id".into(), generator.subschema_for::<MessageId>().into());
+            properties.insert(
+                "agent_id".into(),
+                generator.subschema_for::<AgentId>().into(),
+            );
+            properties.insert(
+                "seq".into(),
+                json!({"type": "integer", "format": "uint64", "minimum": 0}),
+            );
+            properties.insert("role".into(), generator.subschema_for::<Role>().into());
+            properties.insert("text".into(), json!({"type": "string"}));
+            properties.insert(
+                "created_at".into(),
+                json!({"type": "string", "format": "date-time"}),
+            );
+            properties.insert(
+                "mode".into(),
+                described(
+                    nullable(generator.subschema_for::<TurnMode>()),
+                    Value::Null,
+                    "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`.",
+                ),
+            );
+            properties.insert(
+                "kind".into(),
+                described(
+                    nullable(generator.subschema_for::<PartKind>()),
+                    Value::Null,
+                    "What the message is; `None` for a row stored before parts.",
+                ),
+            );
+            properties.insert(
+                "part".into(),
+                described(
+                    json!({}),
+                    Value::Null,
+                    "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`].",
+                ),
+            );
+            properties.insert(
+                "open".into(),
+                described(
+                    json!({"type": "boolean"}),
+                    json!(false),
+                    "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+                ),
+            );
+            properties.insert(
+                "rev".into(),
+                described(
+                    json!({"type": "integer", "format": "uint64", "minimum": 0}),
+                    json!(0),
+                    "The part's revision: 0 when it is stored, one more with each change.",
+                ),
+            );
+            properties.insert(
+                "updated_at".into(),
+                described(
+                    json!({"type": ["string", "null"], "format": "date-time"}),
+                    Value::Null,
+                    "When the part last changed.",
+                ),
+            );
+            let mut each_kind = Vec::new();
+            for kind in PartKind::ALL {
+                if let Some(part) = part_schema(kind, generator) {
+                    each_kind.push(json!({
+                        "if": {"properties": {"kind": {"const": kind.as_str()}}, "required": ["kind"]},
+                        "then": {"properties": {"part": part}},
+                    }));
+                }
+            }
+            json_schema!({
+                "type": "object",
+                "description": "One row of an agent's chat. Its schema is written by hand, so that it\nties each `kind` to its part's shape.",
+                "properties": properties,
+                "required": ["id", "agent_id", "seq", "role", "text", "created_at"],
+                "allOf": each_kind,
+            })
+        }
+    }
 }
 
 impl ChatMessage {

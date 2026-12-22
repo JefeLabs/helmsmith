@@ -112,6 +112,7 @@ pub(crate) mod schema_helpers;
 pub mod action;
 pub mod agent;
 pub mod agent_files;
+pub mod chat;
 pub mod daemon;
 pub mod env;
 pub mod event;
