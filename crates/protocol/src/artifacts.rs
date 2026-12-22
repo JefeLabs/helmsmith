@@ -1085,10 +1085,8 @@ mod tests {
         let mut cut = TextCheck::new();
         assert_eq!(cut.push(&[e[0]]), Ok(()));
         assert_eq!(cut.finish(), Err(FileRefusal::NotText));
-        assert_eq!(
-            check_json("[".repeat(10_000).as_bytes()),
-            Err(FileRefusal::NotJson)
-        );
+        let balanced = format!("{}{}", "[".repeat(10_000), "]".repeat(10_000));
+        assert_eq!(check_json(balanced.as_bytes()), Err(FileRefusal::NotJson));
         assert_eq!(check_json(&b"[0,0,0]"[..]), Ok(()));
         let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
         assert_eq!(check_json(nested(128).as_bytes()), Ok(()));
