@@ -6,8 +6,20 @@
 //! The shell's and the models' modules are named here as the moved files
 //! name them (`crate::model`, ...).
 
-use helmsmith_desktop::model;
-use helmsmith_skill_packs_model::skill_packs_vm;
+use helmsmith_desktop::{model, registry};
+use helmsmith_skill_packs_model::{settings, skill_packs_vm};
+
+/// The feature's views, beside the shell's (`helmsmith_desktop::views`).
+pub mod views {
+    pub use helmsmith_desktop::views::*;
+
+    /// Its Settings part, beside the shell's.
+    pub mod settings {
+        pub use helmsmith_desktop::views::settings::*;
+
+        pub mod skill_packs;
+    }
+}
 
 /// The feature's state, beside the shell's (`helmsmith_desktop::shell_state`).
 pub mod shell_state {

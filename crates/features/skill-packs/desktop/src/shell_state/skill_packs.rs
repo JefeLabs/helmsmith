@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Window};
+use gpui_kit::{App, AppContext as _, Entity, Window};
 use helmsmith_client::ClientError;
 use helmsmith_desktop::views::question::{ask_or_decline, Question};
 use helmsmith_protocol::skill_packs::{
@@ -19,7 +19,8 @@ use helmsmith_protocol::skill_packs::{
 use super::{PushSkillPacks, ShellDispatcher, ShellServices, StateParts};
 use crate::link::skill_packs::is_older;
 use crate::link::{LinkError, SkillPackCommandsOf as _};
-use crate::model::Action;
+use crate::model::{Action, ShellModel};
+use crate::registry::ActionTaker;
 use crate::skill_packs_vm::{
     fetch_question, FetchQuestionVm, FETCH_BUTTON, FETCH_TITLE, NOT_NOW_BUTTON,
 };
@@ -33,8 +34,90 @@ pub const FETCH_ID: &str = "skill-packs-fetch";
 /// The Not now button's element id.
 pub const NOT_NOW_ID: &str = "skill-packs-not-now";
 
-/// Provides the push of a Workspace's list ([`PushSkillPacks`]).
-pub fn provide(parts: &StateParts<'_>, _: &mut App) {
+/// What the shown runtime holds of the skill packs, as the shell's actions
+/// say: the list and where each pack stands, or that its daemon is older.
+/// Observed by Settings' Skill packs section.
+#[derive(Default)]
+pub struct SkillPacksState {
+    packs: Option<SkillPacks>,
+    older: bool,
+}
+
+impl SkillPacksState {
+    /// The runtime's list, while it is known.
+    pub fn packs(&self) -> Option<&SkillPacks> {
+        self.packs.as_ref()
+    }
+
+    /// Whether the runtime's daemon is older than skill packs.
+    pub fn older(&self) -> bool {
+        self.older
+    }
+
+    fn seed_from_model(&mut self, model: &ShellModel) {
+        self.packs = model.skill_packs().cloned();
+        self.older = model.skill_packs_older();
+    }
+
+    fn apply_action(&mut self, action: Action) -> bool {
+        let (packs, older) = match action {
+            Action::SkillPacksLoaded(packs) | Action::SkillPacksPushed(packs) => {
+                (Some(packs), false)
+            }
+            Action::SkillPacksUnknown => (None, false),
+            Action::SkillPacksOlder => (None, true),
+            _ => return false,
+        };
+        let changed = self.packs != packs || self.older != older;
+        self.packs = packs;
+        self.older = older;
+        changed
+    }
+}
+
+/// The skill packs' state as a shell's services hold it.
+pub trait SkillPacksOf {
+    fn skill_packs(&self) -> Entity<SkillPacksState>;
+}
+
+impl SkillPacksOf for ShellServices {
+    fn skill_packs(&self) -> Entity<SkillPacksState> {
+        self.state::<SkillPacksState>()
+    }
+}
+
+/// The skill packs' taker of the shell's own actions. A refusal changes
+/// nothing here: the runtime's info area reads it from the shell's model.
+pub fn action_taker(state: &Entity<SkillPacksState>) -> ActionTaker {
+    let (take, notify) = (state.downgrade(), state.downgrade());
+    ActionTaker {
+        owner: state.entity_id(),
+        owns: |action| {
+            matches!(
+                action,
+                Action::SkillPacksLoaded(_)
+                    | Action::SkillPacksPushed(_)
+                    | Action::SkillPacksUnknown
+                    | Action::SkillPacksOlder
+                    | Action::SkillPacksRefused(_)
+            )
+        },
+        take: Box::new(move |action, cx| {
+            take.update(cx, |state, _| state.apply_action(action))
+                .unwrap_or(false)
+        }),
+        notify: Box::new(move |cx| {
+            let _ = notify.update(cx, |_, cx| cx.notify());
+        }),
+    }
+}
+
+/// Makes the skill packs' state, seeded from the model, and provides it with
+/// the push of a Workspace's list ([`PushSkillPacks`]).
+pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
+    let state = cx.new(|_| SkillPacksState::default());
+    state.update(cx, |state, _| state.seed_from_model(parts.model()));
+    parts.parts().provide(state);
     let push: PushSkillPacks = Rc::new(push);
     parts.parts().provide(push);
 }

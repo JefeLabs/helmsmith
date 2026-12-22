@@ -24,7 +24,8 @@ use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::shell_state::skill_packs::{
     FETCH_ID, NOT_NOW_ID, QUESTION_TEXT_ID,
 };
-use helmsmith_desktop_app::app::shell_state::{PushSkillPacks, ShellState};
+use helmsmith_desktop_app::app::shell_state::{PushSkillPacks, ShellState, SkillPacksChosen};
+use helmsmith_desktop_app::app::views::settings::skill_packs::row_id;
 use helmsmith_desktop_app::register::runtime_info_parts;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::skill_packs::{
@@ -105,6 +106,11 @@ struct Opened {
 }
 
 fn open(cx: &mut TestAppContext) -> Opened {
+    open_choosing(cx, None)
+}
+
+/// [`open`], its Settings' changes of the list handed to `chosen`.
+fn open_choosing(cx: &mut TestAppContext, chosen: Option<SkillPacksChosen>) -> Opened {
     let fake = Rc::new(FakeSkillPacks::default());
     let mut model = ShellModel::new();
     model.apply(Action::Snapshot {
@@ -119,9 +125,11 @@ fn open(cx: &mut TestAppContext) -> Opened {
             model,
             skill_pack_commands: Some(fake.clone()),
             runtime_name: Some("Laptop".into()),
+            skill_packs_chosen: chosen,
             ..Default::default()
         },
-        (1200., 900.),
+        // Tall enough for Settings to draw the section under Agent defaults.
+        (1200., 7750.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
@@ -399,4 +407,55 @@ fn a_reread_does_not_clear_a_refusal_but_a_pushed_answer_does(cx: &mut TestAppCo
     push(cx, &opened);
     assert!(!info_notes(cx, &opened).contains(&line.to_owned()));
     assert_eq!(question_text(cx, &opened), None, "nothing to ask");
+}
+
+fn label(cx: &mut TestAppContext, opened: &Opened, id: ElementId) -> Option<String> {
+    cx.update_window(opened.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find(id)
+            .and_then(|element| element.value().or(element.label()).map(str::to_owned))
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn settings_shows_each_pack_with_the_runtime_s_line_and_hands_a_change_to_the_app(
+    cx: &mut TestAppContext,
+) {
+    let chosen: Rc<RefCell<Vec<Option<Vec<SkillPackChoice>>>>> = Rc::default();
+    let hook: SkillPacksChosen = {
+        let chosen = chosen.clone();
+        Rc::new(move |packs, _, _| chosen.borrow_mut().push(packs))
+    };
+    let opened = open_choosing(cx, Some(hook));
+    let mut held = defaults_in(SkillPackState::NotAsked);
+    held.packs[0].state = SkillPackState::Ready;
+    dispatch(cx, &opened, Action::SkillPacksLoaded(held));
+    assert_eq!(
+        label(cx, &opened, row_id(0, "line")).as_deref(),
+        Some("Fetched on Laptop.")
+    );
+    assert_eq!(
+        label(cx, &opened, row_id(1, "line")).as_deref(),
+        Some("Not fetched on Laptop.")
+    );
+    click(cx, &opened, row_id(1, "on"));
+    let mut off = default_choices();
+    off[1].on = false;
+    assert_eq!(*chosen.borrow(), [Some(off)]);
+    // Fetch on a row sends Fetch for that pack's pin alone.
+    opened
+        .fake
+        .answers
+        .borrow_mut()
+        .push_back(Reply::List(defaults_in(SkillPackState::Fetching)));
+    click(cx, &opened, row_id(1, "fetch"));
+    assert_eq!(
+        calls(&opened),
+        [Call::Answer(FetchSkillPacksRequest {
+            answer: FetchAnswer::Fetch,
+            packs: vec![asked_pins()[1].clone()],
+        })]
+    );
 }

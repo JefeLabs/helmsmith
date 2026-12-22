@@ -289,6 +289,7 @@ fn the_section_sits_before_secrets_and_shows_each_row(cx: &mut TestAppContext) {
         [
             SettingsSection::Appearance,
             SettingsSection::AgentDefaults,
+            SettingsSection::SkillPacks,
             SettingsSection::SignIns,
             SettingsSection::Secrets,
             SettingsSection::Repositories,
