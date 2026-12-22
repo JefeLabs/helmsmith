@@ -4728,6 +4728,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-live-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "helmsmith-kernel",
+ "helmsmith-live-service",
+ "helmsmith-live-window",
+ "helmsmith-protocol",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-live-window"
 version = "0.1.0"
 dependencies = [
