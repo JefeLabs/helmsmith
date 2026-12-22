@@ -16,7 +16,7 @@ use gpui_kit::{
 use helmsmith_center_host::PixelRect;
 
 use crate::model::CenterTab;
-use crate::registry::{CenterTabsFactory, Registry, TabKindInfo};
+use crate::registry::{CenterTabsFactory, DocumentTabs, Registry, TabKindInfo};
 use crate::shell_state::{report_center_bounds, ConnectionEvent, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
@@ -115,7 +115,8 @@ impl CenterPanel {
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
         ]);
         let focus = cx.focus_handle();
-        let tabs = TabsArea::new(&services, focus.clone(), tabs, window, cx);
+        let documents = registry.document_tabs_of();
+        let tabs = TabsArea::new(&services, focus.clone(), tabs, documents, window, cx);
         let mut this = Self {
             services,
             focus,
@@ -159,6 +160,11 @@ impl CenterPanel {
     /// The tabs' area and its edits, for its strip's buttons and its own events.
     pub(crate) fn tabs_mut(&mut self) -> &mut TabsArea {
         &mut self.tabs
+    }
+
+    /// Where the maker of document tabs is kept, as the registry gave it.
+    pub fn document_tabs(&self) -> DocumentTabs {
+        self.tabs.documents()
     }
 
     /// The view of open tab `tab`.

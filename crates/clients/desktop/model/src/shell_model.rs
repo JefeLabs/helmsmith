@@ -21,7 +21,7 @@ use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_runtime_ssh::PathInUse;
 
-use super::center_tabs::CenterTab;
+use super::center_tabs::{CenterTab, DocumentId};
 use super::connection::Connection;
 
 /// The shell's state that view models read. Holds open agents only.
@@ -240,6 +240,30 @@ impl ShellCore {
             self.active_tab = Some(tab);
         }
         self.has_agent(id)
+    }
+
+    /// Opens document tab `id` of agent `agent`, or shows it when it is open, and selects
+    /// the agent, as the tabs opened it (`Action::DocumentOpened`); nothing for an agent the
+    /// model does not have.
+    pub fn open_document(
+        &mut self,
+        agent: AgentId,
+        id: DocumentId,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        if !self.has_agent(agent) {
+            return false;
+        }
+        self.selected = Some(agent);
+        let tab = CenterTab::Document { agent, id };
+        if self.tabs.contains(&tab) {
+            effects.push(Effect::FocusCenterTab(tab));
+        } else {
+            self.tabs.push(tab);
+            effects.push(Effect::OpenCenterTab(tab));
+        }
+        self.active_tab = Some(tab);
+        true
     }
 
     /// Adds `repo`, or replaces the repository of its id.

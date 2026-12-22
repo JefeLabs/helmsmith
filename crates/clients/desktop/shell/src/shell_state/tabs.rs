@@ -13,15 +13,18 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use gpui_kit::{App, Context, EventEmitter, WeakEntity};
-use helmsmith_center_host::{validated_origin, CenterTabHost, PixelRect, TabEvent, TabId};
+use helmsmith_center_host::{
+    validated_origin, CenterTabHost, DocumentContent, PixelRect, TabEvent, TabId,
+};
 use helmsmith_protocol::agent::{Agent, ChatMessage};
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
 
 use crate::app_state::AppStateKey;
-use crate::model::{Action, CenterTab, Effect, ShellModel};
+use crate::model::{Action, CenterTab, DocumentId, Effect, ShellModel};
 use crate::tabs::{PlaceholderHost, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
 use crate::view_models::{tab_error_text, StatusMessage, OPEN_CHAT_FAILED};
 
@@ -65,6 +68,10 @@ pub struct TabsState {
     compat: Option<WeakEntity<ShellState>>,
     compat_actions: Vec<Action>,
     agents: Option<TabAgents>,
+    /// Each open document tab's document. Never written to a log: a path is the person's own.
+    documents: HashMap<DocumentId, DocumentRef>,
+    /// The number the next document tab is given.
+    next_document: u64,
     /// Whether what the agents' state told changed the tabs since the
     /// dispatcher last asked.
     changed: bool,
@@ -99,8 +106,32 @@ impl TabsState {
             compat: None,
             compat_actions: Vec::new(),
             agents: None,
+            documents: HashMap::new(),
+            next_document: 1,
             changed: false,
         }
+    }
+
+    /// The document of open document tab `id`.
+    pub fn document(&self, id: DocumentId) -> Option<&DocumentRef> {
+        self.documents.get(&id)
+    }
+
+    /// Sends `content` to tab `tab`'s page, kept by the page's host until the page is ready.
+    pub fn show_document(&mut self, tab: CenterTab, content: DocumentContent) {
+        self.tabs.push_event(tab, &TabEvent::Document(content));
+    }
+
+    /// The number of the open document tab of `agent` showing `document`.
+    fn open_document_tab(&self, agent: AgentId, document: &DocumentRef) -> Option<DocumentId> {
+        self.tabs_list.iter().find_map(|tab| match tab {
+            CenterTab::Document { agent: of, id }
+                if *of == agent && self.documents.get(id) == Some(document) =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
     }
 
     pub(crate) fn wire(
@@ -307,6 +338,37 @@ impl TabsState {
                 }
                 open
             }
+            Action::OpenDocument { agent, document } => {
+                let open = self.has_agent(agent, cx);
+                if open {
+                    let number = match self.open_document_tab(agent, &document) {
+                        Some(number) => number,
+                        None => {
+                            let number = DocumentId(self.next_document);
+                            self.next_document += 1;
+                            self.documents.insert(number, document);
+                            number
+                        }
+                    };
+                    let id = CenterTab::Document { agent, id: number };
+                    self.opening = (!self.tabs_list.contains(&id)).then_some(PendingOpen {
+                        id,
+                        active: self.active_tab,
+                        selected: self.selected,
+                    });
+                    self.selected = Some(agent);
+                    if self.tabs_list.contains(&id) {
+                        effects.push(Effect::FocusCenterTab(id));
+                    } else {
+                        self.tabs_list.push(id);
+                        effects.push(Effect::OpenCenterTab(id));
+                    }
+                    self.active_tab = Some(id);
+                    self.compat_actions
+                        .push(Action::DocumentOpened { agent, id: number });
+                }
+                open
+            }
             Action::CloseTab(id) => self.close_tab(id, &mut effects),
             Action::RevertOpen {
                 id,
@@ -393,7 +455,22 @@ impl TabsState {
             let conn = opening.and_then(|_| self.connection_info(cx));
             let agent = opening.and_then(|tab| self.agent(tab.agent(), cx));
             let conn = conn.as_ref().map(|(port, token)| (*port, token));
-            if let Err(error) = self.tabs.handle(effect, agent.as_ref(), conn) {
+            let document = match opening {
+                Some(CenterTab::Document { id, .. }) => self.documents.get(&id).cloned(),
+                _ => None,
+            };
+            let closing = match effect {
+                Effect::CloseCenterTab(CenterTab::Document { id, .. }) => Some(id),
+                _ => None,
+            };
+            let handled = self
+                .tabs
+                .handle(effect, agent.as_ref(), conn, document.as_ref());
+            // A closed document tab's document is forgotten.
+            if let Some(id) = closing {
+                self.documents.remove(&id);
+            }
+            if let Err(error) = handled {
                 if let Some(id) = opening {
                     self.tab_failed(id, error, cx);
                 }

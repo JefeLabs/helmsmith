@@ -2,6 +2,7 @@
 //! a document is named by a number the tabs give it, so no path is in an effect, a log line
 //! or a tab's `Debug`.
 
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::ids::AgentId;
 
 /// A document tab's number, given by the tabs as it opens: unique while the app runs.
@@ -45,9 +46,38 @@ impl From<AgentId> for CenterTab {
     }
 }
 
+/// A document tab's title: its file's name, and ` (diff)` after a diff's.
+pub fn document_title(document: &DocumentRef) -> String {
+    match document {
+        DocumentRef::File { .. } => document.name().to_owned(),
+        DocumentRef::Diff { .. } => format!("{} (diff)", document.name()),
+    }
+}
+
+/// A document tab's hover text: its path.
+pub fn document_hover(document: &DocumentRef) -> String {
+    document.path().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_and_hover_texts() {
+        let file = DocumentRef::File {
+            path: "src/login.rs".into(),
+        };
+        assert_eq!(document_title(&file), "login.rs");
+        assert_eq!(document_hover(&file), "src/login.rs");
+        let diff = DocumentRef::Diff {
+            copy: "alpha".into(),
+            path: "src/login.rs".into(),
+            from: None,
+        };
+        assert_eq!(document_title(&diff), "login.rs (diff)");
+        assert_eq!(document_hover(&diff), "src/login.rs");
+    }
 
     #[test]
     fn a_tab_knows_its_agent() {

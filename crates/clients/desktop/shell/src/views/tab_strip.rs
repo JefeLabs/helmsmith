@@ -20,7 +20,9 @@ use gpui_kit::component::dock::{
     DockArea, DockAreaRenderer, DockPlacement, DockSkin, DragPanel, DropIndicator, NodeId, PaneRef,
     PanelId, TabGroupContext, TabGroupRenderer,
 };
+use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     h_flex, ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _,
 };
@@ -33,6 +35,7 @@ use gpui_kit::{
 };
 use helmsmith_theme::native::NativeTheme;
 
+use crate::desktop_model::center_tabs::{document_hover, document_title};
 use crate::model::CenterTab;
 use crate::shell_state::ShellServices;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
@@ -135,6 +138,8 @@ struct TabItem {
     ix: usize,
     tab: CenterTab,
     title: SharedString,
+    /// A document's path, shown as the tab is hovered.
+    hover: Option<SharedString>,
     /// The agent's colour; `None` only if no theme is known.
     accent: Option<Hsla>,
 }
@@ -263,13 +268,27 @@ impl TabStrip {
             .filter_map(|(ix, panel)| {
                 let tab = (self.tab_of)(panel.panel_id(cx))?;
                 let known = tabs.agent(tab.agent(), cx);
+                let (title, hover) = match tab {
+                    CenterTab::Chat(_) => (
+                        known
+                            .as_ref()
+                            .map(|agent| tab_title(agent).into())
+                            .unwrap_or_default(),
+                        None,
+                    ),
+                    CenterTab::Document { id, .. } => match tabs.document(id) {
+                        Some(document) => (
+                            document_title(document).into(),
+                            Some(document_hover(document).into()),
+                        ),
+                        None => (SharedString::default(), None),
+                    },
+                };
                 Some(TabItem {
                     ix,
                     tab,
-                    title: known
-                        .as_ref()
-                        .map(|agent| tab_title(agent).into())
-                        .unwrap_or_default(),
+                    title,
+                    hover,
                     accent: known
                         .zip(native)
                         .map(|(agent, native)| srgb_to_hsla(agent_accent(native, agent.color.h))),
@@ -298,6 +317,7 @@ impl TabStrip {
             ix,
             tab: key,
             title,
+            hover,
             accent,
         } = item;
         let shown = ix == group.active_ix();
@@ -321,6 +341,12 @@ impl TabStrip {
             .text_sm()
             .text_color(foreground)
             .when(shown, |tab| tab.bg(paint.shown.0))
+            .when_some(hover, |tab, hover| {
+                tab.tooltip(move |window, cx| {
+                    let hover = hover.clone();
+                    Tooltip::element(move |_, _| Label::new(hover.clone())).build(window, cx)
+                })
+            })
             .when_some(accent, |tab, accent| {
                 let accent = if shown {
                     accent

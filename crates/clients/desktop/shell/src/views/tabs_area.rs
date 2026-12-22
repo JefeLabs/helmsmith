@@ -29,7 +29,7 @@ use helmsmith_protocol::ids::AgentId;
 use crate::model::CenterTab;
 
 use crate::model::{Action, Connection};
-use crate::registry::{CenterTabs, CenterTabsFactory, TabPane};
+use crate::registry::{CenterTabs, CenterTabsFactory, DocumentTabs, TabPane};
 use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::center::CenterPanel;
 use crate::views::tab_layout::{
@@ -80,13 +80,18 @@ fn strip_actions(
     }
 }
 
-/// Makes `tab` the active tab: a chat is opened again, which shows it.
+/// Makes `tab` the active tab: it is opened again, which shows it.
 pub(crate) fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
-    match tab {
-        CenterTab::Chat(agent) => ShellDispatcher::dispatch(services, Action::OpenTab(agent), cx),
-        // No document tab is opened yet.
-        CenterTab::Document { .. } => {}
-    }
+    let action = match tab {
+        CenterTab::Chat(agent) => Action::OpenTab(agent),
+        CenterTab::Document { agent, id } => {
+            let Some(document) = services.tabs.read(cx).document(id).cloned() else {
+                return;
+            };
+            Action::OpenDocument { agent, document }
+        }
+    };
+    ShellDispatcher::dispatch(services, action, cx);
 }
 
 /// The first group of `tree`, depth first, and the panel it shows.
@@ -110,6 +115,9 @@ pub(crate) struct TabsArea {
     /// The kind of tab saved and brought back, and what makes the tabs, as
     /// the feature registered them; none when no feature did.
     tabs: Option<(TabKindInfo, CenterTabs)>,
+    /// What makes the document tabs, once a feature registered it. A document's tab is never
+    /// saved to come back.
+    documents: DocumentTabs,
     /// The center's own focus, where the keyboard goes when the last tab closes.
     center_focus: FocusHandle,
     /// The active tab the area last agreed with: its group is the group last used.
@@ -142,6 +150,7 @@ impl TabsArea {
         services: &ShellServices,
         center_focus: FocusHandle,
         tabs: Option<(TabKindInfo, &CenterTabsFactory)>,
+        documents: DocumentTabs,
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) -> Self {
@@ -172,6 +181,7 @@ impl TabsArea {
             panels: HashMap::new(),
             by_panel,
             tabs,
+            documents,
             center_focus,
             followed: None,
             owes_focus: false,
@@ -310,24 +320,35 @@ impl TabsArea {
         }
     }
 
+    /// Where the maker of document tabs is kept.
+    pub(crate) fn documents(&self) -> DocumentTabs {
+        Rc::clone(&self.documents)
+    }
+
     /// The panel of open tab `tab`.
     pub(crate) fn panel(&self, tab: CenterTab) -> Option<&TabPane> {
         self.panels.get(&tab)
     }
 
-    /// Tab `tab`'s panel: a chat made by the registered tabs; none when no feature
-    /// registered them.
+    /// Tab `tab`'s panel, made by the registered tabs: a chat's, or a document's; none when
+    /// no feature registered them.
     fn make_tab(
         &self,
         tab: CenterTab,
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) -> Option<TabPane> {
-        let (_, tabs) = self.tabs.as_ref()?;
         match tab {
-            CenterTab::Chat(agent) => Some((tabs.make)(agent, window, cx)),
-            // No document tab is opened yet.
-            CenterTab::Document { .. } => None,
+            CenterTab::Chat(agent) => {
+                let (_, tabs) = self.tabs.as_ref()?;
+                Some((tabs.make)(agent, window, cx))
+            }
+            CenterTab::Document { agent, id } => {
+                let document = self.services.tabs.read(cx).document(id)?.clone();
+                let documents = self.documents.borrow();
+                let make = documents.as_ref()?;
+                Some(make(agent, id, document, window, cx))
+            }
         }
     }
 

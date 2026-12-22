@@ -10,6 +10,7 @@
 use std::ops::Deref;
 
 use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -58,6 +59,18 @@ pub enum Action {
         id: CenterTab,
         active: Option<CenterTab>,
         selected: Option<AgentId>,
+    },
+    /// Opens `document` of agent `agent` in a tab of its own, or shows the tab when it is
+    /// open; selects the agent.
+    OpenDocument {
+        agent: AgentId,
+        document: DocumentRef,
+    },
+    /// The tabs opened (or showed) document tab `id` of `agent`: to the compatibility
+    /// mirror only, from `TabsState::take_compat_actions`.
+    DocumentOpened {
+        agent: AgentId,
+        id: DocumentId,
     },
     RepoAdded(Repo),
     /// A repository as a change answers it (its source control turned on or
@@ -146,6 +159,8 @@ impl Action {
             Self::OpenTab(_) => "OpenTab",
             Self::CloseTab(_) => "CloseTab",
             Self::RevertOpen { .. } => "RevertOpen",
+            Self::OpenDocument { .. } => "OpenDocument",
+            Self::DocumentOpened { .. } => "DocumentOpened",
             Self::RepoAdded(_) => "RepoAdded",
             Self::RepoUpdated(_) => "RepoUpdated",
             Self::IntentsLoaded(_) => "IntentsLoaded",
@@ -225,6 +240,11 @@ impl ShellModel {
             } => {
                 self.core.revert_open(id, active, selected, &mut effects);
                 true
+            }
+            // The tabs mint the document's number, and tell it as `DocumentOpened`.
+            Action::OpenDocument { .. } => false,
+            Action::DocumentOpened { agent, id } => {
+                self.core.open_document(agent, id, &mut effects)
             }
             Action::RepoAdded(repo) => self.core.upsert_repo(repo),
             Action::RepoUpdated(repo) => self.core.update_repo(repo),

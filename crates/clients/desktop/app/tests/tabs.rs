@@ -9,15 +9,16 @@ use std::sync::{Arc, Mutex};
 
 use common::ui::{agent, theme_state};
 use helmsmith_center_host::{
-    CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost, TabId,
-    TabKind, TabSpec,
+    CenterTabHost, DocumentContent, ExternalUrl, HostCall, HostError, PageBoot, PixelRect,
+    RecordingHost, TabEvent, TabId, TabKind, TabSpec,
 };
-use helmsmith_desktop_app::app::model::{CenterTab, Effect};
+use helmsmith_desktop_app::app::model::{CenterTab, DocumentId, Effect};
 use helmsmith_desktop_app::app::tabs::{
     page_origin_from, TabError, TabManager, DEFAULT_PAGE_ORIGIN,
 };
 use helmsmith_desktop_app::app::view_models::tab_error_text;
 use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_theme::state::ThemeState;
@@ -60,6 +61,7 @@ fn open(m: &mut TabManager<RecordingHost>, agent: &Agent) {
         Effect::OpenCenterTab(CenterTab::Chat(agent.id)),
         Some(agent),
         conn(),
+        None,
     )
     .expect("the tab opens");
 }
@@ -194,6 +196,7 @@ fn opening_without_a_connection_fails_and_calls_no_host() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&mercury),
             None,
+            None,
         )
         .unwrap_err();
     assert!(matches!(err, TabError::NotConnected), "{err:?}");
@@ -212,6 +215,7 @@ fn opening_an_unknown_agent_fails_and_calls_no_host() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             None,
             conn(),
+            None,
         )
         .unwrap_err();
     assert!(matches!(err, TabError::UnknownAgent), "{err:?}");
@@ -221,6 +225,7 @@ fn opening_an_unknown_agent_fails_and_calls_no_host() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&venus),
             conn(),
+            None,
         )
         .unwrap_err();
     assert!(matches!(err, TabError::UnknownAgent), "{err:?}");
@@ -236,6 +241,7 @@ fn an_empty_token_is_a_host_error_with_no_host_call() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&mercury),
             Some((PORT, &"".into())),
+            None,
         )
         .unwrap_err();
     assert!(
@@ -257,6 +263,7 @@ fn focus_shows_an_open_tab_and_ignores_one_that_is_not_open() {
         Effect::FocusCenterTab(CenterTab::Chat(mercury.id)),
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -270,6 +277,7 @@ fn focus_shows_an_open_tab_and_ignores_one_that_is_not_open() {
     let earth = agent("Earth");
     m.handle(
         Effect::FocusCenterTab(CenterTab::Chat(earth.id)),
+        None,
         None,
         None,
     )
@@ -289,6 +297,7 @@ fn closing_forgets_the_tab_and_a_reopen_gets_a_new_id() {
         Effect::CloseCenterTab(CenterTab::Chat(mercury.id)),
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(m.host().calls().last(), Some(&HostCall::Close(first)));
@@ -300,6 +309,7 @@ fn closing_forgets_the_tab_and_a_reopen_gets_a_new_id() {
     let before = calls(&m).len();
     m.handle(
         Effect::CloseCenterTab(CenterTab::Chat(mercury.id)),
+        None,
         None,
         None,
     )
@@ -340,8 +350,13 @@ fn an_accent_update_calls_no_host() {
     let mut m = manager();
     open(&mut m, &mercury);
     let before = calls(&m).len();
-    m.handle(Effect::UpdateTabAccent(mercury.id), Some(&mercury), conn())
-        .unwrap();
+    m.handle(
+        Effect::UpdateTabAccent(mercury.id),
+        Some(&mercury),
+        conn(),
+        None,
+    )
+    .unwrap();
     assert_eq!(calls(&m).len(), before);
 }
 
@@ -366,6 +381,7 @@ fn a_new_token_reopens_every_tab_with_it_and_reshows_the_shown_one() {
     }
     m.handle(
         Effect::FocusCenterTab(CenterTab::Chat(agents[1].id)),
+        None,
         None,
         None,
     )
@@ -559,6 +575,7 @@ fn a_host_open_error_is_returned_and_the_tab_is_not_recorded() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&mercury),
             conn(),
+            None,
         )
         .unwrap_err();
     assert!(
@@ -585,6 +602,7 @@ fn an_invalid_page_origin_fails_every_open() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&mercury),
             conn(),
+            None,
         )
         .unwrap_err();
     assert!(
@@ -690,6 +708,7 @@ fn errors_never_carry_the_token() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             agent,
             conn,
+            None,
         )
         .expect_err("the open fails")
     };
@@ -710,6 +729,7 @@ fn errors_never_carry_the_token() {
                 Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
                 Some(&mercury),
                 given,
+                None,
             )
             .unwrap_err(),
     );
@@ -720,6 +740,7 @@ fn errors_never_carry_the_token() {
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&mercury),
             given,
+            None,
         )
         .unwrap();
     let failed = reopened.on_connection(Some((NEW_PORT, &NEW_TOKEN.into())), &|_| None);
@@ -806,8 +827,125 @@ fn shutdown_reaches_the_host_once_and_nothing_follows_it() {
         .handle(
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&mercury),
-            conn()
+            conn(),
+            None
         )
         .is_err());
     assert_eq!(calls(&m).len(), before, "no call after the shutdown");
+}
+
+/// The file `src/login.rs`.
+fn login() -> DocumentRef {
+    DocumentRef::File {
+        path: "src/login.rs".into(),
+    }
+}
+
+/// Document tab `id` of `agent`.
+fn document_tab(agent: &Agent, id: u64) -> CenterTab {
+    CenterTab::Document {
+        agent: agent.id,
+        id: DocumentId(id),
+    }
+}
+
+/// Opens document tab `id` of `agent`, showing [`login`].
+fn open_document(m: &mut TabManager<RecordingHost>, agent: &Agent, id: u64) {
+    m.handle(
+        Effect::OpenCenterTab(document_tab(agent, id)),
+        Some(agent),
+        conn(),
+        Some(&login()),
+    )
+    .expect("the document opens");
+}
+
+#[test]
+fn a_document_opens_the_document_page() {
+    let mercury = agent("Mercury");
+    let mut m = manager();
+    open_document(&mut m, &mercury, 1);
+    let calls = calls(&m);
+    let (spec, boot) = opened(&calls[0]);
+    assert_eq!(
+        spec.kind,
+        TabKind::Document {
+            agent_id: mercury.id.to_string(),
+            document: login(),
+        }
+    );
+    assert_eq!(spec.title, "login.rs");
+    assert!(boot.page_url().ends_with("document.html"));
+    assert_eq!(calls[1], HostCall::Show(spec.id));
+}
+
+#[test]
+fn a_document_tab_with_no_document_is_not_opened() {
+    let mercury = agent("Mercury");
+    let mut m = manager();
+    let opened = m.handle(
+        Effect::OpenCenterTab(document_tab(&mercury, 1)),
+        Some(&mercury),
+        conn(),
+        None,
+    );
+    assert!(opened.is_err());
+    assert!(calls(&m).is_empty());
+}
+
+#[test]
+fn a_reconnect_keeps_document_pages() {
+    let mercury = agent("Mercury");
+    let mut m = manager();
+    open(&mut m, &mercury);
+    open_document(&mut m, &mercury, 1);
+    let document = m.tab_id(document_tab(&mercury, 1)).unwrap();
+    let chat = m.tab_id(CenterTab::Chat(mercury.id)).unwrap();
+    let before = calls(&m).len();
+
+    let known = vec![mercury.clone()];
+    let failed = m.on_connection(Some((NEW_PORT, &NEW_TOKEN.into())), &lookup(&known));
+
+    assert!(failed.is_empty());
+    let calls = calls_since(&m, before);
+    let opens: Vec<&TabKind> = calls
+        .iter()
+        .filter_map(|call| match call {
+            HostCall::Open { spec, .. } => Some(&spec.kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        opens,
+        [&TabKind::Chat {
+            agent_id: mercury.id.to_string()
+        }]
+    );
+    assert!(calls.contains(&HostCall::Close(chat)));
+    assert!(!calls.contains(&HostCall::Close(document)));
+    assert_eq!(m.tab_id(document_tab(&mercury, 1)), Some(document));
+}
+
+#[test]
+fn a_document_s_content_reaches_its_page_only() {
+    let mercury = agent("Mercury");
+    let mut m = manager();
+    open(&mut m, &mercury);
+    open_document(&mut m, &mercury, 1);
+    let document = m.tab_id(document_tab(&mercury, 1)).unwrap();
+    let before = calls(&m).len();
+    let content = DocumentContent::Failed {
+        message: "It could not be read.".into(),
+    };
+    m.push_event(
+        document_tab(&mercury, 1),
+        &TabEvent::Document(content.clone()),
+    );
+    assert_eq!(
+        calls_since(&m, before),
+        [HostCall::PushEvent {
+            id: document,
+            event: TabEvent::Document(content),
+        }]
+    );
 }

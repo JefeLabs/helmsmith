@@ -61,6 +61,7 @@ fn open(m: &mut TabManager<ShellTabs>, agent: &Agent) {
         Effect::OpenCenterTab(CenterTab::Chat(agent.id)),
         Some(agent),
         conn(),
+        None,
     )
     .expect("the tab opens");
 }
@@ -214,6 +215,7 @@ fn a_shells_shutdown_closes_its_own_tabs_and_never_the_engine() {
         Effect::FocusCenterTab(CenterTab::Chat(venus.id)),
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -244,6 +246,7 @@ fn the_engine_shuts_down_once_and_nothing_reaches_it_after() {
         Effect::CloseCenterTab(CenterTab::Chat(mercury.id)),
         None,
         None,
+        None,
     )
     .unwrap();
     let err = a
@@ -251,6 +254,7 @@ fn the_engine_shuts_down_once_and_nothing_reaches_it_after() {
             Effect::OpenCenterTab(CenterTab::Chat(venus.id)),
             Some(&venus),
             conn(),
+            None,
         )
         .unwrap_err();
     assert_eq!(
@@ -437,7 +441,8 @@ fn a_refused_tab_uses_up_its_id_and_an_id_a_shell_never_opened_reaches_nothing()
         .handle(
             Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
             Some(&mercury),
-            conn()
+            conn(),
+            None
         )
         .is_err());
     open(&mut b, &venus);

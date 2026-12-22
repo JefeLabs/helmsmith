@@ -101,11 +101,13 @@ fn the_placeholder_host_logs_the_page_and_the_redacted_script_never_the_token() 
                 Effect::OpenCenterTab(CenterTab::Chat(a.id)),
                 Some(a),
                 conn(),
+                None,
             )
             .unwrap();
         }
         m.handle(
             Effect::FocusCenterTab(CenterTab::Chat(mercury.id)),
+            None,
             None,
             None,
         )
@@ -119,6 +121,7 @@ fn the_placeholder_host_logs_the_page_and_the_redacted_script_never_the_token() 
             Effect::CloseCenterTab(CenterTab::Chat(venus.id)),
             None,
             None,
+            None,
         )
         .unwrap();
         // Failures are logged by the shell with the error's text.
@@ -126,6 +129,7 @@ fn the_placeholder_host_logs_the_page_and_the_redacted_script_never_the_token() 
             .handle(
                 Effect::OpenCenterTab(CenterTab::Chat(venus.id)),
                 Some(&venus),
+                None,
                 None,
             )
             .unwrap_err();
