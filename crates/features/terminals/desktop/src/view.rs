@@ -88,8 +88,12 @@ pub fn terminal_grid_id(agent: AgentId, slot: u8) -> ElementId {
     ElementId::Name(format!("terminal-grid-{agent}-{slot}").into())
 }
 
-/// The bytes of output fed before the view draws once.
-const DRAIN_BYTES: usize = 1024 * 1024;
+/// The bytes of output fed in one turn, before the view draws once.
+const DRAIN_BYTES: usize = 256 * 1024;
+
+/// The pause after a turn that used its whole budget, while output keeps coming: the window
+/// draws and takes keys (a `ctrl-c` among them) before the reader goes on.
+const FLOOD_PAUSE: Duration = Duration::from_millis(4);
 
 /// The waits before each reattach while connected: then every 5 s.
 const RETRY_WAITS: [Duration; 3] = [
@@ -470,6 +474,11 @@ impl TerminalView {
                     .is_err()
                 {
                     return;
+                }
+                // A flood never runs out: the reader gives the window its turn before it reads
+                // on, so it draws, and a key typed meanwhile reaches the shell.
+                if bytes >= DRAIN_BYTES {
+                    cx.background_executor().timer(FLOOD_PAUSE).await;
                 }
             }
             // A socket that ends with no word of why: lost.

@@ -442,27 +442,47 @@ fn quitting_closes_no_terminal(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_flood_draws_without_falling_behind(cx: &mut TestAppContext) {
-    let scene = Scene::open(cx);
-    scene.open_terminal(cx);
-    scene.fake.push(Ok(TerminalEvent::Replay {
-        cut: false,
-        bytes: 0,
-    }));
-    let line = |n: usize| {
-        let mut chunk = format!("line {n}").into_bytes();
-        chunk.resize(1023, b'.');
-        chunk.push(b'\n');
-        chunk
+fn a_flood_leaves_the_window_its_turns(cx: &mut TestAppContext) {
+    let mercury = agent("Mercury");
+    let fake = Rc::new(FakeTerminals::default());
+    fake.answer_attach(AttachAnswer::Flood(200));
+    let shell = open_tabs_shell_with(cx, options(&fake), (1200., 800.), &[&mercury], &[]);
+    let scene = Scene {
+        shell,
+        mercury,
+        fake,
     };
-    for n in 0..5000 {
-        scene.fake.push(Ok(TerminalEvent::Bytes(line(n))));
+    scene.open_terminal(cx);
+    // 3 MiB came at once, and more is always ready: the reader stopped for the window.
+    assert!(
+        !scene.screen_text(cx).contains("the end"),
+        "the flood was read in one go"
+    );
+    let view = scene.view(cx, 0);
+    let typed = cx.update_window(scene.shell.window.into(), |_, window, cx| {
+        view.read(cx).focus_handle(cx).focus(window, cx);
+        window.press("ctrl-c", cx);
+    });
+    if let Err(e) = typed {
+        panic!("the shell's window: {e}");
     }
-    scene
-        .fake
-        .push(Ok(TerminalEvent::Bytes(b"\r\nthe end".to_vec())));
     cx.run_until_parked();
-    assert!(scene.screen_text(cx).contains("the end"));
+    assert_eq!(
+        scene.fake.written(),
+        [vec![3]],
+        "ctrl-c went during the flood"
+    );
+    for _ in 0..200 {
+        if scene.screen_text(cx).contains("the end") {
+            break;
+        }
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    assert!(
+        scene.screen_text(cx).contains("the end"),
+        "the flood is all drawn"
+    );
 }
 
 #[gpui_kit::test]

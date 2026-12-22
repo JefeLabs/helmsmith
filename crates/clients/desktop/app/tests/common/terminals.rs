@@ -186,6 +186,9 @@ pub enum AttachAnswer {
     Pipe,
     /// A refusal: the daemon's code, with its status.
     Refused(u16, &'static str),
+    /// A flood: an empty replay, then `chunks` chunks of 16 KiB of output, then `the end`,
+    /// each ready the moment it is asked for, as from a socket a fast shell keeps full.
+    Flood(usize),
 }
 
 /// A terminal's commands with no daemon: it records each call, answers an open with a new
@@ -327,6 +330,24 @@ impl TerminalCommands for FakeTerminals {
             .push(TerminalCall::Attach(agent, terminal));
         let answer = match self.attach_answers.borrow_mut().pop_front() {
             Some(AttachAnswer::Refused(status, code)) => Err(refusal(status, code)),
+            Some(AttachAnswer::Flood(chunks)) => {
+                let (input, sent) = TerminalInput::for_test();
+                *self.sent.borrow_mut() = Some(sent);
+                let line = b"y\r\n".repeat(16 * 1024 / 3);
+                let flood = std::iter::once(TerminalEvent::Replay {
+                    cut: false,
+                    bytes: 0,
+                })
+                .chain(std::iter::repeat_n(TerminalEvent::Bytes(line), chunks))
+                .chain([TerminalEvent::Bytes(b"\r\nthe end".to_vec())])
+                .map(Ok);
+                Ok(TerminalPipe {
+                    events: futures::stream::iter(flood)
+                        .chain(futures::stream::pending())
+                        .boxed_local(),
+                    input,
+                })
+            }
             Some(AttachAnswer::Pipe) | None => {
                 let (events, received) = unbounded();
                 let (input, sent) = TerminalInput::for_test();
