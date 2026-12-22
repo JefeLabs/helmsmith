@@ -356,7 +356,14 @@ fn factories(
             ..offline
         }
     });
-    (RemoteOptions { remotes, bundles }, shells)
+    (
+        RemoteOptions {
+            remotes,
+            bundles,
+            side_push: common::root::no_side_push(),
+        },
+        shells,
+    )
 }
 
 /// Whether the open shell's link is connected.

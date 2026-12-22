@@ -26,6 +26,7 @@ use crate::app::settings::AppSettingsStore;
 use crate::app::shell::TabHostFactory;
 use crate::app::shell_state::{
     Clock, ConnectionInfoSource, Given, IsolationChosen, LinkFailureSource, SkillPacksChosen,
+    SkillPacksElsewhere,
 };
 use crate::app::theme_adapter::SystemAppearanceSource;
 use crate::app::update::Updater;
@@ -80,6 +81,7 @@ pub struct ShellOptions {
     pub engine: Option<Engine>,
     pub isolation_chosen: Option<IsolationChosen>,
     pub skill_packs_chosen: Option<SkillPacksChosen>,
+    pub skill_packs_elsewhere: Option<SkillPacksElsewhere>,
     pub features: Option<Features>,
 }
 
@@ -128,6 +130,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             engine,
             isolation_chosen,
             skill_packs_chosen,
+            skill_packs_elsewhere,
             features,
         } = options;
         // The commands and the feedback's options are given by their types.
@@ -173,6 +176,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             engine,
             isolation_chosen,
             skill_packs_chosen,
+            skill_packs_elsewhere,
             features,
             given,
         }

@@ -137,3 +137,43 @@ fn each_runtime_line_is_exact() {
         "Laptop's daemon is older: upgrade it to use skill packs."
     );
 }
+
+#[test]
+fn each_elsewhere_line_is_exact() {
+    use helmsmith_desktop_model::link_types::SideOutcome;
+    use helmsmith_skill_packs_model::settings::elsewhere_lines;
+    let lines = elsewhere_lines(&[
+        ("build box".into(), SideOutcome::NotRunning),
+        ("gpu box".into(), SideOutcome::NotReached),
+        ("old box".into(), SideOutcome::Older),
+        (
+            "shop box".into(),
+            SideOutcome::Refused("Two packs are named superpowers.".into()),
+        ),
+    ]);
+    assert_eq!(
+        lines,
+        [
+            "build box is not running; it takes this list when the app next reaches it.",
+            "The app cannot reach gpu box now; it takes this list when it next can.",
+            "old box's daemon is older: upgrade it to use skill packs.",
+            "shop box did not take the skill packs: Two packs are named superpowers.",
+        ]
+    );
+}
+
+#[test]
+fn sent_runtimes_have_no_line() {
+    use helmsmith_desktop_model::link_types::SideOutcome;
+    use helmsmith_skill_packs_model::settings::elsewhere_lines;
+    assert!(elsewhere_lines(&[("build box".into(), SideOutcome::Sent)]).is_empty());
+}
+
+#[test]
+fn the_shared_runtime_line_is_exact() {
+    use helmsmith_skill_packs_model::settings::shared_runtime_line;
+    assert_eq!(
+        shared_runtime_line("build box", "Studio"),
+        "build box is also in Studio; it uses the skill packs sent to it last."
+    );
+}

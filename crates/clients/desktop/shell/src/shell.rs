@@ -98,7 +98,7 @@ use crate::settings::AppSettingsStore;
 use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, RightView,
-    ShellDispatcher, ShellServices, ShellState, SkillPacksChosen, TabsEvent,
+    ShellDispatcher, ShellServices, ShellState, SkillPacksChosen, SkillPacksElsewhere, TabsEvent,
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
@@ -406,6 +406,9 @@ pub struct ShellOptions {
     /// root hands it in to keep, save and push the list
     /// ([`SkillPacksChosen`]). `None`: nothing is told.
     pub skill_packs_chosen: Option<SkillPacksChosen>,
+    /// Reads what Settings say of the Workspace's runtimes not shown
+    /// ([`SkillPacksElsewhere`]). `None`: nothing.
+    pub skill_packs_elsewhere: Option<SkillPacksElsewhere>,
     /// What the app registers its features with ([`Features`]).
     pub features: Option<Features>,
     /// What the shell is given for its features, by type: the commands that
@@ -540,6 +543,7 @@ impl Shell {
             engine,
             isolation_chosen,
             skill_packs_chosen,
+            skill_packs_elsewhere,
             features,
             given,
         } = options;
@@ -644,6 +648,9 @@ impl Shell {
             }
             if let Some(hook) = skill_packs_chosen {
                 conn.set_skill_packs_chosen(hook);
+            }
+            if let Some(hook) = skill_packs_elsewhere {
+                conn.set_skill_packs_elsewhere(hook);
             }
             if let Some(clock) = clock {
                 conn.set_clock(clock);

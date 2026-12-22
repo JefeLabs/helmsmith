@@ -164,3 +164,34 @@ fn version_of(text: &str) -> Option<Vec<u64>> {
         })
         .collect()
 }
+
+/// One line per runtime not shown whose last side push did not end in
+/// `Sent`: why it does not hold the list yet.
+pub fn elsewhere_lines(
+    outcomes: &[(String, helmsmith_desktop_model::link_types::SideOutcome)],
+) -> Vec<String> {
+    use helmsmith_desktop_model::link_types::SideOutcome;
+    outcomes
+        .iter()
+        .filter_map(|(runtime, outcome)| match outcome {
+            SideOutcome::Sent => None,
+            SideOutcome::NotRunning => Some(format!(
+                "{runtime} is not running; it takes this list when the app next reaches it."
+            )),
+            SideOutcome::NotReached => Some(format!(
+                "The app cannot reach {runtime} now; it takes this list when it next can."
+            )),
+            SideOutcome::Older => Some(format!(
+                "{runtime}'s daemon is older: upgrade it to use skill packs."
+            )),
+            SideOutcome::Refused(sentence) => Some(format!(
+                "{runtime} did not take the skill packs: {sentence}"
+            )),
+        })
+        .collect()
+}
+
+/// The line for a runtime another Workspace may share.
+pub fn shared_runtime_line(runtime: &str, other_workspace: &str) -> String {
+    format!("{runtime} is also in {other_workspace}; it uses the skill packs sent to it last.")
+}

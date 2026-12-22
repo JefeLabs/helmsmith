@@ -23,8 +23,8 @@ use helmsmith_protocol::skill_packs::{
 use super::radio_group::Paint;
 use crate::link::{LinkError, SkillPackCommandsOf as _};
 use crate::settings::{
-    check_new_pack, newer_tags, no_versions, rows, shown_version, update_line, SkillPackRowVm,
-    ALL_NEWEST, EVERY_RUNTIME, INTRO,
+    check_new_pack, elsewhere_lines, newer_tags, no_versions, rows, shared_runtime_line,
+    shown_version, update_line, SkillPackRowVm, ALL_NEWEST, EVERY_RUNTIME, INTRO,
 };
 use crate::shell_state::skill_packs::{SkillPacksOf as _, SkillPacksState};
 use crate::shell_state::{AppearanceState, ConnectionState, ShellServices, WorkspaceMeta};
@@ -39,6 +39,11 @@ pub const ADD_CONFIRM_ID: &str = "skill-packs-add-confirm";
 pub const ADD_ERROR_ID: &str = "skill-packs-add-error";
 pub const CHECK_UPDATES_ID: &str = "skill-packs-check-updates";
 pub const UPDATES_NONE_ID: &str = "skill-packs-updates-none";
+
+/// The line about runtime not shown `n`: "skill-packs-elsewhere-<n>".
+pub fn elsewhere_id(at: usize) -> ElementId {
+    ElementId::Name(format!("skill-packs-elsewhere-{at}").into())
+}
 pub const ADD_PACK_LABEL: &str = "Add pack…";
 pub const FIND_VERSIONS_LABEL: &str = "Find versions";
 pub const ADD_LABEL: &str = "Add";
@@ -577,6 +582,14 @@ impl Render for SkillPacksSection {
         let rows = self.render_rows(&paint, cx);
         let add = self.render_add(&paint, cx);
         let updates = self.render_updates(&paint, cx);
+        let elsewhere = self.connection.read(cx).skill_packs_elsewhere(cx);
+        let mut lines = elsewhere_lines(&elsewhere.outcomes);
+        lines.extend(
+            elsewhere
+                .shared
+                .iter()
+                .map(|(runtime, other)| shared_runtime_line(runtime, other)),
+        );
         v_flex()
             .w_full()
             .gap_3()
@@ -593,6 +606,12 @@ impl Render for SkillPacksSection {
                     .text_color(paint.muted_foreground()),
             )
             .children(rows)
+            .children(lines.into_iter().enumerate().map(|(at, line)| {
+                Label::new(line)
+                    .id(elsewhere_id(at))
+                    .text_xs()
+                    .text_color(paint.muted_foreground())
+            }))
             .child(add)
             .child(updates)
     }

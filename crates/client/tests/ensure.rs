@@ -13,8 +13,8 @@ use chrono::Utc;
 use fs2::FileExt;
 use futures::{SinkExt, Stream, StreamExt};
 use helmsmith_client::{
-    ensure_daemon, ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, Health,
-    SpawnOptions,
+    ensure_daemon, ensure_daemon_with, running_daemon, Client, ClientError, EnsureError,
+    EventStreamError, Health, SpawnOptions,
 };
 use helmsmith_protocol::agent::{AddSourceControl, AgentState, ChatMessage, Role};
 use helmsmith_protocol::daemon::{lockfile_path, read_lockfile, DaemonInfo, HostInfo};
@@ -2043,4 +2043,34 @@ async fn client_get_agent_fetches_single_agent() {
     let got = Client::new(&info).get_agent(agent_id).await.unwrap();
     assert_eq!(got.id, agent_id);
     assert_eq!(got.name, "Mercury");
+}
+
+#[tokio::test]
+async fn running_daemon_with_no_lockfile_is_none_and_starts_nothing() {
+    let home = TestHome::new();
+    bounded(async {
+        let found = within("running_daemon", running_daemon(home.path(), VERSION))
+            .await
+            .unwrap_or_else(|e| panic!("running_daemon failed: {e}"));
+        assert!(found.is_none());
+        assert!(
+            !lockfile_path(home.path()).exists(),
+            "no daemon was started on the home"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn running_daemon_reaches_a_daemon_that_runs() {
+    let home = TestHome::new();
+    bounded(async {
+        let started = ensure(&home).await.health().await.unwrap();
+        let found = within("running_daemon", running_daemon(home.path(), VERSION))
+            .await
+            .unwrap_or_else(|e| panic!("running_daemon failed: {e}"))
+            .unwrap_or_else(|| panic!("the daemon that runs is found"));
+        assert_eq!(found.health().await.unwrap().pid, started.pid);
+    })
+    .await;
 }
