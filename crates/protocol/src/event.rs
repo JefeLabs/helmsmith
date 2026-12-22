@@ -396,8 +396,6 @@ mod tests {
     const BATCH_ID: &str = "8f2a6d13-9b7e-4c05-a1d8-2e6c0f4b7a95";
     const DIGEST: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
 
-    /// A run of `note` that sent its one request and is done, as an event
-    /// carries it: without its inputs.
     const ARTIFACT_ID: &str = "0b7e5c2a-3d41-4f8e-a6b9-2c1d0e9f8a77";
 
     /// The artifact the event carries: no body, whatever the record holds.
@@ -448,6 +446,8 @@ mod tests {
         }
     }
 
+    /// A run of `note` that sent its one request and is done, as an event
+    /// carries it: without its inputs.
     fn action_run() -> ActionRun {
         let step = |kind, at: &str| RunStep { kind, at: time(at) };
         ActionRun {

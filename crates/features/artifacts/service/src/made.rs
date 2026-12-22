@@ -4,7 +4,8 @@
 
 use chrono::NaiveDate;
 use helmsmith_protocol::artifacts::{
-    clean_title, Artifact, ArtifactKind, ArtifactSource, MadeBy, SpendingReport, DECISION_MAX_CHARS,
+    clean_title, is_est_usd, Artifact, ArtifactKind, ArtifactSource, MadeBy, SpendingReport,
+    DECISION_MAX_CHARS,
 };
 
 use crate::{ArtifactHeader, ArtifactsError, ArtifactsService, Committed, Owner, SourceKey};
@@ -89,6 +90,13 @@ impl ArtifactsService {
     ) -> Result<Option<Artifact>, ArtifactsError> {
         if report.usage.runs == 0 {
             return Ok(None);
+        }
+        let estimates = std::iter::once(&report.est_usd)
+            .chain(report.by_agent.iter().map(|agent| &agent.est_usd));
+        if estimates.flatten().any(|est| !is_est_usd(est)) {
+            return Err(ArtifactsError::Invalid(
+                "A spending report's estimates are dollars with two decimals.".to_owned(),
+            ));
         }
         let day = day.format("%Y-%m-%d").to_string();
         let header = ArtifactHeader::new(

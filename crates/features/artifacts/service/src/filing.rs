@@ -148,6 +148,27 @@ struct Walking {
     added: Vec<Artifact>,
 }
 
+/// Takes an agent out of the filings being run when its filing ends
+/// without doing so itself: when it panics.
+struct Clears {
+    service: ArtifactsService,
+    id: AgentId,
+    armed: bool,
+}
+
+impl Drop for Clears {
+    fn drop(&mut self) {
+        if self.armed {
+            self.service
+                .inner
+                .filing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&self.id);
+        }
+    }
+}
+
 /// What filing one artifact came to.
 enum Filed {
     Added(Box<Artifact>),
@@ -635,6 +656,12 @@ impl ArtifactsService {
         }
         let service = self.clone();
         self.inner.tasks.spawn(async move {
+            // A filing that panics leaves the agent free to be filed again.
+            let mut clears = Clears {
+                service: service.clone(),
+                id,
+                armed: true,
+            };
             loop {
                 service.file_agent(id).await;
                 let mut filing = service
@@ -646,6 +673,7 @@ impl ArtifactsService {
                     Some(again) if *again => *again = false,
                     _ => {
                         filing.remove(&id);
+                        clears.armed = false;
                         return;
                     }
                 }

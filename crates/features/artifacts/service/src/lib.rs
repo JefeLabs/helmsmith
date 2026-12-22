@@ -492,6 +492,10 @@ async fn check_files(
     header: ArtifactHeader,
 ) -> Result<(Staging, Option<ArtifactBody>, String), ArtifactsError> {
     blocking("check an artifact's files", move || {
+        if staging.disk_failed() {
+            staging.discard();
+            return Err(ArtifactsError::Io("write a staged file"));
+        }
         let checked = must_hold(header.kind, staging.kept())
             .map_err(ArtifactsError::BadManifest)
             .and_then(|()| body_of(header.kind, &staging));

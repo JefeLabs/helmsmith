@@ -664,6 +664,10 @@ async fn post_past_the_runtime_s_total_is_413() {
     );
 }
 
+/// The two posts are held at the owner's lookup and let go together, so
+/// whether their commits overlap is left to timing: the service's
+/// `two_commits_at_once_never_both_pass` is the deterministic pin of the
+/// one transaction. This one shows the route keeps the rule end to end.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_posts_at_once_never_both_pass_the_owner_s_room() {
     let fx = Arc::new(
@@ -982,6 +986,14 @@ async fn an_intent_agent_s_design_md_is_filed_after_its_turn() {
     // The brief's turn ends with the folder empty: its filing runs, and
     // files nothing.
     groups.until_calls(1).await;
+    // ...and waits until that filing has ended before anything is written.
+    tokio::time::timeout(WAIT, async {
+        while tasks.active_count() > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the brief's filing did not end"));
     let folder = fx
         .paths
         .unit_worktree_dir(&UnitKey::Intent(id))

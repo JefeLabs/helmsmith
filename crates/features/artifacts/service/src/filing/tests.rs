@@ -34,6 +34,7 @@ enum Answer {
     NoGroup,
     Missing,
     Fail,
+    Panic,
 }
 
 /// Counts its calls, the most that ran at once, and can hold every call
@@ -96,6 +97,10 @@ impl IntentGroups for Counting {
             Answer::NoGroup => Ok(IntentGroup::NoGroup),
             Answer::Missing => Ok(IntentGroup::Missing),
             Answer::Fail => Err(StoreError::Corrupt("a read made to fail".into())),
+            Answer::Panic => {
+                self.answer(Answer::NoGroup);
+                panic!("a filing made to panic")
+            }
         }
     }
 }
@@ -229,6 +234,18 @@ impl World {
                 tokio::time::Instant::now() < deadline,
                 "the group was not asked {n} times within the wait; {} times",
                 self.groups.calls()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Waits until no filing runs in the service's tasks.
+    async fn until_idle(&self) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while self.tasks.active_count() > 0 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a filing still runs after the wait"
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -678,8 +695,10 @@ async fn a_lagged_listener_reads_every_open_agent() {
     let w = World::with_bus(2).await;
     let agent = w.stored(AgentState::Idle).await;
     w.service.follow();
-    // The first sweep reads the idle agent, whose folder is empty.
+    // The first sweep reads the idle agent, whose folder is empty, and its
+    // filing ends before anything is written.
     w.until_calls(1).await;
+    w.until_idle().await;
     write(&folder(&agent).join("design.md"), "# Flow\n");
     w.store
         .update_agent_state(agent.id, AgentState::Working)
@@ -863,4 +882,35 @@ async fn at_the_runtime_s_limit_nothing_is_staged() {
     );
     let lines = log.lines("This runtime's artifacts are at their 32 GiB limit.");
     assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_filing_that_panics_does_not_stop_the_agent_s_next_filing() {
+    let w = World::new().await;
+    let agent = w.stored(AgentState::Working).await;
+    write(&folder(&agent).join("design.md"), "# Flow\n");
+    w.service.follow();
+    w.groups.answer(Answer::Panic);
+    w.turn_end(&agent).await;
+    w.until_calls(1).await;
+    w.until_idle().await;
+    w.turn_end(&agent).await;
+    w.until_filed(&agent, 1).await;
+}
+
+#[tokio::test]
+async fn the_scope_s_cancel_ends_the_listener() {
+    let w = World::new().await;
+    w.service.follow();
+    w.until_idle().await;
+    assert!(Arc::strong_count(&w.service.inner) > 1, "no listener runs");
+    w.tasks.cancel();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while Arc::strong_count(&w.service.inner) > 1 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the listener still holds the service after the scope's cancel"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }

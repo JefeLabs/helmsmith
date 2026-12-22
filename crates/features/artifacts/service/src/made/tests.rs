@@ -195,3 +195,22 @@ async fn no_owner_is_invalid() {
         Err(ArtifactsError::Invalid(s)) if s == "An artifact belongs to an intent or a group."
     ));
 }
+
+#[tokio::test]
+async fn a_report_s_estimates_must_be_dollars_with_two_decimals() {
+    let fx = Fx::new(ROOMY).await;
+    let mut bad = report(1, 10);
+    bad.est_usd = Some("lots".into());
+    let refused = fx.service.add_spending(owner(), day(), bad).await;
+    assert!(
+        matches!(refused, Err(ArtifactsError::Invalid(_))),
+        "{refused:?}"
+    );
+    let mut bad_agent = report(1, 10);
+    bad_agent.by_agent[0].est_usd = Some("-1.00".into());
+    let refused = fx.service.add_spending(owner(), day(), bad_agent).await;
+    assert!(
+        matches!(refused, Err(ArtifactsError::Invalid(_))),
+        "{refused:?}"
+    );
+}

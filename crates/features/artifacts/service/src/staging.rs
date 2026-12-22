@@ -11,6 +11,7 @@
 use std::io::{self, BufReader, Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::{Stream, StreamExt};
 use helmsmith_protocol::artifacts::{
@@ -166,6 +167,9 @@ pub struct Staging {
     refused: Vec<RefusedFile>,
     total: u64,
     placed: bool,
+    /// A staged file could not be created or written: the whole artifact
+    /// is not kept, so the next filing tries it again.
+    disk_failed: bool,
 }
 
 impl Staging {
@@ -191,6 +195,7 @@ impl Staging {
             refused: Vec::new(),
             total: 0,
             placed: false,
+            disk_failed: false,
         })
     }
 
@@ -208,6 +213,11 @@ impl Staging {
     /// The files refused so far, and why.
     pub fn refused(&self) -> &[RefusedFile] {
         &self.refused
+    }
+
+    /// Whether a staged file could not be created or written.
+    pub(crate) fn disk_failed(&self) -> bool {
+        self.disk_failed
     }
 
     /// The bytes the kept files hold.
@@ -260,6 +270,15 @@ impl Staging {
 
     fn remove_staged(&self, name: &str) {
         let _ = rustix::fs::unlinkat(&self.dir, name, AtFlags::empty());
+    }
+
+    /// A staged file that could not be created for a reason other than its
+    /// name marks the staging as failed on the daemon's side.
+    fn note_disk<T>(&mut self, created: Result<T, FileRefusal>) -> Result<T, FileRefusal> {
+        if matches!(created, Err(FileRefusal::Unreadable)) {
+            self.disk_failed = true;
+        }
+        created
     }
 
     /// A handle of the staging folder, for work on the blocking pool.
@@ -329,20 +348,23 @@ impl Staging {
         let media = incoming.media;
         let dir = self.dir_handle()?;
         let owned = name.to_owned();
-        let created = off_workers(move || create_in(&dir, &owned)).await?;
+        let created = off_workers(move || create_in(&dir, &owned)).await;
+        let created = self.note_disk(created)?;
         let mut target = tokio::fs::File::from_std(created);
+        let disk = AtomicBool::new(false);
+        let on_disk = |_| {
+            disk.store(true, Ordering::Relaxed);
+            FileRefusal::Unreadable
+        };
         let copied = async {
             let mut chunks = std::pin::pin!(chunks);
             while let Some(chunk) = chunks.next().await {
                 let chunk = chunk.map_err(|_| FileRefusal::Unreadable)?;
                 let bytes = chunk.as_ref();
                 incoming.take(bytes, &self.limits, self.total)?;
-                target
-                    .write_all(bytes)
-                    .await
-                    .map_err(|_| FileRefusal::Unreadable)?;
+                target.write_all(bytes).await.map_err(on_disk)?;
             }
-            target.flush().await.map_err(|_| FileRefusal::Unreadable)?;
+            target.flush().await.map_err(on_disk)?;
             incoming.end()
         }
         .await;
@@ -351,12 +373,18 @@ impl Staging {
             Ok(done) if media == Media::Json => {
                 let dir = self.dir_handle()?;
                 let owned = name.to_owned();
-                off_workers(move || {
+                let opened = off_workers(move || {
                     let staged = open_in(&dir, &owned).map_err(|_| FileRefusal::Unreadable)?;
-                    check_json(BufReader::new(staged))
+                    Ok(staged)
                 })
                 .await
-                .map(|()| done)
+                .inspect_err(|_| disk.store(true, Ordering::Relaxed));
+                match opened {
+                    Ok(staged) => off_workers(move || check_json(BufReader::new(staged)))
+                        .await
+                        .map(|()| done),
+                    Err(why) => Err(why),
+                }
             }
             other => other,
         };
@@ -366,6 +394,7 @@ impl Staging {
                 Ok(())
             }
             Err(why) => {
+                self.disk_failed |= disk.load(Ordering::Relaxed);
                 if let Ok(dir) = self.dir_handle() {
                     let owned = name.to_owned();
                     let _ = off_workers(move || {
@@ -419,8 +448,14 @@ impl Staging {
             return Err(FileRefusal::TooLarge);
         }
         let mut source = std::fs::File::from(source);
-        let mut target = self.create_file(name)?;
+        let created = self.create_file(name);
+        let mut target = self.note_disk(created)?;
         let mut chunk = vec![0; CHUNK];
+        let disk = AtomicBool::new(false);
+        let on_disk = |_| {
+            disk.store(true, Ordering::Relaxed);
+            FileRefusal::Unreadable
+        };
         let copied = (|| {
             loop {
                 let n = source
@@ -430,16 +465,12 @@ impl Staging {
                     break;
                 }
                 incoming.take(&chunk[..n], &self.limits, self.total)?;
-                target
-                    .write_all(&chunk[..n])
-                    .map_err(|_| FileRefusal::Unreadable)?;
+                target.write_all(&chunk[..n]).map_err(on_disk)?;
             }
-            target.flush().map_err(|_| FileRefusal::Unreadable)?;
+            target.flush().map_err(on_disk)?;
             let done = incoming.end()?;
             if media == Media::Json {
-                let staged = self
-                    .open_staged(name)
-                    .map_err(|_| FileRefusal::Unreadable)?;
+                let staged = self.open_staged(name).map_err(on_disk)?;
                 check_json(BufReader::new(staged))?;
             }
             Ok(done)
@@ -451,6 +482,7 @@ impl Staging {
                 Ok(())
             }
             Err(why) => {
+                self.disk_failed |= disk.load(Ordering::Relaxed);
                 self.remove_staged(name);
                 Err(why)
             }

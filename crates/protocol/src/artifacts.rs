@@ -397,8 +397,26 @@ pub struct SpendingReport {
 #[must_use]
 pub fn est_usd(cost_usd: Option<f64>) -> Option<String> {
     cost_usd
-        .filter(|cost| cost.is_finite())
+        .filter(|cost| cost.is_finite() && (0.0..EST_USD_BELOW).contains(cost))
         .map(|cost| format!("{cost:.2}"))
+}
+
+/// What an estimate stays below, in dollars: nine digits before the point.
+const EST_USD_BELOW: f64 = 1e9;
+
+/// Whether `text` is an estimate as [`est_usd`] writes one: 1 to 9 digits,
+/// a point and two digits.
+#[must_use]
+pub fn is_est_usd(text: &str) -> bool {
+    let Some((dollars, cents)) = text.split_once('.') else {
+        return false;
+    };
+    (1..=9).contains(&dollars.len())
+        && cents.len() == 2
+        && dollars
+            .bytes()
+            .chain(cents.bytes())
+            .all(|b| b.is_ascii_digit())
 }
 
 /// What one agent spent over the period.
@@ -991,18 +1009,27 @@ fn finding_of(line: &str) -> Option<Finding> {
     if rest.is_empty() {
         return None;
     }
+    // A place is kept only for a path inside its repository; another is
+    // dropped, and its text kept.
     let (path, line, text) = match placed(rest) {
-        Some((path, line, text)) => (Some(path.to_owned()), Some(line), text.trim()),
+        Some((path, line, text)) if is_inner_path(path) => {
+            (Some(path.to_owned()), Some(line), text.trim())
+        }
+        Some((_, _, text)) => (None, None, text.trim()),
         None => (None, None, rest),
     };
-    if text.is_empty() {
+    let text: String = without_hidden(text)
+        .chars()
+        .take(FINDING_TEXT_MAX_CHARS)
+        .collect();
+    if text.trim().is_empty() {
         return None;
     }
     Some(Finding {
         severity,
         path,
         line,
-        text: text.chars().take(FINDING_TEXT_MAX_CHARS).collect(),
+        text,
     })
 }
 
@@ -1035,6 +1062,11 @@ pub fn parse_findings(text: &str) -> ReviewFindings {
     }
 }
 
+/// `text` with every hidden character dropped, as a title is cleaned.
+fn without_hidden(text: &str) -> String {
+    text.chars().filter(|c| !hidden(*c)).collect()
+}
+
 /// The shape `result.json` is read as.
 #[derive(Deserialize)]
 struct GivenCheckResult {
@@ -1051,16 +1083,19 @@ struct GivenCheckResult {
 pub fn parse_check_result(bytes: &[u8]) -> Result<CheckResult, &'static str> {
     const REFUSED: &str = "result.json must give command, exit and summary.";
     let given: GivenCheckResult = serde_json::from_slice(bytes).map_err(|_| REFUSED)?;
-    let command_chars = given.command.chars().count();
+    let command = without_hidden(&given.command);
+    // A summary keeps its line breaks; any other hidden character is a space.
+    let summary = crate::text::keep_lines(&given.summary);
+    let command_chars = command.chars().count();
     if !(1..=CHECK_COMMAND_MAX_CHARS).contains(&command_chars)
-        || given.summary.chars().count() > CHECK_SUMMARY_MAX_CHARS
+        || summary.chars().count() > CHECK_SUMMARY_MAX_CHARS
     {
         return Err(REFUSED);
     }
     Ok(CheckResult {
-        command: given.command,
+        command,
         exit: given.exit,
-        summary: given.summary,
+        summary,
     })
 }
 
@@ -1465,6 +1500,13 @@ mod tests {
         assert_eq!(est_usd(Some(0.004)).as_deref(), Some("0.00"));
         assert_eq!(est_usd(None), None);
         assert_eq!(est_usd(Some(f64::NAN)), None);
+        assert_eq!(est_usd(Some(f64::INFINITY)), None);
+        assert_eq!(est_usd(Some(-0.004)), None);
+        assert_eq!(est_usd(Some(1e300)), None);
+        assert!(is_est_usd("41.20") && is_est_usd("0.00"));
+        for bad in ["", "41.2", "-1.00", "1e3", "1234567890.00", "4 1.20"] {
+            assert!(!is_est_usd(bad), "{bad}");
+        }
     }
 
     #[test]
@@ -1514,6 +1556,34 @@ mod tests {
     fn a_long_finding_is_cut_on_a_character_boundary() {
         let f = parse_findings(&format!("- [minor] {}", "é".repeat(1500)));
         assert_eq!(f.findings[0].text.chars().count(), 1000);
+    }
+
+    #[test]
+    fn findings_and_results_keep_no_hidden_character_and_no_outer_path() {
+        let f = parse_findings(
+            "- [major] src/a.rs:3: red \u{1b}[31mtext\u{202e}\n- [minor] /etc/passwd:3: an outer path\n- [note] ../x.rs:2: a climbing path\n",
+        );
+        assert_eq!(f.findings[0].text, "red [31mtext");
+        assert_eq!(f.findings[0].path.as_deref(), Some("src/a.rs"));
+        for outer in &f.findings[1..] {
+            assert_eq!(
+                (outer.path.as_deref(), outer.line),
+                (None, None),
+                "{outer:?}"
+            );
+        }
+        assert_eq!(f.findings[1].text, "an outer path");
+        let result =
+            parse_check_result(br#"{"command":"cargo\u001b test","exit":1,"summary":"a\u202eb"}"#)
+                .unwrap();
+        assert_eq!(
+            (result.command.as_str(), result.summary.as_str()),
+            ("cargo test", "a b")
+        );
+        let lines =
+            parse_check_result(br#"{"command":"x","exit":1,"summary":"1 passed\n2 failed"}"#)
+                .unwrap();
+        assert_eq!(lines.summary, "1 passed\n2 failed");
     }
 
     #[test]

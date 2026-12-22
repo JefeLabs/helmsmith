@@ -767,3 +767,29 @@ async fn files_are_placed_before_the_write_transaction_is_taken() {
     );
     assert!(matches!(commit.await.unwrap(), Ok(Committed::Added(_))));
 }
+
+/// A staged file the daemon could not write fails the whole artifact, so
+/// the next filing tries it again, instead of keeping it without the file.
+#[tokio::test]
+async fn a_write_failure_on_the_daemon_s_side_keeps_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new(SMALL).await;
+    let mut staging = fx.service.staging().await.unwrap();
+    staging.add_file("design.md", &b"# Flow"[..]).await.unwrap();
+    let path = staging.path().to_path_buf();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let refused = staging.add_file("notes.md", &b"notes"[..]).await;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(refused.is_err());
+    let committed = fx
+        .service
+        .commit(
+            staging,
+            routed(ArtifactKind::Design, of_intent(IntentId::new())),
+        )
+        .await;
+    assert!(
+        matches!(committed, Err(ArtifactsError::Io(_))),
+        "{committed:?}"
+    );
+}
