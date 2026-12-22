@@ -373,7 +373,12 @@ impl StartWorld {
 /// The daemon's router over the world's services, with its flows and their
 /// runs; the token is the flows' tests' own.
 pub async fn app_with_runs(s: &StartWorld) -> axum::Router {
-    use helmsmith_runtime::api::{router, AppState};
+    helmsmith_runtime::api::router(state_with_runs(s).await)
+}
+
+/// The state [`app_with_runs`] serves, for a test that adds a service to it.
+pub async fn state_with_runs(s: &StartWorld) -> helmsmith_runtime::api::AppState {
+    use helmsmith_runtime::api::AppState;
     use helmsmith_runtime::events::DeltaHub;
     use helmsmith_runtime::secrets::SecretsService;
 
@@ -392,7 +397,7 @@ pub async fn app_with_runs(s: &StartWorld) -> axum::Router {
         fx.bus.clone(),
         None,
     );
-    router(AppState {
+    AppState {
         service: fx.agents.clone(),
         intents: fx.intents.clone(),
         feedback,
@@ -407,12 +412,13 @@ pub async fn app_with_runs(s: &StartWorld) -> axum::Router {
         monitors: None,
         flows: Some(s.flows.clone()),
         flow_runs: Some(s.runs.clone()),
+        terminals: None,
         tasks: s.tasks.clone(),
         token: Arc::from(crate::flows_support::TOKEN),
         instance_id: Arc::from("0123456789abcdef"),
         ws_clients: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         started_at: std::time::Instant::now(),
-    })
+    }
 }
 
 /// Feedback over the world's services and `plugins`.

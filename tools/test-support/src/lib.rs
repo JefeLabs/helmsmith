@@ -366,6 +366,21 @@ pub fn shell_script(path: &Path, body: &str) -> PathBuf {
     path.to_owned()
 }
 
+/// The shell a test daemon's terminals run: a stand-in that prints `ready`,
+/// then answers each line it reads with `got:<line>`. Written once per test
+/// process, so the system's look at a new program ([`warm`]) is paid once.
+pub fn stand_in_shell() -> &'static Path {
+    static SHELL: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
+    let (_, shell) = SHELL.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+        let body = "printf 'ready\\n'\n\
+                    while IFS= read -r line; do printf 'got:%s\\n' \"$line\"; done";
+        let shell = shell_script(&dir.path().join("shell"), body);
+        (dir, shell)
+    });
+    shell
+}
+
 /// A script's whole text: `body` after the shebang line and a line that
 /// ends it at once when `STAND_IN_WARM_UP` is set ([`warm`]).
 pub(crate) fn stand_in_text(body: &str) -> String {

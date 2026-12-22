@@ -75,7 +75,7 @@ pub async fn call_box(file: &Path, call: BoxCall) -> Result<BoxOutput, BoxCallEr
     let mut cmd = command(file, args, &cwd);
     set_sandbox_env(&mut cmd, &env);
     cmd.stdin(Stdio::null());
-    let spawned = cmd.spawn();
+    let spawned = helmsmith_kernel::process::spawn(&mut cmd);
     // The command holds the values of the environment: gone before any wait.
     drop(cmd);
     drop(env);

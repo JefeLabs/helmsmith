@@ -94,6 +94,26 @@ pub enum EventStreamError {
     Transport(String),
 }
 
+/// Why a terminal's socket ended, or a write to it was not sent.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TerminalStreamError {
+    /// Another socket took the terminal.
+    #[error("the terminal is open in another window")]
+    TakenOver,
+    #[error("the daemon closed the terminal's socket ({code}): {reason}")]
+    Closed { code: u16, reason: String },
+    #[error("the terminal's socket failed: {0}")]
+    Transport(String),
+    #[error("could not decode a frame of the terminal's socket: {0}")]
+    Decode(String),
+    /// The socket's writer has ended: the socket is gone.
+    #[error("the terminal's socket is closed")]
+    Gone,
+    /// No frame of any kind came for the silence given: the connection counts as lost.
+    #[error("no frame came on the terminal's socket in time")]
+    Silent,
+}
+
 pub(crate) fn from_reqwest(err: reqwest::Error) -> ClientError {
     if err.is_timeout() {
         ClientError::Timeout

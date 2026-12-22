@@ -574,7 +574,7 @@ pub async fn run(
     .stderr(Stdio::piped());
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn()?;
+    let mut child = crate::process::spawn(&mut cmd)?;
     // Declared after `child`, so it is dropped first: the group is killed
     // while its leader is not yet reaped and its id cannot be reused.
     let mut group = GroupKiller::of(child.id());
@@ -656,7 +656,7 @@ pub(super) fn run_blocking(cmd: Command, timeout: Duration) -> bool {
         .stderr(Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let Ok(mut child) = cmd.spawn() else {
+    let Ok(mut child) = crate::process::spawn_std(&mut cmd) else {
         return false;
     };
     let deadline = std::time::Instant::now() + timeout;

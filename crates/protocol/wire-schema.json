@@ -1,5 +1,5 @@
 {
-  "protocol": 26,
+  "protocol": 27,
   "routes": [
     {
       "method": "POST",
@@ -88,6 +88,22 @@
     {
       "method": "GET",
       "path": "/v1/agents/{id}/sandbox-records/{record}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/{id}/terminals"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/{id}/terminals"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/agents/{id}/terminals/{terminal}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/{id}/terminals/{terminal}/stream"
     },
     {
       "method": "GET",
@@ -20831,6 +20847,44 @@
       "title": "OpenPullRequest",
       "type": "object"
     },
+    "OpenTerminalRequest": {
+      "$defs": {
+        "TerminalSize": {
+          "description": "A terminal's size, in character cells.",
+          "properties": {
+            "cols": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rows": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cols",
+            "rows"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `POST /v1/agents/{id}/terminals`.",
+      "properties": {
+        "size": {
+          "$ref": "#/$defs/TerminalSize"
+        }
+      },
+      "required": [
+        "size"
+      ],
+      "title": "OpenTerminalRequest",
+      "type": "object"
+    },
     "OperationAppliesTo": {
       "$defs": {
         "OperationScope": {
@@ -27089,6 +27143,284 @@
         "how"
       ],
       "title": "StepMergeRequest",
+      "type": "object"
+    },
+    "Terminal": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "TerminalId": {
+          "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
+        },
+        "TerminalSize": {
+          "description": "A terminal's size, in character cells.",
+          "properties": {
+            "cols": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rows": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cols",
+            "rows"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One running terminal of an agent.",
+      "properties": {
+        "agent_id": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "attached": {
+          "description": "Whether a socket is attached to it now.",
+          "type": "boolean"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/TerminalId"
+        },
+        "size": {
+          "$ref": "#/$defs/TerminalSize",
+          "description": "The size it was last given."
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "size",
+        "created_at",
+        "attached"
+      ],
+      "title": "Terminal",
+      "type": "object"
+    },
+    "TerminalClientFrame": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A text frame a client sends on a terminal's socket. What is typed goes in\nbinary frames.",
+      "oneOf": [
+        {
+          "description": "The terminal's new size.",
+          "properties": {
+            "cols": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rows": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "resize",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "cols",
+            "rows"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "TerminalClientFrame"
+    },
+    "TerminalId": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+      "title": "TerminalId",
+      "type": "string"
+    },
+    "TerminalList": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "Terminal": {
+          "description": "One running terminal of an agent.",
+          "properties": {
+            "agent_id": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "attached": {
+              "description": "Whether a socket is attached to it now.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/TerminalId"
+            },
+            "size": {
+              "$ref": "#/$defs/TerminalSize",
+              "description": "The size it was last given."
+            }
+          },
+          "required": [
+            "id",
+            "agent_id",
+            "size",
+            "created_at",
+            "attached"
+          ],
+          "type": "object"
+        },
+        "TerminalId": {
+          "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
+        },
+        "TerminalSize": {
+          "description": "A terminal's size, in character cells.",
+          "properties": {
+            "cols": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rows": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cols",
+            "rows"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An agent's running terminals, oldest first (`GET /v1/agents/{id}/terminals`).",
+      "properties": {
+        "terminals": {
+          "items": {
+            "$ref": "#/$defs/Terminal"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "terminals"
+      ],
+      "title": "TerminalList",
+      "type": "object"
+    },
+    "TerminalServerFrame": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A text frame the daemon sends on a terminal's socket. The shell's output\ngoes in binary frames.",
+      "oneOf": [
+        {
+          "description": "Sent once, first. The next `bytes` bytes of binary frames are the\nreplay, and every byte after them is live: a client draws the replay\nwithout answering it. `cut`: older output was no longer kept.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cut": {
+              "type": "boolean"
+            },
+            "type": {
+              "const": "replay",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "cut",
+            "bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "This many bytes the client sent were not given to the shell, which\ndoes not read its input.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "input_dropped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The last frame before the socket closes. `code`: the shell's exit\ncode; `None` when it was killed or closed.",
+          "properties": {
+            "code": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "ended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "TerminalServerFrame"
+    },
+    "TerminalSize": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A terminal's size, in character cells.",
+      "properties": {
+        "cols": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cols",
+        "rows"
+      ],
+      "title": "TerminalSize",
       "type": "object"
     },
     "ToolInfo": {

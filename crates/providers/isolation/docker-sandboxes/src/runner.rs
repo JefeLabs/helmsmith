@@ -125,7 +125,7 @@ pub async fn call_sbx(file: &Path, call: SbxCall) -> Result<SbxOutput, SbxCallEr
     if matches!(target, Target::Drop) {
         cmd.stdout(Stdio::null());
     }
-    let spawned = cmd.spawn();
+    let spawned = helmsmith_kernel::process::spawn(&mut cmd);
     // The command holds the values of the environment: gone before any wait.
     drop(cmd);
     drop(env);

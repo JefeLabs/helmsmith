@@ -38,6 +38,7 @@ members = [
     "crates/features/repositories/service",
     "crates/features/secrets/service",
     "crates/features/sign-ins/service",
+    "crates/features/terminals/service",
     "crates/providers/agent/agy",
     "crates/providers/agent/claude",
     "crates/providers/agent/run",
@@ -136,6 +137,9 @@ hyper-util = { version = "0.1.21", features = ["tokio", "service"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "multipart", "stream"] }
 tokio-tungstenite = "0.30.0"
 rustix = "1.1.6"
+# The daemon's terminals: opens the PTY and starts the shell as the leader of
+# its own session on it, so no crate here needs `unsafe` for a `pre_exec`.
+portable-pty = "0.9.0"
 # Already in the lock through tokio; the relay's TCP keepalive (`all` for
 # the probe count).
 socket2 = { version = "0.6.5", features = ["all"] }
@@ -232,6 +236,7 @@ helmsmith-repositories-service = { path = "crates/features/repositories/service"
 helmsmith-runtime = { path = "crates/daemons/runtime" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
 helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }
+helmsmith-terminals-service = { path = "crates/features/terminals/service" }
 
 # desktop track
 helmsmith-agents-model = { path = "crates/features/agents/model" }
