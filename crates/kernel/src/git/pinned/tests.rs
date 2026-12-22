@@ -534,6 +534,34 @@ async fn a_tree_larger_than_the_limit_is_refused_before_checkout() {
 }
 
 #[tokio::test]
+async fn the_pack_s_attributes_never_make_a_file_larger_than_its_blob() {
+    let pack = Pack::new();
+    std::fs::write(
+        pack.work.join(".gitattributes"),
+        "*.txt text eol=crlf ident\n",
+    )
+    .unwrap();
+    let text = format!("$Id$\n{}", "a\n".repeat(1000));
+    std::fs::write(pack.work.join("lines.txt"), &text).unwrap();
+    let commit = pack.commit("lines");
+    let address = pack.publish();
+    let into = pack.fetch_folder();
+    parent_made(&into);
+    let fetched = fetch_pinned(
+        &into,
+        &address,
+        &commit,
+        AddressRule::AlsoFile,
+        FETCH_WITHIN,
+        BIG,
+    )
+    .await;
+    assert_eq!(fetched, Ok(()));
+    let written = std::fs::read(into.join("lines.txt")).unwrap();
+    assert_eq!(written, text.as_bytes(), "the checkout converted the file");
+}
+
+#[tokio::test]
 async fn a_fetch_that_receives_more_than_the_limit_is_stopped() {
     let pack = Pack::new();
     let commit = pack.commit("first");

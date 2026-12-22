@@ -28,6 +28,14 @@ pub const TAGS_MAX: usize = 50;
 /// How often the folder a fetch writes into is measured while git runs.
 const WATCH_EVERY: Duration = Duration::from_millis(100);
 
+/// What a checkout may add to `.git` besides the files (its index), on top
+/// of the limit.
+const CHECKOUT_SLACK: u64 = 1024 * 1024;
+
+/// The repository's own attributes, read before any of the pack's: no
+/// conversion of any kind, so each file is written at its blob's size.
+const NO_CONVERSION: &str = "* -text -ident -filter !working-tree-encoding !eol\n";
+
 /// The refusal of a commit that is not a full commit id.
 pub const NOT_A_COMMIT: &str = "not a commit id";
 
@@ -135,8 +143,9 @@ fn template_of(into: &Path) -> PathBuf {
 /// fetches, `into` is measured, and git is stopped once it holds more than
 /// `max_bytes`. The commit's tree is read before any file is written: a link
 /// or a submodule refuses it, and so do files that add up to more than
-/// `max_bytes`; the checkout writes any link as a plain file all the same. On
-/// any failure `into` is removed.
+/// `max_bytes`; the checkout writes any link as a plain file all the same,
+/// takes none of the pack's attributes (no text, ident, filter or encoding
+/// conversion), and is measured too. On any failure `into` is removed.
 ///
 /// # Errors
 ///
@@ -219,6 +228,14 @@ async fn checkout_pinned(into: &Path, pin: &Pin<'_>, deadline: Instant) -> Resul
         address,
         commit,
     ];
+    // The repository's own attributes come before the pack's
+    // `.gitattributes` and turn every conversion off.
+    let info = into.join(".git").join("info");
+    let written = match tokio::fs::create_dir_all(&info).await {
+        Ok(()) => tokio::fs::write(info.join("attributes"), NO_CONVERSION).await,
+        Err(e) => Err(e),
+    };
+    written.map_err(|_| PinnedError::Git { code: None })?;
     let fetching = pinned_command(into, &fetch, rule);
     run_watched(fetching, deadline, into, max_bytes).await?;
     let tree = ["ls-tree", "-r", "-l", "-z", "FETCH_HEAD"];
@@ -226,6 +243,13 @@ async fn checkout_pinned(into: &Path, pin: &Pin<'_>, deadline: Instant) -> Resul
     if tree_bytes(&listed.stdout)? > max_bytes {
         return Err(PinnedError::TooLarge);
     }
+    let measured = into.to_owned();
+    let git_bytes = tokio::task::spawn_blocking(move || folder_bytes(&measured))
+        .await
+        .unwrap_or(0);
+    let allowance = git_bytes
+        .saturating_add(max_bytes)
+        .saturating_add(CHECKOUT_SLACK);
     let checkout = [
         "-c",
         "core.symlinks=false",
@@ -236,7 +260,13 @@ async fn checkout_pinned(into: &Path, pin: &Pin<'_>, deadline: Instant) -> Resul
         "--detach",
         "FETCH_HEAD",
     ];
-    run_pinned(pinned_command(into, &checkout, rule), deadline).await?;
+    run_watched(
+        pinned_command(into, &checkout, rule),
+        deadline,
+        into,
+        allowance,
+    )
+    .await?;
     let head = run_pinned(pinned_command(into, &["rev-parse", "HEAD"], rule), deadline).await?;
     if head.stdout_text() != commit {
         return Err(PinnedError::NotThatCommit);
