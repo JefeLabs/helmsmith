@@ -959,9 +959,16 @@ async fn an_error_result_fails_the_run() {
 /// A model agy does not know: agy refuses it before any turn.
 const UNKNOWN_MODEL: &str = "gemini-3.8-flash-low";
 
-/// What a turn or a pass on [`UNKNOWN_MODEL`] fails with.
+/// What a turn on [`UNKNOWN_MODEL`] fails with.
 const UNKNOWN_MODEL_TEXT: &str = "agy does not know the model gemini-3.8-flash-low. Choose \
-     another model for this agent, or for agy in Agent defaults.";
+     another where this agent's model is set: on the agent, on the operation or flow step that \
+     started it, or for agy in Agent defaults.";
+
+/// What a polish pass on [`UNKNOWN_MODEL`] fails with: its model is agy's in
+/// Agent defaults.
+const UNKNOWN_MODEL_PASS_TEXT: &str =
+    "agy does not know the model gemini-3.8-flash-low, agy's model in Agent defaults. Choose \
+     another there.";
 
 #[tokio::test]
 async fn a_model_agy_does_not_know_fails_a_turn_and_a_pass_with_the_daemons_sentence() {
@@ -987,7 +994,7 @@ async fn a_model_agy_does_not_know_fails_a_turn_and_a_pass_with_the_daemons_sent
     pass.model = Some(UNKNOWN_MODEL.into());
     let got = structured(&env, pass).await;
     assert!(
-        matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_TEXT),
+        matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_PASS_TEXT),
         "{got:?}"
     );
 }
@@ -1052,7 +1059,7 @@ async fn each_recorded_refusal_of_a_model_reads_as_the_daemons_sentence() {
         pass.model = Some(UNKNOWN_MODEL.into());
         let got = structured(&env, pass).await;
         assert!(
-            matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_TEXT),
+            matches!(&got, Err(HarnessError::Failed(text)) if text == UNKNOWN_MODEL_PASS_TEXT),
             "{version}: {got:?}"
         );
     }

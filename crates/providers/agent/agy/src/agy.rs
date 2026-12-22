@@ -554,6 +554,7 @@ fn events_of(
     sent: Option<String>,
 ) -> BoxStream<'static, HarnessEvent> {
     let refused = RefusedModel::default();
+    let pass = parser.is_pass();
     let parser = parser.with_model(sent.clone());
     let shape = RunShape {
         explain: |_| None,
@@ -564,6 +565,7 @@ fn events_of(
     with_model_refusal(
         run::turn_events_shaped(child, line, parser, WORD, shape),
         refused,
+        pass,
     )
 }
 

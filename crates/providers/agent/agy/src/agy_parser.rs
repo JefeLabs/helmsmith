@@ -91,6 +91,11 @@ impl AgyLines {
         }
     }
 
+    /// Whether this parser reads a structured run (a polish pass).
+    pub(crate) fn is_pass(&self) -> bool {
+        self.slot.is_some()
+    }
+
     /// The same parser, for a run given `model` (`--model`), if any.
     pub(crate) fn with_model(self, model: Option<String>) -> AgyLines {
         AgyLines { model, ..self }
@@ -191,7 +196,7 @@ impl AgyLines {
                 let text = if let Some(model) = refused {
                     // The daemon's option, not agy failing: not counted.
                     events.push(HarnessEvent::OptionRefused);
-                    Some(unknown_model_text(model))
+                    Some(unknown_model_text(model, self.slot.is_some()))
                 } else {
                     (!first.is_empty()).then(|| cut(first))
                 };
@@ -328,6 +333,7 @@ impl StderrSorter for ModelRefusalReader {
 pub(crate) fn with_model_refusal(
     events: BoxStream<'static, HarnessEvent>,
     refused: RefusedModel,
+    pass: bool,
 ) -> BoxStream<'static, HarnessEvent> {
     let (mut ended, mut began) = (false, false);
     events
@@ -357,7 +363,7 @@ pub(crate) fn with_model_refusal(
                 Some(model) => vec![
                     HarnessEvent::OptionRefused,
                     HarnessEvent::Failed {
-                        message: unknown_model_text(&model),
+                        message: unknown_model_text(&model, pass),
                     },
                 ],
                 None => vec![event],
@@ -367,20 +373,29 @@ pub(crate) fn with_model_refusal(
         .boxed()
 }
 
-/// The daemon's sentence for agy's refusal of `model` (empty when it could
-/// not be read), cut to [`MODEL_MAX_CHARS`].
-fn unknown_model_text(model: &str) -> String {
-    let named = if model.is_empty() {
-        "the agent's model".to_owned()
+/// The daemon's sentence for agy's refusal of `model`, cut to
+/// [`MODEL_MAX_CHARS`], saying where that model is set. A polish pass
+/// (`pass`) takes agy's model in Agent defaults. A turn's model is its
+/// agent's own, which the agent, or the operation or flow step that started
+/// it, sets, else agy's model in Agent defaults: the turn is not told which,
+/// so the sentence names each.
+fn unknown_model_text(model: &str, pass: bool) -> String {
+    let mut chars = model.chars();
+    let mut head: String = chars.by_ref().take(MODEL_MAX_CHARS).collect();
+    if chars.next().is_some() {
+        head.push(CUT);
+    }
+    if pass {
+        format!(
+            "agy does not know the model {head}, agy's model in Agent defaults. Choose another there."
+        )
     } else {
-        let mut chars = model.chars();
-        let mut head: String = chars.by_ref().take(MODEL_MAX_CHARS).collect();
-        if chars.next().is_some() {
-            head.push(CUT);
-        }
-        format!("the model {head}")
-    };
-    format!("agy does not know {named}. Choose another model for this agent, or for agy in Agent defaults.")
+        format!(
+            "agy does not know the model {head}. Choose another where this agent's model is set: \
+             on the agent, on the operation or flow step that started it, or for agy in Agent \
+             defaults."
+        )
+    }
 }
 
 /// agy's own refusal of its sign-in in an error's text: `API key not valid`
@@ -721,8 +736,9 @@ mod tests {
                     session_id: String::new(),
                     is_error: true,
                     result_text: Some(
-                        "agy does not know the model gemini-3.8-flash-low. Choose another \
-                         model for this agent, or for agy in Agent defaults."
+                        "agy does not know the model gemini-3.8-flash-low. Choose another where \
+                         this agent's model is set: on the agent, on the operation or flow step \
+                         that started it, or for agy in Agent defaults."
                             .into()
                     ),
                 },
@@ -767,13 +783,8 @@ mod tests {
             Some("")
         );
         assert_eq!(unknown_model_of("API key not valid"), None);
-        assert_eq!(
-            unknown_model_text(""),
-            "agy does not know the agent's model. Choose another model for this agent, or \
-             for agy in Agent defaults."
-        );
         let long = "m".repeat(150);
-        let text = unknown_model_text(&long);
+        let text = unknown_model_text(&long, false);
         assert!(
             text.starts_with(&format!(
                 "agy does not know the model {}…. ",

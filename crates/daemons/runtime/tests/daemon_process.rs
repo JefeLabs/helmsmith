@@ -2924,7 +2924,7 @@ const UNKNOWN_AGY_MODEL: &str = "gemini-3.8-flash-low";
 
 /// What an agent's chat says when agy refuses [`UNKNOWN_AGY_MODEL`].
 #[cfg(unix)]
-const UNKNOWN_AGY_MODEL_TEXT: &str = "Agent process failed: agy does not know the model gemini-3.8-flash-low. Choose another model for this agent, or for agy in Agent defaults.";
+const UNKNOWN_AGY_MODEL_TEXT: &str = "Agent process failed: agy does not know the model gemini-3.8-flash-low. Choose another where this agent's model is set: on the agent, on the operation or flow step that started it, or for agy in Agent defaults.";
 
 /// An agy stand-in that refuses [`UNKNOWN_AGY_MODEL`] as agy does, before
 /// any turn, and answers any other model with a hello.
