@@ -107,11 +107,13 @@ pub enum FetchAnswer {
     NotNow,
 }
 
-/// One pin the person answered for: a pack and its commit.
+/// One pin the person answered for: a pack, the address the question named
+/// and its commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PackRef {
     pub pack: String,
+    pub address: String,
     pub commit: String,
 }
 

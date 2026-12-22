@@ -85,8 +85,8 @@ struct Known {
     /// Whether a list was ever chosen.
     chosen: bool,
     rows: Vec<SkillPackRow>,
-    /// The pins (pack and commit) whose fetch is running.
-    in_flight: HashSet<(String, String)>,
+    /// The pins (pack, commit and address) whose fetch is running.
+    in_flight: HashSet<(String, String, String)>,
 }
 
 /// A pack's folder for a turn. Its `Debug` shows the pack only, never the
@@ -198,7 +198,7 @@ impl SkillPacksService {
         for row in rows {
             let pin = &row.choice.pin;
             let is_folder = self.is_folder(&pin.pack, &pin.commit).await;
-            let fetching = in_flight.contains(&(pin.pack.clone(), pin.commit.clone()));
+            let fetching = in_flight.contains(&fetch::in_flight_key(pin));
             packs.push(status_of(row, is_folder, fetching));
         }
         SkillPacks { packs }

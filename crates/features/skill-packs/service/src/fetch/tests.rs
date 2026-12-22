@@ -204,11 +204,13 @@ impl Fx {
     }
 }
 
-fn fetch(commit: &str) -> FetchSkillPacksRequest {
+/// The answer Fetch for `shop-pack` at `address` and `commit`.
+fn fetch(address: &str, commit: &str) -> FetchSkillPacksRequest {
     FetchSkillPacksRequest {
         answer: FetchAnswer::Fetch,
         packs: vec![PackRef {
             pack: "shop-pack".into(),
+            address: address.to_owned(),
             commit: commit.to_owned(),
         }],
     }
@@ -238,7 +240,7 @@ async fn fetch_answers_fetching_at_once_then_ready_and_turn_packs_holds_the_fold
     let git = waiting_git(fx.tmp.path(), &count, &release);
     let status = with_git_program(git, async {
         let _release = Release(release.clone());
-        let answered = service.answer(fetch(&commit)).await.unwrap();
+        let answered = service.answer(fetch(&fx.address(), &commit)).await.unwrap();
         assert_eq!(answered.packs[0].state, SkillPackState::Fetching);
         drop(_release);
         settled(&service).await
@@ -266,7 +268,7 @@ async fn a_checkout_whose_manifest_names_another_plugin_fails_with_its_sentence_
     let commit = fx.commit("first");
     let service = fx.open().await;
     service.put(vec![fx.choice(&commit)]).await.unwrap();
-    service.answer(fetch(&commit)).await.unwrap();
+    service.answer(fetch(&fx.address(), &commit)).await.unwrap();
     let status = settled(&service).await;
     assert_eq!(status.state, SkillPackState::Failed);
     assert_eq!(
@@ -284,7 +286,7 @@ async fn a_pack_with_a_link_fails_and_leaves_no_folder() {
     let commit = fx.commit("with a link");
     let service = fx.open().await;
     service.put(vec![fx.choice(&commit)]).await.unwrap();
-    service.answer(fetch(&commit)).await.unwrap();
+    service.answer(fetch(&fx.address(), &commit)).await.unwrap();
     let status = settled(&service).await;
     assert_eq!(status.state, SkillPackState::Failed);
     assert_eq!(
@@ -302,7 +304,7 @@ async fn a_pack_over_the_limit_fails_with_its_sentence() {
     let commit = fx.commit("big");
     let service = fx.open_with(FETCH_WITHIN, 4 * 1024).await;
     service.put(vec![fx.choice(&commit)]).await.unwrap();
-    service.answer(fetch(&commit)).await.unwrap();
+    service.answer(fetch(&fx.address(), &commit)).await.unwrap();
     let status = settled(&service).await;
     assert_eq!(status.state, SkillPackState::Failed);
     assert_eq!(
@@ -320,7 +322,10 @@ async fn a_git_failure_s_sentence_holds_neither_the_address_nor_a_folder() {
     let missing = "b".repeat(40);
     let service = fx.open().await;
     service.put(vec![fx.choice(&missing)]).await.unwrap();
-    service.answer(fetch(&missing)).await.unwrap();
+    service
+        .answer(fetch(&fx.address(), &missing))
+        .await
+        .unwrap();
     let status = settled(&service).await;
     assert_eq!(status.state, SkillPackState::Failed);
     let sentence = status.sentence.unwrap_or_default();
@@ -345,8 +350,8 @@ async fn a_second_answer_does_not_fetch_a_pin_already_in_flight() {
     let git = waiting_git(fx.tmp.path(), &count, &release);
     let status = with_git_program(git, async {
         let release = Release(release.clone());
-        service.answer(fetch(&commit)).await.unwrap();
-        let again = service.answer(fetch(&commit)).await.unwrap();
+        service.answer(fetch(&fx.address(), &commit)).await.unwrap();
+        let again = service.answer(fetch(&fx.address(), &commit)).await.unwrap();
         assert_eq!(again.packs[0].state, SkillPackState::Fetching);
         drop(release);
         settled(&service).await
@@ -371,7 +376,7 @@ async fn a_fetch_killed_mid_way_never_reaches_a_turn() {
         .await;
     service.put(vec![fx.choice(&commit)]).await.unwrap();
     let status = with_git_program(git, async {
-        service.answer(fetch(&commit)).await.unwrap();
+        service.answer(fetch(&fx.address(), &commit)).await.unwrap();
         settled(&service).await
     })
     .await;
@@ -402,7 +407,7 @@ async fn a_fetch_that_ends_after_the_pin_changed_leaves_the_new_pin_alone() {
     let git = waiting_git(fx.tmp.path(), &count, &release);
     let (status, mut events) = with_git_program(git, async {
         let release = Release(release.clone());
-        service.answer(fetch(&old)).await.unwrap();
+        service.answer(fetch(&fx.address(), &old)).await.unwrap();
         service.put(vec![fx.choice(&new)]).await.unwrap();
         let events = fx.bus.subscribe(None).unwrap();
         drop(release);
@@ -429,19 +434,19 @@ async fn an_answer_for_a_pin_not_in_the_list_or_off_is_not_approved() {
     let commit = fx.commit("first");
     let service = fx.open().await;
     assert!(matches!(
-        service.answer(fetch(&commit)).await,
+        service.answer(fetch(&fx.address(), &commit)).await,
         Err(SkillPacksError::NotApproved)
     ));
     service.put(vec![fx.choice(&commit)]).await.unwrap();
     assert!(matches!(
-        service.answer(fetch(&"c".repeat(40))).await,
+        service.answer(fetch(&fx.address(), &"c".repeat(40))).await,
         Err(SkillPacksError::NotApproved)
     ));
     let mut off = fx.choice(&commit);
     off.on = false;
     service.put(vec![off]).await.unwrap();
     assert!(matches!(
-        service.answer(fetch(&commit)).await,
+        service.answer(fetch(&fx.address(), &commit)).await,
         Err(SkillPacksError::NotApproved)
     ));
     assert_eq!(
@@ -451,13 +456,64 @@ async fn an_answer_for_a_pin_not_in_the_list_or_off_is_not_approved() {
 }
 
 #[tokio::test]
+async fn an_approval_for_one_address_never_fetches_from_another() {
+    let fx = Fx::new("shop-pack").await;
+    let commit = fx.commit("first");
+    let service = fx.open().await;
+    service.put(vec![fx.choice(&commit)]).await.unwrap();
+    let count = fx.tmp.path().join("fetches");
+    let release = fx.tmp.path().join("release");
+    let git = waiting_git(fx.tmp.path(), &count, &release);
+    // A copy of the same repository at another address: the same pack and
+    // commit, another host as far as the person knows.
+    let other = fx.tmp.path().join("other.git");
+    setup_git(
+        fx.tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            fx.bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    let other_address = format!("file://{}", other.display());
+    let status = with_git_program(git, async {
+        let release = Release(release.clone());
+        assert!(matches!(
+            service.answer(fetch(&other_address, &commit)).await,
+            Err(SkillPacksError::NotApproved)
+        ));
+        // Approved for the first address, then the list moves the same pin
+        // to the other one while the fetch waits: the approval is not carried.
+        service.answer(fetch(&fx.address(), &commit)).await.unwrap();
+        let mut moved = fx.choice(&commit);
+        moved.pin.address = other_address.clone();
+        service.put(vec![moved]).await.unwrap();
+        let after = service.list().await.packs.remove(0);
+        assert_eq!(after.state, SkillPackState::NotAsked);
+        drop(release);
+        settled(&service).await
+    })
+    .await;
+    assert_eq!(status.choice.pin.address, other_address);
+    assert_eq!(status.state, SkillPackState::NotAsked);
+    assert!(!fx.pack_dir().join(&commit).exists());
+    let runs = std::fs::read_to_string(&count).unwrap_or_default();
+    assert_eq!(runs.lines().count(), 1, "{runs}");
+    let rows = fx.store.skill_pack_rows().await.unwrap();
+    assert_eq!(rows[0].answer, None);
+    assert_eq!(rows[0].fetched_commit, None);
+}
+
+#[tokio::test]
 async fn not_now_is_kept_for_that_commit_only() {
     let fx = Fx::new("shop-pack").await;
     let commit = fx.commit("first");
     let service = fx.open().await;
     service.put(vec![fx.choice(&commit)]).await.unwrap();
     let mut events = fx.bus.subscribe(None).unwrap();
-    let mut answer = fetch(&commit);
+    let mut answer = fetch(&fx.address(), &commit);
     answer.answer = FetchAnswer::NotNow;
     let answered = service.answer(answer).await.unwrap();
     assert_eq!(answered.packs[0].state, SkillPackState::NotNow);
@@ -483,7 +539,7 @@ async fn a_pack_folder_that_is_a_link_is_never_written_through() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::create_dir_all(fx.paths.skill_packs_dir()).unwrap();
     std::os::unix::fs::symlink(&outside, fx.pack_dir()).unwrap();
-    service.answer(fetch(&commit)).await.unwrap();
+    service.answer(fetch(&fx.address(), &commit)).await.unwrap();
     let status = settled(&service).await;
     assert_eq!(status.state, SkillPackState::Failed);
     assert_eq!(

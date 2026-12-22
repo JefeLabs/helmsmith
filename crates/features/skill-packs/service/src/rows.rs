@@ -111,16 +111,16 @@ pub trait SkillPackRows {
         packs: &[SkillPackChoice],
     ) -> Result<Vec<SkillPackRow>, StoreError>;
 
-    /// Records `answer` for each pin of `pins` (a pack and its commit) whose
-    /// row holds that commit, and clears its failure. A pin the list no
-    /// longer holds is left out.
+    /// Records `answer` for each pin of `pins` whose row holds that very pin
+    /// (its pack, commit and address), and clears its failure. A pin the list
+    /// no longer holds is left out.
     ///
     /// # Errors
     ///
     /// [`StoreError::Sqlx`] when a statement fails; nothing is changed then.
     async fn answer_skill_packs(
         &self,
-        pins: &[(String, String)],
+        pins: &[SkillPackPin],
         answer: FetchAnswer,
     ) -> Result<(), StoreError>;
 
@@ -188,19 +188,20 @@ impl SkillPackRows for Store {
 
     async fn answer_skill_packs(
         &self,
-        pins: &[(String, String)],
+        pins: &[SkillPackPin],
         answer: FetchAnswer,
     ) -> Result<(), StoreError> {
         let word = enum_to_str(&answer)?;
         let mut tx = self.begin_write().await?;
-        for (pack, commit) in pins {
+        for pin in pins {
             sqlx::query(
                 "UPDATE skill_packs SET answer = ?, answered_commit = commit_id, failure = NULL \
-                 WHERE pack = ? AND commit_id = ?",
+                 WHERE pack = ? AND commit_id = ? AND address = ?",
             )
             .bind(&word)
-            .bind(pack)
-            .bind(commit)
+            .bind(&pin.pack)
+            .bind(&pin.commit)
+            .bind(&pin.address)
             .execute(&mut *tx)
             .await?;
         }

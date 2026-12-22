@@ -33,7 +33,8 @@ impl SkillPacksService {
     /// # Errors
     ///
     /// [`SkillPacksError::NotApproved`] when a pin is not the list's now (its
-    /// pack is gone, at another commit, or off), and nothing is recorded;
+    /// pack is gone, at another address or commit, or off), and nothing is
+    /// recorded;
     /// [`SkillPacksError::Store`] when the answer cannot be stored.
     pub async fn answer(&self, req: FetchSkillPacksRequest) -> Result<SkillPacks, SkillPacksError> {
         let FetchSkillPacksRequest { answer, packs } = req;
@@ -44,18 +45,17 @@ impl SkillPacksService {
             for asked in &packs {
                 let found = rows.iter().find(|row| {
                     let pin = &row.choice.pin;
-                    pin.pack == asked.pack && pin.commit == asked.commit && row.choice.on
+                    pin.pack == asked.pack
+                        && pin.address == asked.address
+                        && pin.commit == asked.commit
+                        && row.choice.on
                 });
                 let Some(row) = found else {
                     return Err(SkillPacksError::NotApproved);
                 };
                 pins.push(row.choice.pin.clone());
             }
-            let keys: Vec<(String, String)> = pins
-                .iter()
-                .map(|pin| (pin.pack.clone(), pin.commit.clone()))
-                .collect();
-            self.inner.store.answer_skill_packs(&keys, answer).await?;
+            self.inner.store.answer_skill_packs(&pins, answer).await?;
             let rows = self.inner.store.skill_pack_rows().await?;
             let mut to_fetch = Vec::new();
             if answer == FetchAnswer::Fetch {
@@ -70,11 +70,7 @@ impl SkillPacksService {
             }
             let mut known = self.known();
             known.rows = rows;
-            to_fetch.retain(|pin| {
-                known
-                    .in_flight
-                    .insert((pin.pack.clone(), pin.commit.clone()))
-            });
+            to_fetch.retain(|pin| known.in_flight.insert(in_flight_key(pin)));
             to_fetch
         };
         self.inner.bus.publish(EventKind::SkillPacksUpdated {});
@@ -102,9 +98,7 @@ impl SkillPacksService {
             }
             recorded
         };
-        self.known()
-            .in_flight
-            .remove(&(pin.pack.clone(), pin.commit.clone()));
+        self.known().in_flight.remove(&in_flight_key(pin));
         if recorded {
             self.inner.bus.publish(EventKind::SkillPacksUpdated {});
         }
@@ -234,6 +228,11 @@ impl SkillPacksService {
             Err(_) => Err(could_not("git could not run")),
         }
     }
+}
+
+/// A pin as the fetches in flight are known by: its pack, commit and address.
+pub(crate) fn in_flight_key(pin: &SkillPackPin) -> (String, String, String) {
+    (pin.pack.clone(), pin.commit.clone(), pin.address.clone())
 }
 
 /// The host a sentence names for `address`: `this computer` for a

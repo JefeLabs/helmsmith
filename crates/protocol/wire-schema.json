@@ -15713,8 +15713,11 @@
           "type": "string"
         },
         "PackRef": {
-          "description": "One pin the person answered for: a pack and its commit.",
+          "description": "One pin the person answered for: a pack, the address the question named\nand its commit.",
           "properties": {
+            "address": {
+              "type": "string"
+            },
             "commit": {
               "type": "string"
             },
@@ -15724,6 +15727,7 @@
           },
           "required": [
             "pack",
+            "address",
             "commit"
           ],
           "type": "object"
@@ -21683,8 +21687,11 @@
     },
     "PackRef": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One pin the person answered for: a pack and its commit.",
+      "description": "One pin the person answered for: a pack, the address the question named\nand its commit.",
       "properties": {
+        "address": {
+          "type": "string"
+        },
         "commit": {
           "type": "string"
         },
@@ -21694,6 +21701,7 @@
       },
       "required": [
         "pack",
+        "address",
         "commit"
       ],
       "title": "PackRef",

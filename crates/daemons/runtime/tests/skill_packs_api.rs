@@ -305,7 +305,11 @@ async fn fetch_with_a_pin_not_in_the_list_is_409_not_approved() {
     let fx = Fx::new(AddressRule::AlsoFile).await;
     let body = json!({
         "answer": "fetch",
-        "packs": [{ "pack": "shop-pack", "commit": "b".repeat(40) }],
+        "packs": [{
+            "pack": "shop-pack",
+            "address": "https://git.example/shop/shop-pack.git",
+            "commit": "b".repeat(40),
+        }],
     });
     let (status, answer) = fx
         .call(Method::POST, "/v1/skill-packs/fetch", Some(body))
@@ -399,7 +403,10 @@ async fn a_fetch_publishes_fetching_then_ready() {
         .bus
         .subscribe(None)
         .unwrap_or_else(|e| panic!("a subscription: {e:?}"));
-    let body = json!({ "answer": "fetch", "packs": [{ "pack": "shop-pack", "commit": commit }] });
+    let body = json!({
+        "answer": "fetch",
+        "packs": [{ "pack": "shop-pack", "address": format!("file://{bare_text}"), "commit": commit }],
+    });
     let (status, answer) = fx
         .call(Method::POST, "/v1/skill-packs/fetch", Some(body))
         .await;
