@@ -121,8 +121,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     container_query, div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context,
     Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyBinding, KeyboardButton, KeyboardClickEvent, ParentElement as _, Pixels,
-    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
+    IntoElement, KeyBinding, KeyboardButton, KeyboardClickEvent, NoAction, ParentElement as _,
+    Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
     Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::agent::AgentProgram;
@@ -153,6 +153,7 @@ use crate::view_models::{
     close_description, command_error_text, DotStyle, LeftPaneMode, StatusMessage,
     MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
+use crate::views::chat::COMPOSER_CONTEXT;
 use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::status_dot::status_dot;
@@ -276,7 +277,8 @@ const CARD_LABEL_REMS: f32 = 4.5;
 /// Alt-Up and Alt-Down (Option on macOS) move the focused agent up or down
 /// the list; Backspace and Delete ask to close the focused agent. Enter and
 /// Space need no binding: they activate the focused row or marker (a GPUI
-/// keyboard click), Enter to open and Space to select.
+/// keyboard click), Enter to open and Space to select. Escape in a chat's composer is
+/// left to the composer: it never ends a zoom from there.
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", SelectPreviousAgent, Some(KEY_CONTEXT)),
@@ -285,6 +287,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-down", MoveAgentDown, Some(KEY_CONTEXT)),
         KeyBinding::new("backspace", CloseFocusedAgent, Some(KEY_CONTEXT)),
         KeyBinding::new("delete", CloseFocusedAgent, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", NoAction, Some(COMPOSER_CONTEXT)),
     ]);
 }
 

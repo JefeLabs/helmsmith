@@ -441,6 +441,7 @@ impl TabsArea {
         }
         self.followed = active;
         self.keep_arrangement(cx);
+        self.follow_zoom(window, cx);
         self.area.update(cx, |_, cx| cx.notify());
         let tabs: Vec<_> = self
             .panels
@@ -449,6 +450,36 @@ impl TabsArea {
             .collect();
         for tab in tabs {
             App::notify(cx, tab);
+        }
+    }
+
+    /// Makes the area follow the tabs' zoom: zoomed on the group that shows the zoomed tab, so
+    /// the other groups are not drawn, and as it was otherwise. The arrangement is never
+    /// touched, so it comes back exactly.
+    fn follow_zoom(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
+        let zoomed = self.services.tabs.read(cx).zoomed();
+        let panel = zoomed.and_then(|tab| self.panel_id(tab));
+        let group = panel.and_then(|panel| {
+            let tree = self.area.read(cx).layout(DockPlacement::Center)?;
+            let mut found = None;
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, active_ix } = node.kind() {
+                    if panels.get(active_ix) == Some(&panel) {
+                        found = Some(node.id());
+                    }
+                }
+            });
+            found
+        });
+        let now = self.area.read(cx).zoomed_group();
+        match group {
+            Some(node) if now != Some(node) => self
+                .area
+                .update(cx, |area, cx| area.set_zoomed_in(node, window, cx)),
+            None if self.area.read(cx).is_zoomed() => self
+                .area
+                .update(cx, |area, cx| area.set_zoomed_out(window, cx)),
+            _ => {}
         }
     }
 

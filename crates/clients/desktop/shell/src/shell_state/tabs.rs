@@ -76,6 +76,8 @@ pub struct TabsState {
     next_document: u64,
     /// What each terminal tab runs, set as it opens; a tab not here is a shell.
     terminal_kinds: HashMap<CenterTab, TerminalKind>,
+    /// The tab zoomed to fill the window: the active tab while a zoom is on. Never saved.
+    zoomed: Option<CenterTab>,
     /// Whether what the agents' state told changed the tabs since the
     /// dispatcher last asked.
     changed: bool,
@@ -113,8 +115,35 @@ impl TabsState {
             documents: HashMap::new(),
             next_document: 1,
             terminal_kinds: HashMap::new(),
+            zoomed: None,
             changed: false,
         }
+    }
+
+    /// The tab zoomed to fill the window, while a zoom is on.
+    pub fn zoomed(&self) -> Option<CenterTab> {
+        self.zoomed
+    }
+
+    /// Zooms the active tab to fill the window, or ends the zoom on; nothing without an
+    /// active tab. The shell and the tabs' area follow.
+    pub fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
+        self.zoomed = match self.zoomed {
+            Some(_) => None,
+            None => self.active_tab,
+        };
+        tracing::debug!(zoomed = self.zoomed.is_some(), "tab zoom");
+        cx.notify();
+    }
+
+    /// Ends a zoom; whether one was on.
+    pub fn unzoom(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = self.zoomed.take().is_some();
+        if was {
+            tracing::debug!(zoomed = false, "tab zoom");
+            cx.notify();
+        }
+        was
     }
 
     /// What terminal tab `tab` runs: a shell unless it opened as a sidekick.
@@ -450,6 +479,10 @@ impl TabsState {
             selected: self.selected,
         });
         self.selected = Some(id.agent());
+        // A zoom follows the active tab.
+        if self.zoomed.is_some() {
+            self.zoomed = Some(id);
+        }
         if self.tabs_list.contains(&id) {
             effects.push(Effect::FocusCenterTab(id));
         } else {
@@ -654,6 +687,10 @@ impl TabsState {
         };
         self.tabs_list.remove(index);
         effects.push(Effect::CloseCenterTab(id));
+        // Closing the zoomed tab ends the zoom.
+        if self.zoomed == Some(id) {
+            self.zoomed = None;
+        }
         if self.active_tab == Some(id) {
             let next = self.neighbour(index);
             self.active_tab = next;

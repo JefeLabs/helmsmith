@@ -24,7 +24,7 @@ use helmsmith_desktop_app::app::model::{Action as ModelAction, Connection, Shell
 use helmsmith_desktop_app::app::shell::{
     app_menus, ActualTextSize, CloseActiveTab, LargerText, NextTab, PreviousTab, Quit,
     ShellOptions, SmallerText, ToggleAgentsPane, ToggleFeedbackPane, ToggleIntentsPane,
-    ToggleSettingsPane,
+    ToggleSettingsPane, ToggleZoomTab,
 };
 use helmsmith_desktop_app::app::shell_state::ShellState;
 use helmsmith_desktop_app::app::tabs::SharedHost;
@@ -174,7 +174,10 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
             ),
             (
                 "Window".to_owned(),
-                vec![item("Close Tab", &CloseActiveTab)]
+                vec![
+                    item("Close Tab", &CloseActiveTab),
+                    item("Zoom Tab", &ToggleZoomTab)
+                ]
             ),
         ]
     );
@@ -231,6 +234,7 @@ fn every_menu_action_has_its_key(cx: &mut TestAppContext) {
         assert!(bound(&LargerText, "cmd-="), "cmd-=");
         assert!(bound(&SmallerText, "cmd--"), "cmd--");
         assert!(bound(&ActualTextSize, "cmd-0"), "cmd-0");
+        assert!(bound(&ToggleZoomTab, "cmd-shift-enter"), "cmd-shift-enter");
     });
 }
 

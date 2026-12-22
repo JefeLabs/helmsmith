@@ -63,6 +63,10 @@ pub const TAB_ACCENT_FADED: f32 = 0.35;
 pub const SPLIT_RIGHT: &str = "Split right";
 /// The split button's hover text on a group of one tab, where it is disabled.
 pub const SPLIT_DISABLED: &str = "Open a second tab to split";
+/// The zoom button's hover text and label: it zooms the group's shown tab to fill the window.
+pub const ZOOM: &str = "Zoom";
+/// The zoom button's hover text and label while a tab is zoomed.
+pub const RESTORE: &str = "Restore";
 /// The list button's hover text and accessibility label.
 pub const ALL_TABS: &str = "All tabs in this group";
 /// Element id of the mark that shows where a tab dropped on a group's content lands.
@@ -101,6 +105,11 @@ pub fn strip_end_id(group: NodeId) -> ElementId {
 /// Element id of the button that lists `group`'s tabs.
 pub fn list_button_id(group: NodeId) -> ElementId {
     ("all-tabs", group.as_u64()).into()
+}
+
+/// Element id of `group`'s zoom button.
+pub fn zoom_button_id(group: NodeId) -> ElementId {
+    ("zoom-tab", group.as_u64()).into()
 }
 
 /// Element id of `group`'s split button.
@@ -374,7 +383,16 @@ impl TabStrip {
                     .child(title.clone()),
             )
             .child(self.close_button(key, &title, foreground))
-            .on_click(move |_, window, cx| select(key, window, cx))
+            .on_click({
+                let tabs = self.services.tabs.clone();
+                move |event, window, cx| {
+                    select(key, window, cx);
+                    // A double-click zooms the tab, or ends its zoom.
+                    if event.click_count() == 2 {
+                        tabs.update(cx, |tabs, cx| tabs.toggle_zoom(cx));
+                    }
+                }
+            })
             .when_some(drag, |tab, drag| {
                 tab.on_drag(drag, move |drag, offset, _, cx| {
                     started(key, cx);
@@ -435,6 +453,40 @@ impl TabStrip {
                     )
                 })
             }))
+    }
+
+    /// The zoom button: it zooms the group's shown tab to fill the window, and while a tab is
+    /// zoomed it restores the layout.
+    fn zoom_button(
+        &self,
+        node: NodeId,
+        shown: Option<CenterTab>,
+        foreground: Hsla,
+        cx: &App,
+    ) -> impl IntoElement {
+        let zoomed = self.services.tabs.read(cx).zoomed().is_some();
+        let (icon, label) = if zoomed {
+            (KitIcon::Minimize, RESTORE)
+        } else {
+            (KitIcon::Maximize, ZOOM)
+        };
+        let (select, tabs) = (self.actions.select.clone(), self.services.tabs.clone());
+        div().flex_none().child(
+            Button::new(zoom_button_id(node))
+                .icon(Icon::new(icon).text_color(foreground))
+                .ghost()
+                .xsmall()
+                .tab_stop(false)
+                .disabled(shown.is_none())
+                .tooltip(label)
+                .accessibility_label(label)
+                .on_click(move |_, window, cx| {
+                    if let (Some(tab), false) = (shown, zoomed) {
+                        select(tab, window, cx);
+                    }
+                    tabs.update(cx, |tabs, cx| tabs.toggle_zoom(cx));
+                }),
+        )
     }
 
     /// The split button, pinned at the strip's right end: it splits the group's shown tab off
@@ -620,6 +672,7 @@ impl TabGroupRenderer for TabStrip {
                     .test_support(),
             )
             .children(list)
+            .child(self.zoom_button(node, shown, paint.strip.1, cx))
             .child(self.split_button(group, shown, paint.strip.1))
             // Last, so the row has been laid out when it runs.
             .on_prepaint(redraw_on_overflow_change(scroll, overflow))

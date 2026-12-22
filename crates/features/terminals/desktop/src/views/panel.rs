@@ -2,7 +2,9 @@
 //! (`{"agent", "slot", "terminal", "kind"}` under the panel name `Terminal`), and the tab's
 //! title.
 
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::component::dock::{
+    BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState,
+};
 use gpui_kit::{
     div, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -112,8 +114,9 @@ impl BasePanel for TerminalPanel {
         Self::NAME
     }
 
+    /// A tab zooms to fill the window; the strip draws the control.
     fn zoomable(&self, _: &App) -> bool {
-        false
+        true
     }
 
     fn dump(&self, cx: &App) -> PanelState {
@@ -131,6 +134,11 @@ impl BasePanel for TerminalPanel {
 }
 
 impl Panel for TerminalPanel {
+    /// The strip draws the zoom control.
+    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
+        None
+    }
+
     /// `Terminal · Mercury` or `Sidekick · Mercury`, while the agent is known.
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
         let tabs = self.services.tabs.read(cx);
