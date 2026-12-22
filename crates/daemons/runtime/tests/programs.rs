@@ -1315,6 +1315,7 @@ fn turn(program: AgentProgram, cwd: &Path) -> TurnRequest {
         place: TurnPlace::Host,
         mode: TurnMode::Agent,
         copies: TurnCopies::default(),
+        packs: helmsmith_contracts::agent::TurnPacks::default(),
     }
 }
 

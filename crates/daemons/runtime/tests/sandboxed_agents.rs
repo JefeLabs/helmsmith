@@ -547,6 +547,7 @@ impl Sx {
             place: TurnPlace::Sandboxed(Arc::new(run)),
             mode: helmsmith_protocol::agent::TurnMode::Agent,
             copies: TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
         }
     }
 

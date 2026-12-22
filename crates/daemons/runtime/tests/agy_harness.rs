@@ -157,6 +157,7 @@ fn req(env: &Env, prompt: &str) -> TurnRequest {
         place: TurnPlace::Host,
         mode: TurnMode::Agent,
         copies: TurnCopies::default(),
+        packs: helmsmith_contracts::agent::TurnPacks::default(),
     }
 }
 

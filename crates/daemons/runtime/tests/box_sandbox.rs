@@ -2123,6 +2123,7 @@ fn request_of(run: &Arc<SandboxRun>) -> TurnRequest {
         place: TurnPlace::Sandboxed(Arc::clone(run)),
         mode: helmsmith_protocol::agent::TurnMode::Agent,
         copies: TurnCopies::default(),
+        packs: helmsmith_contracts::agent::TurnPacks::default(),
     }
 }
 

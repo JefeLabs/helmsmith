@@ -4180,6 +4180,7 @@ dependencies = [
  "helmsmith-repositories-service",
  "helmsmith-secrets-service",
  "helmsmith-sign-ins-service",
+ "helmsmith-skill-packs-service",
  "helmsmith-terminals-service",
  "helmsmith-test-support",
  "rustix 1.1.6",

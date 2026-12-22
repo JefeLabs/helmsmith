@@ -656,6 +656,8 @@ async fn run(
         // The secrets service stays in `AppState` for its own routes.
         agent_env: Some(Arc::new(sign_ins.clone())),
     });
+    // Before anything can run a turn.
+    service.set_skill_packs(skill_packs.clone());
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),

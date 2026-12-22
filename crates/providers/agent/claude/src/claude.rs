@@ -211,6 +211,13 @@ const PLAN_LINE: [&str; 7] = [
 /// the turn's set, each with `--add-dir`, then the file of their deny rules
 /// with `--settings`: the rules themselves are never on the line.
 fn build_args(req: &TurnRequest) -> Vec<String> {
+    build_args_with(req, false)
+}
+
+/// [`build_args`], with one `--plugin-dir` for each of the turn's pack
+/// folders, in order, right before `--append-system-prompt`, when
+/// `plugin_dir` (the program is known to take it).
+fn build_args_with(req: &TurnRequest, plugin_dir: bool) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--output-format",
@@ -240,6 +247,14 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
     if let Some(file) = &req.copies.settings_file {
         args.extend(["--settings".to_owned(), file.to_string_lossy().into_owned()]);
     }
+    if plugin_dir {
+        for folder in &req.packs.plugin_dirs {
+            args.extend([
+                "--plugin-dir".to_owned(),
+                folder.to_string_lossy().into_owned(),
+            ]);
+        }
+    }
     if let Some(s) = &req.system_prompt_append {
         args.extend(["--append-system-prompt".into(), s.clone()]);
     }
@@ -249,6 +264,10 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
 /// The oldest Claude Code a turn gives `--thinking-display summarized`: the
 /// oldest version known to take it.
 pub const MIN_THINKING_DISPLAY_VERSION: semver::Version = semver::Version::new(2, 1, 341);
+
+/// The oldest Claude Code a turn gives `--plugin-dir`: the oldest version
+/// seen to load a pack that way.
+pub const MIN_PLUGIN_DIR_VERSION: semver::Version = semver::Version::new(2, 1, 348);
 
 /// The oldest Claude Code a turn gives `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the
 /// oldest version known to have its to-do tools.
@@ -262,6 +281,8 @@ pub struct TurnOptions {
     pub thinking_display: bool,
     /// `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the to-do tools are offered.
     pub todo_tools: bool,
+    /// `--plugin-dir` for each of the turn's skill packs.
+    pub plugin_dir: bool,
 }
 
 impl ClaudeCodeHarness {
@@ -279,14 +300,15 @@ impl ClaudeCodeHarness {
         TurnOptions {
             thinking_display: at_least(&MIN_THINKING_DISPLAY_VERSION),
             todo_tools: mode != TurnMode::Ask && at_least(&MIN_TODO_TOOLS_VERSION),
+            plugin_dir: at_least(&MIN_PLUGIN_DIR_VERSION),
         }
     }
 }
 
-/// [`build_args`]`(req)`, then `--thinking-display summarized` when
-/// `options.thinking_display`.
+/// [`build_args_with`]`(req, options.plugin_dir)`, then
+/// `--thinking-display summarized` when `options.thinking_display`.
 fn turn_line(req: &TurnRequest, options: TurnOptions) -> Vec<String> {
-    let mut args = build_args(req);
+    let mut args = build_args_with(req, options.plugin_dir);
     if options.thinking_display {
         args.extend(["--thinking-display".to_owned(), "summarized".to_owned()]);
     }
@@ -474,7 +496,7 @@ fn option_refusal(version: Option<&semver::Version>, option: &'static str) -> Ha
 
 /// Every long option a turn's line may hold, a host turn's options with
 /// them: the daemon's own names.
-const TURN_OPTIONS: [&str; 16] = [
+const TURN_OPTIONS: [&str; 17] = [
     "--output-format",
     "--verbose",
     "--include-partial-messages",
@@ -491,6 +513,7 @@ const TURN_OPTIONS: [&str; 16] = [
     "--settings",
     "--append-system-prompt",
     "--thinking-display",
+    "--plugin-dir",
 ];
 
 /// As [`refused_option`], against [`TURN_OPTIONS`], read from a failure's
@@ -759,6 +782,7 @@ mod tests {
             place: TurnPlace::Host,
             mode: TurnMode::Agent,
             copies: TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
         }
     }
 
@@ -950,6 +974,7 @@ mod tests {
         let host = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: true,
         };
         for mode in TurnMode::ALL {
             let mut req = turn_in(mode, Some("s-1"), Some("opus"));
@@ -968,6 +993,7 @@ mod tests {
         let host = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: true,
         };
         let line = turn_line(&turn(None, None, None), host);
         let refused = "claude exited with exit status: 1; stderr: \
@@ -1498,11 +1524,18 @@ mod tests {
         let both = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: false,
         };
         for mode in [TurnMode::Agent, TurnMode::Plan] {
             for (version, want) in [
                 (Some(Version::new(2, 1, 341)), both),
-                (Some(Version::new(2, 2, 0)), both),
+                (
+                    Some(Version::new(2, 2, 0)),
+                    TurnOptions {
+                        plugin_dir: true,
+                        ..both
+                    },
+                ),
                 (Some(Version::new(2, 1, 340)), TurnOptions::default()),
                 (None, TurnOptions::default()),
             ] {
@@ -1541,6 +1574,7 @@ mod tests {
         let both = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: false,
         };
         let line = turn_line(&turn(None, None, None), both);
         assert_eq!(line[line.len() - 2..], ["--thinking-display", "summarized"]);
@@ -1639,5 +1673,86 @@ mod tests {
                 "{where_}"
             );
         }
+    }
+
+    /// A turn with two packs, `/p/superpowers/<c1>` and `/p/mattpocock-skills/<c2>`.
+    fn with_packs(mut req: TurnRequest) -> TurnRequest {
+        req.packs = helmsmith_contracts::agent::TurnPacks {
+            plugin_dirs: vec![
+                PathBuf::from("/p/superpowers/c1"),
+                PathBuf::from("/p/mattpocock-skills/c2"),
+            ],
+            mounts: Vec::new(),
+        };
+        req
+    }
+
+    #[test]
+    fn a_host_turn_at_the_floor_names_each_pack_folder_before_the_append() {
+        let req = with_packs(turn(None, Some("opus"), Some("be brief")));
+        let options =
+            harness_at(Some(MIN_PLUGIN_DIR_VERSION)).turn_options(&TurnPlace::Host, req.mode);
+        assert!(options.plugin_dir);
+        let line = turn_line(&req, options);
+        let at = line
+            .iter()
+            .position(|arg| arg == "--append-system-prompt")
+            .unwrap();
+        assert_eq!(
+            line[at - 4..at],
+            [
+                "--plugin-dir",
+                "/p/superpowers/c1",
+                "--plugin-dir",
+                "/p/mattpocock-skills/c2"
+            ]
+        );
+    }
+
+    #[test]
+    fn below_the_floor_or_unknown_no_pack_is_named() {
+        let req = with_packs(turn(None, None, None));
+        for version in [Some(Version::new(2, 1, 347)), None] {
+            let options = harness_at(version.clone()).turn_options(&TurnPlace::Host, req.mode);
+            assert!(!options.plugin_dir, "{version:?}");
+            let line = turn_line(&req, options);
+            assert!(!line.iter().any(|arg| arg == "--plugin-dir"), "{version:?}");
+            assert_eq!(line, turn_line(&turn(None, None, None), options));
+        }
+    }
+
+    #[test]
+    fn a_refused_plugin_dir_is_the_turn_s_own_option() {
+        let req = with_packs(turn(None, None, None));
+        let line = build_args_with(&req, true);
+        let failure =
+            format!("claude exited with 1{STDERR_TAIL}error: unknown option '--plugin-dir'");
+        assert_eq!(refused_turn_option(&failure, &line), Some("--plugin-dir"));
+    }
+
+    #[test]
+    fn turn_packs_print_counts_only() {
+        let req = with_packs(turn(None, None, None));
+        let mut packs = req.packs;
+        packs.mounts.push(helmsmith_contracts::agent::PackMount {
+            host: PathBuf::from("/p/superpowers/c1"),
+            inside: PathBuf::from("/helmsmith/skill-packs/superpowers"),
+        });
+        let printed = format!("{packs:?} {:?}", packs.mounts[0]);
+        for word in ["superpowers", "/p", "helmsmith"] {
+            assert!(!printed.contains(word), "{printed}");
+        }
+    }
+
+    #[test]
+    fn a_container_or_sandbox_line_names_no_pack_folder_yet() {
+        let h = harness_at(Some(MIN_PLUGIN_DIR_VERSION));
+        let mut req = with_packs(turn(None, None, None));
+        req.place = container_place();
+        assert!(!h.turn_options(&req.place, req.mode).plugin_dir);
+        for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+            assert!(!h.turn_options(&sandbox_place(kind), req.mode).plugin_dir);
+        }
+        assert!(!build_args(&req).iter().any(|arg| arg == "--plugin-dir"));
     }
 }

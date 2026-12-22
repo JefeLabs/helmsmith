@@ -12,7 +12,7 @@ use crate::rows::messages::{MessageRows, NewMessage};
 use crate::rows::working_copies::{unit_of, WorkingCopyRows};
 use crate::turn_watch::{TurnOver, TurnStopping, STOPPED_BY_THE_FLOW};
 use crate::working_copies::turn_folders;
-use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPlace};
+use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPacks, TurnPlace};
 use helmsmith_isolation_service::sandbox::{inside_clone, SandboxTurnEnd};
 use helmsmith_kernel::events::DeltaItem;
 use helmsmith_kernel::paths::write_turn_settings;
@@ -1051,6 +1051,44 @@ impl AgentService {
         Ok(())
     }
 
+    /// The skill packs a turn is given: none for a program other than Claude
+    /// Code, with no skill packs service, for an Ask turn (its tools only
+    /// read, so a pack would bring it nothing but its hooks), or in a sandbox
+    /// (its program's version is not known); on the host, each pack the
+    /// service gives whose folder is a folder now, in order. A container's
+    /// are added with its mounts.
+    pub(crate) async fn turn_packs(
+        &self,
+        program: AgentProgram,
+        place: &TurnPlace,
+        mode: TurnMode,
+    ) -> TurnPacks {
+        if program != AgentProgram::ClaudeCode || mode == TurnMode::Ask {
+            return TurnPacks::default();
+        }
+        let Some(service) = self.skill_packs() else {
+            return TurnPacks::default();
+        };
+        match place {
+            TurnPlace::Host => {
+                let mut plugin_dirs = Vec::new();
+                for pack in service.turn_packs() {
+                    if tokio::fs::metadata(&pack.folder)
+                        .await
+                        .is_ok_and(|meta| meta.is_dir())
+                    {
+                        plugin_dirs.push(pack.folder);
+                    }
+                }
+                TurnPacks {
+                    plugin_dirs,
+                    mounts: Vec::new(),
+                }
+            }
+            TurnPlace::Container(_) | TurnPlace::Sandboxed(_) => TurnPacks::default(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn drive_turn(
         &self,
@@ -1112,6 +1150,7 @@ impl AgentService {
                     .await;
             }
         };
+        let packs = self.turn_packs(agent.program, &place, mode).await;
         let request = TurnRequest {
             program: agent.program,
             prompt,
@@ -1124,6 +1163,7 @@ impl AgentService {
             place,
             mode,
             copies,
+            packs,
         };
         // Everything that reads the turn's events reads them masked: the loop
         // below, and `wait_for_exit` after the turn's end.
