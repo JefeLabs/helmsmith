@@ -6,9 +6,16 @@ mod grid;
 pub mod keys;
 pub mod link;
 pub mod metrics;
-pub mod panel;
-pub mod search;
-pub mod view;
+
+/// The views that draw, where the other features keep theirs: the tab's panel, the terminal's
+/// view and its find bar.
+pub mod views {
+    pub mod panel;
+    pub mod search;
+    pub mod view;
+}
+
+pub use views::{panel, search, view};
 
 pub use keys::{init, KEY_CONTEXT};
 pub use link::{PipeError, TerminalCommands, TerminalCommandsOf, TerminalEvents, TerminalPipe};

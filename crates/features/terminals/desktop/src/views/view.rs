@@ -25,7 +25,7 @@ use helmsmith_client::{ClientError, TerminalEvent, TerminalStreamError};
 use helmsmith_desktop::link::LinkError;
 use helmsmith_desktop::model::{Action, CenterTab, Connection};
 use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
-use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, token_paint, Region};
+use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, Region};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{Terminal, TerminalSize};
 use helmsmith_protocol::terminal::{MAX_FRAME_BYTES, MAX_TERMINALS_PER_AGENT};
@@ -1418,8 +1418,9 @@ fn copy(copied: Copied, cx: &mut App) {
 pub fn palette(services: &ShellServices, cx: &App) -> Palette {
     let native = services.appearance.read(cx).native_theme();
     let (background, foreground) = region_paint(native, Region::Center, cx);
-    let cursor = token_paint(native, "primary", cx);
-    let selection = token_paint(native, "selection", cx);
+    // Read through the center's region, as every view reads a token.
+    let cursor = region_token_paint(native, Region::Center, "primary", cx);
+    let selection = region_token_paint(native, Region::Center, "selection", cx);
     let dark = native.is_none_or(|native| native.appearance == Appearance::Dark);
     let rgb = |color: gpui_kit::Hsla| {
         let rgba = color.to_rgb();
