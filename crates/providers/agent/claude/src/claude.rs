@@ -1819,7 +1819,12 @@ mod tests {
         for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
             assert!(!h.turn_options(&sandbox_place(kind), req.mode).plugin_dir);
         }
-        assert!(!build_args(&req).iter().any(|arg| arg == "--plugin-dir"));
+        // The line the container would run, its image's program 2.1.337.
+        let TurnPlace::Container(run) = &req.place else {
+            unreachable!("a container's place")
+        };
+        let args = container_args(&req, run);
+        assert!(!args.iter().any(|arg| arg == "--plugin-dir"), "{args:?}");
     }
 
     #[test]

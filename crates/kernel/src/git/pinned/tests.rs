@@ -592,7 +592,8 @@ async fn a_fetch_that_receives_more_than_the_limit_is_stopped() {
     );
     let into = pack.fetch_folder();
     parent_made(&into);
-    // Without the measuring, the stand-in's wait would end in `TimedOut`.
+    // Without the measuring, the stand-in would sleep 30 s and exit 0, and the fetch would then
+    // fail as `Git` (nothing was fetched): only the measuring stops it at once as `TooLarge`.
     let fetched = with_git_program(
         git,
         fetch_pinned(
