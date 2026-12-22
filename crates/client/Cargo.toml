@@ -10,7 +10,10 @@ workspace = true
 
 [dependencies]
 helmsmith-contracts.workspace = true
+# The window rule of live data, the daemon's own: the hub's mirrors keep it.
+helmsmith-live-window.workspace = true
 helmsmith-protocol.workspace = true
+async-trait.workspace = true
 # A mute's end is a `DateTime<Utc>`, as core's types have it.
 chrono.workspace = true
 reqwest = { workspace = true, features = ["gzip", "zstd"] }

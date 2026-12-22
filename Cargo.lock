@@ -4225,11 +4225,13 @@ dependencies = [
 name = "helmsmith-client"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "flate2",
  "fs2",
  "futures",
  "helmsmith-contracts",
+ "helmsmith-live-window",
  "helmsmith-plugins-tool",
  "helmsmith-protocol",
  "helmsmith-runtime-ssh",
