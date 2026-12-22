@@ -24,6 +24,8 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 tracing.workspace = true
 
 [dev-dependencies]
+# The checks every start of a new flow must pass, as the daemon runs them.
+helmsmith-flow-spec.workspace = true
 # A persistence worker with no thread of its own, run by the test.
 helmsmith-desktop-model = { workspace = true, features = ["test-support"] }
 # The kept files' tests write into a temporary folder.

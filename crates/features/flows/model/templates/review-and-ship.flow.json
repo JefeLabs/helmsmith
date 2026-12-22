@@ -1,0 +1,145 @@
+{
+  "id": "review-and-ship",
+  "kind": "work",
+  "version": "1.0.0",
+  "description": "Plan, build, review with HITL, publish a PR.",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger",
+      "config": {
+        "kind": "manual"
+      }
+    },
+    {
+      "id": "builder",
+      "kind": "agent",
+      "config": {
+        "agent": {
+          "id": "builder",
+          "role": "Builder",
+          "adapter": "claude-sdk",
+          "systemPrompt": "Implement the request."
+        }
+      }
+    },
+    {
+      "id": "reviewer",
+      "kind": "agent",
+      "output": {
+        "kind": "json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "score"
+          ],
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        }
+      },
+      "config": {
+        "agent": {
+          "id": "reviewer",
+          "role": "Reviewer",
+          "adapter": "claude-sdk",
+          "systemPrompt": "Respond ONLY with JSON {\"score\": <0..1>}."
+        }
+      }
+    },
+    {
+      "id": "quality-gate",
+      "kind": "gate",
+      "config": {
+        "assertions": [
+          {
+            "expression": {
+              "kind": "compare",
+              "lhs": {
+                "kind": "jsonpath",
+                "path": "$.nodes.reviewer.score"
+              },
+              "op": ">",
+              "rhs": {
+                "kind": "literal",
+                "value": 0.8
+              }
+            },
+            "message": "review score must exceed 0.8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ship",
+      "kind": "publish",
+      "effect": "side-effecting",
+      "tags": {
+        "approval": {
+          "assigneeRole": "tech-lead",
+          "slaMs": 86400000,
+          "concurrency": "pessimistic"
+        }
+      },
+      "config": {
+        "action": "push-and-open-pr",
+        "draft": false
+      }
+    },
+    {
+      "id": "gave-up",
+      "kind": "transform",
+      "terminal": "fail",
+      "config": {
+        "expression": {
+          "kind": "literal",
+          "value": "quality gate exhausted"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "builder",
+      "type": "sequence"
+    },
+    {
+      "from": "builder",
+      "to": "reviewer",
+      "type": "sequence"
+    },
+    {
+      "from": "reviewer",
+      "to": "quality-gate",
+      "type": "sequence"
+    },
+    {
+      "from": "quality-gate",
+      "to": "ship",
+      "type": "sequence"
+    },
+    {
+      "from": "quality-gate",
+      "to": "builder",
+      "type": "reject",
+      "maxAttempts": 3,
+      "onMaxAttempts": {
+        "kind": "escalate",
+        "to": "gave-up"
+      }
+    },
+    {
+      "from": "builder",
+      "to": "gave-up",
+      "type": "error",
+      "on": [
+        "Timeout"
+      ]
+    }
+  ]
+}

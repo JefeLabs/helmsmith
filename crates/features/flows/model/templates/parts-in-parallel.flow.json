@@ -1,0 +1,79 @@
+{
+  "id": "parts-in-parallel",
+  "description": "Plan the parts, build them side by side, join them, then review.",
+  "nodes": [
+    { "id": "start", "kind": "trigger", "config": { "kind": "manual" } },
+    {
+      "id": "plan",
+      "kind": "agent",
+      "output": {
+        "kind": "json",
+        "schema": {
+          "type": "object",
+          "required": ["parts"],
+          "properties": {
+            "parts": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      },
+      "config": {
+        "agent": {
+          "id": "plan",
+          "role": "Planner",
+          "adapter": "claude-code-cli",
+          "systemPrompt": "Split the request into two parts. Respond only with JSON {\"parts\": [<part>, <part>]}."
+        }
+      }
+    },
+    {
+      "id": "part-a",
+      "kind": "agent",
+      "config": {
+        "agent": {
+          "id": "part-a",
+          "role": "Implementer",
+          "adapter": "claude-code-cli",
+          "systemPrompt": "Implement the first part of the plan."
+        }
+      }
+    },
+    {
+      "id": "part-b",
+      "kind": "agent",
+      "config": {
+        "agent": {
+          "id": "part-b",
+          "role": "Implementer",
+          "adapter": "claude-code-cli",
+          "systemPrompt": "Implement the second part of the plan."
+        }
+      }
+    },
+    {
+      "id": "join",
+      "kind": "transform",
+      "joinStrategy": "all",
+      "config": { "expression": { "kind": "jsonpath", "path": "$.nodes" } }
+    },
+    {
+      "id": "review",
+      "kind": "agent",
+      "config": {
+        "agent": {
+          "id": "review",
+          "role": "Reviewer",
+          "adapter": "claude-code-cli",
+          "systemPrompt": "Review both parts together."
+        }
+      }
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "plan", "type": "sequence" },
+    { "from": "plan", "to": "part-a", "type": "sequence" },
+    { "from": "plan", "to": "part-b", "type": "sequence" },
+    { "from": "part-a", "to": "join", "type": "sequence" },
+    { "from": "part-b", "to": "join", "type": "sequence" },
+    { "from": "join", "to": "review", "type": "sequence" }
+  ]
+}

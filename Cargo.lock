@@ -4865,6 +4865,7 @@ dependencies = [
  "chrono",
  "futures",
  "helmsmith-desktop-model",
+ "helmsmith-flow-spec",
  "helmsmith-protocol",
  "serde",
  "serde_json",
