@@ -70,11 +70,11 @@ impl TerminalRoutes {
         }
     }
 
-    /// What a terminal of `kind` runs. A sidekick's environment is a Claude Code turn's
+    /// What a terminal of `kind` runs. A sidekick passes a turn's gate: a held Claude Code,
+    /// or a sign-in that cannot be resolved, refuses it with `sidekick_unavailable`, whose
+    /// sentence names no sign-in. Its environment is a Claude Code turn's
     /// (`agent_process_env`) made from the shell's: its sign-in, with an inherited sign-in of
-    /// Claude Code's left out when one is assigned, and no other program's. A sign-in that is
-    /// held or cannot be resolved refuses it with `sidekick_unavailable`, whose sentence names
-    /// no sign-in.
+    /// Claude Code's left out when one is assigned, and no other program's.
     async fn launch(
         &self,
         terminals: &TerminalService,
@@ -86,7 +86,7 @@ impl TerminalRoutes {
                 let program = AgentProgram::ClaudeCode;
                 let given = self
                     .service
-                    .agent_env(program)
+                    .admitted_env(program)
                     .await
                     .map_err(|_| TerminalError::SidekickUnavailable)?;
                 let rules = self.service.programs().map(|programs| programs.rules());
