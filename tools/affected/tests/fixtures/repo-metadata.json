@@ -2720,6 +2720,14 @@
       "features": {},
       "dependencies": [
         {
+          "name": "helmsmith-client",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/client"
+        },
+        {
           "name": "helmsmith-desktop-model",
           "rename": null,
           "kind": null,
@@ -2909,6 +2917,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/features/agents/model"
+        },
+        {
+          "name": "helmsmith-center-host",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/clients/desktop/center-host"
         },
         {
           "name": "helmsmith-client",
