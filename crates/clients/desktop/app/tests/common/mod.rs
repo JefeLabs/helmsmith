@@ -12,6 +12,8 @@
 //! [`bar`] has the steps the tests of the bar above an agent's chat share.
 //! [`sandbox_part`] opens Settings with the Sandbox part, for its view and log tests.
 //! [`operations`] has prompt-based operations, their calls, follow-ups and caps.
+//! [`documents`] opens document tabs on a stand-in panel.
+//! [`terminals`] opens terminal tabs on a stand-in panel.
 #![allow(dead_code)]
 
 pub mod action_runs;
@@ -19,6 +21,7 @@ pub mod agent_tools;
 pub mod bar;
 pub mod breaker;
 pub mod chat;
+pub mod documents;
 pub mod feedback;
 pub mod feedback_submit;
 pub mod hosts;
@@ -36,6 +39,7 @@ pub mod secrets;
 pub mod sign_ins;
 pub mod steps;
 pub mod tab_groups;
+pub mod terminals;
 pub mod tools;
 pub mod ui;
 pub mod vocabulary;

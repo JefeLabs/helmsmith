@@ -1,0 +1,31 @@
+[package]
+name = "helmsmith-skill-packs-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The skill packs feature of the daemon: the list of packs the app chose,
+# the person's answer to the fetch question per pin, the fetched folders
+# under the runtime's home, and their routes. It depends on the protocol
+# and the kernel only.
+[dependencies]
+helmsmith-kernel.workspace = true
+helmsmith-protocol.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

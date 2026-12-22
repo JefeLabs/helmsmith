@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:live": "vite build --config live/vite.config.ts",
     "test": "vitest run",
     "test:build": "vite build && node scripts/check-build.mjs",
     "typecheck": "tsc --noEmit",
@@ -15,12 +16,14 @@
     "@ai-sdk/react": "4.0.212",
     "ai": "7.1.16",
     "clsx": "2.1.1",
+    "monaco-editor": "0.57.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
+    "@ag-ui/client": "1.0.6",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
@@ -32,6 +35,7 @@
     "jsdom": "31.3.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
+    "uplot": "1.6.32",
     "vite": "8.4.4",
     "vitest": "5.1.2"
   }

@@ -8,6 +8,7 @@ use helmsmith_protocol::program::{ContainerEngineStatus, EngineState};
 use helmsmith_protocol::sandbox::{SandboxChoice, SandboxKind, SandboxState, SandboxStatus};
 
 use helmsmith_desktop_model::banners::{DotFill, DotStyle, StateKind};
+use helmsmith_desktop_model::center_tabs::CenterTab;
 use helmsmith_desktop_model::shell_model::ShellCore;
 use helmsmith_desktop_model::words::{
     agent_initial, repo_title, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, UNNAMED_AGENT_TEXT,
@@ -324,7 +325,7 @@ pub fn agent_rows(model: &ShellCore) -> Vec<AgentRowVm> {
 pub fn agent_rows_from<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
-    tabs: &[AgentId],
+    tabs: &[CenterTab],
     intent_title: impl Fn(IntentId) -> Option<String>,
 ) -> Vec<AgentRowVm> {
     agent_rows_with(
@@ -345,7 +346,7 @@ pub fn agent_rows_from<'a>(
 pub fn agent_rows_with<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
-    tabs: &[AgentId],
+    tabs: &[CenterTab],
     intent_title: impl Fn(IntentId) -> Option<String>,
     programs: &RowPrograms,
     shape: RuntimeShape,
@@ -373,7 +374,7 @@ pub fn agent_rows_with<'a>(
                 shape,
                 accent_hue: agent.color.h,
                 selected: selected == Some(agent.id),
-                has_open_tab: tabs.contains(&agent.id),
+                has_open_tab: tabs.contains(&CenterTab::Chat(agent.id)),
                 a11y_label: agent_label(
                     &agent.name,
                     agent.program,

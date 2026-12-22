@@ -49,7 +49,7 @@ use crate::chat_vm::{
 };
 use crate::link::chat::ChatCommandsOf;
 use crate::link::{ChatCommands, LinkError, ReplyChunks};
-use crate::model::Connection;
+use crate::model::{CenterTab, Connection};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::command_error_text;
 
@@ -440,7 +440,7 @@ impl ChatsState {
         ];
         let (open, shown) = {
             let tabs = tabs.read(cx);
-            (tabs.tabs().to_vec(), tabs.active_agent())
+            (open_chats(tabs.tabs()), shown_chat(tabs.active_tab()))
         };
         // The shell hands the connection its commands after the domains are
         // made, so the tabs it opens with read once that is done.
@@ -848,7 +848,7 @@ impl ChatsState {
             self.modes.retain(|id, _| agents.has_agent(*id));
             self.choices.retain(|id, _| agents.has_agent(*id));
             let open = open.read(cx);
-            (open.tabs().to_vec(), open.active_agent())
+            (open_chats(open.tabs()), shown_chat(open.active_tab()))
         };
         let closed: Vec<AgentId> = self
             .sessions
@@ -1152,6 +1152,24 @@ impl ChatsState {
 
 /// What `ask` answers of the connection's chat commands; `None` when there
 /// are none.
+/// The agents of the open chat tabs, in order.
+fn open_chats(tabs: &[CenterTab]) -> Vec<AgentId> {
+    tabs.iter()
+        .filter_map(|tab| match tab {
+            CenterTab::Chat(agent) => Some(*agent),
+            CenterTab::Document { .. } | CenterTab::Terminal { .. } => None,
+        })
+        .collect()
+}
+
+/// The agent of `active`, when it is a chat: the chat shown.
+fn shown_chat(active: Option<CenterTab>) -> Option<AgentId> {
+    match active? {
+        CenterTab::Chat(agent) => Some(agent),
+        CenterTab::Document { .. } | CenterTab::Terminal { .. } => None,
+    }
+}
+
 fn with_commands<R>(
     connection: &WeakEntity<ConnectionState>,
     cx: &App,

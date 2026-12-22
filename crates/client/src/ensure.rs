@@ -184,6 +184,31 @@ pub async fn ensure_daemon_with(
     }
 }
 
+/// The daemon that already runs on `home`, if one does and it is this
+/// build's: the probe half of [`ensure_daemon_with`]. It never starts a
+/// daemon and never stops one, also one of the old name, which reads as none.
+///
+/// # Errors
+/// [`EnsureError::VersionMismatch`] (or the protocol's) for a daemon of
+/// another build; [`EnsureError::Io`] when the home's lock or lockfile
+/// cannot be read.
+pub async fn running_daemon(
+    home: &Path,
+    expected_version: &str,
+) -> Result<Option<Client>, EnsureError> {
+    let http = Client::build_http(Duration::from_secs(5));
+    if probe_instance_lock(home).await? == LockProbe::Free {
+        return Ok(None);
+    }
+    let Some(info) = lockfile_async(home).await? else {
+        return Ok(None);
+    };
+    if runs_the_old_program(info.pid).await {
+        return Ok(None);
+    }
+    connect(&info, expected_version, &http).await
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LockProbe {
     /// `daemon.lock` is absent or unlocked: no live daemon holds this home.

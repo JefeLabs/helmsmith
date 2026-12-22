@@ -98,10 +98,18 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// terminal_unavailable, terminal_flow_step, terminal_folder_gone,
 /// terminal_limit, terminal_not_found, invalid_terminal_size,
 /// terminal_not_started and terminals_unavailable.
-/// 28: live data: the socket GET /v1/live, its frames (subscribe,
+/// 28: the chat protocol: POST /v1/agents/{id}/chat/ag-ui (a turn as AG-UI
+/// 1.0 events); the parts approval, ask, step and task, and a kind read but
+/// never written; a chat message's part typed by its kind in the schema; the
+/// chat frames.
+/// 29: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
+/// 30: the skill packs: GET and PUT /v1/skill-packs, POST
+/// /v1/skill-packs/fetch and /v1/skill-packs/tags, the event
+/// skill_packs_updated.
+/// 31: live data: the socket GET /v1/live, its frames (subscribe,
 /// unsubscribe, reset, batch, state) and codes, the error live_unavailable,
 /// and the catalog's live_sources.
-pub const PROTOCOL: u32 = 28;
+pub const PROTOCOL: u32 = 31;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -111,6 +119,7 @@ pub(crate) mod schema_helpers;
 pub mod action;
 pub mod agent;
 pub mod agent_files;
+pub mod chat;
 pub mod daemon;
 pub mod env;
 pub mod event;
@@ -133,6 +142,7 @@ pub mod prompt_operation;
 pub mod sandbox;
 pub mod secrets;
 pub mod sign_ins;
+pub mod skill_packs;
 pub mod terminal;
 /// The one rule for the characters a plugin's text may not show
 /// ([`text::hidden`]) and the line such a text is shown as ([`text::line`]),

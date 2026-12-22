@@ -133,6 +133,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use helmsmith_protocol::agent::Isolation;
+use helmsmith_protocol::skill_packs::{default_choices, SkillPackChoice};
 use helmsmith_runtime_ssh::{parse_address, Destination, HttpsListen, RemoteConfig, RemoteHome};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -182,6 +183,10 @@ const ENTRY_KEYS: [&str; 3] = ["id", "name", "runtime"];
 /// An entry's runtimes after the first: this version's key when it is a
 /// list of at least one item, else a key it does not know.
 const MORE_RUNTIMES: &str = "more_runtimes";
+/// The Workspace's skill packs, written only once the person changed them:
+/// this version's key when it reads as a list of pins (each with `on`),
+/// else a key it does not know, kept as it came.
+const SKILL_PACKS: &str = "skill_packs";
 const RUNTIME_KEYS: [&str; 1] = ["kind"];
 const SSH_RUNTIME_KEYS: [&str; 8] = [
     "kind",
@@ -701,6 +706,8 @@ pub struct Workspace {
     /// `more_runtimes`. Private, so that nothing can leave a Workspace with
     /// none.
     runtimes: Vec<RuntimeEntry>,
+    /// The skill packs the person chose; `None` for the defaults.
+    skill_packs: Option<Vec<SkillPackChoice>>,
 }
 
 impl Workspace {
@@ -710,7 +717,19 @@ impl Workspace {
             id,
             name,
             runtimes: vec![RuntimeEntry::Known(first)],
+            skill_packs: None,
         }
+    }
+
+    /// Its skill packs: the person's list, else the defaults (so a later
+    /// catalogue reaches a Workspace that never changed them).
+    pub fn skill_packs(&self) -> Vec<SkillPackChoice> {
+        self.skill_packs.clone().unwrap_or_else(default_choices)
+    }
+
+    /// Whether the person changed its skill packs.
+    pub fn keeps_skill_packs(&self) -> bool {
+        self.skill_packs.is_some()
     }
 
     /// The built-in Workspace as a list that starts over has it: `local`,
@@ -1183,6 +1202,35 @@ impl WorkspaceList {
             }
             None => false,
         }
+    }
+
+    /// Workspace `workspace` keeps `packs` as its skill packs (`None`: the
+    /// defaults, and the key is left out). False when it is not listed. A
+    /// `skill_packs` the file held that did not read as pins is this
+    /// version's key from a new list on, at the place it had; with `None` it
+    /// stays as it came.
+    pub fn set_skill_packs(
+        &mut self,
+        workspace: &WorkspaceId,
+        packs: Option<Vec<SkillPackChoice>>,
+    ) -> bool {
+        let Some(listed) = self
+            .workspaces
+            .iter_mut()
+            .find(|listed| &listed.id == workspace)
+        else {
+            return false;
+        };
+        if packs.is_some() {
+            if let Some(layout) = self.unknown.entries.get_mut(workspace) {
+                if layout.object.contains_key(SKILL_PACKS) && !is_own(&layout.own, SKILL_PACKS) {
+                    layout.own.push(SKILL_PACKS);
+                    layout.object.insert(SKILL_PACKS.to_owned(), Value::Null);
+                }
+            }
+        }
+        listed.skill_packs = packs;
+        true
     }
 
     /// Takes `runtime` out of Workspace `workspace`, from the list only.
@@ -1923,6 +1971,13 @@ impl RuntimeReader<'_> {
         if !more.is_empty() {
             own.push(MORE_RUNTIMES);
         }
+        let skill_packs = entry
+            .fields
+            .get(SKILL_PACKS)
+            .and_then(|value| serde_json::from_value::<Vec<SkillPackChoice>>(value.clone()).ok());
+        if skill_packs.is_some() {
+            own.push(SKILL_PACKS);
+        }
         let layout = match kept_layout(entry.fields, own.clone()) {
             None if first_holds_unknown || first_kept => Some(layout(entry.fields, own)),
             kept => kept,
@@ -1931,6 +1986,7 @@ impl RuntimeReader<'_> {
             id: entry.id.clone(),
             name: entry.name.clone(),
             runtimes,
+            skill_packs,
         };
         (workspace, layout)
     }
@@ -2284,6 +2340,13 @@ fn list_file(list: &WorkspaceList) -> Value {
                     ("name", Some(workspace.name.as_str().into())),
                     ("runtime", Some(runtime)),
                     (MORE_RUNTIMES, more),
+                    (
+                        SKILL_PACKS,
+                        workspace
+                            .skill_packs
+                            .as_ref()
+                            .and_then(|packs| serde_json::to_value(packs).ok()),
+                    ),
                 ],
             )
         })

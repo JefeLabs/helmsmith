@@ -375,7 +375,10 @@ fn the_features_set_the_app_up_in_today_s_order() {
         .iter()
         .map(|(name, _)| *name)
         .collect();
-    assert_eq!(names, ["agents", "settings", "intents", "feedback"]);
+    assert_eq!(
+        names,
+        ["agents", "settings", "intents", "feedback", "terminals"]
+    );
 }
 
 #[gpui_kit::test]

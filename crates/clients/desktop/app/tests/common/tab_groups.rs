@@ -18,13 +18,13 @@ use gpui_kit::{
     Pixels, Point, TestAppContext, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use helmsmith_center_host::PixelRect;
-use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::{Shell, ShellOptions};
 use helmsmith_desktop_app::app::shell_state::ShellState;
 use helmsmith_desktop_app::app::views::agent_bar::AgentBar;
 use helmsmith_desktop_app::app::views::chat_panel::ChatPanel;
 use helmsmith_desktop_app::app::views::tab_strip::{
-    AgentOf, TabStrip, TabStripActions, TabsAreaSkin,
+    TabOf, TabStrip, TabStripActions, TabsAreaSkin,
 };
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::AgentId;
@@ -202,11 +202,11 @@ pub fn area_scene(cx: &mut TestAppContext, groups: &[&[&Agent]], size: (f32, f32
 /// A call the strip made to one of its actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recorded {
-    Select(AgentId),
-    Close(AgentId),
-    Split(AgentId),
+    Select(CenterTab),
+    Close(CenterTab),
+    Split(CenterTab),
     Toggle,
-    Drag(AgentId),
+    Drag(CenterTab),
 }
 
 /// An [`AreaScene`] whose area wears the app's skin, so each group draws the app's strip. The
@@ -281,13 +281,12 @@ fn open_scene(
                 let Some(actions) = actions else {
                     return area;
                 };
-                let agents: HashMap<PanelId, AgentId> = panels
+                let tabs: HashMap<PanelId, CenterTab> = panels
                     .iter()
-                    .map(|(agent, panel)| (panel_id(panel), *agent))
+                    .map(|(agent, panel)| (panel_id(panel), CenterTab::Chat(*agent)))
                     .collect();
-                let agent_of: AgentOf = Rc::new(move |panel| agents.get(&panel).copied());
-                let strip =
-                    TabStrip::reading(cx.weak_entity(), services.clone(), actions, agent_of);
+                let tab_of: TabOf = Rc::new(move |panel| tabs.get(&panel).copied());
+                let strip = TabStrip::reading(cx.weak_entity(), services.clone(), actions, tab_of);
                 area.with_renderer(Rc::new(TabsAreaSkin::new(strip, cx)))
             });
             area.update(cx, |area, cx| area.set_center(layout, window, cx));
@@ -382,7 +381,7 @@ impl TabsShell {
 
     /// The model's active agent.
     pub fn active(&self, cx: &TestAppContext) -> Option<AgentId> {
-        cx.read(|cx| self.state.read(cx).model().active_tab())
+        cx.read(|cx| self.state.read(cx).model().active_agent())
     }
 
     /// The rectangle the center last reported for the web engine.

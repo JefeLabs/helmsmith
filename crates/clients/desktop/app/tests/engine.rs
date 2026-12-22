@@ -17,7 +17,7 @@ use helmsmith_center_host::{
     TabEvent, TabId, TabKind, TabSpec,
 };
 use helmsmith_desktop_app::app::engine::{Engine, OverlayLayer, ShellTabs};
-use helmsmith_desktop_app::app::model::Effect;
+use helmsmith_desktop_app::app::model::{CenterTab, Effect};
 use helmsmith_desktop_app::app::tabs::{SharedHost, TabManager};
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::daemon::DaemonToken;
@@ -57,8 +57,13 @@ fn manager(host: ShellTabs) -> TabManager<ShellTabs> {
 }
 
 fn open(m: &mut TabManager<ShellTabs>, agent: &Agent) {
-    m.handle(Effect::OpenCenterTab(agent.id), Some(agent), conn())
-        .expect("the tab opens");
+    m.handle(
+        Effect::OpenCenterTab(CenterTab::Chat(agent.id)),
+        Some(agent),
+        conn(),
+        None,
+    )
+    .expect("the tab opens");
 }
 
 fn rect(w: f64) -> PixelRect {
@@ -139,7 +144,7 @@ fn shells_on_one_engine_never_share_a_tab_id() {
 
     assert_eq!(host.borrow().opened_ids(), vec![TabId(1), TabId(2)]);
     assert_eq!(
-        b.tab_id(venus.id),
+        b.tab_id(CenterTab::Chat(venus.id)),
         Some(TabId(1)),
         "a shell keeps its own numbering"
     );
@@ -206,8 +211,13 @@ fn a_shells_shutdown_closes_its_own_tabs_and_never_the_engine() {
         "oldest first"
     );
 
-    b.handle(Effect::FocusCenterTab(venus.id), None, None)
-        .unwrap();
+    b.handle(
+        Effect::FocusCenterTab(CenterTab::Chat(venus.id)),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         host.borrow().calls().last(),
         Some(&HostCall::Show(TabId(3)))
@@ -232,10 +242,20 @@ fn the_engine_shuts_down_once_and_nothing_reaches_it_after() {
     let before = host.borrow().calls().len();
     a.on_bounds(rect(500.0));
     a.set_theme(theme_state(Appearance::Light));
-    a.handle(Effect::CloseCenterTab(mercury.id), None, None)
-        .unwrap();
+    a.handle(
+        Effect::CloseCenterTab(CenterTab::Chat(mercury.id)),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     let err = a
-        .handle(Effect::OpenCenterTab(venus.id), Some(&venus), conn())
+        .handle(
+            Effect::OpenCenterTab(CenterTab::Chat(venus.id)),
+            Some(&venus),
+            conn(),
+            None,
+        )
         .unwrap_err();
     assert_eq!(
         err.to_string(),
@@ -418,7 +438,12 @@ fn a_refused_tab_uses_up_its_id_and_an_id_a_shell_never_opened_reaches_nothing()
     let mut b = manager(engine.shell_host());
 
     assert!(a
-        .handle(Effect::OpenCenterTab(mercury.id), Some(&mercury), conn())
+        .handle(
+            Effect::OpenCenterTab(CenterTab::Chat(mercury.id)),
+            Some(&mercury),
+            conn(),
+            None
+        )
         .is_err());
     open(&mut b, &venus);
     assert_eq!(
@@ -426,7 +451,7 @@ fn a_refused_tab_uses_up_its_id_and_an_id_a_shell_never_opened_reaches_nothing()
         [TabId(2)],
         "the refused tab's id is never handed out again"
     );
-    assert_eq!(b.tab_id(venus.id), Some(TabId(1)));
+    assert_eq!(b.tab_id(CenterTab::Chat(venus.id)), Some(TabId(1)));
 
     let before = host.borrow().0.calls().len();
     a.shutdown();
@@ -655,8 +680,8 @@ fn shell_tabs_forwards_push_event_for_open_tab_only() {
     open(&mut a, &mercury);
     let ev_m = TabEvent::AgentUpdated(mercury.clone());
     let ev_v = TabEvent::AgentClosed { agent_id: venus.id };
-    a.push_event(mercury.id, &ev_m);
-    a.push_event(venus.id, &ev_v);
+    a.push_event(CenterTab::Chat(mercury.id), &ev_m);
+    a.push_event(CenterTab::Chat(venus.id), &ev_v);
     let events: Vec<_> = host
         .borrow()
         .calls()
@@ -671,4 +696,36 @@ fn shell_tabs_forwards_push_event_for_open_tab_only() {
             event: ev_m
         }]
     );
+}
+
+#[test]
+fn a_page_s_activation_reaches_the_shell_that_owns_its_tab_by_the_shell_s_id() {
+    let (mercury, venus) = (agent("Mercury"), agent("Venus"));
+    let (engine, host) = engine();
+    let mut a = manager(engine.shell_host());
+    let mut b = manager(engine.shell_host());
+    let told_a = Rc::new(RefCell::new(Vec::new()));
+    let told_b = Rc::new(RefCell::new(Vec::new()));
+    let (into_a, into_b) = (told_a.clone(), told_b.clone());
+    a.on_page_activated(Box::new(move |id| into_a.borrow_mut().push(id)));
+    b.on_page_activated(Box::new(move |id| into_b.borrow_mut().push(id)));
+    open(&mut a, &mercury);
+    open(&mut b, &venus);
+    // Each shell numbers its tabs from 1; the engine gave Venus's page its 2.
+    assert_eq!(b.tab_id(CenterTab::Chat(venus.id)), Some(TabId(1)));
+
+    host.borrow().page_activated(TabId(2));
+    assert_eq!(*told_b.borrow(), [TabId(1)], "Venus's shell, by its own id");
+    assert!(told_a.borrow().is_empty(), "Mercury's shell hears nothing");
+
+    // A page of a tab no shell has open tells no one.
+    b.handle(
+        Effect::CloseCenterTab(CenterTab::Chat(venus.id)),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    host.borrow().page_activated(TabId(2));
+    assert_eq!(told_b.borrow().len(), 1);
 }

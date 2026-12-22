@@ -4,7 +4,9 @@
 
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_protocol::agent_files::{AgentChanges, FolderListing};
+use helmsmith_protocol::agent_files::{
+    AgentChanges, DocumentRef, FileDiff, FileText, FolderListing,
+};
 use helmsmith_protocol::ids::AgentId;
 use std::rc::Rc;
 
@@ -23,6 +25,19 @@ pub trait AgentToolCommands {
     ) -> LocalBoxFuture<'static, Result<FolderListing, LinkError>>;
     /// `GET /v1/agents/{id}/changes`: what each working copy of the agent changes since its base.
     fn changes(&self, agent: AgentId) -> LocalBoxFuture<'static, Result<AgentChanges, LinkError>>;
+    /// `GET /v1/agents/{id}/file`: one file of the agent's folder.
+    fn file(
+        &self,
+        agent: AgentId,
+        path: String,
+    ) -> LocalBoxFuture<'static, Result<FileText, LinkError>>;
+    /// `GET /v1/agents/{id}/diff`: both sides of one changed file of a working copy, the
+    /// `Diff` `document` names. A `File` is refused as not connected: it has no diff.
+    fn diff(
+        &self,
+        agent: AgentId,
+        document: DocumentRef,
+    ) -> LocalBoxFuture<'static, Result<FileDiff, LinkError>>;
 }
 
 /// The shell's access to [`AgentToolCommands`]: what a connection, or the test facade,
@@ -63,6 +78,31 @@ impl AgentToolCommands for DaemonLink {
     fn changes(&self, agent: AgentId) -> LocalBoxFuture<'static, Result<AgentChanges, LinkError>> {
         self.runner()
             .run(move |c, _| async move { Ok(c.agent_changes(agent).await?) })
+            .boxed_local()
+    }
+
+    fn file(
+        &self,
+        agent: AgentId,
+        path: String,
+    ) -> LocalBoxFuture<'static, Result<FileText, LinkError>> {
+        self.runner()
+            .run(move |c, _| async move { Ok(c.agent_file(agent, &path).await?) })
+            .boxed_local()
+    }
+
+    fn diff(
+        &self,
+        agent: AgentId,
+        document: DocumentRef,
+    ) -> LocalBoxFuture<'static, Result<FileDiff, LinkError>> {
+        let DocumentRef::Diff { copy, path, from } = document else {
+            return futures::future::ready(Err(LinkError::NotConnected)).boxed_local();
+        };
+        self.runner()
+            .run(move |c, _| async move {
+                Ok(c.agent_diff(agent, &copy, &path, from.as_deref()).await?)
+            })
             .boxed_local()
     }
 }

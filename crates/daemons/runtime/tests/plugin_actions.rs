@@ -4967,6 +4967,7 @@ fn api_on(store: &Store, bus: &EventBus, manager: &PluginManager) -> Api {
             flow_runs: None,
             terminals: None,
             live: None,
+            skill_packs: None,
             tasks,
             token: Arc::from(DAEMON_TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

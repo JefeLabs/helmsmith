@@ -602,6 +602,16 @@ pub struct Api {
 
 /// [`Api`] over `manager`, its store and `bus`.
 pub fn api(store: &Store, bus: &EventBus, manager: &PluginManager) -> Api {
+    api_with_env(store, bus, manager, None)
+}
+
+/// [`api`], with `agent_env` as the agents' environment.
+pub fn api_with_env(
+    store: &Store,
+    bus: &EventBus,
+    manager: &PluginManager,
+    agent_env: Option<Arc<dyn helmsmith_runtime::secrets::AgentEnvSource>>,
+) -> Api {
     let home = TempDir::new().unwrap_or_else(|e| panic!("no scratch home: {e}"));
     let paths = Paths {
         home: home.path().join("home"),
@@ -624,7 +634,7 @@ pub fn api(store: &Store, bus: &EventBus, manager: &PluginManager) -> Api {
         repo_coord: repo_coord.clone(),
         limits: None,
         programs: None,
-        agent_env: None,
+        agent_env,
     });
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
@@ -669,6 +679,7 @@ pub fn api(store: &Store, bus: &EventBus, manager: &PluginManager) -> Api {
             flow_runs: None,
             terminals: None,
             live: None,
+            skill_packs: None,
             tasks,
             token: Arc::from(DAEMON_TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

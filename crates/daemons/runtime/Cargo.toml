@@ -38,6 +38,7 @@ helmsmith-protocol.workspace = true
 helmsmith-repositories-service.workspace = true
 helmsmith-secrets-service.workspace = true
 helmsmith-sign-ins-service.workspace = true
+helmsmith-skill-packs-service.workspace = true
 helmsmith-terminals-service.workspace = true
 async-trait.workspace = true
 axum.workspace = true
@@ -182,6 +183,11 @@ required-features = ["test-util"]
 [[test]]
 name = "agent_files"
 path = "tests/agent_files.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "agent_documents"
+path = "tests/agent_documents.rs"
 required-features = ["test-util"]
 
 [[test]]

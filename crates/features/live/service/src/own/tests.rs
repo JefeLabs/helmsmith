@@ -670,6 +670,7 @@ fn every_kind_poisoned() -> Vec<EventKind> {
             serde_json::from_str(MONITOR_JSON).unwrap_or_else(|e| panic!("{e}"))
         )),
         EventKind::SignInsUpdated {},
+        EventKind::SkillPacksUpdated {},
         EventKind::PromptOperationsUpdated {},
         EventKind::OperationCallUpdated(of(poisoned(OPERATION_CALL_JSON, &[&["reason"]]))),
         EventKind::FlowsChanged {},

@@ -85,6 +85,7 @@ impl RailEntry {
             RailEntry::Agent(AgentTool::Intent) => "rail-agent-intent".into(),
             RailEntry::Agent(AgentTool::Files) => "rail-files".into(),
             RailEntry::Agent(AgentTool::ChangedFiles) => "rail-changed-files".into(),
+            RailEntry::Agent(AgentTool::Terminal) => "rail-terminal".into(),
         }
     }
 
@@ -98,6 +99,7 @@ impl RailEntry {
             RailEntry::Agent(AgentTool::Intent) => IconName::Target,
             RailEntry::Agent(AgentTool::Files) => IconName::FolderTree,
             RailEntry::Agent(AgentTool::ChangedFiles) => IconName::FileDiff,
+            RailEntry::Agent(AgentTool::Terminal) => IconName::SquareTerminal,
         }
     }
 
@@ -120,6 +122,7 @@ impl RailEntry {
             RailEntry::Agent(AgentTool::Intent) => "agent_intent",
             RailEntry::Agent(AgentTool::Files) => "files",
             RailEntry::Agent(AgentTool::ChangedFiles) => "changed_files",
+            RailEntry::Agent(AgentTool::Terminal) => "terminal",
         }
     }
 

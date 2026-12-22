@@ -413,6 +413,8 @@ const OWN_ENTRIES: &[(&str, HomeEntry)] = &[
     // written from.
     ("flows", HomeEntry::Whole),
     ("flows-tmp", HomeEntry::Whole),
+    // The skill packs the runtime fetched, one folder per pack and commit.
+    ("skill-packs", HomeEntry::Whole),
     // The app's feedback drafts, and the daemons it installs on other
     // machines.
     ("feedback", HomeEntry::Whole),
@@ -765,6 +767,7 @@ mod tests {
                 "backups",
                 "flows",
                 "flows-tmp",
+                "skill-packs",
                 "feedback",
                 "daemons",
                 "bin",

@@ -10,6 +10,7 @@
 use std::ops::Deref;
 
 use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::HostInfo;
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::feedback::FeedbackSettings;
@@ -20,8 +21,10 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_protocol::skill_packs::SkillPacks;
 use helmsmith_runtime_ssh::PathInUse;
 
+pub use crate::desktop_model::center_tabs::{CenterTab, DocumentId};
 pub use crate::desktop_model::connection::Connection;
 pub use crate::desktop_model::shell_model::{Effect, ShellCore};
 
@@ -47,15 +50,34 @@ pub enum Action {
     AgentAnswered(Agent),
     ConnectionChanged(Connection),
     SelectAgent(AgentId),
+    /// Opens agent `id`'s chat, or shows it when it is open.
     OpenTab(AgentId),
-    CloseTab(AgentId),
-    /// The view layer could not carry out `OpenTab(id)`: closes `id`'s tab
-    /// again and puts the active tab and the selection back to what they were
-    /// before it (`active`, `selected`), as far as they still exist.
+    CloseTab(CenterTab),
+    /// The view layer could not carry out an open: closes tab `id` again and
+    /// puts the active tab and the selection back to what they were before it
+    /// (`active`, `selected`), as far as they still exist.
     RevertOpen {
-        id: AgentId,
-        active: Option<AgentId>,
+        id: CenterTab,
+        active: Option<CenterTab>,
         selected: Option<AgentId>,
+    },
+    /// Opens `document` of agent `agent` in a tab of its own, or shows the tab when it is
+    /// open; selects the agent.
+    OpenDocument {
+        agent: AgentId,
+        document: DocumentRef,
+    },
+    /// The tabs opened (or showed) document tab `id` of `agent`: to the compatibility
+    /// mirror only, from `TabsState::take_compat_actions`.
+    DocumentOpened {
+        agent: AgentId,
+        id: DocumentId,
+    },
+    /// Opens agent `agent`'s terminal tab number `slot`, or shows it when it is open;
+    /// selects the agent.
+    OpenTerminal {
+        agent: AgentId,
+        slot: u8,
     },
     RepoAdded(Repo),
     /// A repository as a change answers it (its source control turned on or
@@ -122,6 +144,19 @@ pub enum Action {
     /// daemon that has restarted since. A read that fails while connected
     /// sends nothing, and the last status stays.
     ProgramsUnknown,
+    /// The runtime's skill packs, as the link reads them at connect and after
+    /// each `skill_packs_updated` event: replaces the list. A kept refusal
+    /// stays.
+    SkillPacksLoaded(SkillPacks),
+    /// The answer of a push of the list the daemon took: replaces the list
+    /// and clears a kept refusal.
+    SkillPacksPushed(SkillPacks),
+    /// The list could not be read at connect: drops it.
+    SkillPacksUnknown,
+    /// The daemon has no skill packs (it is older): drops the list.
+    SkillPacksOlder,
+    /// The daemon refused the list pushed, with its sentence.
+    SkillPacksRefused(String),
     /// One of a feature's own actions, which the shell hands to that feature
     /// by its id; the shell's model holds no feature's state.
     Feature(FeatureAction),
@@ -144,6 +179,9 @@ impl Action {
             Self::OpenTab(_) => "OpenTab",
             Self::CloseTab(_) => "CloseTab",
             Self::RevertOpen { .. } => "RevertOpen",
+            Self::OpenDocument { .. } => "OpenDocument",
+            Self::DocumentOpened { .. } => "DocumentOpened",
+            Self::OpenTerminal { .. } => "OpenTerminal",
             Self::RepoAdded(_) => "RepoAdded",
             Self::RepoUpdated(_) => "RepoUpdated",
             Self::IntentsLoaded(_) => "IntentsLoaded",
@@ -162,6 +200,11 @@ impl Action {
             Self::RepoHostsUnknown => "RepoHostsUnknown",
             Self::ProgramsLoaded(_) => "ProgramsLoaded",
             Self::ProgramsUnknown => "ProgramsUnknown",
+            Self::SkillPacksLoaded(_) => "SkillPacksLoaded",
+            Self::SkillPacksPushed(_) => "SkillPacksPushed",
+            Self::SkillPacksUnknown => "SkillPacksUnknown",
+            Self::SkillPacksOlder => "SkillPacksOlder",
+            Self::SkillPacksRefused(_) => "SkillPacksRefused",
             Self::Feature(_) => "Feature",
         }
     }
@@ -224,6 +267,14 @@ impl ShellModel {
                 self.core.revert_open(id, active, selected, &mut effects);
                 true
             }
+            // The tabs mint the document's number, and tell it as `DocumentOpened`.
+            Action::OpenDocument { .. } => false,
+            Action::DocumentOpened { agent, id } => {
+                self.core.open_document(agent, id, &mut effects)
+            }
+            Action::OpenTerminal { agent, slot } => {
+                self.core.open_terminal(agent, slot, &mut effects)
+            }
             Action::RepoAdded(repo) => self.core.upsert_repo(repo),
             Action::RepoUpdated(repo) => self.core.update_repo(repo),
             Action::IntentsLoaded(intents) => self.core.load_intents(intents),
@@ -242,6 +293,11 @@ impl ShellModel {
             Action::RepoHostsUnknown => self.core.forget_repo_hosts(),
             Action::ProgramsLoaded(status) => self.core.load_programs(status),
             Action::ProgramsUnknown => self.core.forget_programs(),
+            Action::SkillPacksLoaded(packs) => self.core.load_skill_packs(packs),
+            Action::SkillPacksPushed(packs) => self.core.take_pushed_skill_packs(packs),
+            Action::SkillPacksUnknown => self.core.forget_skill_packs(),
+            Action::SkillPacksOlder => self.core.skill_packs_are_older(),
+            Action::SkillPacksRefused(sentence) => self.core.refuse_skill_packs(&sentence),
             // A feature's own actions go to its own state, by the shell's
             // routes: nothing of it is held here.
             Action::Feature(_) => false,

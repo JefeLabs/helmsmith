@@ -17,18 +17,19 @@ use gpui_kit::{
     AnyElement, AnyEntity, AnyView, App, AppContext as _, Context, Entity, EntityId, FocusHandle,
     Render, Subscription, Window,
 };
+use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::event::Event;
-use helmsmith_protocol::ids::{AgentId, AlertId, IntentId};
+use helmsmith_protocol::ids::{AgentId, AlertId, IntentId, TerminalId};
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::desktop_model::rail::AlertMark;
 use crate::link::LinkError;
-use crate::model::Action;
+use crate::model::{Action, DocumentId};
 use crate::notifier::Notifier;
 use crate::shell_state::{Given, ShellServices};
 use crate::views::rail::{AgentToolButton, RailTool};
-pub use crate::views::tab_layout::TabKindInfo;
+pub use crate::views::tab_layout::{SavedTerminal, TabKindInfo, TerminalTabsInfo};
 
 pub use crate::desktop_model::runtime_info::{
     given_lines, GivenLines, RuntimeInfoLineVm, RuntimeInfoPart,
@@ -285,6 +286,24 @@ pub struct CenterTabs {
 
 /// Makes the center's [`CenterTabs`], with the tabs' area.
 pub type CenterTabsFactory = Box<dyn Fn(&mut App) -> CenterTabs>;
+
+/// Makes the tab of document `DocumentId` of an agent, showing the `DocumentRef`.
+pub type MakeDocumentTab =
+    Box<dyn Fn(AgentId, DocumentId, DocumentRef, &mut Window, &mut App) -> TabPane>;
+
+/// Where the maker of document tabs is kept: the tabs' area reads it as it opens one, so a
+/// feature may register it after the center is made.
+pub type DocumentTabs = Rc<RefCell<Option<MakeDocumentTab>>>;
+
+/// Makes an agent's terminal tab number `u8`: a new terminal with `None`, else the terminal a
+/// saved tab names.
+pub type MakeTerminalTab =
+    Box<dyn Fn(AgentId, u8, Option<TerminalId>, &mut Window, &mut App) -> TabPane>;
+
+/// Where the terminal tabs a feature registered are kept, with what the tabs' area knows of
+/// them: the tabs' area reads it as it opens or brings back one, so a feature may register it
+/// after the center is made.
+pub type TerminalTabs = Rc<RefCell<Option<(TerminalTabsInfo, MakeTerminalTab)>>>;
 
 /// Makes a feature's watch, or gives the one already made.
 pub type WatchFactory = Box<dyn Fn(&mut App) -> AnyEntity>;
@@ -801,6 +820,8 @@ pub struct Registry {
     own_buttons: Vec<(PaneId, OwnButtonFactory)>,
     shut_down: Vec<ShutDownHook>,
     center_tabs: Option<(TabKindInfo, CenterTabsFactory)>,
+    document_tabs: DocumentTabs,
+    terminal_tabs: TerminalTabs,
     right_tool: Option<ShowRightTool>,
     right_tool_view: Option<RightToolView>,
     open_intent: Option<OpenIntent>,
@@ -935,6 +956,26 @@ impl Registry {
     /// The center's kind of tab and what makes its tabs, once registered.
     pub fn center_tabs_of(&self) -> Option<(TabKindInfo, &CenterTabsFactory)> {
         self.center_tabs.as_ref().map(|(kind, make)| (*kind, make))
+    }
+
+    /// Makes `make` what makes the center's document tabs.
+    pub fn document_tabs(&mut self, make: MakeDocumentTab) {
+        *self.document_tabs.borrow_mut() = Some(make);
+    }
+
+    /// Where the maker of document tabs is kept, registered or not.
+    pub fn document_tabs_of(&self) -> DocumentTabs {
+        Rc::clone(&self.document_tabs)
+    }
+
+    /// Makes `make` what makes the center's terminal tabs, saved as `info` says.
+    pub fn terminal_tabs(&mut self, info: TerminalTabsInfo, make: MakeTerminalTab) {
+        *self.terminal_tabs.borrow_mut() = Some((info, make));
+    }
+
+    /// Where the terminal tabs are kept, registered or not.
+    pub fn terminal_tabs_of(&self) -> TerminalTabs {
+        Rc::clone(&self.terminal_tabs)
     }
 
     /// Makes `make` what makes the bottom pane's view of a tool.

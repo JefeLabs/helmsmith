@@ -235,6 +235,10 @@ async fn create_review_send_through_the_link() {
         Action::ProgramsLoaded(_)
     ));
     assert!(matches!(
+        shell.next("skill packs").await,
+        Action::SkillPacksLoaded(_)
+    ));
+    assert!(matches!(
         shell.next("the daemon's host").await,
         Action::DaemonHostLoaded(Some(_))
     ));

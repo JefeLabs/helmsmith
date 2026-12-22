@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
+use helmsmith_center_host::CenterTabHost;
 use helmsmith_desktop_app::app::app_root::Features;
 use helmsmith_desktop_app::app::tabs::PlaceholderHost;
 use helmsmith_desktop_app::app::AppConfig;
+use helmsmith_desktop_app::pages::web_root;
 use helmsmith_desktop_model::data_folder::DataFolder;
 
 /// The daemon's executable. It sits next to this one: in a dev build both
@@ -67,13 +69,52 @@ fn main() {
         with_platform: helmsmith_desktop_app::app::feedback::state::with_platform,
         ..helmsmith_desktop_app::FEATURES
     };
-    // The chat tabs' web engine, built once the GPUI app exists: a
-    // placeholder that draws nothing and logs (at debug) until the real
-    // engine lands.
-    if let Err(e) = helmsmith_desktop_app::app::run(app, features, |_| Box::new(PlaceholderHost)) {
+    // The document tabs' web engine, built once the GPUI app exists, over the built pages
+    // when there are any; else a placeholder that draws nothing.
+    if let Err(e) = helmsmith_desktop_app::app::run(app, features, tab_host) {
         eprintln!("helmsmith: {e}");
         std::process::exit(1);
     }
+}
+
+/// The center tabs' host. On macOS with the built pages found, the web engine, which the
+/// app's pages ([`WebPages`]) draw from; else the placeholder, and a document says it cannot
+/// be shown. Whether the pages were found is logged, never where.
+fn tab_host(cx: &mut gpui_kit::App) -> Box<dyn CenterTabHost> {
+    let root = std::env::current_exe()
+        .ok()
+        .and_then(|exe| web_root(&exe, cfg!(debug_assertions), &repository_dist()));
+    tracing::info!(found = root.is_some(), "the document pages");
+    #[cfg(target_os = "macos")]
+    if let Some(root) = root {
+        use std::rc::Rc;
+
+        use helmsmith_desktop_app::app::pages::CenterPagesGlobal;
+        use helmsmith_desktop_app::pages::WebPages;
+        use helmsmith_web_host::host::WebHost;
+
+        let host = WebHost::new(root, cx);
+        cx.set_global(CenterPagesGlobal(Rc::new(WebPages(host.clone()))));
+        return Box::new(host);
+    }
+    let _ = (root, cx);
+    Box::new(PlaceholderHost)
+}
+
+/// The repository's built pages, which a debug build outside a bundle uses: `web/dist` of
+/// the folder it is run from, as `cargo run` at the repository's root runs it.
+#[cfg(debug_assertions)]
+fn repository_dist() -> PathBuf {
+    std::env::current_dir()
+        .unwrap_or_default()
+        .join("web")
+        .join("dist")
+}
+
+/// A release build never reads the repository's pages, and names no folder of it.
+#[cfg(not(debug_assertions))]
+fn repository_dist() -> PathBuf {
+    PathBuf::new()
 }
 
 fn daemon_bin() -> PathBuf {

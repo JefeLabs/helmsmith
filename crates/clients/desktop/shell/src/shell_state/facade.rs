@@ -15,7 +15,7 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Pixels};
 use helmsmith_center_host::{CenterTabHost, PixelRect, TabId};
-use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
+use helmsmith_protocol::ids::{IntentId, RepoId};
 use helmsmith_protocol::plugin::ResourceItem;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::state::{AppearanceSettings, ThemeState};
@@ -28,7 +28,7 @@ use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
 use crate::link::{CommandSource, DaemonLink, LinkFailure};
-use crate::model::{Action, Connection, ShellModel};
+use crate::model::{Action, CenterTab, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
 use crate::registry::Slots;
 use crate::tool_icons::IconCache;
@@ -69,7 +69,7 @@ pub struct ShellState {
     workspace_name: String,
     workspace_is_remote: bool,
     left_pane: LeftPaneLayout,
-    tab_ids: HashMap<AgentId, TabId>,
+    tab_ids: HashMap<CenterTab, TabId>,
     link: Option<Arc<DaemonLink>>,
     /// What the shell was given, the command overrides among it.
     given: Given,
@@ -341,8 +341,8 @@ impl ShellState {
         self.link.as_deref()
     }
 
-    pub fn tab_id(&self, agent: AgentId) -> Option<TabId> {
-        self.tab_ids.get(&agent).copied()
+    pub fn tab_id(&self, tab: impl Into<CenterTab>) -> Option<TabId> {
+        self.tab_ids.get(&tab.into()).copied()
     }
 
     pub fn tool_icons(&self) -> &IconCache {
@@ -593,7 +593,7 @@ impl ShellState {
         let _guard = FacadeGuard::enter(&self.services.hooks);
         let copies = actions.clone();
         let any_changed = ShellDispatcher::dispatch_all(&self.services, actions, None, cx);
-        let tab_ids: HashMap<AgentId, TabId> = self.services.tabs.read(cx).tab_ids_snapshot();
+        let tab_ids: HashMap<CenterTab, TabId> = self.services.tabs.read(cx).tab_ids_snapshot();
         let conn = self.services.connection.read(cx);
         let link_error = conn.link_error().cloned();
         let polling = conn.is_polling_link_error();
@@ -991,7 +991,7 @@ impl ShellState {
     pub(crate) fn sync_dispatch_from_domain(
         &mut self,
         actions: Vec<Action>,
-        tab_ids: HashMap<AgentId, TabId>,
+        tab_ids: HashMap<CenterTab, TabId>,
         link_error: Option<LinkFailure>,
         polling: bool,
         record_cleared: bool,

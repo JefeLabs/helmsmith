@@ -301,6 +301,7 @@ async fn fixture_with(harness: FakeHarness, bus_capacity: usize, setup: Setup) -
         flow_runs: None,
         terminals: None,
         live: None,
+        skill_packs: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from(INSTANCE_ID),
@@ -2739,16 +2740,13 @@ async fn a_model_that_is_not_a_model_name_is_refused_and_nothing_is_stored() {
     // A model name in every program is stored.
     let body = json!({"queue_limit": null, "programs": {
         "claude_code": {"model": "claude-sonnet-5-5[1m]"},
-        "agy": {"model": "gemini-3.8-flash-medium"},
+        "agy": {"model": "gemini-4-carbon-low"},
         "codex": {"model": "example-model"}}});
     let (status, answer) = fx
         .call(Method::PUT, "/v1/settings/agent-defaults", Some(body))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        answer["programs"]["agy"]["model"],
-        "gemini-3.8-flash-medium"
-    );
+    assert_eq!(answer["programs"]["agy"]["model"], "gemini-4-carbon-low");
 
     // Each program's model is checked, not Codex's alone, and a body that
     // is refused changes nothing of what the one before it stored.
@@ -4790,6 +4788,219 @@ async fn chat_rejects_unknown_agent_empty_text_and_missing_token() {
     let (status, body) = raw(&fx.state, req).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_error(&body, "unauthorized");
+}
+
+/// `POST /v1/agents/{id}/chat/ag-ui` with `body`.
+async fn post_ag_ui(fx: &Fx, id: AgentId, body: Value) -> axum::response::Response {
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/v1/agents/{id}/chat/ag-ui"))
+        .header(header::HOST, "127.0.0.1")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap_or_else(|e| panic!("the request was not built: {e}"));
+    router(fx.state.clone())
+        .oneshot(req)
+        .await
+        .unwrap_or_else(|e| panic!("the route did not answer: {e}"))
+}
+
+/// An AG-UI run's input for agent `id`, its last message saying `text`.
+fn run_input(id: AgentId, text: &str) -> Value {
+    json!({
+        "threadId": id.to_string(),
+        "runId": "run-1",
+        "state": {},
+        "tools": [],
+        "context": [],
+        "forwardedProps": {},
+        "messages": [{"id": "u1", "role": "user", "content": text}]
+    })
+}
+
+#[tokio::test]
+async fn ag_ui_streams_a_normal_turn() {
+    let harness = FakeHarness::scripted(vec![vec![text("Hello"), text(", world"), completed()]]);
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+    let resp = post_ag_ui(&fx, agent.id, run_input(agent.id, "hi")).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/event-stream");
+    assert!(resp
+        .headers()
+        .get("x-vercel-ai-ui-message-stream")
+        .is_none());
+    let events = parse_sse(&chat_body(resp).await);
+    assert_eq!(
+        types(&events),
+        [
+            "RUN_STARTED",
+            "TEXT_MESSAGE_START",
+            "TEXT_MESSAGE_CONTENT",
+            "TEXT_MESSAGE_CONTENT",
+            "TEXT_MESSAGE_END",
+            "RUN_FINISHED"
+        ]
+    );
+    assert_eq!(events[0]["threadId"], json!(agent.id.to_string()));
+    assert_eq!(events[0]["runId"], "run-1");
+    assert_eq!(events[0]["protocolVersion"], "1.0");
+    let joined: String = events
+        .iter()
+        .filter(|e| e["type"] == "TEXT_MESSAGE_CONTENT")
+        .map(|e| e["delta"].as_str().unwrap())
+        .collect();
+    assert_eq!(joined, "Hello, world");
+    let last = events.last().unwrap();
+    assert_eq!(
+        (&last["threadId"], &last["runId"]),
+        (&json!(agent.id.to_string()), &json!("run-1"))
+    );
+    // The rows are stored as /chat stores them.
+    let rows = list(&fx, agent.id).await;
+    let said: Vec<(Role, &str)> = rows.iter().map(|m| (m.role, m.text.as_str())).collect();
+    assert_eq!(
+        said,
+        [(Role::User, "hi"), (Role::Assistant, "Hello, world")]
+    );
+    assert_eq!(events[1]["messageId"], json!(rows[1].id.to_string()));
+}
+
+#[tokio::test]
+async fn ag_ui_streams_a_turn_s_cards() {
+    let harness = FakeHarness::scripted(vec![vec![
+        text("Running them."),
+        bash_call("pending", None),
+        bash_call("completed", Some("test result: ok")),
+        completed(),
+    ]]);
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+    let events =
+        parse_sse(&chat_body(post_ag_ui(&fx, agent.id, run_input(agent.id, "hi")).await).await);
+    let rows = list(&fx, agent.id).await;
+    let call = rows
+        .iter()
+        .find(|m| m.kind == Some(PartKind::ToolCall))
+        .unwrap();
+    let id = call.id.to_string();
+    let activities: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "ACTIVITY_SNAPSHOT" && e["messageId"] == json!(id))
+        .collect();
+    assert!(!activities.is_empty());
+    assert!(activities
+        .iter()
+        .all(|a| a["activityType"] == "helmsmith.tool_call"));
+    let start = events
+        .iter()
+        .find(|e| e["type"] == "TOOL_CALL_START")
+        .unwrap();
+    assert_eq!(start["toolCallId"], json!(id));
+    assert_eq!(start["toolCallName"], "Bash");
+    let result = events
+        .iter()
+        .find(|e| e["type"] == "TOOL_CALL_RESULT")
+        .unwrap();
+    assert_eq!(result["messageId"], json!(format!("{id}:result")));
+    assert_eq!(result["content"], "test result: ok");
+    assert_eq!(events.last().unwrap()["type"], "RUN_FINISHED");
+}
+
+#[tokio::test]
+async fn ag_ui_while_a_turn_runs_is_409_json() {
+    let harness = FakeHarness::scripted(vec![vec![text("a"), completed()]])
+        .with_delay(Duration::from_millis(300));
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+    let first = post_ag_ui(&fx, agent.id, run_input(agent.id, "one")).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let second = post_ag_ui(&fx, agent.id, run_input(agent.id, "two")).await;
+    assert_eq!(second.status(), StatusCode::CONFLICT);
+    assert_ne!(second.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let body: Value = serde_json::from_str(&chat_body(second).await).unwrap();
+    assert_error(&body, "turn_in_progress");
+    chat_body(first).await;
+}
+
+#[tokio::test]
+async fn ag_ui_rejects_unknown_agent_empty_text_and_missing_token() {
+    let fx = default_fx().await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+
+    let other = AgentId::new();
+    let resp = post_ag_ui(&fx, other, run_input(other, "hi")).await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_str(&chat_body(resp).await).unwrap();
+    assert_error(&body, "agent_not_found");
+
+    for t in ["", "  \n\t "] {
+        let resp = post_ag_ui(&fx, agent.id, run_input(agent.id, t)).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body: Value = serde_json::from_str(&chat_body(resp).await).unwrap();
+        assert_error(&body, "bad_request");
+        assert_eq!(body["message"], "text must not be empty");
+    }
+    // Another agent's thread, and a resume.
+    let resp = post_ag_ui(&fx, agent.id, run_input(other, "hi")).await;
+    let body: Value = serde_json::from_str(&chat_body(resp).await).unwrap();
+    assert_eq!(body["message"], "threadId must be the agent's id");
+    let mut resume = run_input(agent.id, "hi");
+    resume["resume"] = json!([{"interruptId": "i1", "status": "resolved"}]);
+    let resp = post_ag_ui(&fx, agent.id, resume).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_str(&chat_body(resp).await).unwrap();
+    assert_error(&body, "resume_unsupported");
+    // Nothing was stored for any refusal.
+    assert!(list(&fx, agent.id).await.is_empty());
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/v1/agents/{}/chat/ag-ui", agent.id))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(run_input(agent.id, "hi").to_string()))
+        .unwrap();
+    let (status, body) = raw(&fx.state, req).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_error(&body, "unauthorized");
+}
+
+#[tokio::test]
+async fn ag_ui_body_over_1_mib_is_413() {
+    let fx = default_fx().await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+    let resp = post_ag_ui(&fx, agent.id, run_input(agent.id, &"a".repeat(1024 * 1024))).await;
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body: Value = serde_json::from_str(&chat_body(resp).await).unwrap();
+    assert_error(&body, "payload_too_large");
+    assert!(list(&fx, agent.id).await.is_empty());
+}
+
+/// A tripwire, as design 7.1 asks: nothing a daemon's turn writes carries
+/// its token, so the two streams must not either. Its positive control is a
+/// third turn whose reply says the token's text: the check finds it there,
+/// so it reads the whole stream and can fail.
+#[tokio::test]
+async fn ag_ui_and_chat_hold_no_token() {
+    let harness = FakeHarness::scripted(vec![
+        vec![text("One."), completed()],
+        vec![text("Two."), completed()],
+        vec![text(&format!("Said: {TOKEN}")), completed()],
+    ]);
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+    let chat = chat_body(post_chat(&fx, agent.id, json!({ "text": "one" })).await).await;
+    let ag_ui = chat_body(post_ag_ui(&fx, agent.id, run_input(agent.id, "two")).await).await;
+    assert!(chat.contains("One.") && ag_ui.contains("Two."));
+    for stream in [&chat, &ag_ui] {
+        assert!(!stream.contains(TOKEN), "a stream holds the daemon's token");
+    }
+    let control = chat_body(post_ag_ui(&fx, agent.id, run_input(agent.id, "three")).await).await;
+    assert!(
+        control.contains(TOKEN),
+        "the check does not see a reply's text"
+    );
 }
 
 #[tokio::test]

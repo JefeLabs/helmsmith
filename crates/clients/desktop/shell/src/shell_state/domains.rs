@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset};
-use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity};
+use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity, Window};
 use helmsmith_protocol::daemon::{DaemonToken, HostInfo};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::plugin::ResourceItem;
@@ -389,6 +389,26 @@ pub enum ConnectionEvent {
 /// that failed earlier never undoes the choice.
 pub type IsolationChosen = Rc<dyn Fn(&mut App)>;
 
+/// What a shell's Settings say of its Workspace's runtimes not shown: each
+/// side push's last outcome (the runtime's name in a sentence, and how it
+/// ended), and each runtime another Workspace may share (the runtime's
+/// name, and that Workspace's).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillPacksElsewhereVm {
+    pub outcomes: Vec<(String, crate::link::SideOutcome)>,
+    pub shared: Vec<(String, String)>,
+}
+
+/// Reads [`SkillPacksElsewhereVm`] from the app's root.
+pub type SkillPacksElsewhere = Rc<dyn Fn(&App) -> SkillPacksElsewhereVm>;
+
+/// Called when this shell's Settings chooses the Workspace's skill packs
+/// (`None`: back to the defaults): the app keeps the list with the Workspace,
+/// saves it and pushes it to the runtime shown.
+pub type SkillPacksChosen = Rc<
+    dyn Fn(Option<Vec<helmsmith_protocol::skill_packs::SkillPackChoice>>, &mut Window, &mut App),
+>;
+
 pub struct ConnectionState {
     connection: Connection,
     /// How many times the link became connected ([`ConnectionState::connects`]).
@@ -404,6 +424,8 @@ pub struct ConnectionState {
     /// What the shell was given, the command overrides among it.
     given: Given,
     isolation_chosen: Option<IsolationChosen>,
+    skill_packs_chosen: Option<SkillPacksChosen>,
+    skill_packs_elsewhere: Option<SkillPacksElsewhere>,
     clock: Option<Clock>,
     hooks: Rc<SharedHooks>,
     _pump: Option<Task<()>>,
@@ -449,6 +471,8 @@ impl ConnectionState {
             held: None,
             given,
             isolation_chosen: None,
+            skill_packs_chosen: None,
+            skill_packs_elsewhere: None,
             clock: None,
             hooks,
             _pump: None,
@@ -560,6 +584,30 @@ impl ConnectionState {
 
     pub(crate) fn set_isolation_chosen(&mut self, hook: IsolationChosen) {
         self.isolation_chosen = Some(hook);
+    }
+
+    /// A clone of the hook the app gave this shell, called when its Settings
+    /// chooses the skill packs ([`SkillPacksChosen`]); `None` when the shell
+    /// was given none.
+    pub fn skill_packs_chosen(&self) -> Option<SkillPacksChosen> {
+        self.skill_packs_chosen.clone()
+    }
+
+    pub(crate) fn set_skill_packs_chosen(&mut self, hook: SkillPacksChosen) {
+        self.skill_packs_chosen = Some(hook);
+    }
+
+    /// What Settings say of the Workspace's runtimes not shown, as the app
+    /// tells it; empty when the shell was given no hook.
+    pub fn skill_packs_elsewhere(&self, cx: &App) -> SkillPacksElsewhereVm {
+        self.skill_packs_elsewhere
+            .as_ref()
+            .map(|hook| hook(cx))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_skill_packs_elsewhere(&mut self, hook: SkillPacksElsewhere) {
+        self.skill_packs_elsewhere = Some(hook);
     }
 
     pub fn repo_path_home(&self, cx: &App) -> Option<PathBuf> {
@@ -1819,7 +1867,10 @@ impl ShellDispatcher {
                 Action::SelectAgent(_)
                 | Action::OpenTab(_)
                 | Action::CloseTab(_)
-                | Action::RevertOpen { .. } => {
+                | Action::RevertOpen { .. }
+                | Action::OpenDocument { .. }
+                | Action::DocumentOpened { .. }
+                | Action::OpenTerminal { .. } => {
                     tabs_changed |= services
                         .tabs
                         .update(cx, |tabs, cx| tabs.apply_action(action, cx));

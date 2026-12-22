@@ -75,6 +75,10 @@ pub enum EventKind {
     /// read again after a change, or a secret's state or sentence changed.
     /// It carries nothing; a client reads `GET /v1/secrets`.
     SecretsUpdated {},
+    /// The skill packs' list changed, or a pack's state did: an answer was
+    /// recorded, a fetch started or ended. It carries nothing; a client reads
+    /// `GET /v1/skill-packs`.
+    SkillPacksUpdated {},
     /// A run of a plugin's action was proposed, or changed: its state, its
     /// plan, its approval or how it ended. It carries the run without its
     /// inputs, which only `GET /v1/action-runs/{id}` gives.
@@ -117,7 +121,7 @@ impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 22] = [
+    pub const TYPES: [&'static str; 23] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -130,6 +134,7 @@ impl EventKind {
         "resource_synced",
         "limits_updated",
         "secrets_updated",
+        "skill_packs_updated",
         "action_run_updated",
         "programs_updated",
         "alert_raised",
@@ -157,6 +162,7 @@ impl EventKind {
             EventKind::ResourceSynced { .. } => "resource_synced",
             EventKind::LimitsUpdated(_) => "limits_updated",
             EventKind::SecretsUpdated {} => "secrets_updated",
+            EventKind::SkillPacksUpdated {} => "skill_packs_updated",
             EventKind::ActionRunUpdated(_) => "action_run_updated",
             EventKind::ProgramsUpdated {} => "programs_updated",
             EventKind::AlertRaised(_) => "alert_raised",
@@ -637,6 +643,10 @@ mod tests {
             (
                 EventKind::SecretsUpdated {},
                 r#"{"type":"secrets_updated","data":{}}"#.into(),
+            ),
+            (
+                EventKind::SkillPacksUpdated {},
+                r#"{"type":"skill_packs_updated","data":{}}"#.into(),
             ),
             (
                 EventKind::ActionRunUpdated(action_run()),

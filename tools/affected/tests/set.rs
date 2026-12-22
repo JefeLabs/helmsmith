@@ -706,11 +706,30 @@ fn string_literals(text: &str) -> Vec<String> {
     literals
 }
 
+/// The git-ignored folders a build fills, from the repository's root. Each
+/// counts as there whether a build has made it or not, and nothing in one
+/// ever does: a clean checkout and a built one find the same reads.
+const BUILT_FOLDERS: [&str; 1] = ["web/dist"];
+
+/// Whether `target`, from the repository's root, is there to be read: a
+/// [`BUILT_FOLDERS`] folder always, a path inside one never, any other path
+/// when something is on disk at it.
+fn is_there(root: &Path, target: &Path) -> bool {
+    match BUILT_FOLDERS
+        .iter()
+        .map(Path::new)
+        .find(|built| target.starts_with(built))
+    {
+        Some(built) => target == built,
+        None => root.join(target).exists(),
+    }
+}
+
 /// The paths outside `crate_dir` that the string literals of a source file
 /// name, from the repository's root: each literal joined to the root, to
-/// the crate's folder and to the file's folder, kept where something is
-/// there. A folder is checked as itself, so the reader that covers it must
-/// match the folder (`<folder>/**`).
+/// the crate's folder and to the file's folder, kept where it is there
+/// ([`is_there`]). A folder is checked as itself, so the reader that covers
+/// it must match the folder (`<folder>/**`).
 fn literal_reads(
     text: &str,
     root: &Path,
@@ -731,7 +750,7 @@ fn literal_reads(
                 ["target", ".git", "node_modules"]
                     .contains(&first.as_os_str().to_str().unwrap_or(""))
             });
-            if skipped || target.starts_with(crate_dir) || !root.join(&target).exists() {
+            if skipped || target.starts_with(crate_dir) || !is_there(root, &target) {
                 continue;
             }
             reads.push((literal.clone(), target));
@@ -742,10 +761,56 @@ fn literal_reads(
     reads
 }
 
+/// A built folder is a read whether a build has filled it or not, and what a
+/// build puts in it never is: a clean checkout and a built one read the same.
+#[test]
+fn a_built_folder_reads_the_same_whether_or_not_it_was_built() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+    let root = tmp.path();
+    let crate_dir = Path::new("crates/app");
+    std::fs::create_dir_all(root.join(crate_dir).join("src"))
+        .unwrap_or_else(|e| panic!("a crate folder: {e}"));
+    std::fs::create_dir_all(root.join("web")).unwrap_or_else(|e| panic!("a folder: {e}"));
+    let text = r#"const DIST: &str = "web/dist"; const PAGE: &str = "web/dist/document.html";"#;
+    let reads = || literal_reads(text, root, &crate_dir.join("src"), crate_dir);
+    let named = vec![("web/dist".to_string(), PathBuf::from("web/dist"))];
+
+    assert_eq!(reads(), named, "a clean checkout, no web/dist");
+    std::fs::create_dir_all(root.join("web/dist")).unwrap_or_else(|e| panic!("a folder: {e}"));
+    std::fs::write(root.join("web/dist/document.html"), "<html></html>")
+        .unwrap_or_else(|e| panic!("a page: {e}"));
+    assert_eq!(reads(), named, "after a build of the pages");
+}
+
 /// String literals that name a path outside their crate but are not reads,
 /// as `(file, literal, why)`: only that file's literal is let off, so the
 /// same text in another file is checked. Each is reviewed.
-const NOT_READS: [(&str, &str, &str); 12] = [
+const NOT_READS: [(&str, &str, &str); 17] = [
+    (
+        "crates/clients/desktop/app/src/main.rs",
+        "web",
+        "the built pages a person's debug run serves, from where it is run; no test runs it",
+    ),
+    (
+        "crates/clients/desktop/app/src/pages.rs",
+        "web",
+        "a bundle's folder of built pages, and a test's scratch copy of it",
+    ),
+    (
+        "crates/clients/desktop/app/src/pages.rs",
+        "web/dist",
+        "a test's scratch folder, named as the repository's built pages",
+    ),
+    (
+        "crates/clients/desktop/web-host/examples/bare/live.rs",
+        "web",
+        "the built page a person's run of the throughput test serves; no test runs it",
+    ),
+    (
+        "crates/clients/desktop/web-host/examples/bare/window.rs",
+        "web",
+        "the built pages a person's run of the window serves; no test runs it",
+    ),
     (
         "crates/clients/desktop/app/tests/agent_tools.rs",
         "README.md",
@@ -941,6 +1006,12 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ),
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
+        ("web/src/generated/chat.ts", "web/src/generated/chat.ts"),
+        ("web/src/document/csp.ts", "web/src/document/csp.ts"),
+        (
+            "web/src/document/fixtures/**",
+            "web/src/document/fixtures/contents.json",
+        ),
         ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
         (
             "crates/daemons/runtime/src/api/**",
@@ -985,6 +1056,10 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         (
             "crates/features/flows/service/src/routes/**",
             "crates/features/flows/service/src/routes/flows.rs",
+        ),
+        (
+            "crates/features/skill-packs/service/src/routes.rs",
+            "crates/features/skill-packs/service/src/routes.rs",
         ),
         ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
         ("crates/**/*.rs", "crates/daemons/runtime/src/lib.rs"),

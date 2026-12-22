@@ -837,6 +837,7 @@ impl AgentService {
             limits: Limits::of(&settings),
             in_flight: engine.in_flight(),
             remove: remove_one,
+            image_claude: image_claude_of(settings.image.as_deref()),
         }))
     }
 
@@ -1301,12 +1302,28 @@ fn last_line_masked(called: &Called, masker: Option<&Masker>) -> String {
     masker.map_or_else(|| line.clone(), |masker| masker.mask(&line))
 }
 
+/// The Claude Code a container's image holds: the built image's, or `None`
+/// for an image of the person's own (`own`), whose program is not known.
+fn image_claude_of(own: Option<&str>) -> Option<semver::Version> {
+    own.is_none()
+        .then_some(helmsmith_isolation_service::engine::image::IMAGE_CLAUDE_VERSION)
+}
+
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
 
     use super::*;
     use crate::ServiceError;
+
+    #[test]
+    fn a_person_s_own_image_is_given_no_image_claude() {
+        assert_eq!(image_claude_of(Some("team/agent:2")), None);
+        assert_eq!(
+            image_claude_of(None),
+            Some(helmsmith_isolation_service::engine::image::IMAGE_CLAUDE_VERSION)
+        );
+    }
 
     #[test]
     fn each_code_has_its_wire_word_status_and_a_quiet_debug() {

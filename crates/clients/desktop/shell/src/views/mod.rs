@@ -11,6 +11,7 @@ pub mod input_form;
 pub mod keys;
 pub mod model_text;
 pub mod overlay;
+pub mod page_drop;
 pub mod question;
 pub mod rail;
 pub mod settings;

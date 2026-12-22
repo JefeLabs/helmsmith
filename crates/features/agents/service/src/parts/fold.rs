@@ -39,7 +39,12 @@ const PLAN_CONTENT_MAX: usize = 3 * 1024;
 pub fn fold(part: &Part) -> Result<Value, PartError> {
     let carried = match part {
         // Their bounds keep them within a folded part's.
-        Part::Artifact(_) | Part::Notice(_) => whole(part),
+        Part::Artifact(_)
+        | Part::Notice(_)
+        | Part::Approval(_)
+        | Part::Ask(_)
+        | Part::Step(_)
+        | Part::Task(_) => whole(part),
         _ if whole_size(part) <= FOLDED_MAX => whole(part),
         Part::Thought(thought) => Part::Thought(fold_thought(thought)),
         Part::ToolCall(call) => Part::ToolCall(fold_tool_call(call)),
@@ -59,6 +64,10 @@ fn whole(part: &Part) -> Part {
         Part::Todo(list) => list.meta.more = false,
         Part::Artifact(link) => link.meta.more = false,
         Part::Notice(notice) => notice.meta.more = false,
+        Part::Approval(approval) => approval.meta.more = false,
+        Part::Ask(ask) => ask.meta.more = false,
+        Part::Step(step) => step.meta.more = false,
+        Part::Task(task) => task.meta.more = false,
     }
     whole
 }
@@ -72,6 +81,10 @@ fn whole_size(part: &Part) -> usize {
         Part::Todo(list) => (written_size(list), list.meta.more),
         Part::Artifact(link) => (written_size(link), link.meta.more),
         Part::Notice(notice) => (written_size(notice), notice.meta.more),
+        Part::Approval(approval) => (written_size(approval), approval.meta.more),
+        Part::Ask(ask) => (written_size(ask), ask.meta.more),
+        Part::Step(step) => (written_size(step), step.meta.more),
+        Part::Task(task) => (written_size(task), task.meta.more),
     };
     // `true` is a byte shorter than the `false` the whole is written with.
     size.saturating_add(usize::from(more))
@@ -266,7 +279,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::bound::bound;
-    use super::super::fixtures::{call, file_patch, link, notice};
+    use super::super::fixtures::{approval, ask, call, file_patch, link, notice, step, task};
     use super::*;
 
     // Parts to fold, every path under `/work/`.
@@ -659,6 +672,33 @@ mod tests {
             let kind = part.kind().as_str();
             assert_eq!(folded["_meta"]["more"], json!(true), "{kind}");
             assert!(Part::from_value(part.kind(), folded).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_new_parts_bounded_fold_whole() {
+        let long = "x".repeat(4096);
+        let mut longest_approval = approval();
+        longest_approval.title.clone_from(&long);
+        longest_approval.summary.clone_from(&long);
+        let mut longest_ask = ask();
+        longest_ask.question.clone_from(&long);
+        let mut longest_step = step();
+        longest_step.step.clone_from(&long);
+        longest_step.kind.clone_from(&long);
+        longest_step.note = Some(long.clone());
+        let mut longest_task = task();
+        longest_task.title.clone_from(&long);
+        for part in [
+            Part::Approval(longest_approval),
+            Part::Ask(longest_ask),
+            Part::Step(longest_step),
+            Part::Task(longest_task),
+        ] {
+            let bounded = bound(part).expect("kept");
+            let folded = fold(&bounded).unwrap();
+            assert_eq!(folded, bounded.to_value().unwrap(), "{bounded:?}");
+            assert_eq!(folded["_meta"]["more"], json!(false));
         }
     }
 }

@@ -1041,7 +1041,7 @@ async fn each_program_s_status_lists_its_models_and_efforts() {
         .unwrap_or_else(|| panic!("agy lists no gemini-4-carbon-medium: {agy:?}"));
     assert_eq!(
         (carbon.label.as_str(), carbon.note.as_deref()),
-        ("Gemini 4 Carbon (Medium)", None)
+        ("Gemini Carbon (Medium)", None)
     );
     let flash: Vec<&str> = agy
         .models
@@ -1315,6 +1315,7 @@ fn turn(program: AgentProgram, cwd: &Path) -> TurnRequest {
         place: TurnPlace::Host,
         mode: TurnMode::Agent,
         copies: TurnCopies::default(),
+        packs: helmsmith_contracts::agent::TurnPacks::default(),
     }
 }
 
@@ -1922,7 +1923,7 @@ async fn agy_gets_the_default_model_when_the_stored_one_is_not_a_name() {
     let default = agy_default_model();
     for (stored, given) in [
         ("-p rm", default.as_str()),
-        ("gemini-3.8-flash-high", "gemini-3.8-flash-high"),
+        ("gemini-helium-high", "gemini-helium-high"),
     ] {
         let mut req = turn(AgentProgram::Agy, &fx.dir("cwd"));
         req.model = Some(stored.into());
@@ -3890,6 +3891,7 @@ async fn container_stream_of(
             },
             in_flight,
             remove: remove_one,
+            image_claude: Some(semver::Version::new(2, 1, 337)),
         }),
         prompt: "hello".into(),
         cwd,

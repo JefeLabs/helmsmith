@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
@@ -37,11 +37,47 @@ assert.ok(
 );
 assert.ok(/\[data-theme=["']?smith-dark["']?\]/.test(css), "css lacks smith-dark rule");
 
-
-const jsFiles = readdirSync("dist/assets").filter((f) => f.endsWith(".js"));
-const js = jsFiles.map((f) => readFileSync(`dist/assets/${f}`, "utf8")).join("\n");
+// The chat page's own JavaScript: what `dist/index.html` names. The document page's editor has code of its own
+// that these words appear in.
+const chatScripts = [
+  ...html.matchAll(/<script[^>]*\ssrc="([^"]+)"/g),
+  ...html.matchAll(/<link[^>]*\srel="modulepreload"[^>]*\shref="([^"]+)"/g),
+].map((m) => m[1]);
+assert.ok(chatScripts.length > 0, "index.html names no script");
+const js = chatScripts.map((src) => readFileSync(`dist${src}`, "utf8")).join("\n");
 assert.ok(!js.includes("smith-dev-query-fallback"), "dev query-param fallback leaked into production build");
 assert.ok(!js.includes("URLSearchParams"), "URLSearchParams in production build");
 assert.ok(!js.includes("location.search"), "location.search in production build");
 assert.ok(!js.includes('"daemon"'), "dev query key leaked into production build");
+
+// The document page: charset, its policy, then the theme bootstrap as a file, all before anything else loads.
+const policyLine = /^export const DOCUMENT_CSP = "([^"]*)";$/m.exec(readFileSync("src/document/csp.ts", "utf8"));
+assert.ok(policyLine, "src/document/csp.ts must hold the policy on one line");
+const documentCsp = policyLine[1];
+const documentHtml = readFileSync("dist/document.html", "utf8");
+const cspOf = (page) => /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(page)?.[1];
+assert.equal(cspOf(documentHtml), documentCsp, "document.html must carry the document's CSP");
+assert.notEqual(csp, documentCsp, "index.html must not carry the document's CSP");
+for (const policy of [csp, documentCsp]) assert.ok(!policy.includes("unsafe-eval"), "CSP allows eval");
+const documentOrder = [
+  documentHtml.indexOf("<meta charset"),
+  documentHtml.indexOf('http-equiv="Content-Security-Policy"'),
+  documentHtml.search(/<script\s+src="\/theme-bootstrap\.js"\s*><\/script>/),
+  documentHtml.search(/<script[^>]*type="module"|<link|<style/),
+];
+assert.ok(
+  documentOrder.every((at, i) => at > (i === 0 ? -1 : documentOrder[i - 1])),
+  "document.html must hold charset, CSP, the theme bootstrap (a plain script), then the rest",
+);
+assert.ok(documentOrder[0] < 1024, "document.html's charset must be within the first 1024 bytes");
+for (const [tag] of documentHtml.matchAll(/<script[^>]*>/g)) {
+  assert.ok(/\ssrc="/.test(tag), "document.html must hold no inline script");
+}
+for (const file of ["theme-bootstrap.js", "monaco-editor-LICENSE.txt"]) {
+  assert.ok(existsSync(`dist/${file}`), `no dist/${file}`);
+}
+assert.ok(
+  readdirSync("dist/assets").some((f) => /^editor\.worker-.*\.js$/.test(f)),
+  "no editor worker built",
+);
 console.log("build output OK");

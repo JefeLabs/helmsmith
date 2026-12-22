@@ -14,6 +14,9 @@ use std::time::Duration;
 /// nothing is copied in.
 pub const DOCKERFILE: &str = include_str!("agent-image.Dockerfile");
 
+/// The Claude Code the built image holds: the version [`DOCKERFILE`] pins.
+pub const IMAGE_CLAUDE_VERSION: semver::Version = semver::Version::new(2, 1, 337);
+
 /// The time a build has before its process group is killed.
 pub const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -94,6 +97,14 @@ mod tests {
         assert!(DOCKERFILE
             .lines()
             .all(|l| !l.starts_with("COPY") && !l.starts_with("ADD")));
+    }
+
+    #[test]
+    fn the_image_s_claude_code_is_image_claude_version() {
+        assert!(
+            DOCKERFILE.contains(&format!("claude@{IMAGE_CLAUDE_VERSION}")),
+            "the Dockerfile pins another Claude Code"
+        );
     }
 
     #[test]

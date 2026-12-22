@@ -45,6 +45,7 @@ use crate::record_link_sources::StoreLinkSources;
 use crate::secrets::SecretsService;
 use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
+use crate::skill_packs::SkillPacksService;
 use crate::store::Store;
 use crate::tasks::TaskScope;
 use crate::terminals::TerminalService;
@@ -81,6 +82,9 @@ pub struct AppState {
     /// The live sources; the live socket answers `503 live_unavailable` where
     /// it is `None`.
     pub live: Option<LiveService>,
+    /// The skill packs; routes answer `503 skill_packs_unavailable` where it
+    /// is `None`.
+    pub skill_packs: Option<SkillPacksService>,
     pub tasks: TaskScope,
     pub token: Arc<str>,
     /// Identifies this daemon process; see `lifecycle::generate_instance_id`.
@@ -132,6 +136,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router {
         .merge(actions::routes(PluginRoutes::from_ref(state)))
         .merge(secrets::routes(SecretRoutes::from_ref(state)))
         .merge(sign_ins::routes(SignInRoutes::from_ref(state)))
+        .merge(skill_packs::routes(SkillPackRoutes::from_ref(state)))
         .merge(monitors::routes(MonitorRoutes::from_ref(state)))
         .merge(flows::routes(FlowRoutes::from_ref(state)))
         .merge(flow_runs::routes(FlowRunRoutes::from_ref(state)))
@@ -206,6 +211,15 @@ impl FromRef<AppState> for SignInRoutes {
         Self {
             sign_ins: s.sign_ins.clone(),
             sessions: Arc::new(AgentServiceSessions(s.service.clone())),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for SkillPackRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            skill_packs: s.skill_packs.clone(),
             tasks: s.tasks.clone(),
         }
     }
@@ -474,6 +488,7 @@ use helmsmith_plugins_service::routes::{actions, plugins};
 use helmsmith_repositories_service::routes::{hosts, repos};
 use helmsmith_secrets_service::routes as secrets;
 use helmsmith_sign_ins_service::routes as sign_ins;
+use helmsmith_skill_packs_service::routes::{self as skill_packs, SkillPackRoutes};
 
 #[cfg(test)]
 mod tests;

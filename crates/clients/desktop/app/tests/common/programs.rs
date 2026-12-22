@@ -219,8 +219,8 @@ pub fn programs_status(state: EngineState) -> ProgramsStatus {
 /// (`crates/features/plugins/service/src/embedded/agy.toml:26-27`), the first its
 /// `default_model`.
 pub const AGY_MODELS: [(&str, &str); 2] = [
-    ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
-    ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+    ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
+    ("gemini-4-carbon-high", "Gemini Carbon (High)"),
 ];
 
 /// The daemon's sentence for a missing git (`GIT_MISSING` in

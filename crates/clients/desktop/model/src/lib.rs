@@ -3,6 +3,7 @@
 pub mod atomic_file;
 pub mod banners;
 pub mod calls;
+pub mod center_tabs;
 pub mod check_vm;
 pub mod choices;
 pub mod connection;

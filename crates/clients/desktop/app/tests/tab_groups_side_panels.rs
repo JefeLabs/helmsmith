@@ -27,7 +27,7 @@ use gpui_kit::{
     WindowHandle,
 };
 use helmsmith_desktop_app::app::layout_store::LayoutStore;
-use helmsmith_desktop_app::app::model::Action;
+use helmsmith_desktop_app::app::model::{Action, CenterTab};
 use helmsmith_desktop_app::app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
 use helmsmith_desktop_app::app::views::bottom_pane::BOTTOM_PANE_ID;
 use helmsmith_desktop_app::app::views::center::TABS_AREA_ID;
@@ -430,11 +430,15 @@ fn stacking(cx: &mut TestAppContext, guard: &Guard) {
 /// Part 7: closing a group's only tab closes the group; then every tab closes.
 fn closing(cx: &mut TestAppContext, guard: &Guard) {
     let [mercury, venus, mars, ceres] = &guard.planets;
-    guard.shell.dispatch(cx, Action::CloseTab(ceres.id));
+    guard
+        .shell
+        .dispatch(cx, Action::CloseTab(CenterTab::Chat(ceres.id)));
     assert_eq!(guard.shell.text(cx), "H([Mars*] | [Venus*] | [Mercury*])");
     guard.unchanged(cx, "a group closing");
     for planet in [mars, venus, mercury] {
-        guard.shell.dispatch(cx, Action::CloseTab(planet.id));
+        guard
+            .shell
+            .dispatch(cx, Action::CloseTab(CenterTab::Chat(planet.id)));
     }
     assert_eq!(guard.shell.text(cx), "");
     guard.unchanged(cx, "every tab closing");

@@ -14,11 +14,11 @@ use futures::stream::BoxStream;
 use futures::StreamExt;
 use helmsmith_agent_run::run::{self, RunParser, RunShape};
 use helmsmith_agent_run::structured::parse_cli_result;
-use helmsmith_contracts::agent::ContainerRun;
 use helmsmith_contracts::agent::{
     names_of, Harness, HarnessError, HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest,
     StructuredResult, TurnPlace, TurnRequest, STDERR_TAIL,
 };
+use helmsmith_contracts::agent::{ContainerRun, PackMount};
 use helmsmith_contracts::isolation::container::{self, turn_args, ContainerNames};
 use helmsmith_contracts::isolation::guard::{guarded, ContainerGuard};
 use helmsmith_contracts::isolation::SandboxRun;
@@ -34,6 +34,7 @@ use tokio::process::{Child, Command};
 
 use super::claude_cards::{Cards, TurnFacts};
 use super::claude_parser::{parse_value, ParseError};
+use super::plugin_data;
 
 /// Claude Code's sign-in rule alone, from the built constant: what
 /// [`ClaudeCodeHarness::new`] is given, for the tests that make a harness by
@@ -211,6 +212,13 @@ const PLAN_LINE: [&str; 7] = [
 /// the turn's set, each with `--add-dir`, then the file of their deny rules
 /// with `--settings`: the rules themselves are never on the line.
 fn build_args(req: &TurnRequest) -> Vec<String> {
+    build_args_with(req, false)
+}
+
+/// [`build_args`], with one `--plugin-dir` for each of the turn's pack
+/// folders, in order, right before `--append-system-prompt`, when
+/// `plugin_dir` (the program is known to take it).
+fn build_args_with(req: &TurnRequest, plugin_dir: bool) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--output-format",
@@ -237,8 +245,25 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
             folder.to_string_lossy().into_owned(),
         ]);
     }
-    if let Some(file) = &req.copies.settings_file {
-        args.extend(["--settings".to_owned(), file.to_string_lossy().into_owned()]);
+    match &req.copies.settings_file {
+        Some(file) => {
+            args.extend(["--settings".to_owned(), file.to_string_lossy().into_owned()]);
+        }
+        // An Ask or a Plan turn runs no hook: a pack's hooks are code, and
+        // those turns promise to change nothing. With a file, the file says
+        // so ([`write_turn_settings`]): the line holds one `--settings`.
+        None if req.mode != TurnMode::Agent => {
+            args.extend(["--settings".to_owned(), HOOKS_OFF_SETTINGS.to_owned()]);
+        }
+        None => {}
+    }
+    if plugin_dir {
+        for folder in &req.packs.plugin_dirs {
+            args.extend([
+                "--plugin-dir".to_owned(),
+                folder.to_string_lossy().into_owned(),
+            ]);
+        }
     }
     if let Some(s) = &req.system_prompt_append {
         args.extend(["--append-system-prompt".into(), s.clone()]);
@@ -249,6 +274,13 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
 /// The oldest Claude Code a turn gives `--thinking-display summarized`: the
 /// oldest version known to take it.
 pub const MIN_THINKING_DISPLAY_VERSION: semver::Version = semver::Version::new(2, 1, 341);
+
+/// The settings an Ask or a Plan turn with no settings file is given inline.
+const HOOKS_OFF_SETTINGS: &str = r#"{"disableAllHooks":true}"#;
+
+/// The oldest Claude Code a turn gives `--plugin-dir`: the oldest version
+/// seen to load a pack that way.
+pub const MIN_PLUGIN_DIR_VERSION: semver::Version = semver::Version::new(2, 1, 348);
 
 /// The oldest Claude Code a turn gives `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the
 /// oldest version known to have its to-do tools.
@@ -262,31 +294,47 @@ pub struct TurnOptions {
     pub thinking_display: bool,
     /// `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the to-do tools are offered.
     pub todo_tools: bool,
+    /// `--plugin-dir` for each of the turn's skill packs.
+    pub plugin_dir: bool,
 }
 
 impl ClaudeCodeHarness {
     /// What a turn in `mode` at `place` gets: on the host, each option whose
     /// floor `self.version` is at or above, the to-do tools for an Agent or a
-    /// Plan turn only (an Ask turn's tools are `ASK_LINE`'s three); nothing
-    /// in a container or any sandbox (a Strands Box turn does not know the
-    /// version its program runs at), or when the version is unknown. An older
-    /// program could refuse an option it does not know, and fail every turn.
+    /// Plan turn only (an Ask turn's tools are `ASK_LINE`'s three); in a
+    /// container, `--plugin-dir` alone when its image's program is at or
+    /// above that floor ([`container_takes_packs`]); nothing in any sandbox
+    /// (a Strands Box turn does not know the version its program runs at),
+    /// or when the version is unknown. An older program could refuse an
+    /// option it does not know, and fail every turn.
     pub fn turn_options(&self, place: &TurnPlace, mode: TurnMode) -> TurnOptions {
         let TurnPlace::Host = place else {
-            return TurnOptions::default();
+            return TurnOptions {
+                plugin_dir: matches!(place, TurnPlace::Container(run) if container_takes_packs(run)),
+                ..TurnOptions::default()
+            };
         };
         let at_least = |floor: &semver::Version| self.version.as_ref().is_some_and(|v| v >= floor);
         TurnOptions {
             thinking_display: at_least(&MIN_THINKING_DISPLAY_VERSION),
             todo_tools: mode != TurnMode::Ask && at_least(&MIN_TODO_TOOLS_VERSION),
+            plugin_dir: at_least(&MIN_PLUGIN_DIR_VERSION),
         }
     }
 }
 
-/// [`build_args`]`(req)`, then `--thinking-display summarized` when
-/// `options.thinking_display`.
+/// Whether a container turn's program takes `--plugin-dir`: its image's
+/// Claude Code is known and at or above [`MIN_PLUGIN_DIR_VERSION`].
+fn container_takes_packs(run: &ContainerRun) -> bool {
+    run.image_claude
+        .as_ref()
+        .is_some_and(|version| *version >= MIN_PLUGIN_DIR_VERSION)
+}
+
+/// [`build_args_with`]`(req, options.plugin_dir)`, then
+/// `--thinking-display summarized` when `options.thinking_display`.
 fn turn_line(req: &TurnRequest, options: TurnOptions) -> Vec<String> {
-    let mut args = build_args(req);
+    let mut args = build_args_with(req, options.plugin_dir);
     if options.thinking_display {
         args.extend(["--thinking-display".to_owned(), "summarized".to_owned()]);
     }
@@ -474,7 +522,7 @@ fn option_refusal(version: Option<&semver::Version>, option: &'static str) -> Ha
 
 /// Every long option a turn's line may hold, a host turn's options with
 /// them: the daemon's own names.
-const TURN_OPTIONS: [&str; 16] = [
+const TURN_OPTIONS: [&str; 17] = [
     "--output-format",
     "--verbose",
     "--include-partial-messages",
@@ -491,6 +539,7 @@ const TURN_OPTIONS: [&str; 16] = [
     "--settings",
     "--append-system-prompt",
     "--thinking-display",
+    "--plugin-dir",
 ];
 
 /// As [`refused_option`], against [`TURN_OPTIONS`], read from a failure's
@@ -565,7 +614,9 @@ impl ClaudeCodeHarness {
     }
 
     /// The engine's command for a `Container` turn: `docker` with
-    /// [`turn_args`], in `req.cwd`. Its environment is the engine's from
+    /// [`turn_args`], in `req.cwd`. When its image's program takes packs
+    /// ([`container_takes_packs`]), the turn's packs are mounted and named;
+    /// otherwise neither. Its environment is the engine's from
     /// `snapshot` plus the program's variables ([`container_env`]); the
     /// arguments name those and never hold a value.
     ///
@@ -593,13 +644,16 @@ impl ClaudeCodeHarness {
             env.names().iter().all(|name| !name.contains('=')),
             "a variable's name holds `=`, which `-e NAME` cannot carry"
         );
+        let plugin_dir = container_takes_packs(place);
+        let mounts: &[PackMount] = if plugin_dir { &req.packs.mounts } else { &[] };
         let args = turn_args(
             &place.labels,
             place.limits,
             &place.image,
             env.names(),
+            mounts,
             WORD,
-            &build_args(req),
+            &build_args_with(req, plugin_dir),
         );
         let snapshot: Vec<_> = snapshot.into_iter().collect();
         let mut cmd = process::command(&place.file, args, &req.cwd);
@@ -641,9 +695,9 @@ impl Harness for ClaudeCodeHarness {
     ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
         // The program's own arguments, wherever it runs: an option it refuses
         // is read against them, in each of the three places.
-        let args = build_args(&req);
         let version = self.version.clone();
         if let TurnPlace::Container(place) = &req.place {
+            let args = build_args_with(&req, container_takes_packs(place));
             let cmd = self.container_command_from(&req, place, std::env::vars_os())?;
             let lines = reader_of(&req, &cmd);
             let name = ContainerNames::of(place.labels.agent).turn;
@@ -659,6 +713,7 @@ impl Harness for ClaudeCodeHarness {
             return Ok(guarded(said_by_the_daemon(events, args, version), guard));
         }
         if let TurnPlace::Sandboxed(place) = &req.place {
+            let args = build_args(&req);
             let (cmd, cwd) = self.sandboxed_command(&req, place);
             let lines = reader_of(&req, &cmd);
             let child = run::spawn(cmd, &cwd, WORD).await?;
@@ -681,12 +736,20 @@ impl Harness for ClaudeCodeHarness {
             cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
         }
         let lines = reader_of(&req, &cmd);
-        // The turn's settings file stays until the program has been reaped.
-        let keep = req
-            .copies
-            .keep
-            .take()
-            .map(|file| Box::new(file) as Box<dyn Send + Sync>);
+        // The turn's settings file stays until the program has been reaped,
+        // and a turn given packs watches its configuration folder until then
+        // ([`plugin_data`]).
+        let file = req.copies.keep.take();
+        let watch = line
+            .iter()
+            .any(|arg| arg == "--plugin-dir")
+            .then(|| config_folder_of(&cmd))
+            .flatten()
+            .map(|config| plugin_data::watch(&config, &req.packs.names));
+        let keep = match (file, watch) {
+            (None, None) => None,
+            (file, watch) => Some(Box::new((file, watch)) as Box<dyn Send + Sync>),
+        };
         let child = run::spawn(cmd, &req.cwd, WORD).await?;
         let events = run::turn_events(child, req.prompt, lines, WORD, keep);
         Ok(said_by_the_daemon(events, line, version))
@@ -759,6 +822,7 @@ mod tests {
             place: TurnPlace::Host,
             mode: TurnMode::Agent,
             copies: TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
         }
     }
 
@@ -911,12 +975,24 @@ mod tests {
             "project,local",
         ];
         let end = ["--resume", "s-1", "--model", "opus", "--effort", "high"];
+        let hooks_off = ["--settings", r#"{"disableAllHooks":true}"#];
         for (mode, line) in [(TurnMode::Plan, &plan[..]), (TurnMode::Ask, &ask[..])] {
-            let plain: Vec<&str> = start.iter().chain(line).copied().collect();
+            let plain: Vec<&str> = start
+                .iter()
+                .chain(line)
+                .chain(&hooks_off)
+                .copied()
+                .collect();
             assert_eq!(build_args(&turn_in(mode, None, None)), plain, "{mode:?}");
             let mut req = turn_in(mode, Some("s-1"), Some("opus"));
             req.effort = Some(Effort::High);
-            let full: Vec<&str> = plain.iter().chain(&end).copied().collect();
+            let full: Vec<&str> = start
+                .iter()
+                .chain(line)
+                .chain(&end)
+                .chain(&hooks_off)
+                .copied()
+                .collect();
             let args = build_args(&req);
             assert_eq!(args, full, "{mode:?}");
             assert!(
@@ -950,6 +1026,7 @@ mod tests {
         let host = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: true,
         };
         for mode in TurnMode::ALL {
             let mut req = turn_in(mode, Some("s-1"), Some("opus"));
@@ -968,6 +1045,7 @@ mod tests {
         let host = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: true,
         };
         let line = turn_line(&turn(None, None, None), host);
         let refused = "claude exited with exit status: 1; stderr: \
@@ -1240,6 +1318,8 @@ mod tests {
             },
             in_flight: helmsmith_contracts::isolation::container::InFlight::default(),
             remove: remove_nothing,
+            // The built image's today.
+            image_claude: Some(Version::new(2, 1, 337)),
         }
     }
 
@@ -1319,6 +1399,7 @@ mod tests {
                     "CLAUDE_CODE_OAUTH_TOKEN".into(),
                     "MISE_NOT_FOUND_AUTO_INSTALL".into()
                 ],
+                &[],
                 "claude",
                 &build_args(&req)
             )
@@ -1449,7 +1530,17 @@ mod tests {
     /// A sandboxed turn's place of `kind`, its run built as `sandbox_place`
     /// builds it: `made_with: None`.
     fn sandbox_place(kind: SandboxKind) -> TurnPlace {
-        use helmsmith_contracts::isolation::fake::FakeSandbox;
+        sandbox_place_over(
+            kind,
+            Arc::new(helmsmith_contracts::isolation::fake::FakeSandbox::new()),
+        )
+    }
+
+    /// As [`sandbox_place`], over `adapter`.
+    fn sandbox_place_over(
+        kind: SandboxKind,
+        adapter: Arc<helmsmith_contracts::isolation::fake::FakeSandbox>,
+    ) -> TurnPlace {
         use helmsmith_contracts::isolation::{SandboxRun, SandboxedAgent};
         use helmsmith_protocol::agent::Isolation;
         use helmsmith_protocol::ids::AgentId;
@@ -1475,7 +1566,7 @@ mod tests {
                 others: Vec::new(),
                 copy_grants: Vec::new(),
             },
-            adapter: Arc::new(FakeSandbox::new()),
+            adapter,
             routes: helmsmith_contracts::isolation::routes::RouteTable::default(),
             env: AgentEnv::default(),
             run_id: OnceLock::new(),
@@ -1498,11 +1589,18 @@ mod tests {
         let both = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: false,
         };
         for mode in [TurnMode::Agent, TurnMode::Plan] {
             for (version, want) in [
                 (Some(Version::new(2, 1, 341)), both),
-                (Some(Version::new(2, 2, 0)), both),
+                (
+                    Some(Version::new(2, 2, 0)),
+                    TurnOptions {
+                        plugin_dir: true,
+                        ..both
+                    },
+                ),
                 (Some(Version::new(2, 1, 340)), TurnOptions::default()),
                 (None, TurnOptions::default()),
             ] {
@@ -1541,6 +1639,7 @@ mod tests {
         let both = TurnOptions {
             thinking_display: true,
             todo_tools: true,
+            plugin_dir: false,
         };
         let line = turn_line(&turn(None, None, None), both);
         assert_eq!(line[line.len() - 2..], ["--thinking-display", "summarized"]);
@@ -1639,5 +1738,267 @@ mod tests {
                 "{where_}"
             );
         }
+    }
+
+    /// A turn with two packs, `/p/superpowers/<c1>` and `/p/mattpocock-skills/<c2>`.
+    fn with_packs(mut req: TurnRequest) -> TurnRequest {
+        req.packs = helmsmith_contracts::agent::TurnPacks {
+            plugin_dirs: vec![
+                PathBuf::from("/p/superpowers/c1"),
+                PathBuf::from("/p/mattpocock-skills/c2"),
+            ],
+            names: vec!["superpowers".into(), "mattpocock-skills".into()],
+            mounts: Vec::new(),
+        };
+        req
+    }
+
+    #[test]
+    fn a_host_turn_at_the_floor_names_each_pack_folder_before_the_append() {
+        let req = with_packs(turn(None, Some("opus"), Some("be brief")));
+        let options =
+            harness_at(Some(MIN_PLUGIN_DIR_VERSION)).turn_options(&TurnPlace::Host, req.mode);
+        assert!(options.plugin_dir);
+        let line = turn_line(&req, options);
+        let at = line
+            .iter()
+            .position(|arg| arg == "--append-system-prompt")
+            .unwrap();
+        assert_eq!(
+            line[at - 4..at],
+            [
+                "--plugin-dir",
+                "/p/superpowers/c1",
+                "--plugin-dir",
+                "/p/mattpocock-skills/c2"
+            ]
+        );
+    }
+
+    #[test]
+    fn below_the_floor_or_unknown_no_pack_is_named() {
+        let req = with_packs(turn(None, None, None));
+        for version in [Some(Version::new(2, 1, 347)), None] {
+            let options = harness_at(version.clone()).turn_options(&TurnPlace::Host, req.mode);
+            assert!(!options.plugin_dir, "{version:?}");
+            let line = turn_line(&req, options);
+            assert!(!line.iter().any(|arg| arg == "--plugin-dir"), "{version:?}");
+            assert_eq!(line, turn_line(&turn(None, None, None), options));
+        }
+    }
+
+    #[test]
+    fn a_refused_plugin_dir_is_the_turn_s_own_option() {
+        let req = with_packs(turn(None, None, None));
+        let line = build_args_with(&req, true);
+        let failure =
+            format!("claude exited with 1{STDERR_TAIL}error: unknown option '--plugin-dir'");
+        assert_eq!(refused_turn_option(&failure, &line), Some("--plugin-dir"));
+    }
+
+    #[test]
+    fn turn_packs_print_counts_only() {
+        let req = with_packs(turn(None, None, None));
+        let mut packs = req.packs;
+        packs.mounts.push(helmsmith_contracts::agent::PackMount {
+            host: PathBuf::from("/p/superpowers/c1"),
+            inside: PathBuf::from("/helmsmith/skill-packs/superpowers"),
+        });
+        let printed = format!("{packs:?} {:?}", packs.mounts[0]);
+        for word in ["superpowers", "/p", "helmsmith"] {
+            assert!(!printed.contains(word), "{printed}");
+        }
+    }
+
+    #[test]
+    fn a_container_or_sandbox_line_names_no_pack_folder_yet() {
+        let h = harness_at(Some(MIN_PLUGIN_DIR_VERSION));
+        let mut req = with_packs(turn(None, None, None));
+        req.place = container_place();
+        assert!(!h.turn_options(&req.place, req.mode).plugin_dir);
+        for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+            assert!(!h.turn_options(&sandbox_place(kind), req.mode).plugin_dir);
+        }
+        // The line the container would run, its image's program 2.1.337.
+        let TurnPlace::Container(run) = &req.place else {
+            unreachable!("a container's place")
+        };
+        let args = container_args(&req, run);
+        assert!(!args.iter().any(|arg| arg == "--plugin-dir"), "{args:?}");
+    }
+
+    #[test]
+    fn an_agent_turn_s_line_has_no_settings_and_a_file_is_the_one_settings() {
+        assert!(!build_args(&turn(None, None, None))
+            .iter()
+            .any(|arg| arg == "--settings"));
+        for mode in TurnMode::ALL {
+            let mut req = turn_in(mode, None, None);
+            req.copies.settings_file = Some(PathBuf::from("/run/turn-settings/a.json"));
+            let args = build_args(&req);
+            let at: Vec<usize> = args
+                .iter()
+                .enumerate()
+                .filter(|(_, arg)| *arg == "--settings")
+                .map(|(at, _)| at)
+                .collect();
+            assert_eq!(at.len(), 1, "{mode:?}: {args:?}");
+            assert_eq!(args[at[0] + 1], "/run/turn-settings/a.json", "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_container_and_each_sandbox_s_ask_line_carries_hooks_off() {
+        use helmsmith_contracts::isolation::fake::FakeCall;
+        let hooks_off = ["--settings", r#"{"disableAllHooks":true}"#];
+        let harness = harness_at(Some(Version::new(2, 1, 348)));
+        for mode in [TurnMode::Ask, TurnMode::Plan] {
+            let req = TurnRequest {
+                place: container_place(),
+                ..turn_in(mode, None, None)
+            };
+            let cmd = harness
+                .container_command_from(&req, &container_run(), os(&[("PATH", "/usr/bin")]))
+                .unwrap();
+            let args: Vec<String> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                args.windows(2).any(|pair| pair == hooks_off),
+                "{mode:?}: {args:?}"
+            );
+            for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+                let fake = Arc::new(helmsmith_contracts::isolation::fake::FakeSandbox::new());
+                let place = sandbox_place_over(kind, fake.clone());
+                let TurnPlace::Sandboxed(run) = &place else {
+                    unreachable!("a sandboxed place")
+                };
+                let req = TurnRequest {
+                    place: place.clone(),
+                    ..turn_in(mode, None, None)
+                };
+                let _ = harness.sandboxed_command(&req, run);
+                let given = fake.calls().into_iter().find_map(|call| match call {
+                    FakeCall::TurnCommand { args, .. } => Some(args),
+                    _ => None,
+                });
+                let given = given.unwrap();
+                assert!(
+                    given.windows(2).any(|pair| pair == hooks_off),
+                    "{mode:?} {kind:?}: {given:?}"
+                );
+            }
+        }
+    }
+
+    /// A container turn of two packs, its image's program at `image_claude`.
+    fn container_turn_with_packs(image_claude: Option<Version>) -> (TurnRequest, ContainerRun) {
+        use helmsmith_contracts::isolation::container::PACKS_INSIDE;
+        let mut run = container_run();
+        run.image_claude = image_claude;
+        let mut req = TurnRequest {
+            place: TurnPlace::Container(run.clone()),
+            ..turn(None, None, None)
+        };
+        for (pack, host) in [("a", "/p/a/c1"), ("b", "/p/b/c2")] {
+            let inside = PathBuf::from(format!("{PACKS_INSIDE}/{pack}"));
+            req.packs.plugin_dirs.push(inside.clone());
+            req.packs.mounts.push(PackMount {
+                host: PathBuf::from(host),
+                inside,
+            });
+        }
+        (req, run)
+    }
+
+    fn container_args(req: &TurnRequest, run: &ContainerRun) -> Vec<String> {
+        let harness = harness_at(Some(MIN_PLUGIN_DIR_VERSION));
+        let cmd = harness
+            .container_command_from(req, run, os(&[("PATH", "/usr/bin")]))
+            .unwrap();
+        cmd.as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_container_turn_at_the_floor_mounts_and_names_the_inside_folders() {
+        let (req, run) = container_turn_with_packs(Some(MIN_PLUGIN_DIR_VERSION));
+        assert!(
+            harness_at(None)
+                .turn_options(&req.place, req.mode)
+                .plugin_dir
+        );
+        let args = container_args(&req, &run);
+        for mount in [
+            "/p/a/c1:/helmsmith/skill-packs/a:ro",
+            "/p/b/c2:/helmsmith/skill-packs/b:ro",
+        ] {
+            assert!(
+                args.windows(2).any(|pair| pair == ["-v", mount]),
+                "{args:?}"
+            );
+        }
+        let image = args
+            .iter()
+            .position(|arg| arg == "helmsmith-agent:1")
+            .unwrap();
+        let program = &args[image + 2..];
+        let at = program
+            .iter()
+            .position(|arg| arg == "--plugin-dir")
+            .unwrap();
+        assert_eq!(
+            program[at..at + 4],
+            [
+                "--plugin-dir",
+                "/helmsmith/skill-packs/a",
+                "--plugin-dir",
+                "/helmsmith/skill-packs/b"
+            ]
+        );
+    }
+
+    #[test]
+    fn with_today_s_image_a_container_turn_gets_neither_mounts_nor_plugin_dirs() {
+        let (req, run) = container_turn_with_packs(Some(Version::new(2, 1, 337)));
+        assert!(
+            !harness_at(None)
+                .turn_options(&req.place, req.mode)
+                .plugin_dir
+        );
+        let args = container_args(&req, &run);
+        assert!(!args.iter().any(|arg| arg.ends_with(":ro")), "{args:?}");
+        assert!(!args.iter().any(|arg| arg == "--plugin-dir"), "{args:?}");
+    }
+
+    #[test]
+    fn a_person_s_own_image_gets_no_packs_even_at_the_floor() {
+        // The harness's own program is past the floor; the image's is not known.
+        let (req, run) = container_turn_with_packs(None);
+        assert!(
+            !harness_at(Some(MIN_PLUGIN_DIR_VERSION))
+                .turn_options(&req.place, req.mode)
+                .plugin_dir
+        );
+        let args = container_args(&req, &run);
+        assert!(!args.iter().any(|arg| arg.ends_with(":ro")), "{args:?}");
+        assert!(!args.iter().any(|arg| arg == "--plugin-dir"), "{args:?}");
+    }
+
+    #[test]
+    fn a_container_turn_s_refused_plugin_dir_is_its_own_option() {
+        let (req, run) = container_turn_with_packs(Some(MIN_PLUGIN_DIR_VERSION));
+        let line = build_args_with(&req, container_takes_packs(&run));
+        let failure =
+            format!("claude exited with 1{STDERR_TAIL}error: unknown option '--plugin-dir'");
+        assert_eq!(refused_turn_option(&failure, &line), Some("--plugin-dir"));
+        // Below the floor the line holds no `--plugin-dir`: a refusal of it is not the turn's.
+        let (req, run) = container_turn_with_packs(Some(Version::new(2, 1, 337)));
+        let line = build_args_with(&req, container_takes_packs(&run));
+        assert_eq!(refused_turn_option(&failure, &line), None);
     }
 }

@@ -1,5 +1,6 @@
-//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what each of
-//! its working copies changes, for `GET /v1/agents/{id}/changes`. A path is relative to the
+//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, one file of it, for
+//! `GET /v1/agents/{id}/file`, and what each of its working copies changes, for
+//! `GET /v1/agents/{id}/changes`. A path is relative to the
 //! agent's folder (or a copy's) and never leaves it; a link is listed and never followed.
 //! The folder itself is found by its path, so a folder that is itself a link is followed to
 //! its target (git runs there too); below it, nothing is followed. It is opened once, and
@@ -17,8 +18,9 @@ use std::time::Duration;
 
 use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::agent_files::{
-    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
-    FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
+    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, DiffSide,
+    EntryKind, FileDiff, FileText, FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FILE_TEXT,
+    MAX_FOLDER_ENTRIES,
 };
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
@@ -27,6 +29,7 @@ use tokio::io::AsyncReadExt;
 
 use crate::ServiceError;
 use helmsmith_kernel::git::{self, ContentGit, GitError};
+use helmsmith_kernel::mask::Masker;
 
 /// Why the agent's folder is not read: answered with its code, and logged by it alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -475,6 +478,312 @@ fn open_untracked(root: &OwnedFd, path: &str) -> Found {
     }
 }
 
+/// One file of the agent's folder, opened ([`open_text`]).
+pub(crate) enum OpenedFile {
+    /// Its first [`BINARY_PROBE`] bytes hold a NUL: its size in bytes.
+    Binary {
+        size: u64,
+    },
+    Text(OpenText),
+}
+
+/// A text file of the agent's folder, opened, with its first bytes already read.
+pub(crate) struct OpenText {
+    file: std::fs::File,
+    probed: Vec<u8>,
+}
+
+/// The file `path` names in the agent's folder, opened as [`open_untracked`] opens one: each
+/// folder on the way from the one before it and never through a link, the file itself not
+/// through one either, and checked to be a file; then its first [`BINARY_PROBE`] bytes read.
+/// Anything else is refused as the path. Nothing of the agent's environment is read here.
+pub(crate) async fn open_text(agent: &Agent, path: &str) -> Result<OpenedFile, ServiceError> {
+    let segments = segments(path)?;
+    let Some((name, folders)) = segments.split_last() else {
+        return Err(invalid_path());
+    };
+    let root = tokio::fs::canonicalize(&agent.worktree_path)
+        .await
+        .map_err(not_a_folder)?;
+    let (folders, name): (Vec<String>, String) = (
+        folders
+            .iter()
+            .map(|segment| (*segment).to_owned())
+            .collect(),
+        (*name).to_owned(),
+    );
+    blocking(move || open_and_probe(&root, &folders, &name))
+        .await?
+        .map_err(refused)?
+}
+
+/// [`open_text`]'s work, on the blocking pool.
+fn open_and_probe(
+    root: &Path,
+    folders: &[String],
+    name: &str,
+) -> Result<Result<OpenedFile, ServiceError>, Errno> {
+    let root = rustix::fs::open(root, folder_flags(), Mode::empty())?;
+    open_and_probe_at(&root, folders, name)
+}
+
+/// The file `name` in the folder `folders` names from `from`, opened and probed as
+/// [`open_text`] says: each folder on the way, and the file itself, never through a link.
+fn open_and_probe_at(
+    from: &OwnedFd,
+    folders: &[String],
+    name: &str,
+) -> Result<Result<OpenedFile, ServiceError>, Errno> {
+    let mut walked: Option<OwnedFd> = None;
+    for folder in folders {
+        let at = walked.as_ref().unwrap_or(from);
+        walked = Some(rustix::fs::openat(
+            at,
+            folder.as_str(),
+            folder_flags(),
+            Mode::empty(),
+        )?);
+    }
+    let folder = walked.as_ref().unwrap_or(from);
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = rustix::fs::openat(folder, name, flags, Mode::empty())?;
+    let stat = rustix::fs::fstat(&file)?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Ok(Err(invalid_path()));
+    }
+    let size = u64::try_from(stat.st_size).unwrap_or(0);
+    let mut file = std::fs::File::from(file);
+    let mut probed = Vec::new();
+    let mut start = std::io::Read::take(std::io::Read::by_ref(&mut file), BINARY_PROBE);
+    if let Err(e) = std::io::Read::read_to_end(&mut start, &mut probed) {
+        return Ok(Err(ServiceError::Git(GitError::Io(e))));
+    }
+    if probed.contains(&0) {
+        return Ok(Ok(OpenedFile::Binary { size }));
+    }
+    Ok(Ok(OpenedFile::Text(OpenText { file, probed })))
+}
+
+impl OpenText {
+    /// At most `max` bytes from the file's start, the probed bytes first.
+    pub(crate) async fn read(self, max: u64) -> Result<Vec<u8>, ServiceError> {
+        let Self { file, mut probed } = self;
+        let max_len = usize::try_from(max).unwrap_or(usize::MAX);
+        if probed.len() >= max_len {
+            probed.truncate(max_len);
+            return Ok(probed);
+        }
+        let more = max.saturating_sub(u64::try_from(probed.len()).unwrap_or(u64::MAX));
+        blocking(move || {
+            let mut read = probed;
+            let mut rest = std::io::Read::take(file, more);
+            std::io::Read::read_to_end(&mut rest, &mut read)
+                .map(|_| read)
+                .map_err(|e| ServiceError::Git(GitError::Io(e)))
+        })
+        .await?
+    }
+}
+
+/// The read of one side of a changed file: [`MAX_FILE_TEXT`] and `masker`'s margin, and one
+/// byte more to tell whether the side ends there.
+fn side_limits(masker: &Masker) -> (usize, u64) {
+    let limit = MAX_FILE_TEXT.saturating_add(masker.longest());
+    (
+        limit,
+        u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX),
+    )
+}
+
+/// `read`, at most one byte past `limit`, through [`text_of`].
+fn text_within(read: &[u8], limit: usize, masker: &Masker) -> FileText {
+    let whole = read.len() <= limit;
+    text_of(read.get(..limit).unwrap_or(read), whole, masker)
+}
+
+/// One side of a changed file, checked and probed, its text not read yet.
+enum Side {
+    Absent,
+    Binary {
+        size: u64,
+    },
+    /// A file of the copy's repository at the point its changes are counted from: its
+    /// blob's id.
+    Blob(String),
+    /// The file in the copy's folder, opened.
+    File(OpenText),
+}
+
+impl Side {
+    fn is_text(&self) -> bool {
+        matches!(self, Self::Blob(_) | Self::File(_))
+    }
+
+    /// A side that holds no text, as answered.
+    fn without_text(self) -> DiffSide {
+        match self {
+            Self::Binary { size } => DiffSide::Binary { size },
+            Self::Absent | Self::Blob(_) | Self::File(_) => DiffSide::Absent,
+        }
+    }
+}
+
+/// Both sides of one changed file of a working copy, checked and probed; nothing of the
+/// agent's environment resolved yet.
+pub(crate) struct DiffSides {
+    base: Option<String>,
+    folder: PathBuf,
+    content: ContentGit,
+    original: Side,
+    modified: Side,
+}
+
+/// Both sides of `path` (`from` before a rename) in `copy`, which is under source control: its
+/// folder opened as its changes open it, `original` read from the point they are counted from
+/// (`base`, or `HEAD` when that names nothing), `modified` the file as it is now. A side that
+/// is not there is absent. At the base, a link, a submodule or a folder is refused as the
+/// path, as a link, a folder or anything not a file is in the copy: neither is a file's text.
+pub(crate) async fn diff_sides(
+    copy: CopyToRead,
+    path: &str,
+    from: Option<&str>,
+) -> Result<DiffSides, ServiceError> {
+    let now = segments(path)?;
+    let before = segments(from.unwrap_or(path))?;
+    let Some((name, folders)) = now.split_last() else {
+        return Err(invalid_path());
+    };
+    if !copy.git || before.is_empty() {
+        return Err(invalid_path());
+    }
+    let (root, walk) = copy.opened_as();
+    let folder = open_folder(root, &walk).await?;
+    let base = copy.base.clone();
+    let start = git::start_of(
+        &folder.path,
+        base.as_deref().unwrap_or_default(),
+        &copy.content,
+    )
+    .await
+    .map_err(git_refused)?;
+    let original = match git::entry_at(&folder.path, &start, &before.join("/"), &copy.content)
+        .await
+        .map_err(git_refused)?
+    {
+        None => Side::Absent,
+        Some(entry) if entry.kind == git::TreeEntryKind::File => {
+            let probed = git::blob_at(&folder.path, &entry.id, BINARY_PROBE, &copy.content)
+                .await
+                .map_err(git_refused)?;
+            if probed.contains(&0) {
+                Side::Binary { size: entry.size }
+            } else {
+                Side::Blob(entry.id)
+            }
+        }
+        Some(_) => return Err(invalid_path()),
+    };
+    let (handle, folders, name) = (
+        Arc::clone(&folder.handle),
+        folders
+            .iter()
+            .map(|folder| (*folder).to_owned())
+            .collect::<Vec<_>>(),
+        (*name).to_owned(),
+    );
+    let modified = match blocking(move || open_and_probe_at(&handle, &folders, &name)).await? {
+        Err(Errno::NOENT) => Side::Absent,
+        Err(e) => return Err(refused(e)),
+        Ok(Err(e)) => return Err(e),
+        Ok(Ok(OpenedFile::Binary { size })) => Side::Binary { size },
+        Ok(Ok(OpenedFile::Text(open))) => Side::File(open),
+    };
+    Ok(DiffSides {
+        base,
+        folder: folder.path,
+        content: copy.content,
+        original,
+        modified,
+    })
+}
+
+impl DiffSides {
+    /// Whether a side is text, so the read needs the agent's masker.
+    pub(crate) fn needs_masker(&self) -> bool {
+        self.original.is_text() || self.modified.is_text()
+    }
+
+    /// Each text side read as a file is ([`text_of`]): with `masker`'s margin, masked whole,
+    /// then cut.
+    pub(crate) async fn read(self, masker: &Masker) -> Result<FileDiff, ServiceError> {
+        let Self {
+            base,
+            folder,
+            content,
+            original,
+            modified,
+        } = self;
+        let (limit, asked) = side_limits(masker);
+        let original = match original {
+            Side::Blob(id) => {
+                let read = git::blob_at(&folder, &id, asked, &content)
+                    .await
+                    .map_err(git_refused)?;
+                DiffSide::from(text_within(&read, limit, masker))
+            }
+            other => other.without_text(),
+        };
+        let modified = match modified {
+            Side::File(open) => {
+                DiffSide::from(text_within(&open.read(asked).await?, limit, masker))
+            }
+            other => other.without_text(),
+        };
+        Ok(FileDiff {
+            base,
+            original,
+            modified,
+        })
+    }
+}
+
+/// The text of `read`, a file's start (all of it when `whole`): each value of `masker`
+/// masked in the whole read first, then cut at [`MAX_FILE_TEXT`] on a character's boundary.
+/// A read that stopped before the file's end may end inside a value, which no mask covers:
+/// its last [`Masker::longest`] bytes are never kept. Bytes that are not UTF-8 are read as
+/// the replacement character; a character the read's end cut is left out.
+pub(crate) fn text_of(read: &[u8], whole: bool, masker: &Masker) -> FileText {
+    let read = if whole {
+        read
+    } else {
+        match std::str::from_utf8(read) {
+            Err(e) if e.error_len().is_none() => &read[..e.valid_up_to()],
+            _ => read,
+        }
+    };
+    let masked = masker.mask(&String::from_utf8_lossy(read));
+    if whole && masked.len() <= MAX_FILE_TEXT {
+        return FileText::Text {
+            text: masked,
+            truncated: false,
+        };
+    }
+    let keep = if whole {
+        MAX_FILE_TEXT
+    } else {
+        MAX_FILE_TEXT.min(masked.len().saturating_sub(masker.longest()))
+    };
+    let at = (0..=keep.min(masked.len()))
+        .rev()
+        .find(|at| masked.is_char_boundary(*at))
+        .unwrap_or(0);
+    FileText::Text {
+        text: masked[..at].to_owned(),
+        truncated: true,
+    }
+}
+
 /// An added file: `lines` added and none removed, or no counts.
 fn added(path: String, lines: Option<u64>) -> ChangedFile {
     ChangedFile {
@@ -538,7 +847,7 @@ async fn lines_of(file: tokio::fs::File, size: u64, limit: u64) -> (Adds, u64) {
     (Adds::Lines(lines), seen)
 }
 
-fn invalid_path() -> ServiceError {
+pub(crate) fn invalid_path() -> ServiceError {
     ServiceError::AgentFiles(FilesRefusal::InvalidPath)
 }
 

@@ -2414,6 +2414,7 @@ mod settings_pane {
             [
                 SettingsSection::Appearance,
                 SettingsSection::AgentDefaults,
+                SettingsSection::SkillPacks,
                 SettingsSection::SignIns,
                 SettingsSection::Secrets,
                 SettingsSection::Repositories,
@@ -2421,10 +2422,11 @@ mod settings_pane {
                 SettingsSection::PromptOperations
             ]
         );
-        assert_eq!(SettingsSection::SignIns.index(), 2);
-        assert_eq!(SettingsSection::Secrets.index(), 3);
-        assert_eq!(SettingsSection::Repositories.index(), 4);
-        assert_eq!(SettingsSection::Limits.index(), 5);
+        assert_eq!(SettingsSection::SkillPacks.index(), 2);
+        assert_eq!(SettingsSection::SignIns.index(), 3);
+        assert_eq!(SettingsSection::Secrets.index(), 4);
+        assert_eq!(SettingsSection::Repositories.index(), 5);
+        assert_eq!(SettingsSection::Limits.index(), 6);
         assert_eq!(
             SettingsSection::parse("sign_ins"),
             Some(SettingsSection::SignIns)
@@ -2436,11 +2438,17 @@ mod settings_pane {
     }
 
     #[test]
+    fn the_skill_packs_section_has_its_title_and_name() {
+        assert_eq!(SettingsSection::SkillPacks.title(), "Skill packs");
+        assert_eq!(SettingsSection::SkillPacks.as_str(), "skill_packs");
+    }
+
+    #[test]
     fn the_prompt_based_operations_section_is_the_last() {
         let section = SettingsSection::PromptOperations;
         assert_eq!(section.as_str(), "prompt_operations");
         assert_eq!(section.title(), "Prompt-based operations");
-        assert_eq!(section.index(), 6);
+        assert_eq!(section.index(), 7);
         assert_eq!(SettingsSection::ALL.last(), Some(&section));
     }
 }

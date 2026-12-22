@@ -27,7 +27,7 @@ use helmsmith_desktop_app::accessors::IntentsOf;
 use helmsmith_desktop_app::accessors::PluginsOf;
 use helmsmith_desktop_app::accessors::SecretsOf;
 use helmsmith_desktop_app::accessors::SignInsOf;
-use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::plugins_model::PluginsAction;
 use helmsmith_desktop_app::app::shell::ShellOptions;
 use helmsmith_desktop_app::app::shell_state::{
@@ -192,7 +192,8 @@ fn tabs_of(
     s: &ShellServices,
 ) -> (Vec<AgentId>, Option<AgentId>, Option<AgentId>) {
     s.tabs.read_with(cx, |tabs, _| {
-        (tabs.tabs().to_vec(), tabs.active_agent(), tabs.selected())
+        let agents = tabs.tabs().iter().map(|tab| tab.agent()).collect();
+        (agents, tabs.active_agent(), tabs.selected())
     })
 }
 
@@ -322,7 +323,7 @@ fn a_batch_of_the_tabs_alone_tells_the_shell_s_tabs(cx: &mut TestAppContext) {
         "a tab opened"
     );
     assert_eq!(
-        told_by(cx, &state, vec![Action::CloseTab(bea.id)]),
+        told_by(cx, &state, vec![Action::CloseTab(CenterTab::Chat(bea.id))]),
         ["chats", "facade", "tabs"],
         "a tab closed"
     );

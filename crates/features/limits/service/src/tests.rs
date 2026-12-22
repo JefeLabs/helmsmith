@@ -1144,7 +1144,7 @@ async fn the_sampler_shuts_down_while_a_disk_read_hangs() {
 }
 
 /// One of agy's Gemini models, given as the runtime's agy model.
-const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
+const GEMINI_MODEL: &str = "gemini-helium-medium";
 /// One of agy's Claude models.
 const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
 

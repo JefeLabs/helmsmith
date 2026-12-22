@@ -1529,7 +1529,7 @@ async fn an_untrusted_checkout_leaves_the_worktree_the_old_command_left() {
 
 /// A git program that is the one on `PATH` but says it is `version`
 /// and answers `hook …` with `hook_answer`, a shell command.
-fn fake_git(tmp: &Path, version: &str, hook_answer: &str) -> PathBuf {
+pub(super) fn fake_git(tmp: &Path, version: &str, hook_answer: &str) -> PathBuf {
     let path = tmp.join("fake-git");
     std::fs::write(
         &path,
@@ -1983,7 +1983,7 @@ fn clear(marks: &Path) {
 }
 
 /// An executable script at `path`.
-fn script(path: &Path, body: &str) {
+pub(super) fn script(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 }
@@ -3837,4 +3837,119 @@ async fn a_strict_read_of_the_hooks_says_why_it_refuses() {
             .err(),
         Some(HooksNotOff::Unreadable)
     );
+}
+
+/// A repository on `main` holding a file `a.rs`, a link `l` to it, a submodule entry `sub`,
+/// a folder `src/` and two files named `*.rs` and `a.rs`'s twin: the commit that holds them.
+fn repo_with_entries(tmp: &Path) -> (PathBuf, String) {
+    let repo = tmp.join("entries");
+    init_repo(&repo, "main");
+    std::fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(repo.join("*.rs"), "star\n").unwrap();
+    std::fs::create_dir(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/b.rs"), "b\n").unwrap();
+    std::os::unix::fs::symlink("a.rs", repo.join("l")).unwrap();
+    g(&repo, &["add", "a.rs", "*.rs", "src/b.rs", "l"]);
+    let head = g(&repo, &["rev-parse", "HEAD"]);
+    g(
+        &repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},sub"),
+        ],
+    );
+    g(&repo, &["commit", "-q", "-m", "entries"]);
+    let commit = g(&repo, &["rev-parse", "HEAD"]);
+    (repo, commit)
+}
+
+#[tokio::test]
+async fn entry_at_names_a_file_a_link_a_submodule_and_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, commit) = repo_with_entries(tmp.path());
+    let at = |path: &'static str| {
+        let (repo, commit) = (repo.clone(), commit.clone());
+        async move {
+            entry_at(&repo, &commit, path, &ContentGit::Trusted)
+                .await
+                .unwrap()
+        }
+    };
+    let file = at("a.rs").await.unwrap();
+    assert_eq!((file.kind, file.size), (TreeEntryKind::File, 10));
+    assert_eq!(file.id, g(&repo, &["rev-parse", &format!("{commit}:a.rs")]));
+    assert_eq!(at("l").await.unwrap().kind, TreeEntryKind::Link);
+    assert_eq!(at("sub").await.unwrap().kind, TreeEntryKind::Submodule);
+    assert_eq!(at("src").await.unwrap().kind, TreeEntryKind::Folder);
+    assert_eq!(at("src/b.rs").await.unwrap().kind, TreeEntryKind::File);
+    assert_eq!(at("missing.rs").await, None);
+    assert_eq!(at("src/missing.rs").await, None);
+}
+
+#[tokio::test]
+async fn entry_at_reads_a_path_literally() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, commit) = repo_with_entries(tmp.path());
+    let star = entry_at(&repo, &commit, "*.rs", &ContentGit::Trusted)
+        .await
+        .unwrap()
+        .unwrap();
+    let a = entry_at(&repo, &commit, "a.rs", &ContentGit::Trusted)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(star.size, 5);
+    assert_ne!(star.id, a.id);
+    // Pathspec magic names itself, and so nothing here.
+    let magic = entry_at(&repo, &commit, ":(glob)*.rs", &ContentGit::Trusted)
+        .await
+        .unwrap();
+    assert_eq!(magic, None);
+}
+
+#[tokio::test]
+async fn blob_at_is_cut_at_max_bytes() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("cut");
+    init_repo(&repo, "main");
+    std::fs::write(repo.join("ten.txt"), "0123456789").unwrap();
+    g(&repo, &["add", "ten.txt"]);
+    g(&repo, &["commit", "-q", "-m", "ten"]);
+    let id = g(&repo, &["rev-parse", "HEAD:ten.txt"]);
+    let read = blob_at(&repo, &id, 4, &ContentGit::Trusted).await.unwrap();
+    assert_eq!(read, b"0123");
+    let whole = blob_at(&repo, &id, 100, &ContentGit::Trusted)
+        .await
+        .unwrap();
+    assert_eq!(whole, b"0123456789");
+    assert!(matches!(
+        blob_at(&repo, "-p", 4, &ContentGit::Trusted).await,
+        Err(GitError::UnsafeArgument)
+    ));
+}
+
+#[tokio::test]
+async fn blob_at_runs_no_filter() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("filtered");
+    init_repo(&repo, "main");
+    let marker = tmp.path().join("marker");
+    std::fs::write(repo.join(".gitattributes"), "a.txt filter=mark\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    g(&repo, &["add", ".gitattributes", "a.txt"]);
+    g(&repo, &["commit", "-q", "-m", "filtered"]);
+    let smudge = format!("touch '{}'; cat", marker.display());
+    g(&repo, &["config", "filter.mark.smudge", &smudge]);
+    let id = g(&repo, &["rev-parse", "HEAD:a.txt"]);
+    let read = blob_at(&repo, &id, 100, &ContentGit::Trusted)
+        .await
+        .unwrap();
+    assert_eq!(read, b"a\n");
+    assert!(!marker.exists(), "the filter ran");
+    // The filter is real: a checkout of the file runs it.
+    std::fs::remove_file(repo.join("a.txt")).unwrap();
+    g(&repo, &["checkout", "--", "a.txt"]);
+    assert!(marker.exists(), "the filter never runs at all");
 }

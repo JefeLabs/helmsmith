@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use helmsmith_protocol::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
+use helmsmith_protocol::chat::{ChatFrame, LiveKind};
 use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
 
 use super::containers::is_container;
@@ -12,9 +13,9 @@ use crate::rows::messages::{MessageRows, NewMessage};
 use crate::rows::working_copies::{unit_of, WorkingCopyRows};
 use crate::turn_watch::{TurnOver, TurnStopping, STOPPED_BY_THE_FLOW};
 use crate::working_copies::turn_folders;
-use helmsmith_contracts::agent::{ProgramBinding, TurnCopies, TurnPlace};
+use helmsmith_contracts::agent::{PackMount, ProgramBinding, TurnCopies, TurnPacks, TurnPlace};
+use helmsmith_contracts::isolation::container::PACKS_INSIDE;
 use helmsmith_isolation_service::sandbox::{inside_clone, SandboxTurnEnd};
-use helmsmith_kernel::events::DeltaItem;
 use helmsmith_kernel::paths::write_turn_settings;
 use helmsmith_programs_service::{ProgramService, Unusable};
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
@@ -353,8 +354,9 @@ impl AgentService {
         Ok((agent, reservation))
     }
 
-    /// Records the user's message, with its mode (under `turn.once` when given), and
-    /// spawns its turn, given `turn.env`.
+    /// Records the user's message, with its mode, under `turn.once` when given or else
+    /// a new id, and spawns its turn, given `turn.env`. The id is made first, so the row
+    /// goes on the hub under its own turn.
     async fn start_turn(
         &self,
         id: AgentId,
@@ -369,10 +371,8 @@ impl AgentService {
             place,
             once,
         } = turn;
-        let appended = match once {
-            Some(message_id) => self.append_with_id(id, message_id, &text, mode).await,
-            None => self.append_as(id, Role::User, &text, Some(mode)).await,
-        };
+        let message_id = once.unwrap_or_else(MessageId::new);
+        let appended = self.append_with_id(id, message_id, &text, mode).await;
         let message = match appended {
             Ok(message) => message,
             Err(e) => {
@@ -490,16 +490,24 @@ impl AgentService {
         }
     }
 
+    /// Stores a row of `role` saying `text`, during the turn `turn`, and
+    /// publishes it on the bus and the hub.
     pub(super) async fn append(
         &self,
         id: AgentId,
+        turn: MessageId,
         role: Role,
         text: &str,
     ) -> Result<ChatMessage, ServiceError> {
-        self.append_as(id, role, text, None).await
+        let store = &self.inner.store;
+        self.store_new_row(id, Some(turn), || {
+            store.append_message_as(id, role, text, None)
+        })
+        .await
     }
 
-    /// As `append_as`, the user's message stored under `message_id`, and published.
+    /// The user's message stored under `message_id`, with its mode, and
+    /// published on the bus and on the hub under its own turn.
     async fn append_with_id(
         &self,
         id: AgentId,
@@ -507,34 +515,11 @@ impl AgentService {
         text: &str,
         mode: TurnMode,
     ) -> Result<ChatMessage, ServiceError> {
-        let message = self
-            .inner
-            .store
-            .append_message_with_id(id, message_id, Role::User, text, Some(mode))
-            .await?;
-        self.inner
-            .bus
-            .publish(EventKind::MessageAppended(message.clone()));
-        Ok(message)
-    }
-
-    /// As `append`, with the person's mode; `append` is this with `None`.
-    pub(super) async fn append_as(
-        &self,
-        id: AgentId,
-        role: Role,
-        text: &str,
-        mode: Option<TurnMode>,
-    ) -> Result<ChatMessage, ServiceError> {
-        let message = self
-            .inner
-            .store
-            .append_message_as(id, role, text, mode)
-            .await?;
-        self.inner
-            .bus
-            .publish(EventKind::MessageAppended(message.clone()));
-        Ok(message)
+        let store = &self.inner.store;
+        self.store_new_row(id, Some(message_id), || {
+            store.append_message_with_id(id, message_id, Role::User, text, Some(mode))
+        })
+        .await
     }
 
     /// Persists `state` and returns the updated agent, without publishing.
@@ -580,6 +565,8 @@ impl AgentService {
         (reservation, stopping): (Reservation, TurnStopping),
     ) {
         let masker = Arc::new(Masker::new(&env));
+        // Kept for the agent's file reads, in place of the one before.
+        self.inner.maskers.keep(id, Arc::clone(&masker));
         let key_turn = self.key_turn(program, mode, &env, &place);
         let mut watch = RunWatch::default();
         // Read before `place` moves into the turn: a container's or a
@@ -598,6 +585,11 @@ impl AgentService {
         };
         let mut parts = TurnParts::new();
         let stop = stopping.token.clone();
+        let started = ChatFrame::TurnStarted {
+            turn: message_id,
+            mode,
+        };
+        self.inner.deltas.publish(id, Some(message_id), started);
         let outcome = AssertUnwindSafe(self.drive_turn(
             id,
             message_id,
@@ -660,7 +652,8 @@ impl AgentService {
         };
         match self.persist_state(id, end.state()).await {
             Ok(agent) => {
-                reservation.release_with(EventKind::AgentUpdated(agent.clone()));
+                let ended = end.frame(message_id);
+                reservation.release_turn(EventKind::AgentUpdated(agent.clone()), message_id, ended);
                 self.tell_ended(&agent, message_id, over).await;
             }
             Err(e) => {
@@ -669,7 +662,7 @@ impl AgentService {
                     "could not record the end of a turn: {}",
                     masker.mask_for_log(&e.logged())
                 );
-                drop(reservation);
+                reservation.release_turn_ending(message_id, TurnEnd::Dead.frame(message_id));
             }
         }
         self.inner.deltas.prune(id);
@@ -886,7 +879,7 @@ impl AgentService {
         };
         tracing::debug!(agent_id = %id, mode = turn.mode.word(), "{said}");
         let kept = self
-            .append_notice(id, fence, line, NoticeSeverity::Warning, "sign_in")
+            .append_notice(id, Some(fence), line, NoticeSeverity::Warning, "sign_in")
             .await;
         if let Err(e) = kept {
             tracing::error!(
@@ -908,7 +901,7 @@ impl AgentService {
     async fn turn_folders_of(
         &self,
         agent: &Agent,
-        place: &TurnPlace,
+        (place, mode): (&TurnPlace, TurnMode),
         fence: MessageId,
     ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
         if let Some(copies) = sandbox_set_copies(agent, place).await {
@@ -921,7 +914,9 @@ impl AgentService {
             None
         };
         let (cwd, _) = turn_folders(agent, start.as_deref());
-        let copies = self.turn_copies(agent, &fence, start.as_deref()).await?;
+        let copies = self
+            .turn_copies(agent, &fence, start.as_deref(), mode)
+            .await?;
         Ok(copies.map(|copies| (cwd, copies)))
     }
 
@@ -934,12 +929,14 @@ impl AgentService {
     /// turn's links are made from the set's folder. For a Claude Code agent alone, the other
     /// copies' deny rules, but META's, are gathered ([`gather_deny`]) into a file of the
     /// turn's own; a file that cannot be written is the inner error, so the program never runs
-    /// without the rules gathered for it.
+    /// without the rules gathered for it. An Ask or a Plan turn's file also turns every hook
+    /// off, as its line's own `--settings` would.
     async fn turn_copies(
         &self,
         agent: &Agent,
         fence: &MessageId,
         start: Option<&str>,
+        mode: TurnMode,
     ) -> Result<Result<TurnCopies, SettingsUnwritten>, ServiceError> {
         let Some(start) = start else {
             return Ok(Ok(TurnCopies::default()));
@@ -969,7 +966,7 @@ impl AgentService {
             return Ok(Ok(copies));
         }
         let dir = self.inner.paths.turn_settings_dir();
-        match write_turn_settings(&dir, &gathered.deny) {
+        match write_turn_settings(&dir, &gathered.deny, mode != TurnMode::Agent) {
             Ok(file) => {
                 copies.settings_file = Some(file.path().to_owned());
                 copies.keep = Some(Arc::new(file));
@@ -1037,8 +1034,14 @@ impl AgentService {
                 continue;
             };
             let sentence = line.replace("{name}", &other.name);
-            self.append_notice(id, fence, &sentence, NoticeSeverity::Warning, "settings")
-                .await?;
+            self.append_notice(
+                id,
+                Some(fence),
+                &sentence,
+                NoticeSeverity::Warning,
+                "settings",
+            )
+            .await?;
         }
         log_deny_rules(id, gathered);
         tracing::debug!(
@@ -1049,6 +1052,59 @@ impl AgentService {
             "deny rules gathered"
         );
         Ok(())
+    }
+
+    /// The skill packs a turn is given: none for a program other than Claude
+    /// Code, with no skill packs service, for an Ask turn (its tools only
+    /// read, so a pack would bring it nothing but its hooks), or in a sandbox
+    /// (its program's version is not known); on the host, each pack the
+    /// service gives (each a folder now, with no link in its path), in order;
+    /// a Plan turn only those that declare no MCP or LSP server, which it
+    /// could start though the turn promises to change nothing. In a container,
+    /// each such folder is mounted at `PACKS_INSIDE/<pack>` and the program
+    /// is pointed at that path; a folder whose path holds `:` or is not
+    /// UTF-8 cannot be a volume's, and is left out.
+    pub(crate) async fn turn_packs(
+        &self,
+        program: AgentProgram,
+        place: &TurnPlace,
+        mode: TurnMode,
+    ) -> TurnPacks {
+        if program != AgentProgram::ClaudeCode || mode == TurnMode::Ask {
+            return TurnPacks::default();
+        }
+        let Some(service) = self.skill_packs() else {
+            return TurnPacks::default();
+        };
+        let in_container = match place {
+            TurnPlace::Host => false,
+            TurnPlace::Container(_) => true,
+            TurnPlace::Sandboxed(_) => return TurnPacks::default(),
+        };
+        let mut packs = TurnPacks::default();
+        // Each a folder now, with no link from `skill-packs` down.
+        for pack in service.turn_packs() {
+            if mode == TurnMode::Plan && pack.declares_servers {
+                continue;
+            }
+            if !in_container {
+                packs.plugin_dirs.push(pack.folder);
+                packs.names.push(pack.pack);
+                continue;
+            }
+            if pack.folder.to_str().is_none_or(|path| path.contains(':')) {
+                tracing::warn!("a pack folder could not be mounted");
+                continue;
+            }
+            let inside = Path::new(PACKS_INSIDE).join(&pack.pack);
+            packs.plugin_dirs.push(inside.clone());
+            packs.names.push(pack.pack);
+            packs.mounts.push(PackMount {
+                host: pack.folder,
+                inside,
+            });
+        }
+        packs
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1103,7 +1159,10 @@ impl AgentService {
             // A failure that is the model's own holds no program.
             watch.own_model();
         }
-        let (cwd, copies) = match self.turn_folders_of(&agent, &place, message_id).await? {
+        let (cwd, copies) = match self
+            .turn_folders_of(&agent, (&place, mode), message_id)
+            .await?
+        {
             Ok(folders) => folders,
             // As a program that could not be started ends its turn.
             Err(SettingsUnwritten) => {
@@ -1112,6 +1171,7 @@ impl AgentService {
                     .await;
             }
         };
+        let packs = self.turn_packs(agent.program, &place, mode).await;
         let request = TurnRequest {
             program: agent.program,
             prompt,
@@ -1124,6 +1184,7 @@ impl AgentService {
             place,
             mode,
             copies,
+            packs,
         };
         // Everything that reads the turn's events reads them masked: the loop
         // below, and `wait_for_exit` after the turn's end.
@@ -1203,11 +1264,18 @@ impl AgentService {
                         self.store_thought(id, fence, parts).await?;
                     }
                     if let Some(pushed) = reply.push(&text) {
-                        let item = DeltaItem::Text {
+                        if pushed.started {
+                            let started = ChatFrame::PartStarted {
+                                id: pushed.id,
+                                kind: LiveKind::Text,
+                            };
+                            self.inner.deltas.publish(id, Some(fence), started);
+                        }
+                        let delta = ChatFrame::PartDelta {
                             id: pushed.id,
                             text: pushed.text,
                         };
-                        self.inner.deltas.publish(id, fence, item);
+                        self.inner.deltas.publish(id, Some(fence), delta);
                     }
                 }
                 HarnessEvent::ToolUse { name, summary } => {
@@ -1219,7 +1287,7 @@ impl AgentService {
                     } else {
                         format!("{name}: {summary}")
                     };
-                    self.append(id, Role::Tool, &text).await?;
+                    self.append(id, fence, Role::Tool, &text).await?;
                 }
                 HarnessEvent::TurnCompleted {
                     session_id,
@@ -1243,7 +1311,7 @@ impl AgentService {
                     // streamed already; it is only used when nothing did.
                     if !reply.taken_any {
                         if let Some(text) = result_text.filter(|t| !t.trim().is_empty()) {
-                            self.append(id, Role::Assistant, &text).await?;
+                            self.append(id, fence, Role::Assistant, &text).await?;
                         }
                     }
                     // The reply is complete, but a process that then fails still failed.
@@ -1338,8 +1406,9 @@ impl AgentService {
         Ok(())
     }
 
-    /// Stores `reply` as an assistant text row under its id, publishes it,
-    /// and ends it on the stream of the turn fenced by `fence`.
+    /// Stores `reply` as an assistant text row under its id, and publishes
+    /// it on the bus and on the hub of the turn fenced by `fence`, where the
+    /// row ends the live text of its id.
     async fn insert_reply(
         &self,
         id: AgentId,
@@ -1354,11 +1423,9 @@ impl AgentService {
             part: None,
             open: false,
         };
-        let message = self.inner.store.insert_message(id, new).await?;
-        self.inner.bus.publish(EventKind::MessageAppended(message));
-        self.inner
-            .deltas
-            .publish(id, fence, DeltaItem::Ended { id: reply.id });
+        let store = &self.inner.store;
+        self.store_new_row(id, Some(fence), || store.insert_message(id, new))
+            .await?;
         Ok(())
     }
 
@@ -1378,8 +1445,13 @@ impl AgentService {
         if let Some(partial) = partial {
             self.insert_reply(id, fence, partial).await?;
         }
-        self.append(id, Role::Assistant, &format!("{FAILURE_PREFIX}{reason}"))
-            .await?;
+        self.append(
+            id,
+            fence,
+            Role::Assistant,
+            &format!("{FAILURE_PREFIX}{reason}"),
+        )
+        .await?;
         Ok(TurnEnd::Dead)
     }
 
@@ -1397,8 +1469,14 @@ impl AgentService {
         if let Some(partial) = partial {
             self.insert_reply(id, fence, partial).await?;
         }
-        self.append_notice(id, fence, STOPPED_BY_THE_FLOW, NoticeSeverity::Info, "flow")
-            .await?;
+        self.append_notice(
+            id,
+            Some(fence),
+            STOPPED_BY_THE_FLOW,
+            NoticeSeverity::Info,
+            "flow",
+        )
+        .await?;
         Ok(TurnEnd::Stopped)
     }
 

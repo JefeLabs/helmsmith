@@ -19,6 +19,7 @@ pub mod plugins;
 pub mod programs;
 pub mod secrets;
 pub mod sign_ins;
+pub mod skill_packs;
 pub mod terminals;
 
 use std::fmt;
@@ -40,6 +41,8 @@ pub use events::EventStream;
 pub use feedback::FeedbackFile;
 pub use live::LIVE_SILENCE;
 pub use monitors::{AlertFilter, AlertStates, ShapeQuery};
+#[cfg(any(test, feature = "test-support"))]
+pub use terminals::{SentFrame, SentFrames};
 pub use terminals::{
     TerminalEvent, TerminalInput, TerminalOutput, TerminalSocket, TERMINAL_SILENCE,
 };

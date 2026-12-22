@@ -1543,6 +1543,11 @@ fn each_plan_window_names_its_program() {
         window_title(AgentProgram::Agy, "claude_and_gpt_models.weekly"),
         "agy, Claude and gpt models, weekly"
     );
+    // A group or window agy has not printed before reads in its own words.
+    assert_eq!(
+        window_title(AgentProgram::Agy, "premium_models.daily_quota"),
+        "agy, Premium models, daily quota"
+    );
     assert!(
         texts(now_lines(&example(), &Limits::default(), now(), &zone()))
             .iter()

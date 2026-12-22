@@ -2259,7 +2259,7 @@ fn a_model_list_or_effort_list_out_of_bounds_is_refused() {
 #[test]
 fn a_model_name_is_letters_digits_and_a_few_marks() {
     for ok in [
-        "gemini-3.8-flash-medium",
+        "gemini-helium-medium",
         "claude-sonnet-5-5[1m]",
         "gpt-5.1-codex",
         "models/x@2:y_z",

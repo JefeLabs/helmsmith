@@ -14,9 +14,9 @@ use gpui_kit::{
 };
 
 use helmsmith_center_host::PixelRect;
-use helmsmith_protocol::ids::AgentId;
 
-use crate::registry::{CenterTabsFactory, Registry, TabKindInfo};
+use crate::model::CenterTab;
+use crate::registry::{CenterTabsFactory, DocumentTabs, Registry, TabKindInfo, TerminalTabs};
 use crate::shell_state::{report_center_bounds, ConnectionEvent, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
@@ -115,7 +115,17 @@ impl CenterPanel {
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
         ]);
         let focus = cx.focus_handle();
-        let tabs = TabsArea::new(&services, focus.clone(), tabs, window, cx);
+        let documents = registry.document_tabs_of();
+        let terminals = registry.terminal_tabs_of();
+        let tabs = TabsArea::new(
+            &services,
+            focus.clone(),
+            tabs,
+            documents,
+            terminals,
+            window,
+            cx,
+        );
         let mut this = Self {
             services,
             focus,
@@ -152,7 +162,7 @@ impl CenterPanel {
     /// The open tabs in the order they are drawn, the order Ctrl-Tab steps through: each
     /// group's strip, left to right, the groups depth first (left before right, top before
     /// bottom).
-    pub(crate) fn tab_order(&self, cx: &App) -> Vec<AgentId> {
+    pub(crate) fn tab_order(&self, cx: &App) -> Vec<CenterTab> {
         self.tabs.tab_order(cx)
     }
 
@@ -161,9 +171,19 @@ impl CenterPanel {
         &mut self.tabs
     }
 
-    /// The view of `agent`'s open tab.
-    pub fn tab_view(&self, agent: AgentId) -> Option<AnyView> {
-        self.tabs.panel(agent).map(|tab| tab.panel.view())
+    /// Where the maker of document tabs is kept, as the registry gave it.
+    pub fn document_tabs(&self) -> DocumentTabs {
+        self.tabs.documents()
+    }
+
+    /// Where the terminal tabs are kept, as the registry gave it.
+    pub fn terminal_tabs(&self) -> TerminalTabs {
+        self.tabs.terminals()
+    }
+
+    /// The view of open tab `tab`.
+    pub fn tab_view(&self, tab: impl Into<CenterTab>) -> Option<AnyView> {
+        self.tabs.panel(tab.into()).map(|pane| pane.panel.view())
     }
 
     /// The tabs' area's place with no tab open: the agents toggle where a strip would be and

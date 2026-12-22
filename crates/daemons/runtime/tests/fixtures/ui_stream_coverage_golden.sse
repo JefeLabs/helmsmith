@@ -1,0 +1,42 @@
+data: {"type":"start","messageId":"msg_coverage"}
+
+data: {"type":"start-step"}
+
+data: {"type":"text-start","id":"m1"}
+
+data: {"type":"text-delta","id":"m1","delta":"Let me look."}
+
+data: {"type":"text-end","id":"m1"}
+
+data: {"type":"reasoning-start","id":"m2"}
+
+data: {"type":"reasoning-delta","id":"m2","delta":"Reading the tests first."}
+
+data: {"type":"reasoning-end","id":"m2"}
+
+data: {"type":"data-part","id":"m3","data":{"seq":4,"rev":0,"kind":"tool_call","part":{"_meta":{"more":false,"tool":"Bash"},"content":[{"content":{"text":"test result: ok. 12 passed","type":"text"},"type":"content"}],"kind":"execute","locations":[],"rawInput":{"command":"cargo test"},"status":"completed","title":"cargo test","toolCallId":"toolu_01"}}}
+
+data: {"type":"data-part","id":"m4","data":{"seq":5,"rev":0,"kind":"plan","part":{"_meta":{"more":false},"content":"# Plan\n\n1. Run the tests.\n","path":null,"planId":"toolu_02","type":"markdown"}}}
+
+data: {"type":"data-part","id":"m5","data":{"seq":6,"rev":0,"kind":"todo","part":{"_meta":{"counts":{"all":1,"done":1,"inProgress":0},"more":false},"entries":[{"_meta":{"taskId":"1"},"content":"Run the tests","priority":"medium","status":"completed"}]}}}
+
+data: {"type":"data-part","id":"m6","data":{"seq":7,"rev":0,"kind":"artifact","part":{"_meta":{"more":false,"relativePath":"report.md"},"mimeType":"text/markdown","name":"report.md","size":12,"type":"resource_link","uri":"file:///path/to/repo/report.md"}}}
+
+data: {"type":"data-part","id":"m7","data":{"seq":8,"rev":0,"kind":"notice","part":{"_meta":{"more":false,"source":"sandbox"},"severity":"info","title":"The branch is behind."}}}
+
+data: {"type":"data-part","id":"m8","data":{"seq":9,"rev":0,"kind":"approval","part":{"_meta":{"more":false},"state":"waiting","subject":{"id":"77777777-7777-4777-8777-777777770001","planDigest":"sha256:ab12","type":"action_run"},"summary":"Merges the branch into main.","title":"Merge octo/alpha#12"}}}
+
+data: {"type":"data-part","id":"m9","data":{"seq":10,"rev":0,"kind":"ask","part":{"_meta":{"more":false},"question":"Which branch?","state":"waiting"}}}
+
+data: {"type":"data-part","id":"m10","data":{"seq":11,"rev":0,"kind":"step","part":{"_meta":{"more":false},"attempt":1,"kind":"agent","runId":"77777777-7777-4777-8777-777777770002","state":"running","step":"review"}}}
+
+data: {"type":"data-part","id":"m11","data":{"seq":12,"rev":0,"kind":"task","part":{"_meta":{"more":false},"intentId":"77777777-7777-4777-8777-777777770003","state":"queued","title":"Add the export button"}}}
+
+data: {"type":"data-part","id":"m12","data":{"seq":13,"rev":0,"kind":"unknown","part":"A chart"}}
+
+data: {"type":"finish-step"}
+
+data: {"type":"finish"}
+
+data: [DONE]
+

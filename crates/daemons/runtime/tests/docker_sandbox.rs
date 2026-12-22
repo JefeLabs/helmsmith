@@ -3959,6 +3959,7 @@ async fn docker_sandboxes_leaves_a_refused_option_to_the_program() {
         place: TurnPlace::Sandboxed(Arc::new(run)),
         mode: TurnMode::Ask,
         copies: TurnCopies::default(),
+        packs: helmsmith_contracts::agent::TurnPacks::default(),
     };
     // The kit runs the word `claude` inside: no version of it is read.
     let harness = ClaudeCodeHarness::new(PathBuf::from("claude"));

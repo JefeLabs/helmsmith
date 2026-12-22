@@ -62,15 +62,16 @@ use gpui_kit::component::dock::{
     panel_handle, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin,
     DockToggleEvent, PanelId,
 };
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
     FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
-    ParentElement as _, Pixels, Render, Styled as _, Subscription, Task, TestSupportExt as _,
-    WeakEntity, WeakFocusHandle, Window,
+    OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
+    TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
-use helmsmith_center_host::CenterTabHost;
+use helmsmith_center_host::{CenterTabHost, TabId};
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
@@ -87,7 +88,7 @@ use crate::layout_store::{
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
 use crate::link::{DaemonLink, LinkConfig};
-use crate::model::{Action, ShellModel};
+use crate::model::{Action, CenterTab, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
 use crate::registry::{
@@ -98,7 +99,7 @@ use crate::settings::AppSettingsStore;
 use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, RightView,
-    ShellDispatcher, ShellServices, ShellState, TabsEvent,
+    ShellDispatcher, ShellServices, ShellState, SkillPacksChosen, SkillPacksElsewhere, TabsEvent,
 };
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
@@ -275,12 +276,45 @@ pub fn init(cx: &mut App) {
 /// then, after a separator, the text size) and Window (Close Tab, enabled
 /// only while a tab is active: the shell handles [`CloseActiveTab`] only
 /// then). Set once with `App::set_menus`; each item shows its key binding.
+/// A press or the keyboard going into a page is seen by the page alone: the tab host tells
+/// it, and the shell makes that page's tab the active one ([`Shell::page_activated`]). Told
+/// through a channel, so the host's hook holds no shell; the task ends with the shell.
+fn follow_page_activations(services: &ShellServices, cx: &mut Context<Shell>) {
+    let (activated, mut pages) = futures::channel::mpsc::unbounded();
+    services.tabs.update(cx, |tabs, _| {
+        tabs.on_page_activated(Box::new(move |id| {
+            let _ = activated.unbounded_send(id);
+        }));
+    });
+    cx.spawn(async move |this, cx| {
+        while let Some(id) = futures::StreamExt::next(&mut pages).await {
+            if this
+                .update(cx, |shell, cx| shell.page_activated(id, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(WINDOW_TITLE).items([
             MenuItem::action("Workspaces…", crate::app_root::ShowWorkspaces),
             MenuItem::separator(),
             MenuItem::action(format!("Quit {}", WINDOW_TITLE), Quit),
+        ]),
+        // The text commands, for a page or a field with the keyboard.
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Agents Pane", ToggleAgentsPane),
@@ -402,6 +436,13 @@ pub struct ShellOptions {
     /// root hands it in so that the isolation kept with this shell's runtime
     /// is forgotten ([`IsolationChosen`]). `None`: nothing is told.
     pub isolation_chosen: Option<IsolationChosen>,
+    /// Called when this shell's Settings chooses the skill packs; the app
+    /// root hands it in to keep, save and push the list
+    /// ([`SkillPacksChosen`]). `None`: nothing is told.
+    pub skill_packs_chosen: Option<SkillPacksChosen>,
+    /// Reads what Settings say of the Workspace's runtimes not shown
+    /// ([`SkillPacksElsewhere`]). `None`: nothing.
+    pub skill_packs_elsewhere: Option<SkillPacksElsewhere>,
     /// What the app registers its features with ([`Features`]).
     pub features: Option<Features>,
     /// What the shell is given for its features, by type: the commands that
@@ -535,6 +576,8 @@ impl Shell {
             persistence,
             engine,
             isolation_chosen,
+            skill_packs_chosen,
+            skill_packs_elsewhere,
             features,
             given,
         } = options;
@@ -637,6 +680,12 @@ impl Shell {
             if let Some(hook) = isolation_chosen {
                 conn.set_isolation_chosen(hook);
             }
+            if let Some(hook) = skill_packs_chosen {
+                conn.set_skill_packs_chosen(hook);
+            }
+            if let Some(hook) = skill_packs_elsewhere {
+                conn.set_skill_packs_elsewhere(hook);
+            }
             if let Some(clock) = clock {
                 conn.set_clock(clock);
             }
@@ -666,6 +715,7 @@ impl Shell {
             );
             tabs.attach_tab_host(&*window, cx);
         });
+        follow_page_activations(&services, cx);
 
         let appearance = services.appearance.clone();
         let right_surface: SurfaceOf = Rc::new(move |cx| {
@@ -736,7 +786,8 @@ impl Shell {
         let bottom_pane = cx.new(|_| BottomPane::new(bottom_tool));
         let watches = registry.make_watches(cx);
         let bottom_views = made_bottom_views(&registry, window, cx);
-        for tool in AgentTool::ALL {
+        // A tool that opens a center tab has no pane in the dock.
+        for tool in docked_tools() {
             made_dock_pane(
                 &registry,
                 RailEntry::Agent(tool).pane(),
@@ -748,7 +799,7 @@ impl Shell {
         let mut right_panels = vec![(RailEntry::Settings, PanelId::from(settings.entity_id()))];
         let registered = [RailEntry::Feedback, RailEntry::Intents]
             .into_iter()
-            .chain(AgentTool::ALL.map(RailEntry::Agent))
+            .chain(docked_tools().map(RailEntry::Agent))
             .filter_map(|entry| {
                 let pane = dock_pane_of(&dock_panes, entry.pane())?;
                 Some((entry, pane.panel.panel_id(cx)))
@@ -759,7 +810,7 @@ impl Shell {
         let shown = panel_of(&right_panels, services.chrome.read(cx).right_entry());
         let in_right_dock = [RailEntry::Feedback.pane(), RailEntry::Intents.pane()]
             .into_iter()
-            .chain(AgentTool::ALL.map(|tool| RailEntry::Agent(tool).pane()))
+            .chain(docked_tools().map(|tool| RailEntry::Agent(tool).pane()))
             .filter_map(|id| dock_pane_of(&dock_panes, id).map(|pane| pane.panel.clone()))
             .collect::<Vec<_>>();
         let tool_in_dock = dock_pane_of(&dock_panes, TOOL_PANE).map(|pane| pane.panel.clone());
@@ -1227,11 +1278,37 @@ impl Shell {
     /// pane that held the focus gives it back to where it was before the
     /// pane took it, or to the shell when that is no longer drawn.
     pub fn select_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
+        if let RailEntry::Agent(tool) = entry {
+            if tool.opens_a_tab() {
+                self.open_terminal_tab(cx);
+                return;
+            }
+        }
         if self.rail_active(cx) == Some(entry) {
             self.close_rail_entry(entry, window, cx);
         } else {
             self.show_rail_entry(entry, window, cx);
         }
+    }
+
+    /// The rail's Terminal: the active agent's open terminal tab with the lowest slot is made
+    /// the active tab, else its first is opened. The dock is left as it is.
+    fn open_terminal_tab(&mut self, cx: &mut App) {
+        let tabs = self.services.tabs.read(cx);
+        let Some(agent) = tabs.active_agent() else {
+            return;
+        };
+        let slot = tabs
+            .tabs_of(agent)
+            .into_iter()
+            .filter_map(|tab| match tab {
+                CenterTab::Terminal { slot, .. } => Some(slot),
+                CenterTab::Chat(_) | CenterTab::Document { .. } => None,
+            })
+            .min()
+            .unwrap_or(0);
+        tracing::debug!(%agent, slot, "the rail opens a terminal tab");
+        ShellDispatcher::dispatch(&self.services, Action::OpenTerminal { agent, slot }, cx);
     }
 
     /// Closes the dock `entry` is shown in, while it is on screen; otherwise does nothing,
@@ -1763,11 +1840,25 @@ impl Shell {
             .update(cx, |chrome, cx| chrome.set_left_expanded_width(width, cx));
     }
 
-    fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.tabs.read(cx).active_agent() else {
+    /// The page of the tab the host knows by `id` took the pointer or the keyboard: its tab
+    /// becomes the active one, and its group the group last used.
+    fn page_activated(&mut self, id: TabId, cx: &mut Context<Self>) {
+        tracing::debug!(tab = id.0, "the shell was told a page was activated");
+        let tabs = self.services.tabs.read(cx);
+        let Some(tab) = tabs.tab_for(id) else {
             return;
         };
-        tracing::debug!(source = "shortcut", agent = %active, "close tab");
+        if tabs.active_tab() != Some(tab) {
+            tracing::debug!(tab = id.0, "a page made its tab the active one");
+            crate::views::tabs_area::activate(&self.services, tab, cx);
+        }
+    }
+
+    fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.services.tabs.read(cx).active_tab() else {
+            return;
+        };
+        tracing::debug!(source = "shortcut", agent = %active.agent(), "close tab");
         ShellDispatcher::dispatch(&self.services, Action::CloseTab(active), cx);
     }
 
@@ -1793,7 +1884,7 @@ impl Shell {
                 drawn.as_slice()
             };
             let at = open
-                .active_agent()
+                .active_tab()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));
             match (tabs.len(), at) {
                 (0, _) => None,
@@ -1803,8 +1894,8 @@ impl Shell {
             }
         };
         if let Some(next) = next {
-            tracing::debug!(source = "shortcut", agent = %next, "switch tab");
-            ShellDispatcher::dispatch(&self.services, Action::OpenTab(next), cx);
+            tracing::debug!(source = "shortcut", agent = %next.agent(), "switch tab");
+            crate::views::tabs_area::activate(&self.services, next, cx);
         }
     }
 
@@ -2047,6 +2138,14 @@ fn check_callbacks(registry: &Registry) {
         tracing::error!(watch = id.0, "a watch or its news not registered");
         debug_assert!(false, "a watch or its news not registered: {}", id.0);
     }
+}
+
+/// The agent's tools that live in the right dock, in the rail's order: every tool but those
+/// that open a center tab.
+fn docked_tools() -> impl Iterator<Item = AgentTool> {
+    AgentTool::ALL
+        .into_iter()
+        .filter(|tool| !tool.opens_a_tab())
 }
 
 /// The right-dock rail entry that opens the pane `pane`; a pane no entry

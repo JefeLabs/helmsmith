@@ -74,9 +74,11 @@ use crate::app::shell_state::plugins::{
 };
 use crate::app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use crate::app::shell_state::sign_ins::action_taker as sign_ins_actions;
+use crate::app::shell_state::skill_packs::{action_taker as skill_packs_actions, SkillPacksOf};
 use crate::app::shell_state::{
     Given, IntentsState, ShellServices, StateParts, WorkspaceAgentsState,
 };
+use crate::app::terminals::{terminal_tabs_info, TerminalCommandsOf as _, TerminalPanel};
 use crate::app::tools_vm::{placement, Placement};
 use crate::app::view_models::SettingsSection;
 use crate::app::views::action_runs_watch::ActionRunsWatch;
@@ -91,6 +93,7 @@ use crate::app::views::alerts_watch::AlertsWatch;
 use crate::app::views::center::CenterPanel;
 use crate::app::views::changes::ChangesView;
 use crate::app::views::chat_panel::{chat_agent_in, ChatPanel};
+use crate::app::views::document_panel::DocumentPanel;
 use crate::app::views::feedback::idea_actions::fill_intents_pane as fill_idea_actions;
 use crate::app::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::app::views::hosts_watch::HostsWatch;
@@ -108,6 +111,7 @@ use crate::app::views::rail::AgentToolButton;
 use crate::app::views::rail::RailEntry as RightDockEntry;
 use crate::app::views::record_clone::fill_record_pane as fill_record_clone;
 use crate::app::views::record_pane::{RecordPaneReads, RecordPanel};
+use crate::app::views::settings::skill_packs::SkillPacksSection;
 use crate::app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
     DefaultsGroup, DefaultsGroups, DefaultsReads, IsolationGroup, LimitsSection,
@@ -144,6 +148,10 @@ pub fn connect_reads() -> ConnectReads {
         .with_overview(Known::Secrets, crate::app::link::secrets::connect_reads())
         .with_overview(Known::SignIns, crate::app::link::sign_ins::connect_reads())
         .with_overview(Known::Programs, crate::app::link::programs::connect_reads())
+        .with_overview(
+            Known::SkillPacks,
+            crate::app::link::skill_packs::connect_reads(),
+        )
 }
 use crate::app::shell_state::agents::AgentsOf;
 use crate::app::shell_state::chats::ChatsOf;
@@ -164,11 +172,12 @@ pub type FeatureInit = fn(&mut App);
 
 /// Each feature's own setup of the app, by the feature's name, in the order
 /// [`init`] runs them.
-pub const FEATURE_INITS: [(&str, FeatureInit); 4] = [
+pub const FEATURE_INITS: [(&str, FeatureInit); 5] = [
     ("agents", crate::app::views::agents::init),
     ("settings", crate::app::views::settings::init),
     ("intents", crate::app::views::intents::init),
     ("feedback", crate::app::views::feedback::init),
+    ("terminals", crate::app::terminals::init),
 ];
 
 /// Sets the app up for the features, each in turn: the shell's own
@@ -181,7 +190,7 @@ pub fn init(cx: &mut App) {
 
 /// Registers the center's tabs: an agent's chat, saved under its name and
 /// brought back by the agent its saved info names, and the agents' bar the
-/// chats share, made with the tabs' area. The shell calls it before it
+/// chats share, made with the tabs' area; and a document's panel. The shell calls it before it
 /// makes its center.
 pub fn register_center(registry: &mut Registry, services: &ShellServices) {
     // The center's tabs follow the agents, and come back after their first
@@ -217,6 +226,54 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
             }
         }),
     );
+    let s = services.clone();
+    registry.document_tabs(Box::new(move |agent, id, document, window, cx| {
+        let services = s.clone();
+        let panel = cx.new(|cx| DocumentPanel::new(agent, id, document, services, window, cx));
+        TabPane::new(panel, Box::new(|_| {}))
+    }));
+    let s = services.clone();
+    registry.terminal_tabs(
+        terminal_tabs_info(),
+        Box::new(move |agent, slot, saved, window, cx| {
+            let services = s.clone();
+            let panel =
+                cx.new(|cx| TerminalPanel::new(agent, slot, saved, services.clone(), window, cx));
+            let closed = panel.downgrade();
+            TabPane::new(
+                panel,
+                Box::new(move |cx| close_terminal(&services, &closed, cx)),
+            )
+        }),
+    );
+}
+
+/// The tab of a terminal closed: the daemon is asked to end the terminal it had, and its
+/// answer is dropped. A close that fails leaves the daemon's own wait to end it.
+fn close_terminal(services: &ShellServices, panel: &WeakEntity<TerminalPanel>, cx: &mut App) {
+    let Some(panel) = panel.upgrade() else {
+        return;
+    };
+    let (agent, terminal) = {
+        let panel = panel.read(cx);
+        (panel.agent(), panel.view().read(cx).terminal())
+    };
+    let Some(terminal) = terminal else {
+        return;
+    };
+    let closing = services
+        .connection
+        .read(cx)
+        .terminal_commands()
+        .map(|commands| commands.close(agent, terminal));
+    if let Some(closing) = closing {
+        cx.spawn(async move |_| {
+            if let Err(error) = closing.await {
+                tracing::warn!(%agent, error = %error.logged(), "a terminal could not be closed");
+            }
+        })
+        .detach();
+    }
 }
 
 /// Makes each feature's state of a shell's state, in today's order: the
@@ -233,6 +290,7 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     crate::app::shell_state::operations::host(parts, cx);
     crate::app::shell_state::secrets::provide(parts, cx);
     crate::app::shell_state::sign_ins::provide(parts, cx);
+    crate::app::shell_state::skill_packs::provide(parts, cx);
     crate::app::shell_state::hosts::provide(parts, cx);
     crate::app::shell_state::chats::provide(parts, cx);
 }
@@ -293,6 +351,7 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     registry.on_shell_actions(intents_actions(&services.intents()));
     registry.on_shell_actions(secrets_actions(&services.secrets()));
     registry.on_shell_actions(sign_ins_actions(&services.sign_ins()));
+    registry.on_shell_actions(skill_packs_actions(&services.skill_packs()));
     registry.on_shell_actions(hosts_actions(&services.hosts()));
     registry.on_batch(plugins_batch(&services.plugins()));
     registry.on_batch(hosts_batch(&services.hosts(), &services.plugins()));
@@ -711,10 +770,11 @@ fn register_panes(registry: &mut Registry, services: &ShellServices) {
 
 /// The features' parts of a runtime's info area besides the limits', in
 /// their order: the programs' lines, then the sign-ins' hold.
-pub fn runtime_info_parts() -> [RuntimeInfoPart; 2] {
+pub fn runtime_info_parts() -> [RuntimeInfoPart; 3] {
     [
         programs_vm::runtime_info_part,
         sign_ins_vm::runtime_info_part,
+        crate::app::skill_packs_vm::runtime_info_part,
     ]
 }
 
@@ -969,6 +1029,11 @@ fn register_settings(
         &reads,
         &coordinator,
         settings,
+    ));
+    let s = services.clone();
+    registry.settings_section(settings_entry(
+        SettingsSection::SkillPacks,
+        move |window, cx| SectionView::new(cx.new(|cx| SkillPacksSection::new(&s, window, cx))),
     ));
     let s = services.clone();
     registry.settings_section(settings_entry(

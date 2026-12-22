@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# A daemon refusal's code, read where a document read failed.
+helmsmith-client.workspace = true
 helmsmith-desktop-model.workspace = true
 helmsmith-plugins-model.workspace = true
 helmsmith-programs-model.workspace = true

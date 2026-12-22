@@ -5,7 +5,7 @@
 mod sign_ins_fixture;
 
 use chrono::{DateTime, Utc};
-use helmsmith_desktop_app::app::model::{Action, Connection, Effect, ShellModel};
+use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, Effect, ShellModel};
 use helmsmith_protocol::agent::{
     Agent, AgentProgram, AgentState, Effort, Isolation, Repo, SourceControl,
 };
@@ -146,12 +146,15 @@ fn snapshot_drops_vanished_agents_and_tabs() {
     m.apply(Action::OpenTab(b.id));
     let fx = m.apply(snapshot(vec![a.clone()], 5));
     assert_eq!(names(&m), ["A"]);
-    assert_eq!(m.tabs(), [a.id]);
-    assert_eq!(m.active_tab(), Some(a.id));
+    assert_eq!(m.tabs(), [CenterTab::Chat(a.id)]);
+    assert_eq!(m.active_tab(), Some(CenterTab::Chat(a.id)));
     assert_eq!(m.selected(), None);
     assert_eq!(
         fx,
-        [Effect::CloseCenterTab(b.id), Effect::FocusCenterTab(a.id)]
+        [
+            Effect::CloseCenterTab(CenterTab::Chat(b.id)),
+            Effect::FocusCenterTab(CenterTab::Chat(a.id))
+        ]
     );
 }
 
@@ -161,7 +164,7 @@ fn snapshot_closing_every_tab_clears_active() {
     let mut m = with(&[&a]);
     m.apply(Action::OpenTab(a.id));
     let fx = m.apply(snapshot(vec![], 5));
-    assert_eq!(fx, [Effect::CloseCenterTab(a.id)]);
+    assert_eq!(fx, [Effect::CloseCenterTab(CenterTab::Chat(a.id))]);
     assert_eq!((m.active_tab(), m.selected()), (None, None));
 }
 
@@ -173,7 +176,7 @@ fn snapshot_with_now_closed_agent_closes_its_tab() {
     let mut closed = a.clone();
     closed.closed_at = Some(t(9));
     let fx = m.apply(snapshot(vec![closed], 5));
-    assert_eq!(fx, [Effect::CloseCenterTab(a.id)]);
+    assert_eq!(fx, [Effect::CloseCenterTab(CenterTab::Chat(a.id))]);
     assert!(m.agents().is_empty());
 }
 
@@ -252,11 +255,14 @@ fn closed_agent_removed_and_its_tab_closes_next_activates() {
     let fx = m.apply(ev(2, EventKind::AgentClosed { agent_id: b.id }));
     assert_eq!(
         fx,
-        [Effect::CloseCenterTab(b.id), Effect::FocusCenterTab(a.id)]
+        [
+            Effect::CloseCenterTab(CenterTab::Chat(b.id)),
+            Effect::FocusCenterTab(CenterTab::Chat(a.id))
+        ]
     );
     assert_eq!(names(&m), ["A"]);
-    assert_eq!(m.tabs(), [a.id]);
-    assert_eq!(m.active_tab(), Some(a.id));
+    assert_eq!(m.tabs(), [CenterTab::Chat(a.id)]);
+    assert_eq!(m.active_tab(), Some(CenterTab::Chat(a.id)));
     assert_eq!(m.selected(), None);
 }
 
@@ -270,9 +276,12 @@ fn closing_the_first_active_tab_activates_the_next() {
     let fx = m.apply(ev(2, EventKind::AgentClosed { agent_id: a.id }));
     assert_eq!(
         fx,
-        [Effect::CloseCenterTab(a.id), Effect::FocusCenterTab(b.id)]
+        [
+            Effect::CloseCenterTab(CenterTab::Chat(a.id)),
+            Effect::FocusCenterTab(CenterTab::Chat(b.id))
+        ]
     );
-    assert_eq!(m.active_tab(), Some(b.id));
+    assert_eq!(m.active_tab(), Some(CenterTab::Chat(b.id)));
 }
 
 #[test]
@@ -296,7 +305,7 @@ fn updated_with_closed_at_acts_like_closed() {
     let mut closed = a.clone();
     closed.closed_at = Some(t(9));
     let fx = m.apply(ev(2, EventKind::AgentUpdated(closed)));
-    assert_eq!(fx, [Effect::CloseCenterTab(a.id)]);
+    assert_eq!(fx, [Effect::CloseCenterTab(CenterTab::Chat(a.id))]);
     assert!(m.agents().is_empty() && m.tabs().is_empty());
 }
 
@@ -422,14 +431,17 @@ fn open_tab_opens_selects_and_activates() {
     let mut m = with(&[&a, &b]);
     assert_eq!(
         m.apply(Action::OpenTab(a.id)),
-        [Effect::OpenCenterTab(a.id)]
+        [Effect::OpenCenterTab(CenterTab::Chat(a.id))]
     );
     assert_eq!(
         m.apply(Action::OpenTab(b.id)),
-        [Effect::OpenCenterTab(b.id)]
+        [Effect::OpenCenterTab(CenterTab::Chat(b.id))]
     );
-    assert_eq!(m.tabs(), [a.id, b.id]);
-    assert_eq!((m.selected(), m.active_tab()), (Some(b.id), Some(b.id)));
+    assert_eq!(m.tabs(), [CenterTab::Chat(a.id), CenterTab::Chat(b.id)]);
+    assert_eq!(
+        (m.selected(), m.active_tab()),
+        (Some(b.id), Some(CenterTab::Chat(b.id)))
+    );
 }
 
 #[test]
@@ -439,9 +451,12 @@ fn opening_same_agent_twice_yields_one_tab_and_focus() {
     m.apply(Action::OpenTab(a.id));
     m.apply(Action::OpenTab(b.id));
     let fx = m.apply(Action::OpenTab(a.id));
-    assert_eq!(fx, [Effect::FocusCenterTab(a.id)]);
-    assert_eq!(m.tabs(), [a.id, b.id]);
-    assert_eq!((m.selected(), m.active_tab()), (Some(a.id), Some(a.id)));
+    assert_eq!(fx, [Effect::FocusCenterTab(CenterTab::Chat(a.id))]);
+    assert_eq!(m.tabs(), [CenterTab::Chat(a.id), CenterTab::Chat(b.id)]);
+    assert_eq!(
+        (m.selected(), m.active_tab()),
+        (Some(a.id), Some(CenterTab::Chat(a.id)))
+    );
 }
 
 #[test]
@@ -463,14 +478,20 @@ fn closing_active_tab_activates_previous() {
         m.apply(Action::OpenTab(x.id));
     }
     m.apply(Action::OpenTab(b.id));
-    let fx = m.apply(Action::CloseTab(b.id));
+    let fx = m.apply(Action::CloseTab(CenterTab::Chat(b.id)));
     assert_eq!(
         fx,
-        [Effect::CloseCenterTab(b.id), Effect::FocusCenterTab(a.id)]
+        [
+            Effect::CloseCenterTab(CenterTab::Chat(b.id)),
+            Effect::FocusCenterTab(CenterTab::Chat(a.id))
+        ]
     );
     assert_eq!(
         (m.tabs(), m.active_tab()),
-        ([a.id, c.id].as_slice(), Some(a.id))
+        (
+            [CenterTab::Chat(a.id), CenterTab::Chat(c.id)].as_slice(),
+            Some(CenterTab::Chat(a.id))
+        )
     );
 }
 
@@ -480,9 +501,9 @@ fn closing_inactive_tab_keeps_active() {
     let mut m = with(&[&a, &b]);
     m.apply(Action::OpenTab(a.id));
     m.apply(Action::OpenTab(b.id));
-    let fx = m.apply(Action::CloseTab(a.id));
-    assert_eq!(fx, [Effect::CloseCenterTab(a.id)]);
-    assert_eq!(m.active_tab(), Some(b.id));
+    let fx = m.apply(Action::CloseTab(CenterTab::Chat(a.id)));
+    assert_eq!(fx, [Effect::CloseCenterTab(CenterTab::Chat(a.id))]);
+    assert_eq!(m.active_tab(), Some(CenterTab::Chat(b.id)));
 }
 
 #[test]
@@ -490,8 +511,8 @@ fn closing_last_tab_leaves_no_active_and_keeps_agent() {
     let a = agent("A", 1);
     let mut m = with(&[&a]);
     m.apply(Action::OpenTab(a.id));
-    let fx = m.apply(Action::CloseTab(a.id));
-    assert_eq!(fx, [Effect::CloseCenterTab(a.id)]);
+    let fx = m.apply(Action::CloseTab(CenterTab::Chat(a.id)));
+    assert_eq!(fx, [Effect::CloseCenterTab(CenterTab::Chat(a.id))]);
     assert_eq!(m.active_tab(), None);
     assert_eq!(m.agents().len(), 1);
 }
@@ -500,7 +521,7 @@ fn closing_last_tab_leaves_no_active_and_keeps_agent() {
 fn closing_a_tab_that_is_not_open_is_a_noop() {
     let a = agent("A", 1);
     let mut m = with(&[&a]);
-    assert!(m.apply(Action::CloseTab(a.id)).is_empty());
+    assert!(m.apply(Action::CloseTab(CenterTab::Chat(a.id))).is_empty());
 }
 
 #[test]
@@ -585,7 +606,10 @@ fn snapshot_dropping_all_tabs_emits_no_focus() {
     let fx = m.apply(snapshot(vec![], 5));
     assert_eq!(
         fx,
-        [Effect::CloseCenterTab(b.id), Effect::CloseCenterTab(a.id)]
+        [
+            Effect::CloseCenterTab(CenterTab::Chat(b.id)),
+            Effect::CloseCenterTab(CenterTab::Chat(a.id))
+        ]
     );
     assert_eq!(m.active_tab(), None);
     assert!(m.tabs().is_empty());
@@ -603,12 +627,18 @@ fn snapshot_dropping_active_and_earlier_tab_focuses_survivor_once() {
     assert_eq!(
         fx,
         [
-            Effect::CloseCenterTab(a.id),
-            Effect::CloseCenterTab(b.id),
-            Effect::FocusCenterTab(c.id)
+            Effect::CloseCenterTab(CenterTab::Chat(a.id)),
+            Effect::CloseCenterTab(CenterTab::Chat(b.id)),
+            Effect::FocusCenterTab(CenterTab::Chat(c.id))
         ]
     );
-    assert_eq!((m.tabs(), m.active_tab()), ([c.id].as_slice(), Some(c.id)));
+    assert_eq!(
+        (m.tabs(), m.active_tab()),
+        (
+            [CenterTab::Chat(c.id)].as_slice(),
+            Some(CenterTab::Chat(c.id))
+        )
+    );
 }
 
 #[test]
@@ -627,7 +657,7 @@ fn the_revision_counts_only_what_the_shell_draws() {
     m.apply(ev(2, EventKind::AgentUpdated(a.clone())));
     m.apply(ev(3, EventKind::AgentUpdated(a.clone())));
     m.apply(Action::ConnectionChanged(Connection::Connecting));
-    m.apply(Action::CloseTab(a.id));
+    m.apply(Action::CloseTab(CenterTab::Chat(a.id)));
     m.apply(Action::SelectAgent(AgentId::new()));
     assert_eq!(m.revision(), r);
     // A state change, a selection, a tab, the connection: each counts.
@@ -653,26 +683,39 @@ fn reverting_an_open_gives_back_the_active_tab_and_the_selection() {
     m.apply(Action::SelectAgent(b.id));
     m.apply(Action::OpenTab(d.id));
     let effects = m.apply(Action::RevertOpen {
-        id: d.id,
-        active: Some(a.id),
+        id: CenterTab::Chat(d.id),
+        active: Some(CenterTab::Chat(a.id)),
         selected: Some(b.id),
     });
     assert_eq!(
         effects,
-        vec![Effect::CloseCenterTab(d.id), Effect::FocusCenterTab(a.id)]
+        vec![
+            Effect::CloseCenterTab(CenterTab::Chat(d.id)),
+            Effect::FocusCenterTab(CenterTab::Chat(a.id))
+        ]
     );
-    assert_eq!(m.tabs(), [a.id, b.id, c.id]);
-    assert_eq!((m.active_tab(), m.selected()), (Some(a.id), Some(b.id)));
+    assert_eq!(
+        m.tabs(),
+        [
+            CenterTab::Chat(a.id),
+            CenterTab::Chat(b.id),
+            CenterTab::Chat(c.id)
+        ]
+    );
+    assert_eq!(
+        (m.active_tab(), m.selected()),
+        (Some(CenterTab::Chat(a.id)), Some(b.id))
+    );
 
     // With no tab before it, nothing is active and nothing selected.
     let mut m = with(&[&a]);
     m.apply(Action::OpenTab(a.id));
     let effects = m.apply(Action::RevertOpen {
-        id: a.id,
+        id: CenterTab::Chat(a.id),
         active: None,
         selected: None,
     });
-    assert_eq!(effects, vec![Effect::CloseCenterTab(a.id)]);
+    assert_eq!(effects, vec![Effect::CloseCenterTab(CenterTab::Chat(a.id))]);
     assert_eq!((m.active_tab(), m.selected()), (None, None));
     assert!(m.tabs().is_empty());
 }
@@ -1017,4 +1060,73 @@ fn an_action_with_the_overview_prints_no_label_account_or_folder() {
     for secret in PRIVATE_VALUES {
         assert!(!printed.contains(secret), "{secret}");
     }
+}
+
+/// Agent `agent`'s terminal tab number `slot`.
+fn terminal(agent: &Agent, slot: u8) -> CenterTab {
+    CenterTab::Terminal {
+        agent: agent.id,
+        slot,
+    }
+}
+
+#[test]
+fn an_agent_holds_a_chat_and_a_terminal_tab_at_once() {
+    let mercury = agent("Mercury", 1);
+    let mut m = with(&[&mercury]);
+    m.apply(Action::OpenTab(mercury.id));
+    let fx = m.apply(Action::OpenTerminal {
+        agent: mercury.id,
+        slot: 0,
+    });
+    assert_eq!(fx, [Effect::OpenCenterTab(terminal(&mercury, 0))]);
+    assert_eq!(
+        m.tabs(),
+        [CenterTab::Chat(mercury.id), terminal(&mercury, 0)]
+    );
+    assert_eq!(m.tabs_of(mercury.id), m.tabs());
+    assert_eq!(m.active_tab(), Some(terminal(&mercury, 0)));
+    assert_eq!(m.active_agent(), Some(mercury.id));
+    assert_eq!(m.selected(), Some(mercury.id));
+    let again = m.apply(Action::OpenTerminal {
+        agent: mercury.id,
+        slot: 0,
+    });
+    assert_eq!(again, [Effect::FocusCenterTab(terminal(&mercury, 0))]);
+    let unknown = m.apply(Action::OpenTerminal {
+        agent: AgentId::new(),
+        slot: 0,
+    });
+    assert!(unknown.is_empty());
+    assert_eq!(m.tabs().len(), 2);
+}
+
+#[test]
+fn removing_an_agent_closes_every_tab_of_it() {
+    let (mercury, venus) = (agent("Mercury", 1), agent("Venus", 2));
+    let mut m = with(&[&mercury, &venus]);
+    m.apply(Action::OpenTab(venus.id));
+    m.apply(Action::OpenTab(mercury.id));
+    m.apply(Action::OpenTerminal {
+        agent: mercury.id,
+        slot: 0,
+    });
+    assert_eq!(m.tabs_of(venus.id), [CenterTab::Chat(venus.id)]);
+    let fx = m.apply(ev(
+        2,
+        EventKind::AgentClosed {
+            agent_id: mercury.id,
+        },
+    ));
+    assert_eq!(
+        fx,
+        [
+            Effect::CloseCenterTab(CenterTab::Chat(mercury.id)),
+            Effect::CloseCenterTab(terminal(&mercury, 0)),
+            Effect::FocusCenterTab(CenterTab::Chat(venus.id)),
+        ]
+    );
+    assert_eq!(m.tabs(), [CenterTab::Chat(venus.id)]);
+    assert_eq!(m.active_tab(), Some(CenterTab::Chat(venus.id)));
+    assert!(m.tabs_of(mercury.id).is_empty());
 }

@@ -21,9 +21,10 @@ use helmsmith_desktop_app::register::register_all;
 const TODAY_RAIL_ORDER: [&str; 5] = ["shell", "feedback", "intents", "plugins", "monitors"];
 
 /// Settings' sections, top to bottom, by their ids.
-const TODAY_SETTINGS_ORDER: [&str; 7] = [
+const TODAY_SETTINGS_ORDER: [&str; 8] = [
     "appearance",
     "agent_defaults",
+    "skill_packs",
     "sign_ins",
     "secrets",
     "repositories",
@@ -105,8 +106,9 @@ fn the_data_folder_section_comes_last_in_an_app_given_its_data_folder(cx: &mut T
             settings
         })
         .unwrap_or_else(|e| panic!("the window is gone: {e}"));
-    assert_eq!(settings[..7], TODAY_SETTINGS_ORDER);
-    assert_eq!(settings[7..], ["data_folder"]);
+    let today = TODAY_SETTINGS_ORDER.len();
+    assert_eq!(settings[..today], TODAY_SETTINGS_ORDER);
+    assert_eq!(settings[today..], ["data_folder"]);
 }
 
 /// The shell registers only what it is given: a shell made with no

@@ -1,0 +1,32 @@
+[
+  {
+    "content": { "state": "file", "name": "login.rs", "text": { "kind": "text", "text": "fn main() {}\n", "truncated": false } },
+    "expected": { "mode": "file", "language": "rust", "text": "fn main() {}\n", "notes": [] }
+  },
+  {
+    "content": { "state": "file", "name": "notes.txt", "text": { "kind": "text", "text": "the start", "truncated": true } },
+    "expected": {
+      "mode": "file",
+      "language": "plaintext",
+      "text": "the start",
+      "notes": ["This file is longer than 1 MiB; only its start is shown."]
+    }
+  },
+  {
+    "content": { "state": "file", "name": "logo.png", "text": { "kind": "binary", "size": 2048 } },
+    "expected": { "mode": "message", "notes": ["This file is not text (2.0 KiB)."] }
+  },
+  {
+    "content": {
+      "state": "diff",
+      "name": "new.ts",
+      "original": { "kind": "absent" },
+      "modified": { "kind": "text", "text": "export {};\n", "truncated": false }
+    },
+    "expected": { "mode": "diff", "language": "typescript", "original": "", "modified": "export {};\n", "notes": [] }
+  },
+  {
+    "content": { "state": "failed", "message": "Could not read the agent's files. Press ↻ to try again." },
+    "expected": { "mode": "message", "notes": ["Could not read the agent's files. Press ↻ to try again."] }
+  }
+]

@@ -1,10 +1,15 @@
 //! Parts the tests of the parts and of the store build, every path under
 //! `/work/`.
 
+use helmsmith_protocol::flow_run::StepState;
+use helmsmith_protocol::ids::{ActionRunId, FlowRunId, IntentId};
+use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::parts::{
-    FilePatch, LinkMeta, LinkType, Notice, NoticeMeta, NoticeSeverity, ResourceLink, ToolCall,
+    Approval, ApprovalState, ApprovalSubject, Ask, AskState, FilePatch, FoldMeta, LinkMeta,
+    LinkType, Notice, NoticeMeta, NoticeSeverity, ResourceLink, StepPart, TaskPart, ToolCall,
     ToolCallContent, ToolCallMeta, ToolKind, ToolStatus,
 };
+use uuid::Uuid;
 
 /// A text output saying `text`.
 pub fn text_item(text: &str) -> ToolCallContent {
@@ -72,5 +77,52 @@ pub fn notice() -> Notice {
             source: "sandbox".into(),
             more: false,
         },
+    }
+}
+
+/// An approval of an action run: "Merge octo/alpha#12".
+pub fn approval() -> Approval {
+    Approval {
+        subject: ApprovalSubject::ActionRun {
+            id: ActionRunId(Uuid::from_u128(7)),
+            plan_digest: Some("sha256:ab12".into()),
+        },
+        title: "Merge octo/alpha#12".into(),
+        summary: "Merges the branch into main.".into(),
+        state: ApprovalState::Waiting,
+        deadline: None,
+        meta: FoldMeta { more: false },
+    }
+}
+
+/// The agent's question: "Which branch?"
+pub fn ask() -> Ask {
+    Ask {
+        question: "Which branch?".into(),
+        state: AskState::Waiting,
+        meta: FoldMeta { more: false },
+    }
+}
+
+/// A flow run's step named "review", running its first attempt.
+pub fn step() -> StepPart {
+    StepPart {
+        run_id: FlowRunId(Uuid::from_u128(8)),
+        step: "review".into(),
+        kind: "agent".into(),
+        state: StepState::Running,
+        attempt: 1,
+        note: None,
+        meta: FoldMeta { more: false },
+    }
+}
+
+/// An intent titled "Add the export button", queued.
+pub fn task() -> TaskPart {
+    TaskPart {
+        intent_id: IntentId(Uuid::from_u128(9)),
+        title: "Add the export button".into(),
+        state: IntentState::Queued,
+        meta: FoldMeta { more: false },
     }
 }

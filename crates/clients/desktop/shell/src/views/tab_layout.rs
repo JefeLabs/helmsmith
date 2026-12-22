@@ -10,17 +10,13 @@ use gpui_kit::component::dock::{
     BasePanelView, DockLayout, PaneRef, PaneTree, PanelId, PanelInfo, PanelState,
 };
 use gpui_kit::{px, App, Axis, Pixels, Size};
-use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::ids::{AgentId, TerminalId};
+
+use crate::model::CenterTab;
 
 /// How far past its room a split's saved sizes may add up and still be kept: what measuring a
 /// split in floating point leaves over.
 const SIZES_SLACK: Pixels = px(1.);
-
-/// A kind of tab the app can make again from what it saved: the keys of its table of builders.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabKind {
-    Chat,
-}
 
 /// What the tabs' area knows of the tab a feature registers: the name its panel saves itself
 /// under, and how its agent is read back from what it saved.
@@ -30,10 +26,28 @@ pub struct TabKindInfo {
     pub agent_in: fn(&PanelInfo) -> Option<AgentId>,
 }
 
-/// The kind of tab a panel saved under `panel_name` is, when `info` names it.
-fn tab_kind(info: &TabKindInfo, panel_name: &str) -> Option<TabKind> {
-    (panel_name == info.name).then_some(TabKind::Chat)
+/// What a saved terminal panel names: its agent, its slot and the terminal it had.
+pub type SavedTerminal = (AgentId, u8, Option<TerminalId>);
+
+/// What the tabs' area knows of the terminal tab a feature registers.
+#[derive(Clone, Copy)]
+pub struct TerminalTabsInfo {
+    /// The name its panels save themselves under.
+    pub name: &'static str,
+    /// The agent, the slot and the saved terminal a saved panel names.
+    pub tab_in: fn(&PanelInfo) -> Option<SavedTerminal>,
 }
+
+/// The kinds of tab a saved arrangement brings back: the chats, and the terminals once a
+/// feature registered them.
+#[derive(Clone, Copy)]
+pub(crate) struct SavedKinds<'a> {
+    pub(crate) chat: &'a TabKindInfo,
+    pub(crate) terminal: Option<&'a TerminalTabsInfo>,
+}
+
+/// A saved tab that comes back: the tab, and for a terminal the terminal it had.
+pub(crate) type SavedTab = (CenterTab, Option<TerminalId>);
 
 /// A saved arrangement, pruned to what can come back.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,39 +58,36 @@ pub(crate) enum SavedNode {
         children: Vec<SavedNode>,
         sizes: Option<Vec<Pixels>>,
     },
-    /// A group of tabs, each a kind and its agent, and the tab it shows.
-    Tabs {
-        tabs: Vec<(TabKind, AgentId)>,
-        shown: usize,
-    },
+    /// A group of tabs, each with the terminal it had, and the tab it shows.
+    Tabs { tabs: Vec<SavedTab>, shown: usize },
 }
 
-/// The saved tree `state` pruned to what can come back: a tab of the `kind` the tabs are and
-/// whose agent is `present`, at the first place the agent is named, depth first. A group left
+/// The saved tree `state` pruned to what can come back: a tab of a kind of `kinds` whose agent
+/// is `present`, at the first place the tab is named, depth first. A group left
 /// with no tab goes, as does a split left with none, and a split left with one is that one. A
 /// group shows its saved tab when it is kept, else the nearest kept tab before it, else its
 /// first.
 pub(crate) fn prune_saved_in(
-    kind: &TabKindInfo,
+    kinds: SavedKinds<'_>,
     state: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
 ) -> Option<SavedNode> {
-    prune(kind, state, present, &mut HashSet::new())
+    prune(kinds, state, present, &mut HashSet::new())
 }
 
 fn prune(
-    kind: &TabKindInfo,
+    kinds: SavedKinds<'_>,
     state: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
-    seen: &mut HashSet<AgentId>,
+    seen: &mut HashSet<CenterTab>,
 ) -> Option<SavedNode> {
     match &state.info {
         PanelInfo::Stack { sizes, .. } => {
             let axis = state.info.axis()?;
-            prune_split(kind, axis, &state.children, sizes, present, seen)
+            prune_split(kinds, axis, &state.children, sizes, present, seen)
         }
         PanelInfo::Tabs { active_index } => {
-            prune_group(kind, &state.children, *active_index, present, seen)
+            prune_group(kinds, &state.children, *active_index, present, seen)
         }
         // A tab where a group belongs is not what the tabs' area saves.
         PanelInfo::Panel(_) => None,
@@ -84,17 +95,17 @@ fn prune(
 }
 
 fn prune_split(
-    kind: &TabKindInfo,
+    kinds: SavedKinds<'_>,
     axis: Axis,
     children: &[PanelState],
     sizes: &[Pixels],
     present: &dyn Fn(AgentId) -> bool,
-    seen: &mut HashSet<AgentId>,
+    seen: &mut HashSet<CenterTab>,
 ) -> Option<SavedNode> {
     let mut kept = Vec::new();
     let mut kept_sizes = Vec::new();
     for (ix, child) in children.iter().enumerate() {
-        if let Some(node) = prune(kind, child, present, seen) {
+        if let Some(node) = prune(kinds, child, present, seen) {
             kept.push(node);
             // A size of 0 or less is the toolkit's "no size".
             kept_sizes.push(sizes.get(ix).copied().filter(|size| *size > Pixels::ZERO));
@@ -111,16 +122,16 @@ fn prune_split(
 }
 
 fn prune_group(
-    kind: &TabKindInfo,
+    kinds: SavedKinds<'_>,
     children: &[PanelState],
     active: usize,
     present: &dyn Fn(AgentId) -> bool,
-    seen: &mut HashSet<AgentId>,
+    seen: &mut HashSet<CenterTab>,
 ) -> Option<SavedNode> {
     let mut tabs = Vec::new();
     let mut shown = 0;
     for (ix, child) in children.iter().enumerate() {
-        let Some(tab) = kept_tab(kind, child, present, seen) else {
+        let Some(tab) = kept_tab(kinds, child, present, seen) else {
             continue;
         };
         if ix <= active {
@@ -131,20 +142,22 @@ fn prune_group(
     (!tabs.is_empty()).then_some(SavedNode::Tabs { tabs, shown })
 }
 
-/// The kind and agent of the saved tab `leaf`, when it comes back. Its kind is told by its
-/// name alone; its agent is then read as that kind saves it.
+/// The saved tab `leaf`, when it comes back. Its kind is told by its name alone; its agent
+/// (and a terminal's slot and terminal) is then read as that kind saves it.
 fn kept_tab(
-    info: &TabKindInfo,
+    kinds: SavedKinds<'_>,
     leaf: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
-    seen: &mut HashSet<AgentId>,
-) -> Option<(TabKind, AgentId)> {
-    let kind = tab_kind(info, &leaf.panel_name)?;
-    let agent = match kind {
-        TabKind::Chat => (info.agent_in)(&leaf.info),
+    seen: &mut HashSet<CenterTab>,
+) -> Option<SavedTab> {
+    let (tab, terminal) = if leaf.panel_name == kinds.chat.name {
+        (CenterTab::Chat((kinds.chat.agent_in)(&leaf.info)?), None)
+    } else {
+        let info = kinds.terminal.filter(|info| leaf.panel_name == info.name)?;
+        let (agent, slot, terminal) = (info.tab_in)(&leaf.info)?;
+        (CenterTab::Terminal { agent, slot }, terminal)
     };
-    let agent = agent.filter(|agent| present(*agent))?;
-    seen.insert(agent).then_some((kind, agent))
+    (present(tab.agent()) && seen.insert(tab)).then_some((tab, terminal))
 }
 
 /// The layout for the area of `node`, each tab's panel made by `make`: `fitted` to `extent`,
@@ -152,7 +165,7 @@ fn kept_tab(
 pub(crate) fn layout_of(
     node: &SavedNode,
     extent: Size<Pixels>,
-    make: &mut dyn FnMut(TabKind, AgentId) -> Arc<dyn BasePanelView>,
+    make: &mut dyn FnMut(CenterTab) -> Arc<dyn BasePanelView>,
     cx: &App,
 ) -> DockLayout {
     build(&fitted(node, extent), make, cx)
@@ -161,7 +174,7 @@ pub(crate) fn layout_of(
 /// The layout of `node`, its sizes as they are.
 fn build(
     node: &SavedNode,
-    make: &mut dyn FnMut(TabKind, AgentId) -> Arc<dyn BasePanelView>,
+    make: &mut dyn FnMut(CenterTab) -> Arc<dyn BasePanelView>,
     cx: &App,
 ) -> DockLayout {
     match node {
@@ -182,8 +195,8 @@ fn build(
         }
         SavedNode::Tabs { tabs, shown } => {
             let mut group = DockLayout::tabs();
-            for (kind, agent) in tabs {
-                group = group.panel_view(make(*kind, *agent), cx);
+            for (tab, _) in tabs {
+                group = group.panel_view(make(*tab), cx);
             }
             group.active_index(*shown)
         }
@@ -238,27 +251,27 @@ fn fitting_sizes(sizes: Option<&[Pixels]>, room: Pixels) -> Option<&[Pixels]> {
     })
 }
 
-/// The agents of `node`'s tabs as its strips show them, depth first: the order to open them
-/// in, so the model's list of open tabs is in the order they are drawn.
-pub(crate) fn saved_tabs(node: &SavedNode) -> Vec<AgentId> {
+/// `node`'s tabs as its strips show them, depth first, each with the terminal it had: the
+/// order to open them in, so the model's list of open tabs is in the order they are drawn.
+pub(crate) fn saved_tabs(node: &SavedNode) -> Vec<SavedTab> {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
     groups
         .iter()
-        .flat_map(|(tabs, _)| tabs.iter().map(|(_, agent)| *agent))
+        .flat_map(|(tabs, _)| tabs.iter().copied())
         .collect()
 }
 
-/// The agent of the tab the first group of `node` shows, depth first: the active one.
-pub(crate) fn first_shown(node: &SavedNode) -> Option<AgentId> {
+/// The tab the first group of `node` shows, depth first: the active one.
+pub(crate) fn first_shown(node: &SavedNode) -> Option<CenterTab> {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
     let (tabs, shown) = groups.first()?;
-    tabs.get(*shown).map(|(_, agent)| *agent)
+    tabs.get(*shown).map(|(tab, _)| *tab)
 }
 
 /// The groups of `node`, depth first: each one's tabs and shown index.
-fn groups_of<'a>(node: &'a SavedNode, out: &mut Vec<(&'a [(TabKind, AgentId)], usize)>) {
+fn groups_of<'a>(node: &'a SavedNode, out: &mut Vec<(&'a [SavedTab], usize)>) {
     match node {
         SavedNode::Split { children, .. } => {
             for child in children {
@@ -290,8 +303,8 @@ pub(crate) fn saved_tab_count(state: &PanelState) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GroupTabs {
     pub(crate) node: u64,
-    pub(crate) tabs: Vec<AgentId>,
-    pub(crate) shown: Option<AgentId>,
+    pub(crate) tabs: Vec<CenterTab>,
+    pub(crate) shown: Option<CenterTab>,
 }
 
 impl GroupTabs {
@@ -301,21 +314,21 @@ impl GroupTabs {
     }
 
     /// The group's tabs, in order.
-    pub(crate) fn tabs(&self) -> &[AgentId] {
+    pub(crate) fn tabs(&self) -> &[CenterTab] {
         &self.tabs
     }
 
     /// The tab the group shows.
-    pub(crate) fn shown(&self) -> Option<AgentId> {
+    pub(crate) fn shown(&self) -> Option<CenterTab> {
         self.shown
     }
 }
 
 /// The groups of `tree`, depth first (the left-most first), each panel named by the agent
-/// `agent_of` gives it. A panel with no agent is left out.
+/// `agent_of` gives it. A panel with no tab is left out.
 pub(crate) fn arrangement_of(
     tree: &PaneTree,
-    agent_of: &dyn Fn(PanelId) -> Option<AgentId>,
+    agent_of: &dyn Fn(PanelId) -> Option<CenterTab>,
 ) -> Vec<GroupTabs> {
     let mut groups = Vec::new();
     tree.root().walk(&mut |node| {
@@ -333,10 +346,10 @@ pub(crate) fn arrangement_of(
 /// The tab shown in place of `left` once it has left `tabs` (a group's tabs, in order): the
 /// nearest tab before it that is `still` there, or `None` when no tab before it is.
 pub(crate) fn nearest_before(
-    tabs: &[AgentId],
-    left: AgentId,
-    still: &[AgentId],
-) -> Option<AgentId> {
+    tabs: &[CenterTab],
+    left: CenterTab,
+    still: &[CenterTab],
+) -> Option<CenterTab> {
     let at = tabs.iter().position(|tab| *tab == left)?;
     tabs[..at]
         .iter()
@@ -346,22 +359,22 @@ pub(crate) fn nearest_before(
 }
 
 /// What a drop settles: the tab its source group shows in place of the dropped one, when the
-/// app must choose it, and the agent made active.
+/// app must choose it, and the tab made active.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct DropSettle {
-    pub(crate) show: Option<AgentId>,
-    pub(crate) active: AgentId,
+    pub(crate) show: Option<CenterTab>,
+    pub(crate) active: CenterTab,
 }
 
 impl DropSettle {
     /// The tab the source group shows in place of the dropped one, when the app must choose
     /// it.
-    pub(crate) fn shown_in_source(&self) -> Option<AgentId> {
+    pub(crate) fn shown_in_source(&self) -> Option<CenterTab> {
         self.show
     }
 
-    /// The agent made active.
-    pub(crate) fn active(&self) -> AgentId {
+    /// The tab made active.
+    pub(crate) fn active(&self) -> CenterTab {
         self.active
     }
 }
@@ -374,7 +387,7 @@ impl DropSettle {
 pub(crate) fn settle_drop(
     before: &[GroupTabs],
     after: &[GroupTabs],
-    moved: AgentId,
+    moved: CenterTab,
 ) -> Option<DropSettle> {
     let source = group_of(before, moved)?;
     let target = group_of(after, moved)?;
@@ -394,12 +407,12 @@ pub(crate) fn settle_drop(
 }
 
 /// The group of `groups` that holds `agent`'s tab.
-fn group_of(groups: &[GroupTabs], agent: AgentId) -> Option<&GroupTabs> {
+fn group_of(groups: &[GroupTabs], agent: CenterTab) -> Option<&GroupTabs> {
     groups.iter().find(|group| group.tabs.contains(&agent))
 }
 
 /// The tabs of `group` other than `agent`'s, in order.
-fn others(group: &GroupTabs, agent: AgentId) -> Vec<AgentId> {
+fn others(group: &GroupTabs, agent: CenterTab) -> Vec<CenterTab> {
     group
         .tabs
         .iter()
@@ -411,7 +424,7 @@ fn others(group: &GroupTabs, agent: AgentId) -> Vec<AgentId> {
 /// The tab to show in place of `moved`, the tab `source` showed, among `source`'s other tabs
 /// once they are together in one group of `after` without it: `None` when they are not, or
 /// when that group shows the tab already.
-fn shown_in_place(source: &GroupTabs, after: &[GroupTabs], moved: AgentId) -> Option<AgentId> {
+fn shown_in_place(source: &GroupTabs, after: &[GroupTabs], moved: CenterTab) -> Option<CenterTab> {
     let rest = others(source, moved);
     let group = group_of(after, *rest.first()?)?;
     if group.tabs.contains(&moved) || !rest.iter().all(|tab| group.tabs.contains(tab)) {
@@ -426,23 +439,25 @@ fn shown_in_place(source: &GroupTabs, after: &[GroupTabs], moved: AgentId) -> Op
 mod tests {
     use helmsmith_protocol::ids::AgentId;
 
+    use crate::model::CenterTab;
+
     use super::{nearest_before, settle_drop, DropSettle, GroupTabs};
 
     #[test]
     fn the_tab_before_is_the_nearest_one_still_there() {
-        let [a, b, c, d] = [(); 4].map(|()| AgentId::new());
+        let [a, b, c, d] = [(); 4].map(|()| CenterTab::Chat(AgentId::new()));
         assert_eq!(nearest_before(&[a, b, c, d], c, &[a, d]), Some(a));
     }
 
     #[test]
     fn the_first_tab_has_none_before_it() {
-        let [a, b] = [(); 2].map(|()| AgentId::new());
+        let [a, b] = [(); 2].map(|()| CenterTab::Chat(AgentId::new()));
         assert_eq!(nearest_before(&[a, b], a, &[b]), None);
     }
 
     /// The group `node` of `tabs`, showing `shown`. Nodes are arbitrary: the toolkit can
     /// renumber groups, so a drop is settled by tabs alone.
-    fn group(node: u64, tabs: &[AgentId], shown: AgentId) -> GroupTabs {
+    fn group(node: u64, tabs: &[CenterTab], shown: CenterTab) -> GroupTabs {
         GroupTabs {
             node,
             tabs: tabs.to_vec(),
@@ -452,7 +467,7 @@ mod tests {
 
     #[test]
     fn a_shown_tab_dropped_elsewhere_leaves_its_source_showing_the_tab_before() {
-        let [m, v, a, c] = [(); 4].map(|()| AgentId::new());
+        let [m, v, a, c] = [(); 4].map(|()| CenterTab::Chat(AgentId::new()));
         let before = [group(1, &[m, v, a], v), group(2, &[c], c)];
         let after = [group(5, &[m, a], a), group(6, &[c, v], v)];
         let settled = DropSettle {
@@ -464,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_reorder_in_its_own_group_settles_only_the_active() {
-        let [m, v] = [(); 2].map(|()| AgentId::new());
+        let [m, v] = [(); 2].map(|()| CenterTab::Chat(AgentId::new()));
         let before = [group(1, &[m, v], m)];
         let after = [group(1, &[v, m], m)];
         let settled = DropSettle {
@@ -476,14 +491,14 @@ mod tests {
 
     #[test]
     fn a_tab_that_did_not_move_settles_nothing() {
-        let [m, v, c] = [(); 3].map(|()| AgentId::new());
+        let [m, v, c] = [(); 3].map(|()| CenterTab::Chat(AgentId::new()));
         let before = [group(1, &[m, v], v), group(2, &[c], c)];
         assert_eq!(settle_drop(&before, &before, v), None);
     }
 
     #[test]
     fn a_hidden_tab_dropped_elsewhere_leaves_its_source_as_it_is() {
-        let [m, v, c] = [(); 3].map(|()| AgentId::new());
+        let [m, v, c] = [(); 3].map(|()| CenterTab::Chat(AgentId::new()));
         let before = [group(1, &[m, v], m), group(2, &[c], c)];
         let after = [group(1, &[m], m), group(2, &[c, v], v)];
         let settled = DropSettle {
@@ -495,7 +510,7 @@ mod tests {
 
     #[test]
     fn a_source_already_showing_the_tab_before_is_left_as_it_is() {
-        let [m, v, c] = [(); 3].map(|()| AgentId::new());
+        let [m, v, c] = [(); 3].map(|()| CenterTab::Chat(AgentId::new()));
         let before = [group(1, &[m, v], v), group(2, &[c], c)];
         // The toolkit showed Mercury, the tab before Venus, by itself.
         let after = [group(1, &[m], m), group(2, &[c, v], v)];
@@ -508,7 +523,7 @@ mod tests {
 
     #[test]
     fn the_first_tab_leaving_shows_the_new_first() {
-        let [m, v, a] = [(); 3].map(|()| AgentId::new());
+        let [m, v, a] = [(); 3].map(|()| CenterTab::Chat(AgentId::new()));
         let before = [group(1, &[m, v, a], m)];
         // The toolkit left the tab after the one that left shown.
         let after = [group(1, &[v, a], a), group(2, &[m], m)];
@@ -528,9 +543,11 @@ mod saved_tests {
     use serde_json::{json, Value};
 
     use super::{
-        first_shown, fitted, fitting_sizes, prune_saved_in, saved_tabs, SavedNode, TabKind,
-        TabKindInfo,
+        first_shown, fitted, fitting_sizes, prune_saved_in, saved_tabs, SavedKinds, SavedNode,
+        TabKindInfo, TerminalTabsInfo,
     };
+    use crate::model::CenterTab;
+    use helmsmith_protocol::ids::TerminalId;
     /// A stand-in tab kind, saved as the chats' tabs are: a panel named
     /// "Chat" whose info names its agent. The tab layout knows no feature,
     /// so its tests bring their own kind.
@@ -550,7 +567,11 @@ mod saved_tests {
             name: CHAT_NAME,
             agent_in: chat_agent_in,
         };
-        prune_saved_in(&chat, state, present)
+        let kinds = SavedKinds {
+            chat: &chat,
+            terminal: None,
+        };
+        prune_saved_in(kinds, state, present)
     }
 
     fn leaf(name: &str, info: Value) -> PanelState {
@@ -589,7 +610,10 @@ mod saved_tests {
     /// The group of the chats of `agents`, showing tab `shown`, as pruned.
     fn kept(agents: &[AgentId], shown: usize) -> SavedNode {
         SavedNode::Tabs {
-            tabs: agents.iter().map(|agent| (TabKind::Chat, *agent)).collect(),
+            tabs: agents
+                .iter()
+                .map(|agent| (CenterTab::Chat(*agent), None))
+                .collect(),
             shown,
         }
     }
@@ -790,6 +814,67 @@ mod saved_tests {
         assert_eq!(sizes_of(child(child(&fit, 1), 1)), sizes(&[250., 340.]));
     }
 
+    /// A stand-in terminal kind, saved as `{"agent", "slot", "terminal"}`.
+    const TERMINAL_NAME: &str = "Terminal";
+
+    fn terminal_tab_in(info: &PanelInfo) -> Option<super::SavedTerminal> {
+        let PanelInfo::Panel(info) = info else {
+            return None;
+        };
+        let agent = info.get("agent")?.as_str()?.parse().ok()?;
+        let slot = u8::try_from(info.get("slot")?.as_u64()?).ok()?;
+        let terminal = info.get("terminal").and_then(|t| t.as_str()?.parse().ok());
+        Some((agent, slot, terminal))
+    }
+
+    fn terminal(agent: AgentId, slot: u8, id: TerminalId) -> PanelState {
+        leaf(
+            TERMINAL_NAME,
+            json!({ "agent": agent.to_string(), "slot": slot, "terminal": id.to_string() }),
+        )
+    }
+
+    #[test]
+    fn prune_keeps_a_terminal_with_its_saved_terminal_once_terminals_are_known() {
+        let (a, b) = (AgentId::new(), AgentId::new());
+        let (one, two) = (TerminalId::new(), TerminalId::new());
+        let state = tabs(
+            vec![
+                chat(a),
+                terminal(a, 0, one),
+                terminal(b, 1, two),
+                terminal(a, 0, two),
+            ],
+            1,
+        );
+        let chat_kind = TabKindInfo {
+            name: CHAT_NAME,
+            agent_in: chat_agent_in,
+        };
+        let terminal_kind = TerminalTabsInfo {
+            name: TERMINAL_NAME,
+            tab_in: terminal_tab_in,
+        };
+        let kinds = SavedKinds {
+            chat: &chat_kind,
+            terminal: Some(&terminal_kind),
+        };
+        let node = prune_saved_in(kinds, &state, &|agent| agent == a);
+        let expected = SavedNode::Tabs {
+            tabs: vec![
+                (CenterTab::Chat(a), None),
+                (CenterTab::Terminal { agent: a, slot: 0 }, Some(one)),
+            ],
+            shown: 1,
+        };
+        assert_eq!(node, Some(expected), "b is absent; a's slot 0 is kept once");
+        // With no terminal kind registered, only the chat comes back.
+        assert_eq!(
+            prune_saved(&state, &|agent| agent == a),
+            Some(kept(&[a], 0))
+        );
+    }
+
     #[test]
     fn tabs_open_as_the_strips_show_them_and_the_first_groups_shown_tab_is_active() {
         let [a, b, c, d, e] = [(); 5].map(|()| AgentId::new());
@@ -804,9 +889,15 @@ mod saved_tests {
             children: vec![column, kept(&[d, e], 0)],
             sizes: None,
         };
-        assert_eq!(saved_tabs(&node), vec![a, b, c, d, e]);
-        assert_eq!(first_shown(&node), Some(b));
-        assert_eq!(saved_tabs(&kept(&[a, b], 0)), vec![a, b]);
-        assert_eq!(first_shown(&kept(&[a, b], 0)), Some(a));
+        let chats = |agents: &[AgentId]| -> Vec<(CenterTab, Option<_>)> {
+            agents
+                .iter()
+                .map(|agent| (CenterTab::Chat(*agent), None))
+                .collect()
+        };
+        assert_eq!(saved_tabs(&node), chats(&[a, b, c, d, e]));
+        assert_eq!(first_shown(&node), Some(CenterTab::Chat(b)));
+        assert_eq!(saved_tabs(&kept(&[a, b], 0)), chats(&[a, b]));
+        assert_eq!(first_shown(&kept(&[a, b], 0)), Some(CenterTab::Chat(a)));
     }
 }
