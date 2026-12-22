@@ -21,9 +21,10 @@ use helmsmith_desktop_app::register::register_all;
 const TODAY_RAIL_ORDER: [&str; 5] = ["shell", "feedback", "intents", "plugins", "monitors"];
 
 /// Settings' sections, top to bottom, by their ids.
-const TODAY_SETTINGS_ORDER: [&str; 7] = [
+const TODAY_SETTINGS_ORDER: [&str; 8] = [
     "appearance",
     "agent_defaults",
+    "skill_packs",
     "sign_ins",
     "secrets",
     "repositories",
