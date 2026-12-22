@@ -4607,6 +4607,7 @@ dependencies = [
  "axum",
  "chrono",
  "futures",
+ "helmsmith-agents-service",
  "helmsmith-kernel",
  "helmsmith-protocol",
  "rustix 1.1.6",

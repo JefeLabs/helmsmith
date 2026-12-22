@@ -193,6 +193,11 @@ impl Staging {
         &self.digests
     }
 
+    /// Lists a file a manifest's check refused.
+    pub(crate) fn push_refused(&mut self, refused: RefusedFile) {
+        self.refused.push(refused);
+    }
+
     /// Lists `name` as refused for `why`.
     pub fn refuse(&mut self, name: &str, why: FileRefusal) {
         self.refused.push(RefusedFile {

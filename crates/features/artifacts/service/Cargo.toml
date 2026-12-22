@@ -14,6 +14,7 @@ workspace = true
 # routes, or made by the daemon. It depends on the protocol, the kernel and
 # the agents feature's rows only.
 [dependencies]
+helmsmith-agents-service.workspace = true
 helmsmith-kernel.workspace = true
 helmsmith-protocol.workspace = true
 async-trait.workspace = true
@@ -31,6 +32,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+helmsmith-agents-service = { workspace = true, features = ["test-util"] }
 helmsmith-kernel = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -11,15 +11,17 @@
 //! The service knows a group only as an id: the group of an intent comes from
 //! [`IntentGroups`], which the runtime fills.
 
+mod filing;
 mod rows;
 mod staging;
 
+pub use filing::{artifacts_folder_of, ARTIFACTS_FOLDER, MAX_FOLDERS};
 pub use staging::{open_dir_no_follow, Staging};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -34,7 +36,7 @@ use helmsmith_protocol::artifacts::{
     FileRefusal, MadeBy, MediaClass, RefusedFile, ARTIFACT_MAX_BYTES, BODY_READ_MAX,
     FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
 };
-use helmsmith_protocol::ids::{ArtifactId, GroupId, IntentId};
+use helmsmith_protocol::ids::{AgentId, ArtifactId, GroupId, IntentId};
 use rustix::fs::{Mode, OFlags};
 use sha2::{Digest, Sha256};
 
@@ -117,9 +119,15 @@ pub struct ArtifactsService {
 
 struct Inner {
     store: Store,
+    bus: EventBus,
+    tasks: TaskScope,
+    intents: Arc<dyn IntentGroups>,
     /// `<home>/artifacts`.
     dir: PathBuf,
     limits: StorageLimits,
+    /// The agents being filed, each with whether a turn's end came during
+    /// its filing.
+    filing: Mutex<HashMap<AgentId, bool>>,
 }
 
 /// Whom an artifact belongs to: an intent, a group, or both.
@@ -427,8 +435,12 @@ impl ArtifactsService {
         Ok(ArtifactsService {
             inner: Arc::new(Inner {
                 store: config.store,
+                bus: config.bus,
+                tasks: config.tasks,
+                intents: config.intents,
                 dir,
                 limits: config.limits,
+                filing: Mutex::new(HashMap::new()),
             }),
         })
     }
