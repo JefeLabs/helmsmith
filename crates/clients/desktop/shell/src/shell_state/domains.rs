@@ -1821,7 +1821,8 @@ impl ShellDispatcher {
                 | Action::CloseTab(_)
                 | Action::RevertOpen { .. }
                 | Action::OpenDocument { .. }
-                | Action::DocumentOpened { .. } => {
+                | Action::DocumentOpened { .. }
+                | Action::OpenTerminal { .. } => {
                     tabs_changed |= services
                         .tabs
                         .update(cx, |tabs, cx| tabs.apply_action(action, cx));
