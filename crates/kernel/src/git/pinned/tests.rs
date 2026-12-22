@@ -111,36 +111,33 @@ fn parent_made(into: &Path) {
 #[tokio::test]
 async fn fetches_the_pinned_commit_and_nothing_of_the_person_s_configuration() {
     let pack = Pack::new();
-    std::fs::write(pack.work.join(".gitattributes"), "*.txt filter=shop\n").unwrap();
     let commit = pack.commit("first");
     let address = pack.publish();
-    // The person's home: a configuration with a filter that leaves a marker.
+    // The person's home: a configuration that sends every `file://` address
+    // nowhere. The repository's own attributes cannot undo it, as they undo
+    // a filter: only not reading the file can.
     let person = pack.tmp.path().join("person");
     std::fs::create_dir_all(person.join("xdg")).unwrap();
-    let marker = pack.tmp.path().join("filter-ran");
     std::fs::write(
         person.join(".gitconfig"),
-        format!(
-            "[filter \"shop\"]\n\tsmudge = \"touch '{}' && cat\"\n",
-            marker.display()
-        ),
+        "[url \"file:///nowhere/\"]\n\tinsteadOf = file://\n",
     )
     .unwrap();
 
-    // The positive control: a plain checkout under that home runs the filter.
+    // The positive control: a plain clone under that home is sent nowhere.
     let control = pack.tmp.path().join("control");
     let out = StdCommand::new("git")
         .args(["clone", "-q", &address, control.to_str().unwrap()])
         .env("HOME", &person)
         .env("XDG_CONFIG_HOME", person.join("xdg"))
         .env_remove("GIT_CONFIG_GLOBAL")
-        .env_remove("GIT_CONFIG_NOSYSTEM")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
-    assert!(out.status.success());
-    assert!(marker.exists(), "the control's filter did not run");
-    std::fs::remove_file(&marker).unwrap();
+    assert!(
+        !out.status.success(),
+        "the control read the person's configuration and still cloned"
+    );
 
     // The fetch, by a git that runs under the same home.
     let wrapper = pack.tmp.path().join("git-at-home");
@@ -169,7 +166,6 @@ async fn fetches_the_pinned_commit_and_nothing_of_the_person_s_configuration() {
     assert_eq!(fetched, Ok(()));
     assert_eq!(setup_git(&into, &["rev-parse", "HEAD"]), commit);
     assert!(into.join(".claude-plugin/plugin.json").is_file());
-    assert!(!marker.exists(), "the person's filter ran in the fetch");
     assert!(!template_of(&into).exists());
 }
 
