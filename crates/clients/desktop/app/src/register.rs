@@ -235,10 +235,11 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
     let s = services.clone();
     registry.terminal_tabs(
         terminal_tabs_info(),
-        Box::new(move |agent, slot, saved, window, cx| {
+        Box::new(move |agent, slot, saved, kind, window, cx| {
             let services = s.clone();
-            let panel =
-                cx.new(|cx| TerminalPanel::new(agent, slot, saved, services.clone(), window, cx));
+            let panel = cx.new(|cx| {
+                TerminalPanel::new(agent, slot, saved, kind, services.clone(), window, cx)
+            });
             let closed = panel.downgrade();
             TabPane::new(
                 panel,

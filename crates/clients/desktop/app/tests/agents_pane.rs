@@ -57,12 +57,13 @@ use helmsmith_desktop_app::app::view_models::{
 };
 use helmsmith_desktop_app::app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id,
-    new_agent_program_item_id, program_repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID,
-    AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID,
-    CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID,
-    CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID, LEFT_PANE_CONTENT_ID,
-    NEW_AGENT_ID, NEW_AGENT_LABEL, NEW_AGENT_NOTE_ID, NEW_AGENT_PROGRAM_ID, NEW_AGENT_SET_NOTE_ID,
-    NOTICE_ID, NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    agent_sidekick_mark_id, new_agent_program_item_id, program_repo_choice_id, ACCENT_BAR_ID,
+    AGENTS_EMPTY_ID, AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID,
+    CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID,
+    CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
+    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_LABEL, NEW_AGENT_NOTE_ID, NEW_AGENT_PROGRAM_ID,
+    NEW_AGENT_SET_NOTE_ID, NOTICE_ID, NO_AGENTS_TEXT, ROW_DETAIL_ID, SIDEKICK_OPEN, STATUS_DOT_ID,
+    SWATCH_ID,
 };
 use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::app::views::status_dot::dot_look_id;
@@ -88,6 +89,7 @@ use helmsmith_protocol::prompt_operation::{CallStarter, CallState};
 use helmsmith_protocol::sandbox::{
     AgentSandbox, SandboxChoice, SandboxKind, SandboxSettings, SandboxState,
 };
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::regions::Part;
 use helmsmith_theme::state::{AppearanceSettings, ThemeChoice};
@@ -4780,4 +4782,47 @@ fn while_a_create_runs_a_press_on_the_program_menu_opens_nothing(cx: &mut TestAp
     assert_eq!(*fake.creates.borrow(), [one.id], "nothing more is created");
     assert_eq!(*fake.programs.borrow(), [None]);
     assert!(disabled(cx, window, NEW_AGENT_PROGRAM_ID));
+}
+
+#[gpui_kit::test]
+fn the_agent_row_marks_an_open_sidekick(cx: &mut TestAppContext) {
+    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
+    let venus = agent_with("Venus", 1, 260.0, AgentState::Idle);
+    let fake = Rc::new(FakeCommands::default());
+    let model = connected(vec![mercury.clone(), venus.clone()], vec![]);
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    let open = |kind| Action::OpenTerminal {
+        agent: mercury.id,
+        slot: 0,
+        kind,
+    };
+    let mark = |cx: &mut TestAppContext| {
+        let mut found = (None, false);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            found = (
+                window
+                    .try_find(agent_sidekick_mark_id(mercury.id))
+                    .and_then(|mark| mark.label().map(str::to_owned)),
+                window.try_find(agent_sidekick_mark_id(venus.id)).is_some(),
+            );
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+        found
+    };
+    state.update(cx, |state, cx| {
+        state.dispatch(open(TerminalKind::Shell), cx)
+    });
+    assert_eq!(mark(cx), (None, false), "a shell is no sidekick");
+    let shell = CenterTab::Terminal {
+        agent: mercury.id,
+        slot: 0,
+    };
+    state.update(cx, |state, cx| state.dispatch(Action::CloseTab(shell), cx));
+    state.update(cx, |state, cx| {
+        state.dispatch(open(TerminalKind::Sidekick), cx)
+    });
+    assert_eq!(mark(cx), (Some(SIDEKICK_OPEN.to_owned()), false));
+    state.update(cx, |state, cx| state.dispatch(Action::CloseTab(shell), cx));
+    assert_eq!(mark(cx), (None, false), "gone at its close");
 }

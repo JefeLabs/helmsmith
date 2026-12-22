@@ -93,8 +93,8 @@ use helmsmith_protocol::skill_packs::{
     SkillPacks,
 };
 use helmsmith_protocol::terminal::{
-    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalList, TerminalServerFrame,
-    TerminalSize,
+    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalKind, TerminalList,
+    TerminalServerFrame, TerminalSize,
 };
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -441,6 +441,7 @@ macro_rules! wire_types {
             Terminal,
             TerminalClientFrame,
             TerminalId,
+            TerminalKind,
             TerminalList,
             TerminalServerFrame,
             TerminalSize,

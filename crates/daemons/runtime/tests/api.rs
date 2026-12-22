@@ -1,5 +1,6 @@
 mod common;
 
+use std::ffi::OsString;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::{
     HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
 };
+use helmsmith_kernel::child_env::terminal_process_env;
 use helmsmith_plugin_host::{CommandFinder, Secret, StaticSecrets};
 use helmsmith_programs_service::ProgramService;
 use helmsmith_protocol::agent::{
@@ -49,7 +51,8 @@ use helmsmith_runtime::secrets::{AgentEnv, AgentEnvSource, SecretsService};
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
 use helmsmith_runtime::store::Store;
 use helmsmith_runtime::tasks::TaskScope;
-use helmsmith_test_support::FakeDocker;
+use helmsmith_runtime::terminals::{TerminalConfig, TerminalLimits, TerminalService};
+use helmsmith_test_support::{shell_script, FakeDocker};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -7117,4 +7120,49 @@ async fn a_failed_ask_chat_s_stream_holds_the_settings_key_notice_as_a_part() {
         Some(&(Role::Tool, Some(PartKind::Notice))),
         "the notice is kept after the turn's failure: {kept:?}"
     );
+}
+
+/// A daemon's terminals whose sidekick program and shell are stand-ins in `dir` that end at
+/// once: what a sidekick's open is answered is the test, never what it runs.
+fn sidekick_terminals(dir: &std::path::Path) -> TerminalService {
+    let path = [(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
+    TerminalService::new(TerminalConfig {
+        shell: shell_script(&dir.join("shell"), "exit 0"),
+        env: terminal_process_env(path),
+        limits: TerminalLimits::default(),
+        sidekick: Some(shell_script(&dir.join("claude"), "exit 0")),
+    })
+}
+
+#[tokio::test]
+async fn a_held_claude_code_refuses_a_sidekick() {
+    let mut fx = programs_fx().await;
+    write_stand_in_claude(&fx.program_bin);
+    let repo = fx.add_repo().await;
+    let agent = fx.state.service.create_agent(repo.id).await.unwrap();
+    let scripts = fx.tmp.path().join("sidekick-scripts");
+    std::fs::create_dir(&scripts).unwrap();
+    fx.state.terminals = Some(sidekick_terminals(&scripts));
+    let until = fx.clock.now() + chrono::Duration::minutes(15);
+    hold_claude(&fx, HoldReason::Failing, Some(until)).await;
+
+    let open = json!({ "size": { "cols": 80, "rows": 24 }, "kind": "sidekick" });
+    let uri = format!("/v1/agents/{}/terminals", agent.id);
+    let (status, body) = fx.call(Method::POST, &uri, Some(open.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_error(&body, "sidekick_unavailable");
+    let (_, listed) = fx.call(Method::GET, &uri, None).await;
+    assert_eq!(listed["terminals"], json!([]), "nothing was started");
+
+    // A shell is no Claude Code: the hold leaves it.
+    let shell = json!({ "size": { "cols": 80, "rows": 24 } });
+    let (status, body) = fx.call(Method::POST, &uri, Some(shell)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // Try again lets a message through, and a sidekick with it.
+    let again = "/v1/programs/claude_code/try-again";
+    let (status, _) = fx.call(Method::POST, again, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = fx.call(Method::POST, &uri, Some(open)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }

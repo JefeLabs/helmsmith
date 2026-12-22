@@ -21,6 +21,7 @@ use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::event::Event;
 use helmsmith_protocol::ids::{AgentId, AlertId, IntentId, TerminalId};
 use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_theme::native::NativeTheme;
 
 use crate::desktop_model::rail::AlertMark;
@@ -295,10 +296,10 @@ pub type MakeDocumentTab =
 /// feature may register it after the center is made.
 pub type DocumentTabs = Rc<RefCell<Option<MakeDocumentTab>>>;
 
-/// Makes an agent's terminal tab number `u8`: a new terminal with `None`, else the terminal a
-/// saved tab names.
+/// Makes an agent's terminal tab number `u8` running the [`TerminalKind`]: a new terminal with
+/// `None`, else the terminal a saved tab names.
 pub type MakeTerminalTab =
-    Box<dyn Fn(AgentId, u8, Option<TerminalId>, &mut Window, &mut App) -> TabPane>;
+    Box<dyn Fn(AgentId, u8, Option<TerminalId>, TerminalKind, &mut Window, &mut App) -> TabPane>;
 
 /// Where the terminal tabs a feature registered are kept, with what the tabs' area knows of
 /// them: the tabs' area reads it as it opens or brings back one, so a feature may register it

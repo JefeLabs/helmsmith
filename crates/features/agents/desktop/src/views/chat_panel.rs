@@ -1,9 +1,11 @@
 //! One open chat tab as a dock panel: the agent's chat with the agent bar above it, its own
-//! focus, and what it saves (`{"agent": "<uuid>"}` under the panel name `Chat`). It never
-//! zooms. While it is the active tab, the chat's bounds are the web engine's rectangle; a
-//! press in it makes it the active tab.
+//! focus, and what it saves (`{"agent": "<uuid>"}` under the panel name `Chat`). It zooms to
+//! fill the window. While it is the active tab, the chat's bounds are the web engine's
+//! rectangle; a press in it makes it the active tab.
 
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::component::dock::{
+    BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState,
+};
 use gpui_kit::component::{v_flex, ElementExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -112,8 +114,9 @@ impl BasePanel for ChatPanel {
         Self::NAME
     }
 
+    /// A tab zooms to fill the window; the strip draws the control.
     fn zoomable(&self, _: &App) -> bool {
-        false
+        true
     }
 
     fn dump(&self, _: &App) -> PanelState {
@@ -124,6 +127,11 @@ impl BasePanel for ChatPanel {
 }
 
 impl Panel for ChatPanel {
+    /// The strip draws the zoom control.
+    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
+        None
+    }
+
     /// The agent's tab title, while the agents domain holds the agent.
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
         let agents = self.services.agents().read(cx);

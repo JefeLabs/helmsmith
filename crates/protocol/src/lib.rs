@@ -109,7 +109,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 31: live data: the socket GET /v1/live, its frames (subscribe,
 /// unsubscribe, reset, batch, state) and codes, the error live_unavailable,
 /// and the catalog's live_sources.
-pub const PROTOCOL: u32 = 31;
+/// 32: a terminal's kind (OpenTerminalRequest.kind, Terminal.kind), a shell or a sidekick, and
+/// the error sidekick_unavailable.
+pub const PROTOCOL: u32 = 32;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

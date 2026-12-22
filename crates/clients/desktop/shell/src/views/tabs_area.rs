@@ -25,6 +25,7 @@ use gpui_kit::{
     Task, WeakEntity, Window,
 };
 use helmsmith_protocol::ids::{AgentId, TerminalId};
+use helmsmith_protocol::terminal::TerminalKind;
 
 use crate::model::CenterTab;
 
@@ -82,6 +83,12 @@ fn strip_actions(
 
 /// Makes `tab` the active tab: it is opened again, which shows it.
 pub(crate) fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
+    let kind = services.tabs.read(cx).terminal_kind(tab);
+    activate_as(services, tab, kind, cx);
+}
+
+/// [`activate`]; a terminal tab not open yet opens running `kind`.
+fn activate_as(services: &ShellServices, tab: CenterTab, kind: TerminalKind, cx: &mut App) {
     let action = match tab {
         CenterTab::Chat(agent) => Action::OpenTab(agent),
         CenterTab::Document { agent, id } => {
@@ -90,7 +97,7 @@ pub(crate) fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
             };
             Action::OpenDocument { agent, document }
         }
-        CenterTab::Terminal { agent, slot } => Action::OpenTerminal { agent, slot },
+        CenterTab::Terminal { agent, slot } => Action::OpenTerminal { agent, slot, kind },
     };
     ShellDispatcher::dispatch(services, action, cx);
 }
@@ -272,8 +279,8 @@ impl TabsArea {
     fn restore(&mut self, node: &SavedNode, window: &mut Window, cx: &mut Context<CenterPanel>) {
         let tabs = saved_tabs(node);
         let mut made = HashMap::new();
-        for &(tab, terminal) in &tabs {
-            let Some(pane) = self.make_tab_with(tab, terminal, window, cx) else {
+        for &(tab, terminal, kind) in &tabs {
+            let Some(pane) = self.make_tab_with(tab, terminal, kind, window, cx) else {
                 return;
             };
             made.insert(tab, pane.panel.clone());
@@ -287,8 +294,10 @@ impl TabsArea {
         let layout = layout_of(node, extent, &mut make, cx);
         self.area
             .update(cx, |area, cx| area.set_center(layout, window, cx));
-        let opened = tabs.into_iter().map(|(tab, _)| tab);
-        for tab in opened.chain(first_shown(node)) {
+        for (tab, _, kind) in tabs {
+            activate_as(&self.services, tab, kind, cx);
+        }
+        if let Some(tab) = first_shown(node) {
             activate(&self.services, tab, cx);
         }
         self.keep_arrangement(cx);
@@ -355,14 +364,17 @@ impl TabsArea {
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) -> Option<TabPane> {
-        self.make_tab_with(tab, None, window, cx)
+        let kind = self.services.tabs.read(cx).terminal_kind(tab);
+        self.make_tab_with(tab, None, kind, window, cx)
     }
 
-    /// [`Self::make_tab`]; a terminal tab's attaches to `terminal` when it is given.
+    /// [`Self::make_tab`]; a terminal tab's runs `kind`, and attaches to `terminal` when it is
+    /// given.
     fn make_tab_with(
         &self,
         tab: CenterTab,
         terminal: Option<TerminalId>,
+        kind: TerminalKind,
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) -> Option<TabPane> {
@@ -380,7 +392,7 @@ impl TabsArea {
             CenterTab::Terminal { agent, slot } => {
                 let terminals = self.terminals.borrow();
                 let (_, make) = terminals.as_ref()?;
-                Some(make(agent, slot, terminal, window, cx))
+                Some(make(agent, slot, terminal, kind, window, cx))
             }
         }
     }
@@ -429,6 +441,7 @@ impl TabsArea {
         }
         self.followed = active;
         self.keep_arrangement(cx);
+        self.follow_zoom(window, cx);
         self.area.update(cx, |_, cx| cx.notify());
         let tabs: Vec<_> = self
             .panels
@@ -437,6 +450,36 @@ impl TabsArea {
             .collect();
         for tab in tabs {
             App::notify(cx, tab);
+        }
+    }
+
+    /// Makes the area follow the tabs' zoom: zoomed on the group that shows the zoomed tab, so
+    /// the other groups are not drawn, and as it was otherwise. The arrangement is never
+    /// touched, so it comes back exactly.
+    fn follow_zoom(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
+        let zoomed = self.services.tabs.read(cx).zoomed();
+        let panel = zoomed.and_then(|tab| self.panel_id(tab));
+        let group = panel.and_then(|panel| {
+            let tree = self.area.read(cx).layout(DockPlacement::Center)?;
+            let mut found = None;
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, active_ix } = node.kind() {
+                    if panels.get(active_ix) == Some(&panel) {
+                        found = Some(node.id());
+                    }
+                }
+            });
+            found
+        });
+        let now = self.area.read(cx).zoomed_group();
+        match group {
+            Some(node) if now != Some(node) => self
+                .area
+                .update(cx, |area, cx| area.set_zoomed_in(node, window, cx)),
+            None if self.area.read(cx).is_zoomed() => self
+                .area
+                .update(cx, |area, cx| area.set_zoomed_out(window, cx)),
+            _ => {}
         }
     }
 

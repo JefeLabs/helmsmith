@@ -5,11 +5,16 @@
 
 use std::time::{Duration, Instant};
 
-use futures::channel::mpsc::{unbounded, UnboundedSender};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use futures::channel::mpsc::{channel, Sender};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,8 +31,9 @@ use helmsmith_desktop::link::LinkError;
 use helmsmith_desktop::model::{Action, CenterTab, Connection};
 use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
 use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, Region};
+use helmsmith_desktop::views::overlay;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
-use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use helmsmith_protocol::terminal::{MAX_FRAME_BYTES, MAX_TERMINALS_PER_AGENT};
 use helmsmith_terminals_model::{
     encode_key, encode_mouse, focus_report, grid_size_for, paste_bytes, wheel_as_keys, Copied,
@@ -47,6 +53,13 @@ use crate::search::{count_text, FindBar};
 
 /// While it waits for its terminal.
 pub const STARTING: &str = "Starting the terminal…";
+/// While a sidekick waits for its terminal.
+pub const SIDEKICK_STARTING: &str = "Starting Claude Code…";
+/// A restored sidekick whose terminal had ended: a new one starts only when asked, since a new
+/// Claude Code session is a cost.
+pub const SIDEKICK_GONE: &str = "The earlier sidekick had ended. Press Enter to start a new one.";
+/// A sidekick refused because the runtime's Claude Code is not ready (`sidekick_unavailable`).
+pub const SIDEKICK_NOT_READY: &str = "Claude Code is not ready on this runtime.";
 /// While the link is lost.
 pub const RECONNECTING: &str = "Reconnecting…";
 /// Another window took the terminal.
@@ -83,6 +96,12 @@ pub const USE_HERE_ID: &str = "terminal-use-here";
 pub const NEW_TERMINAL_ID: &str = "terminal-new";
 /// The `+` button's tooltip.
 pub const NEW_TERMINAL: &str = "New terminal";
+/// The `+` menu's item that opens a shell, and its text.
+pub const NEW_SHELL_ID: &str = "terminal-new-shell";
+pub const NEW_SHELL: &str = "New shell";
+/// The `+` menu's item that opens a sidekick, and its text.
+pub const NEW_SIDEKICK_ID: &str = "terminal-new-sidekick";
+pub const NEW_SIDEKICK: &str = "Sidekick: Claude Code here";
 /// The `+` button's tooltip at the cap.
 pub const AT_MOST_FOUR: &str = "An agent has at most 4 terminals.";
 
@@ -100,6 +119,10 @@ pub fn terminal_cells_id(agent: AgentId, slot: u8) -> ElementId {
 /// above. The theme has no token for it.
 pub const TERMINAL_PADDING: Pixels = gpui_kit::px(8.);
 
+/// The writes that may wait for a terminal's socket in the view: a socket that hangs holds no
+/// more than these (and the client's own few).
+const INPUT_FRAMES_WAITING: usize = 64;
+
 /// The bytes of output fed in one turn, before the view draws once.
 const DRAIN_BYTES: usize = 256 * 1024;
 
@@ -115,16 +138,21 @@ const RETRY_WAITS: [Duration; 3] = [
 ];
 
 /// The terminal's text when the shell ended.
-fn ended_text(code: Option<i32>) -> String {
+fn ended_text(kind: TerminalKind, code: Option<i32>) -> String {
+    let what = match kind {
+        TerminalKind::Shell => "shell",
+        TerminalKind::Sidekick => "sidekick",
+    };
     match code {
-        Some(code) => format!("The shell ended (exit {code}). Press Enter to start a new one."),
-        None => "The shell ended. Press Enter to start a new one.".to_owned(),
+        Some(code) => format!("The {what} ended (exit {code}). Press Enter to start a new one."),
+        None => format!("The {what} ended. Press Enter to start a new one."),
     }
 }
 
 /// The sentence for a refusal of `open` or `attach`, by its code.
 pub fn refusal_text(code: &str) -> &'static str {
     match code {
+        "sidekick_unavailable" => SIDEKICK_NOT_READY,
         "terminal_limit" => TOO_MANY,
         "terminal_folder_gone" => FOLDER_GONE,
         "terminal_flow_step" => FLOW_STEP,
@@ -184,8 +212,10 @@ enum Sent {
 
 /// The socket a view holds, while it holds one.
 struct Attached {
-    /// Where its writes go, in order.
-    queue: UnboundedSender<Sent>,
+    /// Where its writes go, in order: at most [`INPUT_FRAMES_WAITING`] wait.
+    queue: Sender<Sent>,
+    /// A size the full queue could not take: the writer sends it before its next frame.
+    pending_size: Rc<Cell<Option<TerminalSize>>>,
     _writer: Task<()>,
     _reader: Task<()>,
 }
@@ -193,6 +223,8 @@ struct Attached {
 pub struct TerminalView {
     agent: AgentId,
     slot: u8,
+    /// What it runs: a shell, or a sidekick.
+    kind: TerminalKind,
     services: ShellServices,
     screen: Screen,
     palette: Palette,
@@ -218,6 +250,8 @@ pub struct TerminalView {
     sync_timer: Option<Task<()>>,
     /// Text the input method composes: drawn at the cursor, never sent.
     marked: Option<String>,
+    /// Input was dropped since the queue last took some.
+    dropping_input: bool,
     /// The grid has the keyboard.
     has_focus: bool,
     /// The clipboard writes of programs dropped so far.
@@ -240,12 +274,13 @@ pub struct TerminalView {
 }
 
 impl TerminalView {
-    /// Agent `agent`'s terminal `slot`: attached to `saved` at once, else a new terminal once
-    /// it has a size.
+    /// Agent `agent`'s terminal `slot` running `kind`: attached to `saved` at once, else a new
+    /// terminal once it has a size.
     pub fn new(
         agent: AgentId,
         slot: u8,
         saved: Option<TerminalId>,
+        kind: TerminalKind,
         services: ShellServices,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -271,6 +306,7 @@ impl TerminalView {
         let mut this = Self {
             agent,
             slot,
+            kind,
             services,
             screen: Screen::new(GridSize { cols: 80, rows: 24 }, palette),
             palette,
@@ -289,6 +325,7 @@ impl TerminalView {
             link,
             sync_timer: None,
             marked: None,
+            dropping_input: false,
             has_focus: false,
             dropped_copies: 0,
             grid_bounds: None,
@@ -315,6 +352,11 @@ impl TerminalView {
         self.terminal
     }
 
+    /// What it runs.
+    pub fn kind(&self) -> TerminalKind {
+        self.kind
+    }
+
     pub fn notice(&self) -> Option<&'static str> {
         self.notice
     }
@@ -323,10 +365,13 @@ impl TerminalView {
     /// nothing to say.
     pub fn bar_text(&self) -> Option<SharedString> {
         match &self.state {
-            TerminalState::Starting => Some(STARTING.into()),
+            TerminalState::Starting => Some(match self.kind {
+                TerminalKind::Shell => STARTING.into(),
+                TerminalKind::Sidekick => SIDEKICK_STARTING.into(),
+            }),
             TerminalState::Reconnecting => Some(RECONNECTING.into()),
             TerminalState::TakenOver => Some(TAKEN_OVER.into()),
-            TerminalState::Ended { code } => Some(ended_text(*code).into()),
+            TerminalState::Ended { code } => Some(ended_text(self.kind, *code).into()),
             TerminalState::Failed(text) => Some((*text).into()),
             // A link under the pointer with the link key held says where it goes before a
             // click opens it.
@@ -392,7 +437,8 @@ impl TerminalView {
             return;
         }
         let commands = self.services.connection.read(cx).terminal_commands();
-        let Some(opening) = commands.map(|commands| commands.open(self.agent, wire_size(size)))
+        let Some(opening) =
+            commands.map(|commands| commands.open(self.agent, wire_size(size), self.kind))
         else {
             self.lost(cx);
             return;
@@ -457,20 +503,30 @@ impl TerminalView {
         }
         match attached {
             Ok(pipe) => self.hold(pipe, cx),
-            Err(error) if is_gone(&error) => {
-                tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
-                self.terminal = None;
-                self.notice = Some(REPLACED);
-                // A tab not measured yet opens it once it has a size.
-                self.set_state(TerminalState::Starting, cx);
-                self.start(cx);
-            }
+            Err(error) if is_gone(&error) => self.gone(cx),
             Err(error) if refusal_code(&error).is_some() => self.refused(&error, cx),
             Err(error) => {
                 tracing::warn!(agent = %self.agent, error = %error.logged(), "cannot attach a terminal");
                 self.lost(cx);
             }
         }
+    }
+
+    /// The terminal the tab named had ended. A shell's is replaced at once, with the notice; a
+    /// sidekick's is not started again unasked, since a new Claude Code session is a cost: it
+    /// waits for Enter.
+    fn gone(&mut self, cx: &mut Context<Self>) {
+        self.terminal = None;
+        if self.kind == TerminalKind::Sidekick {
+            tracing::info!(agent = %self.agent, "the sidekick had ended; waiting for Enter");
+            self.set_state(TerminalState::Failed(SIDEKICK_GONE), cx);
+            return;
+        }
+        tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
+        self.notice = Some(REPLACED);
+        // A tab not measured yet opens it once it has a size.
+        self.set_state(TerminalState::Starting, cx);
+        self.start(cx);
     }
 
     fn refused(&mut self, error: &LinkError, cx: &mut Context<Self>) {
@@ -495,9 +551,17 @@ impl TerminalView {
         self.sync_timer = None;
         let generation = self.generation;
         let TerminalPipe { mut events, input } = pipe;
-        let (queue, mut sent) = unbounded::<Sent>();
+        let (queue, mut sent) = channel::<Sent>(INPUT_FRAMES_WAITING);
+        let pending_size: Rc<Cell<Option<TerminalSize>>> = Rc::default();
+        let waiting_size = pending_size.clone();
         let writer = cx.spawn(async move |_, _| {
             while let Some(next) = sent.next().await {
+                // A size the queue could not take goes first: a size is never lost.
+                if let Some(size) = waiting_size.take() {
+                    if input.resize(size).await.is_err() {
+                        return;
+                    }
+                }
                 let written = match next {
                     Sent::Write(bytes) => input.write(bytes).await,
                     Sent::Resize(size) => input.resize(size).await,
@@ -541,6 +605,7 @@ impl TerminalView {
         });
         self.attached = Some(Attached {
             queue,
+            pending_size,
             _writer: writer,
             _reader: reader,
         });
@@ -654,16 +719,48 @@ impl TerminalView {
         self.has_focus && shown && copied.text.len() <= MAX_COPY_BYTES
     }
 
-    /// Queues `bytes` for the terminal, after everything queued before.
-    pub fn write(&self, bytes: Vec<u8>) {
-        if let Some(attached) = &self.attached {
-            let _ = attached.queue.unbounded_send(Sent::Write(bytes));
+    /// Queues `bytes` for the terminal, after everything queued before. Past the queue's bound
+    /// (a socket that hangs), they are dropped whole, and the tab says so.
+    pub fn write(&mut self, bytes: Vec<u8>) {
+        if self.queue(bytes) {
+            if self.dropping_input {
+                // The queue took input again: what was lost is said no more.
+                self.dropping_input = false;
+                if self.notice == Some(INPUT_DROPPED) {
+                    self.notice = None;
+                }
+            }
+        } else if self.attached.is_some() && !self.dropping_input {
+            tracing::info!(agent = %self.agent, "input was dropped: the terminal's queue is full");
+            self.dropping_input = true;
+            self.notice = Some(INPUT_DROPPED);
         }
     }
 
+    /// Queues `bytes` that a later event makes again (motion and wheel reports): past the
+    /// queue's bound they are dropped first, and nothing is said.
+    fn write_quietly(&mut self, bytes: Vec<u8>) {
+        self.queue(bytes);
+    }
+
+    /// Whether the queue took `bytes`.
+    fn queue(&mut self, bytes: Vec<u8>) -> bool {
+        let Some(attached) = &mut self.attached else {
+            return false;
+        };
+        attached.queue.try_send(Sent::Write(bytes)).is_ok()
+    }
+
+    /// Queues a size; a full queue keeps it for the writer, so a size is never dropped.
     fn send_size(&mut self, size: GridSize) {
-        if let Some(attached) = &self.attached {
-            let _ = attached.queue.unbounded_send(Sent::Resize(wire_size(size)));
+        if let Some(attached) = &mut self.attached {
+            match attached.queue.try_send(Sent::Resize(wire_size(size))) {
+                Ok(()) => {}
+                Err(error) if error.is_full() => {
+                    attached.pending_size.set(Some(wire_size(size)));
+                }
+                Err(_) => return,
+            }
             self.sent_size = Some(size);
         }
     }
@@ -933,7 +1030,7 @@ impl TerminalView {
     }
 
     fn report(
-        &self,
+        &mut self,
         button: TermButton,
         action: MouseAction,
         at: (u16, u16),
@@ -941,7 +1038,10 @@ impl TerminalView {
     ) {
         let mode = self.screen.mode();
         if let Some(bytes) = encode_mouse(button, action, at, mouse_mods(modifiers), mode) {
-            self.write(bytes);
+            match action {
+                MouseAction::Drag | MouseAction::Move => self.write_quietly(bytes),
+                MouseAction::Press | MouseAction::Release => self.write(bytes),
+            }
         }
     }
 
@@ -1087,7 +1187,7 @@ impl TerminalView {
     fn send_wheel(&mut self) {
         let gathered = std::mem::take(&mut self.wheel_out);
         if !gathered.is_empty() {
-            self.write(gathered);
+            self.write_quietly(gathered);
         }
     }
 
@@ -1181,7 +1281,7 @@ impl TerminalView {
         let text = self.bar_text();
         let next = self.next_slot(cx);
         let (agent, services) = (self.agent, self.services.clone());
-        let new = Button::new(NEW_TERMINAL_ID)
+        let plus = Button::new(NEW_TERMINAL_ID)
             .icon(IconName::Plus)
             .ghost()
             .xsmall()
@@ -1190,12 +1290,25 @@ impl TerminalView {
                 NEW_TERMINAL
             } else {
                 AT_MOST_FOUR
-            })
-            .on_click(move |_, _, cx| {
-                if let Some(slot) = next {
-                    ShellDispatcher::dispatch(&services, Action::OpenTerminal { agent, slot }, cx);
-                }
             });
+        // The menu opens a shell or a sidekick in the lowest free slot; at four, the `+` is
+        // disabled and opens no menu.
+        let new = overlay::dropdown_menu(plus, move |menu, _, _| {
+            let Some(slot) = next else {
+                return menu;
+            };
+            let item = |id: &'static str, text: &'static str, kind: TerminalKind| {
+                let services = services.clone();
+                PopupMenuItem::element(move |_, _| Label::new(text).id(id)).on_click(
+                    move |_, _, cx| {
+                        let open = Action::OpenTerminal { agent, slot, kind };
+                        ShellDispatcher::dispatch(&services, open, cx);
+                    },
+                )
+            };
+            menu.item(item(NEW_SHELL_ID, NEW_SHELL, TerminalKind::Shell))
+                .item(item(NEW_SIDEKICK_ID, NEW_SIDEKICK, TerminalKind::Sidekick))
+        });
         h_flex()
             .id(TERMINAL_BAR_ID)
             .test_support()
@@ -1448,7 +1561,8 @@ pub fn activate(services: &ShellServices, tab: CenterTab, cx: &mut App) {
         return;
     }
     if let CenterTab::Terminal { agent, slot } = tab {
-        ShellDispatcher::dispatch(services, Action::OpenTerminal { agent, slot }, cx);
+        let kind = services.tabs.read(cx).terminal_kind(tab);
+        ShellDispatcher::dispatch(services, Action::OpenTerminal { agent, slot, kind }, cx);
     }
 }
 

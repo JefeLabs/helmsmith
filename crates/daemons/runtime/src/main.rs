@@ -422,6 +422,8 @@ fn terminal_config(flag: Option<&Path>) -> Result<TerminalConfig, ShellNotExecut
         shell,
         env: terminal_process_env(env),
         limits: TerminalLimits::default(),
+        // Found with the agent programs, in `run`.
+        sidekick: None,
     })
 }
 
@@ -479,7 +481,7 @@ fn polish_model_from(value: Option<String>) -> Option<String> {
 async fn run(
     paths: &Paths,
     opts: Options,
-    terminals: TerminalConfig,
+    mut terminals: TerminalConfig,
     https: Option<std::net::TcpListener>,
 ) -> Result<(), Box<dyn Error>> {
     // Registered before the lockfile exists, so a signal cannot leave it behind.
@@ -557,6 +559,9 @@ async fn run(
         tracing::info!("{line}");
     }
     let commands = guard_mise_lookup(commands, no_mise_install.as_deref());
+    // A sidekick runs the Claude Code a turn would, found once, here: under the program
+    // guard, only where --claude-bin names it.
+    terminals.sidekick = commands.find("claude");
     let mise = mise_installer(no_mise_install, std::env::var_os("HOME"));
     // Strands Box's and Docker Sandboxes' adapters: their plugins are honoured
     // and the programs status lists the tools. The daemon never installs,

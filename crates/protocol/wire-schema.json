@@ -1,5 +1,5 @@
 {
-  "protocol": 31,
+  "protocol": 32,
   "routes": [
     {
       "method": "POST",
@@ -28027,6 +28027,14 @@
     },
     "OpenTerminalRequest": {
       "$defs": {
+        "TerminalKind": {
+          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+          "enum": [
+            "shell",
+            "sidekick"
+          ],
+          "type": "string"
+        },
         "TerminalSize": {
           "description": "A terminal's size, in character cells.",
           "properties": {
@@ -28053,6 +28061,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "The body of `POST /v1/agents/{id}/terminals`.",
       "properties": {
+        "kind": {
+          "$ref": "#/$defs/TerminalKind",
+          "default": "shell",
+          "description": "A shell when left out."
+        },
         "size": {
           "$ref": "#/$defs/TerminalSize"
         }
@@ -35277,6 +35290,14 @@
           "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
           "type": "string"
         },
+        "TerminalKind": {
+          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+          "enum": [
+            "shell",
+            "sidekick"
+          ],
+          "type": "string"
+        },
         "TerminalSize": {
           "description": "A terminal's size, in character cells.",
           "properties": {
@@ -35316,6 +35337,11 @@
         },
         "id": {
           "$ref": "#/$defs/TerminalId"
+        },
+        "kind": {
+          "$ref": "#/$defs/TerminalKind",
+          "default": "shell",
+          "description": "What it runs; a shell when left out."
         },
         "size": {
           "$ref": "#/$defs/TerminalSize",
@@ -35372,6 +35398,16 @@
       "title": "TerminalId",
       "type": "string"
     },
+    "TerminalKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+      "enum": [
+        "shell",
+        "sidekick"
+      ],
+      "title": "TerminalKind",
+      "type": "string"
+    },
     "TerminalList": {
       "$defs": {
         "AgentId": {
@@ -35395,6 +35431,11 @@
             "id": {
               "$ref": "#/$defs/TerminalId"
             },
+            "kind": {
+              "$ref": "#/$defs/TerminalKind",
+              "default": "shell",
+              "description": "What it runs; a shell when left out."
+            },
             "size": {
               "$ref": "#/$defs/TerminalSize",
               "description": "The size it was last given."
@@ -35411,6 +35452,14 @@
         },
         "TerminalId": {
           "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
+        },
+        "TerminalKind": {
+          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
+          "enum": [
+            "shell",
+            "sidekick"
+          ],
           "type": "string"
         },
         "TerminalSize": {

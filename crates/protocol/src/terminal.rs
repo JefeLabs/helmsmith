@@ -35,11 +35,26 @@ impl TerminalSize {
     }
 }
 
+/// What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in
+/// the agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it
+/// shares only the folder's files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalKind {
+    #[default]
+    Shell,
+    Sidekick,
+}
+
 /// The body of `POST /v1/agents/{id}/terminals`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OpenTerminalRequest {
     pub size: TerminalSize,
+    /// A shell when left out.
+    #[serde(default)]
+    pub kind: TerminalKind,
 }
 
 /// One running terminal of an agent.
@@ -57,6 +72,9 @@ pub struct Terminal {
     pub created_at: DateTime<Utc>,
     /// Whether a socket is attached to it now.
     pub attached: bool,
+    /// What it runs; a shell when left out.
+    #[serde(default)]
+    pub kind: TerminalKind,
 }
 
 /// An agent's running terminals, oldest first (`GET /v1/agents/{id}/terminals`).
@@ -97,6 +115,22 @@ pub enum TerminalServerFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_open_without_a_kind_is_a_shell() {
+        let open: OpenTerminalRequest =
+            serde_json::from_str(r#"{"size":{"cols":80,"rows":24}}"#).unwrap();
+        assert_eq!(open.kind, TerminalKind::Shell);
+    }
+
+    #[test]
+    fn a_sidekick_open_reads_as_the_wire_has_it() {
+        let open: OpenTerminalRequest =
+            serde_json::from_str(r#"{"size":{"cols":80,"rows":24},"kind":"sidekick"}"#).unwrap();
+        assert_eq!(open.kind, TerminalKind::Sidekick);
+        let back = serde_json::to_value(&open).unwrap();
+        assert_eq!(back["kind"], "sidekick");
+    }
 
     #[test]
     fn a_resize_frame_reads_as_the_wire_has_it() {

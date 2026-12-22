@@ -66,6 +66,15 @@ pub fn terminal_title(agent_title: &str, slot: u8) -> String {
     }
 }
 
+/// A sidekick tab's title: `Sidekick · Mercury` for the agent's first open sidekick (`rank`
+/// 1), else `Sidekick 2 · Mercury`, numbered by its rank among the agent's open sidekicks.
+pub fn sidekick_title(agent_title: &str, rank: usize) -> String {
+    match rank {
+        0 | 1 => format!("Sidekick · {agent_title}"),
+        _ => format!("Sidekick {rank} · {agent_title}"),
+    }
+}
+
 /// A document tab's title: its file's name, and ` (diff)` after a diff's.
 pub fn document_title(document: &DocumentRef) -> String {
     match document {
@@ -124,6 +133,8 @@ mod tests {
         assert_eq!(terminal_title("Mercury", 0), "Terminal · Mercury");
         assert_eq!(terminal_title("Mercury", 1), "Terminal 2 · Mercury");
         assert_eq!(terminal_title("Mercury", 3), "Terminal 4 · Mercury");
+        assert_eq!(sidekick_title("Mercury", 1), "Sidekick · Mercury");
+        assert_eq!(sidekick_title("Mercury", 2), "Sidekick 2 · Mercury");
     }
 
     #[test]

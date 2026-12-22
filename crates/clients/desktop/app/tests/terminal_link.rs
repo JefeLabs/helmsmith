@@ -1,7 +1,8 @@
 //! A terminal tab's commands over the real link, against the real `helmsmithd`: a terminal
 //! opened, attached (its replay frame first), written to and closed. The daemon's shell is the
 //! tests' stand-in (`stand_in_shell`), which says `ready` and answers each line with `got:` and
-//! the line; no shell of the person's runs.
+//! the line; no shell of the person's runs. A sidekick's Claude Code is a stand-in too
+//! ([`sidekick_stand_in`]): no real Claude Code runs.
 //!
 //! A failure message names a failure by its logged line, never by its sentence, which can hold
 //! the daemon's words or a path.
@@ -9,6 +10,7 @@
 mod common;
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{daemon_bin, fake_claude, init_repo, no_agy_or_codex, without_shell_keys, TestHome};
@@ -19,8 +21,8 @@ use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalCommands as _, TerminalEvents};
 use helmsmith_protocol::agent::{AddSourceControl, Agent};
 use helmsmith_protocol::daemon::read_lockfile;
-use helmsmith_protocol::terminal::TerminalSize;
-use helmsmith_test_support::stand_in_shell;
+use helmsmith_protocol::terminal::{TerminalKind, TerminalSize};
+use helmsmith_test_support::{shell_script, stand_in_shell};
 use tokio::sync::mpsc::Receiver;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -38,6 +40,11 @@ fn ok<T>(what: &str, answer: Result<T, LinkError>) -> T {
 /// The link's configuration: fake-claude, no agy or Codex, no key from the shell, and the
 /// stand-in for the person's shell.
 fn config(home: &TestHome) -> LinkConfig {
+    config_with(home, fake_claude().to_owned())
+}
+
+/// [`config`], with `claude` as the daemon's Claude Code.
+fn config_with(home: &TestHome, claude: PathBuf) -> LinkConfig {
     let mut config = LinkConfig::new(
         home.path().to_owned(),
         daemon_bin().to_owned(),
@@ -50,7 +57,7 @@ fn config(home: &TestHome) -> LinkConfig {
     *spawn = without_shell_keys(&SpawnOptions {
         args: vec![
             "--claude-bin".into(),
-            fake_claude().into(),
+            claude.into(),
             "--idle-timeout-secs".into(),
             "120".into(),
             "--terminal-shell".into(),
@@ -67,7 +74,12 @@ fn config(home: &TestHome) -> LinkConfig {
 /// Starts the link and waits until it is connected; the receiver is kept so the link has
 /// somewhere to send what it loads.
 async fn connected(home: &TestHome) -> (DaemonLink, Receiver<Action>) {
-    let (link, mut rx) = DaemonLink::start(config(home))
+    connected_with(config(home)).await
+}
+
+/// [`connected`], over the link `config` makes.
+async fn connected_with(config: LinkConfig) -> (DaemonLink, Receiver<Action>) {
+    let (link, mut rx) = DaemonLink::start(config)
         .unwrap_or_else(|e| panic!("the link did not start: {:?}", e.kind()));
     within("connected", async {
         while let Some(action) = rx.recv().await {
@@ -130,7 +142,7 @@ async fn the_link_opens_attaches_writes_to_and_closes_a_terminal() {
     let size = TerminalSize { cols: 80, rows: 24 };
     let terminal = ok(
         "the open",
-        within("the open", link.open(agent.id, size)).await,
+        within("the open", link.open(agent.id, size, TerminalKind::Shell)).await,
     );
     let pipe = ok(
         "the attach",
@@ -165,4 +177,66 @@ async fn the_link_opens_attaches_writes_to_and_closes_a_terminal() {
     })
     .await;
     assert!(ended, "the socket says the terminal ended, and ends");
+}
+
+/// A sidekick's Claude Code: run with no argument, as a sidekick is, it says `sidekick:` and
+/// its folder, then answers each line; run with any (the daemon's own checks), it is the
+/// stand-in every test daemon is given.
+fn sidekick_stand_in(home: &TestHome) -> PathBuf {
+    let body = format!(
+        "if [ \"$#\" -gt 0 ]; then exec '{}' \"$@\"; fi; \
+         printf 'sidekick:%s\\n' \"$(pwd -P)\"; printf 'ready\\n'; \
+         while IFS= read -r line; do printf 'got:%s\\n' \"$line\"; done",
+        fake_claude().display()
+    );
+    shell_script(&home.scratch().join("claude"), &body)
+}
+
+#[tokio::test]
+async fn the_link_opens_a_sidekick_that_runs_the_claude_bin() {
+    let home = TestHome::new();
+    let claude = sidekick_stand_in(&home);
+    let (link, _rx) = connected_with(config_with(&home, claude)).await;
+    let agent = an_agent(&home).await;
+
+    let size = TerminalSize { cols: 80, rows: 24 };
+    let terminal = ok(
+        "the open",
+        within(
+            "the open",
+            link.open(agent.id, size, TerminalKind::Sidekick),
+        )
+        .await,
+    );
+    assert_eq!(terminal.kind, TerminalKind::Sidekick);
+    let pipe = ok(
+        "the attach",
+        within("the attach", link.attach(agent.id, terminal.id)).await,
+    );
+    let mut events = pipe.events;
+    let mut seen = Vec::new();
+    output_until(&mut events, &mut seen, "ready").await;
+    let folder = std::fs::canonicalize(&agent.worktree_path)
+        .unwrap_or_else(|e| panic!("the agent's folder: {:?}", e.kind()));
+    let said = format!("sidekick:{}", folder.display());
+    assert!(
+        String::from_utf8_lossy(&seen).contains(&said),
+        "the sidekick runs the daemon's Claude Code in the agent's folder"
+    );
+
+    ok(
+        "the close",
+        within("the close", link.close(agent.id, terminal.id)).await,
+    );
+    let ended = within("the end", async {
+        loop {
+            match events.next().await {
+                Some(Ok(TerminalEvent::Ended { .. })) | None => return true,
+                Some(Ok(_)) => {}
+                Some(Err(PipeError::Stream(_) | PipeError::Link(_))) => return false,
+            }
+        }
+    })
+    .await;
+    assert!(ended, "the socket says the sidekick ended, and ends");
 }

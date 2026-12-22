@@ -18,6 +18,7 @@ use helmsmith_protocol::limits::{
 use helmsmith_protocol::palette::AgentColor;
 use helmsmith_protocol::program::{EngineState, ProgramsStatus};
 use helmsmith_protocol::secrets::SecretsOverview;
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_runtime_ssh::{ForwardReason, PathInUse};
 use sign_ins_fixture::{one_row, overview, PRIVATE_VALUES};
 
@@ -1078,6 +1079,7 @@ fn an_agent_holds_a_chat_and_a_terminal_tab_at_once() {
     let fx = m.apply(Action::OpenTerminal {
         agent: mercury.id,
         slot: 0,
+        kind: TerminalKind::Shell,
     });
     assert_eq!(fx, [Effect::OpenCenterTab(terminal(&mercury, 0))]);
     assert_eq!(
@@ -1091,11 +1093,13 @@ fn an_agent_holds_a_chat_and_a_terminal_tab_at_once() {
     let again = m.apply(Action::OpenTerminal {
         agent: mercury.id,
         slot: 0,
+        kind: TerminalKind::Shell,
     });
     assert_eq!(again, [Effect::FocusCenterTab(terminal(&mercury, 0))]);
     let unknown = m.apply(Action::OpenTerminal {
         agent: AgentId::new(),
         slot: 0,
+        kind: TerminalKind::Shell,
     });
     assert!(unknown.is_empty());
     assert_eq!(m.tabs().len(), 2);
@@ -1110,6 +1114,7 @@ fn removing_an_agent_closes_every_tab_of_it() {
     m.apply(Action::OpenTerminal {
         agent: mercury.id,
         slot: 0,
+        kind: TerminalKind::Shell,
     });
     assert_eq!(m.tabs_of(venus.id), [CenterTab::Chat(venus.id)]);
     let fx = m.apply(ev(
