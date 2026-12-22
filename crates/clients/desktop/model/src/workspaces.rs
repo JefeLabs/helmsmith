@@ -270,7 +270,9 @@ impl From<WorkspaceId> for String {
 /// A runtime's id: a UUID in lower case with hyphens, or the id of the
 /// Workspace whose first runtime carries none (`local` for the built-in
 /// one). Unique across the list. It keys the app's own state for that
-/// runtime; it is never a folder's name and never sent to a daemon.
+/// runtime, and names the runtime's folder of the app's own flow files
+/// (`app-flows/<id>` in the Workspace's folder; both forms are safe as a
+/// folder's name). It is never sent to a daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RuntimeId(String);
 
