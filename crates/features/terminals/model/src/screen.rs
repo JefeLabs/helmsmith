@@ -15,6 +15,7 @@ use alacritty_terminal::vte::ansi::{self, Color, NamedColor, Processor};
 
 use crate::frame::{CellStyle, CursorShape, Frame, FrameCell, FrameCursor, Rgb};
 use crate::links;
+use crate::osc::OscGuard;
 use crate::palette::Palette;
 
 /// The lines of scrollback the app keeps for each terminal.
@@ -174,6 +175,7 @@ pub struct Screen {
     size: GridSize,
     cell_px: (u16, u16),
     search: Option<SearchState>,
+    osc: OscGuard,
 }
 
 fn config() -> Config {
@@ -227,6 +229,7 @@ impl Screen {
             size,
             cell_px: (0, 0),
             search: None,
+            osc: OscGuard::default(),
         }
     }
 
@@ -237,7 +240,8 @@ impl Screen {
 
     /// Feeds the shell's bytes. A sequence cut between two calls is kept until its end comes.
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.processor.advance(&mut self.term, bytes);
+        let bytes = self.osc.pass(bytes);
+        self.processor.advance(&mut self.term, &bytes);
         self.refresh_search();
     }
 
@@ -309,6 +313,7 @@ impl Screen {
         self.listener.lock().muted = true;
         self.term = Term::new(config(), &self.size, self.listener.clone());
         self.processor = Processor::new();
+        self.osc = OscGuard::default();
         self.search = None;
     }
 

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use helmsmith_terminals_model::{
     grid_size_for, row_segments, Copied, GridPoint, GridSize, Palette, Rgb, Screen, SelectKind,
-    SCROLLBACK_LINES,
+    MAX_OSC_BYTES, SCROLLBACK_LINES,
 };
 
 fn test_palette() -> Palette {
@@ -381,4 +381,46 @@ fn the_cursor_is_drawn_where_it_is_and_hidden_when_asked() {
     assert_eq!((cursor.line, cursor.col), (0, 2));
     screen.feed(b"\x1b[?25l");
     assert_eq!(screen.frame().cursor, None);
+}
+
+#[test]
+fn an_osc_string_past_its_bound_is_dropped() {
+    let mut screen = screen(20, 3);
+    screen.feed(b"\x1b]52;c;");
+    // Past the bound, in pieces, as a program streams it.
+    let piece = vec![b'A'; 16 * 1024];
+    for _ in 0..(MAX_OSC_BYTES / piece.len() + 2) {
+        screen.feed(&piece);
+    }
+    screen.feed(b"\x07after");
+    assert_eq!(screen.take_copied(), None);
+    assert!(screen.take_replies().is_empty());
+    let text = text_of(&screen);
+    assert_eq!(text[0], "after", "nothing of the string is drawn: {text:?}");
+
+    // A string ended by ST, and the sequences after it, still work.
+    screen.feed(b"\r\n\x1b]2;");
+    screen.feed(&vec![b'B'; MAX_OSC_BYTES + 10]);
+    screen.feed(b"\x1b\\\x1b[31mr\x1b]52;c;aGk=\x07");
+    assert_eq!(screen.frame().rows[1][0].ch, 'r');
+    assert_eq!(screen.frame().rows[1][0].fg, test_palette().ansi[1]);
+    assert_eq!(
+        screen.take_copied(),
+        Some(Copied {
+            text: "hi".into(),
+            primary: false
+        })
+    );
+}
+
+#[test]
+fn an_osc_string_within_its_bound_is_whole() {
+    let mut screen = screen(20, 3);
+    let mut copy = b"\x1b]52;c;".to_vec();
+    // 48 KiB of text is 64 KiB of base64, less the string's own start.
+    copy.extend("YWFh".repeat((MAX_OSC_BYTES - 16) / 4).into_bytes());
+    copy.push(0x07);
+    screen.feed(&copy);
+    let copied = screen.take_copied().map(|copied| copied.text.len());
+    assert_eq!(copied, Some((MAX_OSC_BYTES - 16) / 4 * 3));
 }

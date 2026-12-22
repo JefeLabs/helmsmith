@@ -8,6 +8,7 @@ mod frame;
 mod keys;
 mod links;
 mod mouse;
+mod osc;
 mod palette;
 mod paste;
 mod screen;
@@ -17,6 +18,7 @@ pub use alacritty_terminal::term::TermMode;
 pub use frame::{CellStyle, CursorShape, Frame, FrameCell, FrameCursor, Rgb};
 pub use keys::{encode_key, KeyPress, Os};
 pub use mouse::{encode_mouse, focus_report, wheel_as_keys, MouseAction, MouseButton, MouseMods};
+pub use osc::MAX_OSC_BYTES;
 pub use palette::Palette;
 pub use paste::paste_bytes;
 pub use screen::{
