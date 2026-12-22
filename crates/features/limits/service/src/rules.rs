@@ -235,19 +235,32 @@ pub fn plan_holds(plan: &[PlanWindow], now: DateTime<Utc>) -> Vec<Hold> {
         .collect()
 }
 
-/// agy's group of `model`, by its slug: `gemini-…` → `gemini_models`;
-/// `claude-…` and `gpt-…` → `claude_and_gpt_models`; another: `None`.
-pub fn agy_model_group(model: &str) -> Option<&'static str> {
+/// agy's family of `model`, by its slug: `gemini-…` → `gemini`; `claude-…`
+/// and `gpt-…` → `claude` (agy has listed GPT models among its Claude ones,
+/// and Agent defaults may still store one); another: `None`.
+pub fn agy_model_family(model: &str) -> Option<&'static str> {
     if model.starts_with("gemini-") {
-        Some("gemini_models")
+        Some("gemini")
     } else if model.starts_with("claude-") || model.starts_with("gpt-") {
-        Some("claude_and_gpt_models")
+        Some("claude")
     } else {
         None
     }
 }
 
-/// agy's plan hold: while a window of the group of `model` reads `rejected` in its newest
+/// Whether agy's `window` (`group.window`, as its `/usage` lines are read)
+/// is of `family`'s group: a group that is the family's word, alone or
+/// followed by `_`, whatever words follow (`gemini_models`; `claude_models`,
+/// `claude_and_gpt_models`). A group of no family is of none, so it holds
+/// nothing.
+fn of_family(window: &str, family: &str) -> bool {
+    window
+        .split_once('.')
+        .and_then(|(group, _)| group.strip_prefix(family))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+}
+
+/// agy's plan hold: while a window of the group of `model`'s family ([`of_family`]) reads `rejected` in its newest
 /// reading; until the latest believed reset of those windows, else `PLAN_RETRY_AFTER`
 /// after the newest of them; naming the rejected window whose end is latest. None while
 /// agy runs on a key (`on_key`), which the login's windows do not govern.
@@ -260,12 +273,12 @@ pub fn agy_plan_hold(
     if on_key {
         return None;
     }
-    let prefix = format!("{}.", agy_model_group(model?)?);
+    let family = agy_model_family(model?)?;
     // Each window's newest reading: the later in `plan` of equal `seen_at`.
     let mut newest: BTreeMap<&str, &PlanWindow> = BTreeMap::new();
     let group = plan
         .iter()
-        .filter(|w| w.program == AgentProgram::Agy && w.window.starts_with(&prefix));
+        .filter(|w| w.program == AgentProgram::Agy && of_family(&w.window, family));
     for reading in group {
         let kept = newest.entry(reading.window.as_str()).or_insert(reading);
         if reading.seen_at >= kept.seen_at {
@@ -1501,19 +1514,85 @@ mod tests {
     }
 
     #[test]
-    fn the_groups_of_agys_models() {
-        assert_eq!(agy_model_group(GEMINI_MODEL), Some("gemini_models"));
-        assert_eq!(agy_model_group(CLAUDE_MODEL), Some("claude_and_gpt_models"));
-        assert_eq!(
-            agy_model_group("gpt-oss-120b-medium"),
-            Some("claude_and_gpt_models")
-        );
-        assert_eq!(agy_model_group("made-up-model"), None);
+    fn the_families_of_agys_models() {
+        assert_eq!(agy_model_family(GEMINI_MODEL), Some("gemini"));
+        assert_eq!(agy_model_family("gemini-4-carbon-medium"), Some("gemini"));
+        assert_eq!(agy_model_family(CLAUDE_MODEL), Some("claude"));
+        // A GPT model agy no longer lists, as Agent defaults may store it.
+        assert_eq!(agy_model_family("gpt-oss-120b-medium"), Some("claude"));
+        assert_eq!(agy_model_family("made-up-model"), None);
     }
 
     #[test]
-    fn every_model_agys_manifest_names_has_a_group() {
-        // A model of no group is never held by agy's plan: one the manifest
+    fn a_family_takes_every_group_named_by_its_word() {
+        for (window, family) in [
+            ("gemini_models.five_hour", Some("gemini")),
+            ("gemini.weekly", Some("gemini")),
+            ("claude_and_gpt_models.weekly", Some("claude")),
+            ("claude_models.weekly", Some("claude")),
+            ("geminis_models.weekly", None),
+            ("premium_models.weekly", None),
+            ("five_hour", None),
+        ] {
+            let of = ["gemini", "claude"]
+                .into_iter()
+                .find(|family| of_family(window, family));
+            assert_eq!(of, family, "{window}");
+        }
+    }
+
+    /// agy's four windows, read at 14:50 under `claude_group`'s name, its
+    /// five-hour one spent until 17:40.
+    fn claude_five_hour_spent(claude_group: &str) -> Vec<PlanWindow> {
+        use PlanStatus::{Allowed, Rejected};
+        let seen = "2026-11-28T14:50:00Z";
+        vec![
+            agy("gemini_models.weekly", Allowed, seen, None),
+            agy("gemini_models.five_hour", Allowed, seen, None),
+            agy(&format!("{claude_group}.weekly"), Allowed, seen, None),
+            agy(
+                &format!("{claude_group}.five_hour"),
+                Rejected,
+                seen,
+                Some("2026-11-28T17:40:00Z"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_claude_model_is_held_by_its_group_under_either_name() {
+        // agy has called the group "Claude and GPT models"; with no GPT model
+        // left it may call it "Claude Models". Either holds a Claude model.
+        for group in ["claude_and_gpt_models", "claude_models"] {
+            let plan = claude_five_hour_spent(group);
+            assert_eq!(
+                agy_plan_hold(&plan, now(), Some(CLAUDE_MODEL), false),
+                agy_held(&format!("{group}.five_hour"), "2026-11-28T17:40:00Z"),
+                "{group}"
+            );
+            assert_eq!(
+                agy_plan_hold(&plan, now(), Some(GEMINI_MODEL), false),
+                None,
+                "{group}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spent_group_of_no_family_holds_no_model() {
+        let plan = claude_five_hour_spent("premium_models");
+        for model in [GEMINI_MODEL, CLAUDE_MODEL, "made-up-model"] {
+            assert_eq!(
+                agy_plan_hold(&plan, now(), Some(model), false),
+                None,
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_model_agys_manifest_names_has_a_family() {
+        // A model of no family is never held by agy's plan: one the manifest
         // adds with a prefix the rule does not know fails here, not quietly.
         let agent = helmsmith_plugins_service::embedded_plugins()
             .into_iter()
@@ -1525,7 +1604,7 @@ mod tests {
         assert!(!agent.models.is_empty(), "agy's manifest lists its models");
         let listed = agent.models.iter().map(|model| model.id.as_str());
         for model in listed.chain(agent.default_model.as_deref()) {
-            assert!(agy_model_group(model).is_some(), "{model} has no group");
+            assert!(agy_model_family(model).is_some(), "{model} has no family");
         }
     }
 
