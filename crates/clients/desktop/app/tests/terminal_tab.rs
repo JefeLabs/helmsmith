@@ -301,6 +301,11 @@ fn a_lost_link_retries_while_connected(cx: &mut TestAppContext) {
     );
     assert_eq!(scene.state(cx), TerminalState::Reconnecting);
     assert_eq!(scene.fake.attaches().len(), 1);
+    // The connection's state is told of other things: none of them is a reconnect.
+    let connection = cx.read(|cx| scene.shell.state.read(cx).services().connection.clone());
+    connection.update(cx, |_, cx| cx.notify());
+    frame(cx, scene.shell.window);
+    assert_eq!(scene.fake.attaches().len(), 1, "not before its wait");
     cx.executor().advance_clock(Duration::from_millis(1100));
     cx.run_until_parked();
     assert_eq!(scene.fake.attaches().len(), 2, "after 1 s");
@@ -647,6 +652,15 @@ fn removing_an_agent_closes_its_terminals_and_asks_the_daemon(cx: &mut TestAppCo
         }),
     );
     assert_eq!(scene.shell.text(cx), "");
-    let closed: Vec<TerminalId> = scene.fake.closes().into_iter().map(|(_, id)| id).collect();
+    // Both closed, in no order: the tabs close together.
+    let mut closed: Vec<String> = scene
+        .fake
+        .closes()
+        .into_iter()
+        .map(|(_, id)| id.to_string())
+        .collect();
+    let mut held: Vec<String> = held.iter().map(TerminalId::to_string).collect();
+    closed.sort();
+    held.sort();
     assert_eq!(closed, held);
 }

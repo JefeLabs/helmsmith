@@ -178,6 +178,8 @@ pub struct TerminalView {
     busy: Option<Task<()>>,
     retry: Option<Task<()>>,
     retries: usize,
+    /// The link's state as the view last saw it.
+    link: Connection,
     sync_timer: Option<Task<()>>,
     /// Text the input method composes: drawn at the cursor, never sent.
     marked: Option<String>,
@@ -222,6 +224,7 @@ impl TerminalView {
             }),
         ];
         let palette = palette(&services, cx);
+        let link = services.connection.read(cx).connection();
         let mut this = Self {
             agent,
             slot,
@@ -240,6 +243,7 @@ impl TerminalView {
             busy: None,
             retry: None,
             retries: 0,
+            link,
             sync_timer: None,
             marked: None,
             grid_bounds: None,
@@ -405,6 +409,8 @@ impl TerminalView {
                 tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
                 self.terminal = None;
                 self.notice = Some(REPLACED);
+                // A tab not measured yet opens it once it has a size.
+                self.set_state(TerminalState::Starting, cx);
                 self.start(cx);
             }
             Err(error) if refusal_code(&error).is_some() => self.refused(&error, cx),
@@ -644,7 +650,12 @@ impl TerminalView {
     /// The link changed: a link that is reconnecting drops a live socket, since a hung one
     /// never errors; once connected again, the tab attaches again.
     fn connection_changed(&mut self, cx: &mut Context<Self>) {
-        match self.services.connection.read(cx).connection() {
+        let now = self.services.connection.read(cx).connection();
+        // Only a change of the link counts: the connection's state is told of much else.
+        if std::mem::replace(&mut self.link, now) == now {
+            return;
+        }
+        match now {
             Connection::Reconnecting if self.attached.is_some() => {
                 tracing::info!(agent = %self.agent, "the link is reconnecting; letting the terminal's socket go");
                 self.attached = None;

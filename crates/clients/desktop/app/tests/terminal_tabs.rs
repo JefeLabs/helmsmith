@@ -22,7 +22,7 @@ use gpui_kit::{AppContext as _, TestAppContext};
 use helmsmith_center_host::{CenterTabHost, HostCall, RecordingHost};
 use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
-use helmsmith_desktop_app::app::shell::ShellOptions;
+use helmsmith_desktop_app::app::shell::{NextTab, ShellOptions};
 use helmsmith_desktop_app::app::tabs::SharedHost;
 use helmsmith_desktop_app::app::views::chat_panel::chat_content_id;
 use helmsmith_desktop_app::ShellOptions as AppShellOptions;
@@ -302,4 +302,26 @@ fn removing_an_agent_closes_its_terminal_tabs(cx: &mut TestAppContext) {
     );
     assert_eq!(shell.text(cx), "[Venus*]");
     assert_eq!(recorded.closed(), 2);
+}
+
+#[gpui_kit::test]
+fn next_tab_moves_between_a_chat_and_its_terminal(cx: &mut TestAppContext) {
+    let mercury = agent("Mercury");
+    let (shell, _) = shell_of(cx, &[&mercury]);
+    shell.dispatch(cx, Action::OpenTab(mercury.id));
+    shell.dispatch(cx, opens(&mercury, 0));
+    let next = |cx: &mut TestAppContext| {
+        let done = cx.update_window(shell.window.into(), |_, window, cx| {
+            window.dispatch_action(Box::new(NextTab), cx);
+        });
+        if let Err(e) = done {
+            panic!("the shell's window: {e}");
+        }
+        frame(cx, shell.window);
+    };
+    next(cx);
+    assert_eq!(active_tab(cx, &shell), Some(CenterTab::Chat(mercury.id)));
+    next(cx);
+    assert_eq!(active_tab(cx, &shell), Some(terminal(&mercury, 0)));
+    assert_eq!(shell.text(cx), "[Mercury,Terminal · Mercury*]");
 }

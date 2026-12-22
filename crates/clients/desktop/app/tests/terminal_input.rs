@@ -176,6 +176,30 @@ fn special_keys_send_their_sequences(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_editing_and_moving_keys_reach_the_shell(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.keys(
+        cx,
+        "escape backspace delete shift-tab home end left down pageup ctrl-a",
+    );
+    assert_eq!(
+        typing.fake.written(),
+        [
+            vec![0x1b],
+            vec![0x7f],
+            b"\x1b[3~".to_vec(),
+            b"\x1b[Z".to_vec(),
+            b"\x1b[H".to_vec(),
+            b"\x1b[F".to_vec(),
+            b"\x1b[D".to_vec(),
+            b"\x1b[B".to_vec(),
+            b"\x1b[5~".to_vec(),
+            vec![1],
+        ]
+    );
+}
+
+#[gpui_kit::test]
 fn ctrl_w_and_ctrl_b_reach_the_shell_not_the_app(cx: &mut TestAppContext) {
     let typing = Typing::open_with_chat(cx, true);
     // The shell's keys as Linux has them.
