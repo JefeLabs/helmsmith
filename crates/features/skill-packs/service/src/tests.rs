@@ -39,6 +39,8 @@ impl Fx {
             tasks: TaskScope::new(),
             catalogue: vec![choice("a", '1'), choice("b", '2')],
             rule: AddressRule::AlsoFile,
+            fetch_within: helmsmith_kernel::git::FETCH_WITHIN,
+            max_bytes: crate::MAX_PACK_BYTES,
         })
         .await
         .unwrap()

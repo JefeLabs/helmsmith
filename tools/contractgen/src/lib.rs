@@ -72,6 +72,7 @@ use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
 use helmsmith_protocol::skill_packs::{
+    FetchAnswer, FetchSkillPacksRequest, PackRef, PackTag, PackTags, PackTagsRequest,
     PutSkillPacksRequest, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
     SkillPacks,
 };
@@ -255,6 +256,8 @@ macro_rules! wire_types {
             FeedbackRequest,
             FeedbackSettings,
             FeedbackTargets,
+            FetchAnswer,
+            FetchSkillPacksRequest,
             FlowErrorBody,
             FlowList,
             FlowPullRequest,
@@ -304,6 +307,10 @@ macro_rules! wire_types {
             OperationOutcome,
             OperationScope,
             OperationTarget,
+            PackRef,
+            PackTag,
+            PackTags,
+            PackTagsRequest,
             Patch,
             PluginStatus,
             PluginVocabulary,

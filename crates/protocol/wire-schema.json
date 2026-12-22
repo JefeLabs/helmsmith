@@ -566,6 +566,14 @@
       "path": "/v1/skill-packs"
     },
     {
+      "method": "POST",
+      "path": "/v1/skill-packs/fetch"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/skill-packs/tags"
+    },
+    {
       "method": "GET",
       "path": "/v1/tools"
     }
@@ -15684,6 +15692,63 @@
       "title": "FeedbackTargets",
       "type": "object"
     },
+    "FetchAnswer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The person's answer to the fetch question.",
+      "enum": [
+        "fetch",
+        "not_now"
+      ],
+      "title": "FetchAnswer",
+      "type": "string"
+    },
+    "FetchSkillPacksRequest": {
+      "$defs": {
+        "FetchAnswer": {
+          "description": "The person's answer to the fetch question.",
+          "enum": [
+            "fetch",
+            "not_now"
+          ],
+          "type": "string"
+        },
+        "PackRef": {
+          "description": "One pin the person answered for: a pack and its commit.",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "pack": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pack",
+            "commit"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `POST /v1/skill-packs/fetch`: the answer, and the exact pins\nthe question showed.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/FetchAnswer"
+        },
+        "packs": {
+          "items": {
+            "$ref": "#/$defs/PackRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "answer",
+        "packs"
+      ],
+      "title": "FetchSkillPacksRequest",
+      "type": "object"
+    },
     "FlowErrorBody": {
       "$defs": {
         "FlowNotRun": {
@@ -21615,6 +21680,91 @@
         }
       ],
       "title": "OperationTarget"
+    },
+    "PackRef": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One pin the person answered for: a pack and its commit.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "pack": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pack",
+        "commit"
+      ],
+      "title": "PackRef",
+      "type": "object"
+    },
+    "PackTag": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One tag of a pack's repository and the commit it names.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "commit"
+      ],
+      "title": "PackTag",
+      "type": "object"
+    },
+    "PackTags": {
+      "$defs": {
+        "PackTag": {
+          "description": "One tag of a pack's repository and the commit it names.",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tag",
+            "commit"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A pack repository's tags, newest version first.",
+      "properties": {
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/PackTag"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tags"
+      ],
+      "title": "PackTags",
+      "type": "object"
+    },
+    "PackTagsRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `POST /v1/skill-packs/tags`.",
+      "properties": {
+        "address": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "address"
+      ],
+      "title": "PackTagsRequest",
+      "type": "object"
     },
     "Patch": {
       "$defs": {

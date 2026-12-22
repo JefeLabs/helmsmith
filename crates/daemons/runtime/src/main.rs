@@ -79,7 +79,9 @@ use helmsmith_runtime::secrets::SecretsService;
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
 use helmsmith_runtime::sign_ins::sources::DaemonSources;
 use helmsmith_runtime::sign_ins::{SignInService, SignInServiceHandle};
-use helmsmith_runtime::skill_packs::{SkillPacksConfig, SkillPacksError, SkillPacksService};
+use helmsmith_runtime::skill_packs::{
+    SkillPacksConfig, SkillPacksError, SkillPacksService, MAX_PACK_BYTES,
+};
 use helmsmith_runtime::store::Store;
 use helmsmith_runtime::tasks::TaskScope;
 use helmsmith_runtime::terminals::{
@@ -906,6 +908,8 @@ async fn open_skill_packs(
         tasks: tasks.clone(),
         catalogue: default_choices(),
         rule: AddressRule::HttpsOnly,
+        fetch_within: git::FETCH_WITHIN,
+        max_bytes: MAX_PACK_BYTES,
     };
     match SkillPacksService::open(config).await {
         Ok(service) => Some(service),

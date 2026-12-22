@@ -17,6 +17,7 @@ use helmsmith_protocol::skill_packs::{AddressRule, SkillPackChoice, SkillPackPin
 use helmsmith_runtime::api::{router, AppState};
 use helmsmith_runtime::events::{DeltaHub, EventBus};
 use helmsmith_runtime::feedback::FeedbackService;
+use helmsmith_runtime::git::FETCH_WITHIN;
 use helmsmith_runtime::intents::rows::intents::repository_users;
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
 use helmsmith_runtime::paths::Paths;
@@ -24,7 +25,7 @@ use helmsmith_runtime::plugins::{ManagerConfig, PluginManager};
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::secrets::SecretsService;
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
-use helmsmith_runtime::skill_packs::{SkillPacksConfig, SkillPacksService};
+use helmsmith_runtime::skill_packs::{SkillPacksConfig, SkillPacksService, MAX_PACK_BYTES};
 use helmsmith_runtime::store::Store;
 use helmsmith_runtime::tasks::TaskScope;
 use http_body_util::BodyExt;
@@ -129,6 +130,8 @@ impl Fx {
                 "https://git.example/shop/shop-pack.git",
             )],
             rule,
+            fetch_within: FETCH_WITHIN,
+            max_bytes: MAX_PACK_BYTES,
         })
         .await
         .unwrap_or_else(|e| panic!("the skill packs: {e}"));
@@ -295,4 +298,134 @@ async fn a_body_that_is_not_a_list_is_a_bad_request() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "bad_request");
+}
+
+#[tokio::test]
+async fn fetch_with_a_pin_not_in_the_list_is_409_not_approved() {
+    let fx = Fx::new(AddressRule::AlsoFile).await;
+    let body = json!({
+        "answer": "fetch",
+        "packs": [{ "pack": "shop-pack", "commit": "b".repeat(40) }],
+    });
+    let (status, answer) = fx
+        .call(Method::POST, "/v1/skill-packs/fetch", Some(body))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(answer["error"], "not_approved");
+    assert_eq!(
+        answer["message"],
+        "The skill packs changed. Look at them again."
+    );
+}
+
+#[tokio::test]
+async fn tags_of_a_refused_address_is_422_invalid() {
+    let fx = Fx::new(AddressRule::HttpsOnly).await;
+    for address in ["file:///path/to/shop-pack", "https://u@git.example/a"] {
+        let (status, answer) = fx
+            .call(
+                Method::POST,
+                "/v1/skill-packs/tags",
+                Some(json!({ "address": address })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{address}");
+        assert_eq!(answer["error"], "invalid");
+    }
+}
+
+/// git for the test's own setup, with none of the runner's configuration.
+fn setup_git(cwd: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .current_dir(cwd)
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap_or_else(|e| panic!("git: {e}"));
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[tokio::test]
+async fn a_fetch_publishes_fetching_then_ready() {
+    let fx = Fx::new(AddressRule::AlsoFile).await;
+    let repos = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+    let work = repos.path().join("work");
+    std::fs::create_dir_all(work.join(".claude-plugin"))
+        .unwrap_or_else(|e| panic!("a folder: {e}"));
+    std::fs::write(
+        work.join(".claude-plugin/plugin.json"),
+        r#"{"name":"shop-pack"}"#,
+    )
+    .unwrap_or_else(|e| panic!("a manifest: {e}"));
+    setup_git(&work, &["init", "-q"]);
+    setup_git(&work, &["add", "-A"]);
+    setup_git(&work, &["commit", "-q", "-m", "first"]);
+    let commit = setup_git(&work, &["rev-parse", "HEAD"]);
+    let bare = repos.path().join("shop-pack.git");
+    let (work_text, bare_text) = (work.to_string_lossy(), bare.to_string_lossy());
+    setup_git(
+        repos.path(),
+        &["clone", "-q", "--bare", &work_text, &bare_text],
+    );
+    setup_git(&bare, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let mut pack = choice("shop-pack", &format!("file://{bare_text}"));
+    pack.pin.commit = commit.clone();
+    let (status, _) = fx
+        .call(Method::PUT, "/v1/skill-packs", Some(list_body(&[pack])))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut events = fx
+        .state
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("a subscription: {e:?}"));
+    let body = json!({ "answer": "fetch", "packs": [{ "pack": "shop-pack", "commit": commit }] });
+    let (status, answer) = fx
+        .call(Method::POST, "/v1/skill-packs/fetch", Some(body))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["packs"][0]["state"], "fetching");
+    let start = std::time::Instant::now();
+    loop {
+        let (_, list) = fx.call(Method::GET, "/v1/skill-packs", None).await;
+        if list["packs"][0]["state"] == "ready" {
+            break;
+        }
+        assert_ne!(list["packs"][0]["state"], "failed", "{list}");
+        assert!(start.elapsed() < Duration::from_secs(30), "{list}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut updates = 0;
+    while let Ok(event) = events.live.try_recv() {
+        if event.kind == (EventKind::SkillPacksUpdated {}) {
+            updates += 1;
+        }
+    }
+    assert!(updates >= 2, "{updates} updates");
+    assert!(fx
+        .paths
+        .skill_packs_dir()
+        .join("shop-pack")
+        .join(&commit)
+        .is_dir());
 }

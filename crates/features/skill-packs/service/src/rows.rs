@@ -110,6 +110,32 @@ pub trait SkillPackRows {
         &self,
         packs: &[SkillPackChoice],
     ) -> Result<Vec<SkillPackRow>, StoreError>;
+
+    /// Records `answer` for each pin of `pins` (a pack and its commit) whose
+    /// row holds that commit, and clears its failure. A pin the list no
+    /// longer holds is left out.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when a statement fails; nothing is changed then.
+    async fn answer_skill_packs(
+        &self,
+        pins: &[(String, String)],
+        answer: FetchAnswer,
+    ) -> Result<(), StoreError>;
+
+    /// Records how the fetch of `pin` ended: fetched at `Ok`'s time, or
+    /// failed with `Err`'s sentence. Written only on that very pin (its pack,
+    /// commit and address); answers whether it was.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the statement fails.
+    async fn end_skill_pack_fetch(
+        &self,
+        pin: &SkillPackPin,
+        end: Result<DateTime<Utc>, String>,
+    ) -> Result<bool, StoreError>;
 }
 
 #[async_trait]
@@ -158,6 +184,53 @@ impl SkillPackRows for Store {
         upsert_setting_in(&mut tx, CHOSEN_KEY, "true".to_owned()).await?;
         tx.commit().await?;
         Ok(new)
+    }
+
+    async fn answer_skill_packs(
+        &self,
+        pins: &[(String, String)],
+        answer: FetchAnswer,
+    ) -> Result<(), StoreError> {
+        let word = enum_to_str(&answer)?;
+        let mut tx = self.begin_write().await?;
+        for (pack, commit) in pins {
+            sqlx::query(
+                "UPDATE skill_packs SET answer = ?, answered_commit = commit_id, failure = NULL \
+                 WHERE pack = ? AND commit_id = ?",
+            )
+            .bind(&word)
+            .bind(pack)
+            .bind(commit)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn end_skill_pack_fetch(
+        &self,
+        pin: &SkillPackPin,
+        end: Result<DateTime<Utc>, String>,
+    ) -> Result<bool, StoreError> {
+        let (fetched_at, failure) = match end {
+            Ok(at) => (Some(ts(at)), None),
+            Err(sentence) => (None, Some(sentence)),
+        };
+        let done = sqlx::query(
+            "UPDATE skill_packs SET fetched_commit = CASE WHEN ? IS NULL THEN commit_id END, \
+             fetched_at = ?, failure = ? \
+             WHERE pack = ? AND commit_id = ? AND address = ? AND answered_commit = commit_id",
+        )
+        .bind(failure.as_deref())
+        .bind(fetched_at)
+        .bind(failure.as_deref())
+        .bind(&pin.pack)
+        .bind(&pin.commit)
+        .bind(&pin.address)
+        .execute(self.writer())
+        .await?;
+        Ok(done.rows_affected() == 1)
     }
 }
 

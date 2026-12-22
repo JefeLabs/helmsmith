@@ -9,13 +9,23 @@
 //!
 //! What a turn takes ([`SkillPacksService::turn_packs`]) is read from memory:
 //! the packs that are on and fetched at their pin, in the list's order.
+//!
+//! A pin is fetched only once the person answered Fetch for it
+//! ([`SkillPacksService::answer`]), one at a time in the list's order, into a
+//! `.fetch-*` folder that is renamed into place only once it is complete and
+//! checked. A fetch whose pin changed meanwhile is dropped. At the daemon's
+//! start, what a fetch left and the folders no row names are removed, and no
+//! link is ever followed.
 
+mod fetch;
 pub mod routes;
 pub mod rows;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use helmsmith_kernel::events::EventBus;
@@ -41,7 +51,14 @@ pub struct SkillPacksConfig {
     pub catalogue: Vec<SkillPackChoice>,
     /// Which addresses a pack may come from.
     pub rule: AddressRule,
+    /// How long one pack's fetch may take.
+    pub fetch_within: Duration,
+    /// The most bytes a pack's checkout may hold, its `.git` included.
+    pub max_bytes: u64,
 }
+
+/// The most bytes a pack's checkout may hold in the daemon.
+pub const MAX_PACK_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The skill packs of this runtime. Cheap to clone.
 #[derive(Clone)]
@@ -53,10 +70,11 @@ struct Inner {
     store: Store,
     paths: Paths,
     bus: EventBus,
-    #[allow(dead_code)]
     tasks: TaskScope,
     catalogue: Vec<SkillPackChoice>,
     rule: AddressRule,
+    fetch_within: Duration,
+    max_bytes: u64,
     known: Mutex<Known>,
     /// Held by each write, so two lists never interleave.
     writes: tokio::sync::Mutex<()>,
@@ -67,6 +85,8 @@ struct Known {
     /// Whether a list was ever chosen.
     chosen: bool,
     rows: Vec<SkillPackRow>,
+    /// The pins (pack and commit) whose fetch is running.
+    in_flight: HashSet<(String, String)>,
 }
 
 /// A pack's folder for a turn. Its `Debug` shows the pack only, never the
@@ -122,7 +142,8 @@ impl From<SkillPacksError> for ApiError {
 }
 
 impl SkillPacksService {
-    /// Reads the stored list.
+    /// Reads the stored list, and removes from `<home>/skill-packs` what a
+    /// fetch left and every pack folder no row names.
     ///
     /// # Errors
     ///
@@ -130,6 +151,7 @@ impl SkillPacksService {
     pub async fn open(config: SkillPacksConfig) -> Result<SkillPacksService, SkillPacksError> {
         let chosen = config.store.skill_packs_chosen().await?;
         let rows = config.store.skill_pack_rows().await?;
+        fetch::sweep(&config.paths.skill_packs_dir(), &rows);
         Ok(SkillPacksService {
             inner: Arc::new(Inner {
                 store: config.store,
@@ -138,7 +160,13 @@ impl SkillPacksService {
                 tasks: config.tasks,
                 catalogue: config.catalogue,
                 rule: config.rule,
-                known: Mutex::new(Known { chosen, rows }),
+                fetch_within: config.fetch_within,
+                max_bytes: config.max_bytes,
+                known: Mutex::new(Known {
+                    chosen,
+                    rows,
+                    in_flight: HashSet::new(),
+                }),
                 writes: tokio::sync::Mutex::new(()),
             }),
         })
@@ -154,22 +182,24 @@ impl SkillPacksService {
     /// The list and where each pack stands. Until a list is chosen, the
     /// catalogue, each pack not asked about.
     pub async fn list(&self) -> SkillPacks {
-        let rows = {
+        let (rows, in_flight) = {
             let known = self.known();
-            if known.chosen {
+            let rows = if known.chosen {
                 known.rows.clone()
             } else {
                 (0_i64..)
                     .zip(&self.inner.catalogue)
                     .map(|(position, choice)| SkillPackRow::new(position, choice.clone()))
                     .collect()
-            }
+            };
+            (rows, known.in_flight.clone())
         };
         let mut packs = Vec::with_capacity(rows.len());
         for row in rows {
-            let folder = self.folder(&row.choice.pin.pack, &row.choice.pin.commit);
-            let is_folder = tokio::fs::metadata(&folder).await.is_ok_and(|m| m.is_dir());
-            packs.push(status_of(row, is_folder));
+            let pin = &row.choice.pin;
+            let is_folder = self.is_folder(&pin.pack, &pin.commit).await;
+            let fetching = in_flight.contains(&(pin.pack.clone(), pin.commit.clone()));
+            packs.push(status_of(row, is_folder, fetching));
         }
         SkillPacks { packs }
     }
@@ -215,6 +245,13 @@ impl SkillPacksService {
     fn folder(&self, pack: &str, commit: &str) -> PathBuf {
         self.inner.paths.skill_packs_dir().join(pack).join(commit)
     }
+
+    /// Whether the pin's folder is a folder now (a link is not).
+    async fn is_folder(&self, pack: &str, commit: &str) -> bool {
+        tokio::fs::symlink_metadata(self.folder(pack, commit))
+            .await
+            .is_ok_and(|m| m.is_dir())
+    }
 }
 
 /// Whether the person said Fetch for the row's commit and it was fetched.
@@ -223,11 +260,14 @@ fn fetched_at_pin(row: &SkillPackRow) -> bool {
     row.answer == Some(FetchAnswer::Fetch) && row.fetched_commit.as_ref() == Some(commit)
 }
 
-/// Where a row stands, given whether its pin's folder is a folder now.
-fn status_of(row: SkillPackRow, is_folder: bool) -> SkillPackStatus {
+/// Where a row stands, given whether its pin's folder is a folder now and
+/// whether its fetch is running.
+fn status_of(row: SkillPackRow, is_folder: bool, fetching: bool) -> SkillPackStatus {
     let pack = &row.choice.pin.pack;
     let answered_now = row.answered_commit.as_ref() == Some(&row.choice.pin.commit);
-    let (state, sentence) = if fetched_at_pin(&row) {
+    let (state, sentence) = if fetching {
+        (SkillPackState::Fetching, None)
+    } else if fetched_at_pin(&row) {
         if is_folder {
             (SkillPackState::Ready, None)
         } else {

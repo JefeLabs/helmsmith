@@ -1,0 +1,329 @@
+//! Fetching one pinned commit of someone else's repository, and reading its
+//! tags, with nothing of the person's git configuration.
+//!
+//! Every git here is built by [`pinned_command`]: [`isolated_command`] (no
+//! hooks, no fsmonitor, no editor or askpass), then every inherited `GIT_*`
+//! variable removed but the few the kernel sets on purpose, then no global or
+//! system configuration (`GIT_CONFIG_GLOBAL=/dev/null`,
+//! `GIT_CONFIG_NOSYSTEM=1`), no credential helper, and only https (and
+//! `file://` where a test's rule allows it). No line of git's own output is
+//! kept in an error, since git quotes addresses and folders.
+
+use helmsmith_protocol::skill_packs::{
+    check_address, is_commit, is_version_label, AddressRule, PackTag,
+};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use tokio::time::Instant;
+
+use super::*;
+
+/// How long one pack's fetch may take, all of its commands together.
+pub const FETCH_WITHIN: Duration = Duration::from_secs(120);
+/// How long reading a pack repository's tags may take.
+pub const TAGS_WITHIN: Duration = Duration::from_secs(30);
+/// The most tags [`remote_tags`] answers.
+pub const TAGS_MAX: usize = 50;
+
+/// The refusal of a commit that is not a full commit id.
+pub const NOT_A_COMMIT: &str = "not a commit id";
+
+/// The variables the kernel's own git commands set on purpose, which the
+/// removal of inherited `GIT_*` variables leaves.
+const KERNEL_SETS: [&str; 5] = [
+    "GIT_EDITOR",
+    "GIT_ASKPASS",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_NO_REPLACE_OBJECTS",
+];
+
+/// Why a pinned fetch or a tags read did not end well. None holds a line of
+/// git's own.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PinnedError {
+    /// Refused before any git ran; the text says why.
+    #[error("refused: {0}")]
+    Refused(&'static str),
+    /// The git program could not be started.
+    #[error("git could not be started")]
+    NotInstalled,
+    /// git exited unsuccessfully (`None`: killed by a signal, or it could
+    /// not be read).
+    #[error("git failed ({code:?})")]
+    Git { code: Option<i32> },
+    /// The whole run did not end in its time; git was stopped.
+    #[error("git did not end in time")]
+    TimedOut,
+    /// The checkout's `HEAD` is not the commit asked for.
+    #[error("the checkout is not the commit asked for")]
+    NotThatCommit,
+    /// The commit holds a symbolic link or a submodule.
+    #[error("the commit holds a link or a submodule")]
+    HoldsLink,
+}
+
+/// A git command with none of the person's configuration: see the module's
+/// documentation.
+fn pinned_command(cwd: &Path, args: &[&str], rule: AddressRule) -> Command {
+    let mut all = vec![
+        "-c",
+        "credential.helper=",
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+    ];
+    if rule == AddressRule::AlsoFile {
+        all.extend(["-c", "protocol.file.allow=always"]);
+    }
+    all.extend(args);
+    let mut cmd = isolated_command(cwd, &all);
+    remove_inherited(&mut cmd, std::env::vars_os().map(|(name, _)| name));
+    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    cmd
+}
+
+/// Removes from `cmd` each of `names` that starts with `GIT_`, but the ones
+/// the kernel sets on purpose.
+fn remove_inherited(cmd: &mut Command, names: impl IntoIterator<Item = OsString>) {
+    for name in names {
+        let own = KERNEL_SETS.iter().any(|kept| name.as_os_str() == *kept);
+        if name.as_encoded_bytes().starts_with(b"GIT_") && !own {
+            cmd.env_remove(&name);
+        }
+    }
+}
+
+/// Runs `cmd` for what is left until `deadline`; a git that did not succeed
+/// is an error with its exit code only.
+async fn run_pinned(cmd: Command, deadline: Instant) -> Result<Ran, PinnedError> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(PinnedError::TimedOut);
+    }
+    match run(cmd, left, None, OUTPUT_MAX).await {
+        Ok(ran) if ran.status.success() => Ok(ran),
+        Ok(ran) => Err(PinnedError::Git {
+            code: ran.status.code(),
+        }),
+        Err(e) => Err(match missing_program(e) {
+            GitError::NotInstalled => PinnedError::NotInstalled,
+            GitError::TimedOut => PinnedError::TimedOut,
+            _ => PinnedError::Git { code: None },
+        }),
+    }
+}
+
+/// The empty template folder `git init` is given for `into`: beside it, its
+/// name with `-template` added.
+fn template_of(into: &Path) -> PathBuf {
+    let mut name = into.as_os_str().to_owned();
+    name.push("-template");
+    PathBuf::from(name)
+}
+
+/// Fetches `commit` from `address` into the new folder `into`, checks it out
+/// and checks that `HEAD` is that commit, all within `within`. The commit's
+/// tree is read before any file is written: a link or a submodule refuses
+/// it, and the checkout writes any link as a plain file all the same. On any
+/// failure `into` is removed.
+///
+/// # Errors
+///
+/// [`PinnedError::Refused`] for a refused address, a commit that is not a
+/// full commit id, or an `into` that is not a new absolute folder, before any
+/// git runs; else the [`PinnedError`] of the first step that failed.
+pub async fn fetch_pinned(
+    into: &Path,
+    address: &str,
+    commit: &str,
+    rule: AddressRule,
+    within: Duration,
+) -> Result<(), PinnedError> {
+    let deadline = Instant::now() + within;
+    check_address(address, rule).map_err(PinnedError::Refused)?;
+    if !is_commit(commit) {
+        return Err(PinnedError::Refused(NOT_A_COMMIT));
+    }
+    let (Some(parent), Some(into_text)) = (into.parent(), into.to_str()) else {
+        return Err(PinnedError::Refused("not a folder to fetch into"));
+    };
+    if !into.is_absolute() || into.symlink_metadata().is_ok() {
+        return Err(PinnedError::Refused("not a new folder to fetch into"));
+    }
+    let template = template_of(into);
+    if tokio::fs::create_dir(&template).await.is_err() {
+        return Err(PinnedError::Refused(
+            "the template folder could not be made",
+        ));
+    }
+    let template_arg = format!("--template={}", template.display());
+    let init = pinned_command(parent, &["init", "--quiet", &template_arg, into_text], rule);
+    let fetched = match run_pinned(init, deadline).await {
+        Ok(_) => checkout_pinned(into, address, commit, rule, deadline).await,
+        Err(e) => Err(e),
+    };
+    let _ = tokio::fs::remove_dir(&template).await;
+    if fetched.is_err() {
+        if let Err(e) = tokio::fs::remove_dir_all(into).await {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("a failed fetch's folder could not be removed");
+            }
+        }
+    }
+    fetched
+}
+
+/// The steps of [`fetch_pinned`] inside the repository it made.
+async fn checkout_pinned(
+    into: &Path,
+    address: &str,
+    commit: &str,
+    rule: AddressRule,
+    deadline: Instant,
+) -> Result<(), PinnedError> {
+    let fetch = [
+        "fetch",
+        "--quiet",
+        "--depth",
+        "1",
+        "--no-tags",
+        "--",
+        address,
+        commit,
+    ];
+    run_pinned(pinned_command(into, &fetch, rule), deadline).await?;
+    let tree = ["ls-tree", "-r", "-z", "FETCH_HEAD"];
+    let listed = run_pinned(pinned_command(into, &tree, rule), deadline).await?;
+    if holds_link(&listed.stdout) {
+        return Err(PinnedError::HoldsLink);
+    }
+    let checkout = [
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        "advice.detachedHead=false",
+        "checkout",
+        "--quiet",
+        "--detach",
+        "FETCH_HEAD",
+    ];
+    run_pinned(pinned_command(into, &checkout, rule), deadline).await?;
+    let head = run_pinned(pinned_command(into, &["rev-parse", "HEAD"], rule), deadline).await?;
+    if head.stdout_text() != commit {
+        return Err(PinnedError::NotThatCommit);
+    }
+    Ok(())
+}
+
+/// Whether `ls-tree -r -z` output names a symbolic link (`120000`) or a
+/// submodule (`160000`). Output cut at its limit counts as holding one, since
+/// what was cut is not known.
+fn holds_link(listing: &[u8]) -> bool {
+    if listing.len() as u64 >= OUTPUT_MAX {
+        return true;
+    }
+    listing
+        .split(|&b| b == 0)
+        .any(|entry| entry.starts_with(b"120000 ") || entry.starts_with(b"160000 "))
+}
+
+/// Reads the tags at `address`: each tag a pin can take (a version label
+/// naming a full commit id; an annotated tag's own commit, not the tag
+/// object), newest version first, then the tags that are not versions by
+/// name; at most [`TAGS_MAX`]. git runs in `scratch`, an empty folder the
+/// caller made, with no repository above it read.
+///
+/// # Errors
+///
+/// [`PinnedError::Refused`] for a refused address, before git runs; else
+/// `NotInstalled`, `Git` or `TimedOut`.
+pub async fn remote_tags(
+    scratch: &Path,
+    address: &str,
+    rule: AddressRule,
+    within: Duration,
+) -> Result<Vec<PackTag>, PinnedError> {
+    let deadline = Instant::now() + within;
+    check_address(address, rule).map_err(PinnedError::Refused)?;
+    let Some(parent) = scratch.parent() else {
+        return Err(PinnedError::Refused("not a folder to read tags in"));
+    };
+    let mut cmd = pinned_command(scratch, &["ls-remote", "--tags", "--", address], rule);
+    cmd.env("GIT_CEILING_DIRECTORIES", parent);
+    let ran = run_pinned(cmd, deadline).await?;
+    Ok(tags_of(&String::from_utf8_lossy(&ran.stdout)))
+}
+
+/// The tags of `ls-remote --tags` output, as [`remote_tags`] answers them.
+fn tags_of(listing: &str) -> Vec<PackTag> {
+    // Per tag: the commit listed, and the peeled one when there is one.
+    let mut found: BTreeMap<&str, (Option<&str>, Option<&str>)> = BTreeMap::new();
+    for line in listing.lines() {
+        let Some((id, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let Some(tag) = name.strip_prefix("refs/tags/") else {
+            continue;
+        };
+        match tag.strip_suffix("^{}") {
+            Some(tag) => found.entry(tag).or_default().1 = Some(id),
+            None => found.entry(tag).or_default().0 = Some(id),
+        }
+    }
+    let mut tags: Vec<PackTag> = found
+        .into_iter()
+        .filter_map(|(tag, (listed, peeled))| {
+            let commit = peeled.or(listed)?;
+            (is_commit(commit) && is_version_label(tag)).then(|| PackTag {
+                tag: tag.to_owned(),
+                commit: commit.to_owned(),
+            })
+        })
+        .collect();
+    tags.sort_by(|a, b| newest_first(&a.tag, &b.tag));
+    tags.truncate(TAGS_MAX);
+    tags
+}
+
+/// A tag's version: its numbers (a leading `v` ignored), and whether it is a
+/// pre-release (`-` after them). `None` for a tag that is not a version.
+fn version_of(tag: &str) -> Option<(Vec<u64>, bool)> {
+    let text = tag.strip_prefix('v').unwrap_or(tag);
+    let text = text.split('+').next().unwrap_or(text);
+    let (numbers, pre) = match text.split_once('-') {
+        Some((numbers, _)) => (numbers, true),
+        None => (text, false),
+    };
+    let parts = numbers
+        .split('.')
+        .map(|part| {
+            if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
+                part.parse().ok()
+            } else {
+                None
+            }
+        })
+        .collect::<Option<Vec<u64>>>()?;
+    Some((parts, pre))
+}
+
+/// Versions newest first (a release before its pre-releases), then the tags
+/// that are not versions, by name.
+fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (version_of(a), version_of(b)) {
+        (Some((a_parts, a_pre)), Some((b_parts, b_pre))) => b_parts
+            .cmp(&a_parts)
+            .then(a_pre.cmp(&b_pre))
+            .then_with(|| a.cmp(b)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => a.cmp(b),
+    }
+}
+
+#[cfg(test)]
+mod tests;
