@@ -14,6 +14,8 @@ workspace = true
 gpui-kit.workspace = true
 futures.workspace = true
 helmsmith-agents-model.workspace = true
+# A document tab's kind, which its page is found by.
+helmsmith-center-host.workspace = true
 helmsmith-client.workspace = true
 helmsmith-desktop.workspace = true
 helmsmith-desktop-model.workspace = true

@@ -4486,6 +4486,7 @@ dependencies = [
  "gpui-kit",
  "helmsmith-agents-desktop",
  "helmsmith-agents-model",
+ "helmsmith-center-host",
  "helmsmith-client",
  "helmsmith-desktop",
  "helmsmith-desktop-model",
@@ -4511,6 +4512,7 @@ dependencies = [
 name = "helmsmith-agents-model"
 version = "0.1.0"
 dependencies = [
+ "helmsmith-client",
  "helmsmith-desktop-model",
  "helmsmith-plugins-model",
  "helmsmith-programs-model",

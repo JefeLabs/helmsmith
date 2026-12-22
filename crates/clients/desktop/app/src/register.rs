@@ -91,6 +91,7 @@ use crate::app::views::alerts_watch::AlertsWatch;
 use crate::app::views::center::CenterPanel;
 use crate::app::views::changes::ChangesView;
 use crate::app::views::chat_panel::{chat_agent_in, ChatPanel};
+use crate::app::views::document_panel::DocumentPanel;
 use crate::app::views::feedback::idea_actions::fill_intents_pane as fill_idea_actions;
 use crate::app::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::app::views::hosts_watch::HostsWatch;
@@ -181,7 +182,7 @@ pub fn init(cx: &mut App) {
 
 /// Registers the center's tabs: an agent's chat, saved under its name and
 /// brought back by the agent its saved info names, and the agents' bar the
-/// chats share, made with the tabs' area. The shell calls it before it
+/// chats share, made with the tabs' area; and a document's panel. The shell calls it before it
 /// makes its center.
 pub fn register_center(registry: &mut Registry, services: &ShellServices) {
     // The center's tabs follow the agents, and come back after their first
@@ -217,6 +218,12 @@ pub fn register_center(registry: &mut Registry, services: &ShellServices) {
             }
         }),
     );
+    let s = services.clone();
+    registry.document_tabs(Box::new(move |agent, id, document, window, cx| {
+        let services = s.clone();
+        let panel = cx.new(|cx| DocumentPanel::new(agent, id, document, services, window, cx));
+        TabPane::new(panel, Box::new(|_| {}))
+    }));
 }
 
 /// Makes each feature's state of a shell's state, in today's order: the

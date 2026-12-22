@@ -10,8 +10,8 @@
 //! its round (a generation, moved on by each read and when the panel stops reading); an
 //! answer of another agent or an earlier round is dropped, so a late answer (one that fails
 //! after the connection came back, say) never replaces what is drawn. A click on a file
-//! selects it and reads nothing. The log holds counts and codes only: never a path, a
-//! working copy's name, a branch or an id.
+//! selects it and opens its diff in a document tab. The log holds counts and codes only:
+//! never a path, a working copy's name, a branch or an id.
 
 use std::collections::HashMap;
 
@@ -26,7 +26,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::agent_files::{
-    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, DocumentRef,
 };
 use helmsmith_protocol::ids::AgentId;
 
@@ -41,8 +41,9 @@ use crate::agent_tools_vm::{
     READ_FAILED,
 };
 use crate::link::LinkError;
+use crate::model::Action;
 use crate::shell::CHANGED_FILES_PANEL;
-use crate::shell_state::ShellServices;
+use crate::shell_state::{ShellDispatcher, ShellServices};
 
 const IDS: FrameIds = FrameIds {
     title: CHANGED_FILES_TITLE_ID,
@@ -193,10 +194,19 @@ impl ChangedFilesPanel {
         self.held = Some(Held::Failed);
     }
 
-    /// A click on the row of `path` in the working copy `copy`, changed as `status`: it is
-    /// selected.
-    fn click(&mut self, copy: String, path: String, status: ChangeStatus, cx: &mut Context<Self>) {
-        self.selected = Some((copy, path, status));
+    /// A click on the row of `file` in the working copy `copy`: it is selected, and its diff
+    /// opens in a document tab of its own (a renamed file's with its old path).
+    fn click(&mut self, copy: String, file: &ChangedFile, cx: &mut Context<Self>) {
+        self.selected = Some((copy.clone(), file.path.clone(), file.status));
+        if let Some(agent) = self.agent {
+            let document = DocumentRef::Diff {
+                copy,
+                path: file.path.clone(),
+                from: file.from.clone(),
+            };
+            let open = Action::OpenDocument { agent, document };
+            ShellDispatcher::dispatch(&self.services, open, cx);
+        }
         cx.notify();
     }
 
@@ -345,7 +355,7 @@ impl ChangedFilesPanel {
         let selected = self.selected.as_ref().is_some_and(|(name, path, status)| {
             name == copy && *path == file.path && *status == file.status
         });
-        let (copy, path, status) = (copy.to_owned(), file.path.clone(), file.status);
+        let (copy, clicked) = (copy.to_owned(), file.clone());
         let row = h_flex()
             .id((CHANGED_FILES_ROW, ix))
             .role(Role::ListItem)
@@ -368,11 +378,7 @@ impl ChangedFilesPanel {
                         Tooltip::element(move |_, _| Label::new(from.clone())).build(window, cx)
                     })
             })
-            .on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.click(copy.clone(), path.clone(), status, cx)
-                }),
-            )
+            .on_click(cx.listener(move |this, _, _, cx| this.click(copy.clone(), &clicked, cx)))
             .child(
                 div()
                     .flex_none()

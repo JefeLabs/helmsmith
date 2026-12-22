@@ -1,29 +1,38 @@
 //! Document tabs in the center: opened by agent and document, one tab for each, titled by the
-//! document's name; closed with their agent; never brought back after a restart. Headless
-//! (`#[gpui_kit::test]`): an offline shell with a fake connection, its document panels a
-//! stand-in, no daemon, no screen, no web page.
+//! document's name; closed with their agent; never brought back after a restart; and their
+//! panels' reads, which reach the page. Headless (`#[gpui_kit::test]`): an offline shell with
+//! a fake connection, its document panels a stand-in or the app's own over a fake of the
+//! agent's reads and a recording host, no daemon, no screen, no web page.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import would bring in
 //! GPUI's `test` attribute and shadow the built-in `#[test]`.
 
 mod common;
 
+use std::cell::{Cell, RefCell};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::Utc;
+use common::agent_tools::{FakeAgentTools, ToolCall};
 use common::documents::{diff, document_ids, file, keeps_document, stand_in_documents};
-use common::steps::{frame, with_window};
+use common::steps::{click, frame, with_window};
 use common::tab_groups::{open_tabs_shell, TabsShell};
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::{AppContext as _, TestAppContext};
-use helmsmith_center_host::TabKind as HostTabKind;
+use helmsmith_center_host::{
+    CenterTabHost, DocumentContent, HostCall, RecordingHost, TabEvent, TabKind as HostTabKind,
+};
 use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::pages::{center_page, PageView, PAGES_UNAVAILABLE};
 use helmsmith_desktop_app::app::shell::ShellOptions;
-use helmsmith_protocol::agent::Agent;
-use helmsmith_protocol::agent_files::DocumentRef;
+use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::views::document_panel::DOCUMENT_REFRESH_ID;
+use helmsmith_desktop_app::ShellOptions as AppShellOptions;
+use helmsmith_protocol::agent::{Agent, AgentState};
+use helmsmith_protocol::agent_files::{DocumentRef, FileText};
 use helmsmith_protocol::event::{Event, EventKind};
 
 /// How long the shell waits after a change before it writes the layout.
@@ -192,4 +201,190 @@ fn with_no_pages_a_document_says_so(cx: &mut TestAppContext) {
         }
     });
     assert_eq!(said.as_deref(), Some(PAGES_UNAVAILABLE));
+}
+
+/// A shell holding Mercury, connected, whose document panels are the app's own: their reads
+/// answered by `tools`, their pages on a recording host.
+struct Reading {
+    shell: TabsShell,
+    mercury: Agent,
+    tools: Rc<FakeAgentTools>,
+    host: Rc<RefCell<RecordingHost>>,
+    seq: Cell<u64>,
+}
+
+impl Reading {
+    fn open(cx: &mut TestAppContext) -> Reading {
+        let mercury = agent("Mercury");
+        let tools = Rc::new(FakeAgentTools::default());
+        let host = SharedHost::new(RecordingHost::default());
+        let handle = host.handle();
+        let options = AppShellOptions {
+            connection_info: Some(fake_connection()),
+            agent_tool_commands: Some(tools.clone()),
+            tab_host: Some(Box::new(move |_: &mut gpui_kit::App| {
+                Box::new(host) as Box<dyn CenterTabHost>
+            })),
+            ..Default::default()
+        };
+        let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+        let state = shell.read_with(cx, |shell, _| shell.state().clone());
+        let shell = TabsShell {
+            window,
+            shell,
+            state,
+        };
+        shell.dispatch(
+            cx,
+            Action::Snapshot {
+                agents: vec![mercury.clone()],
+                repos: Vec::new(),
+                latest_seq: 1,
+            },
+        );
+        shell.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+        Reading {
+            shell,
+            mercury,
+            tools,
+            host: handle,
+            seq: Cell::new(2),
+        }
+    }
+
+    /// Opens Mercury's `src/login.rs`.
+    fn open_login(&self, cx: &mut TestAppContext) {
+        self.shell
+            .dispatch(cx, opens(&self.mercury, file("src/login.rs")));
+    }
+
+    /// The reads of `src/login.rs` made so far.
+    fn login_reads(&self) -> usize {
+        let read = ToolCall::File(self.mercury.id, "src/login.rs".into());
+        self.tools
+            .calls()
+            .iter()
+            .filter(|call| **call == read)
+            .count()
+    }
+
+    /// The contents pushed to the pages so far, in order.
+    fn pushed(&self) -> Vec<DocumentContent> {
+        self.host
+            .borrow()
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                HostCall::PushEvent {
+                    event: TabEvent::Document(content),
+                    ..
+                } => Some(content.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Mercury's state told by the daemon, the next event in sequence.
+    fn set_state(&self, cx: &mut TestAppContext, state: AgentState) {
+        let seq = self.seq.replace(self.seq.get() + 1);
+        let kind = EventKind::AgentUpdated(Agent {
+            state,
+            ..self.mercury.clone()
+        });
+        self.shell.dispatch(
+            cx,
+            Action::Event(Event {
+                seq,
+                at: Utc::now(),
+                kind,
+            }),
+        );
+    }
+}
+
+/// `src/login.rs`'s content, holding `text`.
+fn login_text(text: &str) -> DocumentContent {
+    DocumentContent::File {
+        name: "login.rs".into(),
+        text: FileText::Text {
+            text: text.into(),
+            truncated: false,
+        },
+    }
+}
+
+fn text(text: &str) -> FileText {
+    FileText::Text {
+        text: text.into(),
+        truncated: false,
+    }
+}
+
+#[gpui_kit::test]
+fn a_document_reads_its_file_and_shows_it(cx: &mut TestAppContext) {
+    let r = Reading::open(cx);
+    r.tools
+        .answer_file(r.mercury.id, "src/login.rs", Ok(text("fn login() {}")));
+    r.open_login(cx);
+    assert_eq!(r.login_reads(), 1);
+    assert_eq!(r.pushed().last(), Some(&login_text("fn login() {}")));
+}
+
+#[gpui_kit::test]
+fn a_document_reads_again_when_its_agent_s_turn_ends(cx: &mut TestAppContext) {
+    let r = Reading::open(cx);
+    r.open_login(cx);
+    assert_eq!(r.login_reads(), 1);
+    r.set_state(cx, AgentState::Working);
+    assert_eq!(r.login_reads(), 1, "a turn starting reads nothing");
+    r.tools
+        .answer_file(r.mercury.id, "src/login.rs", Ok(text("changed")));
+    r.set_state(cx, AgentState::Idle);
+    assert_eq!(r.login_reads(), 2);
+    assert_eq!(r.pushed().last(), Some(&login_text("changed")));
+}
+
+#[gpui_kit::test]
+fn refresh_reads_again(cx: &mut TestAppContext) {
+    let r = Reading::open(cx);
+    r.open_login(cx);
+    r.tools
+        .answer_file(r.mercury.id, "src/login.rs", Ok(text("again")));
+    click(cx, r.shell.window, DOCUMENT_REFRESH_ID);
+    frame(cx, r.shell.window);
+    assert_eq!(r.login_reads(), 2);
+    assert_eq!(r.pushed().last(), Some(&login_text("again")));
+}
+
+#[gpui_kit::test]
+fn a_held_program_s_sentence_is_shown(cx: &mut TestAppContext) {
+    let r = Reading::open(cx);
+    let held = FakeAgentTools::api_error(409, "program_held", "Claude Code is held.");
+    r.tools.answer_file(r.mercury.id, "src/login.rs", Err(held));
+    r.open_login(cx);
+    assert_eq!(
+        r.pushed().last(),
+        Some(&DocumentContent::Failed {
+            message: "Claude Code is held.".into()
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn an_older_answer_is_dropped(cx: &mut TestAppContext) {
+    let r = Reading::open(cx);
+    r.tools.hold_documents();
+    r.open_login(cx);
+    click(cx, r.shell.window, DOCUMENT_REFRESH_ID);
+    frame(cx, r.shell.window);
+    assert_eq!(r.login_reads(), 2);
+    // The first read answers last: only the second's answer reaches the page.
+    r.tools
+        .release_file(r.mercury.id, "src/login.rs", Ok(text("older")));
+    frame(cx, r.shell.window);
+    assert!(r.pushed().is_empty(), "the older answer is dropped");
+    r.tools
+        .release_file(r.mercury.id, "src/login.rs", Ok(text("newer")));
+    frame(cx, r.shell.window);
+    assert_eq!(r.pushed(), [login_text("newer")]);
 }
