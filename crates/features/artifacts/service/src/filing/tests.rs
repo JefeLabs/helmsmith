@@ -15,7 +15,7 @@ use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_kernel::test_log::Log;
 use helmsmith_protocol::agent::{Agent, AgentState, Isolation, Repo};
 use helmsmith_protocol::artifacts::{
-    Artifact, ArtifactKind, ArtifactSource, ArtifactsQuery, Media, Stored,
+    Artifact, ArtifactKind, ArtifactSource, ArtifactsQuery, Media, SpendingReport, Stored,
 };
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{IntentId, WorkingCopyId};
@@ -24,10 +24,7 @@ use tempfile::TempDir;
 use tokio::sync::watch;
 
 use super::*;
-use crate::{
-    ArtifactHeader, ArtifactsConfig, ArtifactsService, IntentGroup, IntentGroups, Owner, SourceKey,
-    StorageLimits,
-};
+use crate::{ArtifactsConfig, ArtifactsService, IntentGroup, IntentGroups, Owner, StorageLimits};
 
 /// How long any wait of these tests lasts at most.
 const WAIT: Duration = Duration::from_secs(10);
@@ -544,23 +541,24 @@ async fn a_sub_folder_never_fights_a_bare_document_or_the_daemon() {
 
     // A sub-folder named like the daemon's spending never supersedes it.
     let owner = Owner::of(agent.intent_id, None).unwrap();
-    let mut staging = w.service.staging().await.unwrap();
-    staging.add_file("spending.json", &b"{}"[..]).await.unwrap();
-    let header = ArtifactHeader::new(
-        ArtifactKind::Spending,
-        ArtifactSource::Daemon,
-        "Spending on 2026-12-26",
-        None,
-        None,
-        owner,
-        helmsmith_protocol::artifacts::MadeBy { agent: None },
-        Some(SourceKey::Daemon("spending-2026-12-26".into())),
-    )
+    let report: SpendingReport = serde_json::from_value(serde_json::json!({
+        "usage": {
+            "from": "2026-12-26T00:00:00Z", "to": "2026-12-27T00:00:00Z",
+            "counted_tokens": 10, "input_tokens": 10, "output_tokens": 0,
+            "cache_creation_tokens": 0, "cache_read_tokens": 0,
+            "cost_usd": null, "runs": 1
+        },
+        "est_usd": null,
+        "by_agent": []
+    }))
     .unwrap();
-    let spending = match w.service.commit(staging, header).await.unwrap() {
-        crate::Committed::Added(a) => a,
-        other => panic!("{other:?}"),
-    };
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+    let spending = w
+        .service
+        .add_spending(owner, day, report)
+        .await
+        .unwrap()
+        .unwrap();
     let fake = dir.join("spending-2026-12-26");
     write(&fake.join("tour.json"), TOUR);
     manifest(&fake, "code_tour", &["tour.json"]);

@@ -12,6 +12,7 @@
 //! [`IntentGroups`], which the runtime fills.
 
 mod filing;
+mod made;
 pub mod routes;
 mod rows;
 mod staging;
@@ -395,6 +396,12 @@ fn body_of(kind: ArtifactKind, staging: &Staging) -> Result<Option<ArtifactBody>
             let bytes = read_body(staging, "tour.json")?;
             check_code_tour(&bytes).map_err(refused)?;
             Ok(None)
+        }
+        ArtifactKind::Spending => {
+            let bytes = read_body(staging, "spending.json")?;
+            let report = serde_json::from_slice(&bytes)
+                .map_err(|_| refused("spending.json is not a spending report."))?;
+            Ok(Some(ArtifactBody::Spending(report)))
         }
         _ => Ok(None),
     }

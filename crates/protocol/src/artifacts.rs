@@ -39,6 +39,9 @@ pub const BODY_READ_MAX: usize = 1024 * 1024;
 /// The most entries read from one folder.
 pub const MAX_DIR_ENTRIES: usize = 4096;
 
+/// The longest decision, in characters.
+pub const DECISION_MAX_CHARS: usize = 4000;
+
 /// The longest step id, in characters.
 const STEP_MAX_CHARS: usize = 32;
 /// The longest slug before a criterion's `/AC-`, in characters.
@@ -386,6 +389,16 @@ pub struct SpendingReport {
     )]
     pub est_usd: Option<String>,
     pub by_agent: Vec<AgentSpending>,
+}
+
+/// A program's own cost estimate as a spending report shows it: dollars
+/// with two decimals, marked "est." where shown; `None` when no run
+/// reported one.
+#[must_use]
+pub fn est_usd(cost_usd: Option<f64>) -> Option<String> {
+    cost_usd
+        .filter(|cost| cost.is_finite())
+        .map(|cost| format!("{cost:.2}"))
 }
 
 /// What one agent spent over the period.
@@ -1348,6 +1361,14 @@ mod tests {
             must_hold(ArtifactKind::PerformanceReport, &[file("r.html")]),
             Ok(())
         );
+    }
+
+    #[test]
+    fn est_usd_has_two_decimals_and_none_stays_none() {
+        assert_eq!(est_usd(Some(41.2)).as_deref(), Some("41.20"));
+        assert_eq!(est_usd(Some(0.004)).as_deref(), Some("0.00"));
+        assert_eq!(est_usd(None), None);
+        assert_eq!(est_usd(Some(f64::NAN)), None);
     }
 
     #[test]
