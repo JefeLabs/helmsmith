@@ -67,5 +67,5 @@
     "url": "git+https://github.com/JefeLabs/helmsmith.git",
     "directory": "apps/pritty"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }
