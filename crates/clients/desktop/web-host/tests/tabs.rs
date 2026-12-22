@@ -5,18 +5,23 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use helmsmith_center_host::{
-    event_push_script, page_boot, theme_update_script, PageBoot, TabEvent, TabId, TabKind, TabSpec,
+    event_push_script, feature_boot, page_boot, theme_update_script, FeaturePage, PageBoot,
+    PageMessage, PageNews, TabEvent, TabId, TabKind, TabSpec,
 };
 use helmsmith_protocol::agent_files::{DocumentContent, DocumentRef};
+use helmsmith_protocol::flow_page::{FlowPageEvent, FlowPageMessage};
 use helmsmith_theme::state::ThemeState;
 use helmsmith_theme::tokens::Appearance;
-use helmsmith_web_host::tabs::{page_url_allowed, Shown, TabPage, Tabs, FAILED_TEXT};
+use helmsmith_web_host::tabs::{
+    page_url_allowed, PageListener, Shown, TabPage, Tabs, FAILED_TEXT, FLOW_FAILED_TEXT,
+};
 
-/// A page that records the scripts it is given and the times it is loaded again.
+/// A page that records the scripts it is given, the times it is loaded again, and its zooms.
 #[derive(Default)]
 struct RecordingPage {
     scripts: RefCell<Vec<String>>,
     reloads: Cell<usize>,
+    zooms: RefCell<Vec<f64>>,
 }
 
 impl RecordingPage {
@@ -32,6 +37,10 @@ impl TabPage for RecordingPage {
 
     fn reload(&self) {
         self.reloads.set(self.reloads.get() + 1);
+    }
+
+    fn zoom(&self, scale: f64) {
+        self.zooms.borrow_mut().push(scale);
     }
 }
 
@@ -176,7 +185,7 @@ fn a_document_waits_for_ready_and_comes_back_after_a_reload() {
     ];
     assert_eq!(page.scripts(), both);
     // Its process ended once: loaded again, then given both again once it is ready.
-    tabs.crashed(TabId(1));
+    let _ = tabs.ended(TabId(1));
     assert_eq!(page.reloads.get(), 1);
     tabs.page_loading(TabId(1));
     tabs.push_event(TabId(1), &doc_event("b"));
@@ -244,12 +253,12 @@ fn a_page_that_crashes_twice_shows_the_error() {
     let mut tabs = Tabs::new(false);
     let page = built(&mut tabs, 1, "a.rs");
     tabs.ready(TabId(1));
-    tabs.crashed(TabId(1));
+    let _ = tabs.ended(TabId(1));
     assert!(matches!(
         tabs.shown(&doc_kind("a.rs")),
         Some(Shown::Page(_))
     ));
-    tabs.crashed(TabId(1));
+    let _ = tabs.ended(TabId(1));
     assert_eq!(page.reloads.get(), 1, "no second reload");
     assert!(matches!(
         tabs.shown(&doc_kind("a.rs")),
@@ -278,9 +287,9 @@ fn a_crash_or_a_ready_page_asks_for_a_redraw() {
     assert!(!tabs.take_redraw());
     tabs.ready(TabId(1));
     assert!(tabs.take_redraw());
-    tabs.crashed(TabId(1));
+    let _ = tabs.ended(TabId(1));
     assert!(tabs.take_redraw());
-    tabs.crashed(TabId(1));
+    let _ = tabs.ended(TabId(1));
     assert!(tabs.take_redraw());
     assert!(matches!(
         tabs.shown(&doc_kind("a.rs")),
@@ -354,4 +363,166 @@ fn a_release_build_loads_only_the_app_scheme() {
     )
     .unwrap();
     assert!(tabs.queue(spec, boot).is_err());
+}
+
+// ------------------------------------------------------------------ flow pages
+
+fn flow_kind(key: &str) -> TabKind {
+    TabKind::Feature {
+        page: FeaturePage::Flow,
+        key: key.into(),
+    }
+}
+
+/// Tabs holding flow tab `n` of `key`, queued, taken and built.
+fn built_flow(tabs: &mut Tabs<RecordingPage>, n: u64, key: &str) -> Rc<RecordingPage> {
+    let spec = TabSpec {
+        id: TabId(n),
+        kind: flow_kind(key),
+        title: "Flow: a".into(),
+    };
+    let boot = feature_boot(&spec, &theme(Appearance::Dark), "helmsmith://app")
+        .unwrap_or_else(|e| panic!("no boot: {e}"));
+    tabs.queue(spec, boot)
+        .unwrap_or_else(|e| panic!("not queued: {e}"));
+    tabs.take_pending();
+    let page = Rc::new(RecordingPage::default());
+    tabs.insert(TabId(n), flow_kind(key), page.clone());
+    page
+}
+
+/// A listener that is never called here: `Tabs` only answers who to tell.
+fn listener() -> PageListener {
+    Rc::new(|_, _| {})
+}
+
+fn told(answer: Option<(PageListener, PageNews)>, listener: &PageListener) -> PageNews {
+    let (who, news) = answer.unwrap_or_else(|| panic!("no one is told"));
+    assert!(Rc::ptr_eq(&who, listener), "another listener");
+    news
+}
+
+fn ask(round: u64) -> TabEvent {
+    TabEvent::Flow(FlowPageEvent::Ask { round, ask: 1 })
+}
+
+#[test]
+fn a_flow_event_is_never_kept() {
+    let mut tabs = Tabs::new(false);
+    let page = built_flow(&mut tabs, 1, "k1");
+    tabs.push_event(TabId(1), &ask(1));
+    tabs.ready(TabId(1));
+    assert!(
+        page.scripts().is_empty(),
+        "dropped before ready, not given after"
+    );
+    tabs.push_event(TabId(1), &ask(2));
+    assert_eq!(page.scripts(), [event_push_script(&ask(2))]);
+}
+
+#[test]
+fn ready_reaches_the_listener_again_after_a_reload() {
+    let mut tabs = Tabs::new(false);
+    let page = built_flow(&mut tabs, 1, "k1");
+    let heard = listener();
+    tabs.listen(&flow_kind("k1"), heard.clone());
+    let news = told(tabs.said(TabId(1), PageMessage::Ready), &heard);
+    assert_eq!(news, PageNews::Said(PageMessage::Ready));
+    // Marked ready before the listener is told: what it sends from its call is given.
+    tabs.push_event(TabId(1), &ask(1));
+    assert_eq!(page.scripts(), [event_push_script(&ask(1))]);
+    let news = told(tabs.ended(TabId(1)), &heard);
+    assert_eq!(news, PageNews::Ended { for_good: false });
+    assert_eq!(page.reloads.get(), 1);
+    let news = told(tabs.said(TabId(1), PageMessage::Ready), &heard);
+    assert_eq!(news, PageNews::Said(PageMessage::Ready));
+}
+
+#[test]
+fn a_message_reaches_only_its_tab_s_listener() {
+    let mut tabs = Tabs::new(false);
+    built_flow(&mut tabs, 1, "k1");
+    built_flow(&mut tabs, 2, "k2");
+    let (one, two) = (listener(), listener());
+    tabs.listen(&flow_kind("k1"), one.clone());
+    tabs.listen(&flow_kind("k2"), two.clone());
+    let message = PageMessage::Flow(FlowPageMessage::Typing {
+        round: 1,
+        text: None,
+    });
+    let news = told(tabs.said(TabId(2), message.clone()), &two);
+    assert_eq!(news, PageNews::Said(message));
+    // An activation is the host's own to tell.
+    assert!(tabs.said(TabId(1), PageMessage::Activated).is_none());
+}
+
+#[test]
+fn closing_a_tab_drops_its_listener() {
+    let mut tabs = Tabs::new(false);
+    built_flow(&mut tabs, 1, "k1");
+    let heard = listener();
+    tabs.listen(&flow_kind("k1"), heard.clone());
+    assert_eq!(Rc::strong_count(&heard), 2);
+    tabs.close(TabId(1));
+    assert_eq!(Rc::strong_count(&heard), 1);
+    // A new tab of the same kind hears no one until it is listened to again.
+    built_flow(&mut tabs, 2, "k1");
+    assert!(tabs.said(TabId(2), PageMessage::Ready).is_none());
+}
+
+#[test]
+fn a_flow_page_zooms_with_the_text_scale_and_a_document_does_not() {
+    let mut tabs = Tabs::new(false);
+    let flow = built_flow(&mut tabs, 1, "k1");
+    let document = built(&mut tabs, 2, "a.rs");
+    let mut larger = theme(Appearance::Dark);
+    larger.text_scale = 1.25;
+    tabs.push_theme(&larger);
+    assert!(flow.zooms.borrow().is_empty(), "nothing before ready");
+    tabs.ready(TabId(1));
+    tabs.ready(TabId(2));
+    larger.text_scale = 1.5;
+    tabs.push_theme(&larger);
+    assert_eq!(*flow.zooms.borrow(), [1.25, 1.5]);
+    assert!(document.zooms.borrow().is_empty());
+}
+
+#[test]
+fn a_twice_crashed_flow_page_says_its_edits_are_kept() {
+    let mut tabs = Tabs::new(false);
+    built_flow(&mut tabs, 1, "k1");
+    let _ = tabs.ended(TabId(1));
+    let _ = tabs.ended(TabId(1));
+    assert!(matches!(
+        tabs.shown(&flow_kind("k1")),
+        Some(Shown::Failed(FLOW_FAILED_TEXT))
+    ));
+}
+
+#[test]
+fn the_listener_is_told_each_time_a_page_ends() {
+    let mut tabs = Tabs::new(false);
+    built_flow(&mut tabs, 1, "k1");
+    let heard = listener();
+    tabs.listen(&flow_kind("k1"), heard.clone());
+    assert_eq!(
+        told(tabs.ended(TabId(1)), &heard),
+        PageNews::Ended { for_good: false }
+    );
+    assert_eq!(
+        told(tabs.ended(TabId(1)), &heard),
+        PageNews::Ended { for_good: true }
+    );
+    // A page gone for good says nothing more.
+    assert!(tabs.said(TabId(1), PageMessage::Ready).is_none());
+}
+
+#[test]
+fn a_listener_given_before_the_tab_opens_hears_ready() {
+    let mut tabs: Tabs<RecordingPage> = Tabs::new(false);
+    let heard = listener();
+    tabs.listen(&flow_kind("k1"), heard.clone());
+    built_flow(&mut tabs, 1, "k1");
+    let news = told(tabs.said(TabId(1), PageMessage::Ready), &heard);
+    assert_eq!(news, PageNews::Said(PageMessage::Ready));
 }

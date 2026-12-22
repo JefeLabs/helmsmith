@@ -15,6 +15,13 @@ impl FeaturePage {
             FeaturePage::Flow => "flow.html",
         }
     }
+
+    /// Its name, for a log.
+    pub fn name(self) -> &'static str {
+        match self {
+            FeaturePage::Flow => "flow",
+        }
+    }
 }
 
 #[cfg(test)]

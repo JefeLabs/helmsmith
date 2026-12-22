@@ -207,6 +207,13 @@ impl EmbeddedPage {
         }
     }
 
+    /// Zooms the whole page by `scale`.
+    pub fn zoom(&self, scale: f64) {
+        if self.webview.zoom(scale).is_err() {
+            tracing::warn!("a page did not take a zoom");
+        }
+    }
+
     /// Loads the page again.
     pub fn reload(&self) {
         if self.webview.reload().is_err() {

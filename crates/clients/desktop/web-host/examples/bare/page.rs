@@ -19,6 +19,7 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtDarwin as _};
 
 use crate::document::READY;
+use crate::flow::FlowState;
 use crate::{CloseWindow, Quit};
 
 /// What a page says once its web content process has ended twice.
@@ -69,6 +70,8 @@ enum PageEvent {
     Ended,
     /// The page can take a document.
     Ready,
+    /// Anything else the page said.
+    Said(String),
 }
 
 enum Shown {
@@ -95,6 +98,8 @@ pub struct PagePanel {
     /// page each time it is ready.
     theme: Option<String>,
     document: Option<String>,
+    /// The flow page's state, in the flow mode.
+    flow: Option<FlowState>,
     events: UnboundedSender<PageEvent>,
     _events: Task<()>,
 }
@@ -148,6 +153,7 @@ impl PagePanel {
             ready: false,
             theme: None,
             document: None,
+            flow: None,
             events,
             _events: task,
         }
@@ -180,7 +186,54 @@ impl PagePanel {
                 for script in [&self.theme, &self.document].into_iter().flatten() {
                     self.eval(script);
                 }
+                // As the app does: the kept flow, opened anew at each ready.
+                if let Some(open) = self.flow.as_mut().map(FlowState::open) {
+                    self.eval(&open);
+                }
+                cx.notify();
             }
+            PageEvent::Said(message) => {
+                if let Some(flow) = &mut self.flow {
+                    flow.heard(&message);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Makes this the flow page's panel.
+    pub fn hold_flow(&mut self) {
+        self.flow = Some(FlowState::new());
+    }
+
+    /// What the flow page said, newest last.
+    pub fn flow_log(&self) -> Vec<String> {
+        self.flow
+            .as_ref()
+            .map(|flow| flow.log.clone())
+            .unwrap_or_default()
+    }
+
+    /// Runs what `event` makes of the flow page's state, when the page is ready.
+    pub fn send_flow(&mut self, event: fn(&mut FlowState) -> String) {
+        let Some(flow) = &mut self.flow else {
+            return;
+        };
+        let script = event(flow);
+        if self.ready {
+            self.eval(&script);
+        }
+    }
+
+    /// The flow page's flow shown read-only, or editable again: opened anew.
+    pub fn toggle_read_only(&mut self) {
+        let Some(flow) = &mut self.flow else {
+            return;
+        };
+        flow.read_only = !flow.read_only;
+        let open = flow.open();
+        if self.ready {
+            self.eval(&open);
         }
     }
 
@@ -269,9 +322,12 @@ fn build(
         return Ok(Shown::Above(Rc::new(page)));
     }
     let ready = move |message: String| {
-        if message == READY {
-            let _ = events.unbounded_send(PageEvent::Ready);
-        }
+        let event = if message == READY {
+            PageEvent::Ready
+        } else {
+            PageEvent::Said(message)
+        };
+        let _ = events.unbounded_send(event);
     };
     let page = embed(builder, spec.background, ready, window, cx)?;
     let view = page.view();

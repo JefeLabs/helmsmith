@@ -458,7 +458,7 @@ impl CenterTabHost for PlaceholderHost {
         tracing::debug!(
             tab = spec.id.0,
             kind = spec.kind.name(),
-            agent = %spec.kind.agent_id(),
+            agent = spec.kind.agent_id().unwrap_or("none"),
             page_url = boot.page_url(),
             host_script = boot.redacted_host_script(),
             "placeholder host: open"
@@ -498,6 +498,7 @@ impl CenterTabHost for PlaceholderHost {
             TabEvent::MessageAppended(_) => "message appended",
             TabEvent::AgentClosed { .. } => "agent closed",
             TabEvent::Document(_) => "document",
+            TabEvent::Flow(_) => "flow",
         };
         tracing::debug!(tab = id.0, kind, "placeholder host: push_event");
     }

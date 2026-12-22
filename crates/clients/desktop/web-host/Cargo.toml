@@ -37,6 +37,8 @@ url.workspace = true
 wry.workspace = true
 
 [dev-dependencies]
+# The host's own tests, in a test window with pages of the test's (`tests/host.rs`).
+gpui-kit = { workspace = true, features = ["test-support"] }
 # The tests of a document page's boot.
 helmsmith-protocol.workspace = true
 # The bare window's dock takes a tab dropped over a page as the app's does.

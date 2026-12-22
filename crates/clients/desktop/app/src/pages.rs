@@ -47,12 +47,13 @@ mod web {
             match self.0.page(kind, window, cx) {
                 Some(CenterContent::Page(page)) => {
                     // The app's own keys go to the app while a page has the keyboard.
-                    let view = page.view();
-                    view.reserve_action::<Quit>();
-                    view.reserve_action::<CloseActiveTab>();
-                    view.reserve_action::<NextTab>();
-                    view.reserve_action::<PreviousTab>();
-                    view.reserve_action::<ToggleAgentsPane>();
+                    if let Some(view) = page.native_view() {
+                        view.reserve_action::<Quit>();
+                        view.reserve_action::<CloseActiveTab>();
+                        view.reserve_action::<NextTab>();
+                        view.reserve_action::<PreviousTab>();
+                        view.reserve_action::<ToggleAgentsPane>();
+                    }
                     page.set_background(background, cx);
                     PageView::Shown(page.element())
                 }

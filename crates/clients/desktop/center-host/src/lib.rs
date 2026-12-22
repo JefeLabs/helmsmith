@@ -6,7 +6,9 @@ pub use helmsmith_protocol::agent_files::DocumentContent;
 use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::flow_page::{FlowPageEvent, FlowPageMessage, MAX_FLOW_MESSAGE};
 use helmsmith_protocol::ids::AgentId;
+pub use helmsmith_protocol::pages::FeaturePage;
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
 use serde_json::json;
@@ -18,8 +20,8 @@ pub struct TabId(pub u64);
 /// A document tab's page, under the page's origin.
 pub const DOCUMENT_PAGE: &str = "document.html";
 
-/// What a center tab shows: an agent's chat, or a document of its folder. `Debug` names a
-/// document's kind only.
+/// What a center tab shows: an agent's chat, a document of its folder, or a page a feature opens
+/// for itself. `Debug` names a document's kind only, and a feature tab's page and key.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabKind {
     Chat {
@@ -29,21 +31,29 @@ pub enum TabKind {
         agent_id: String,
         document: DocumentRef,
     },
+    /// A feature's own page. `key` is a UUID minted as the tab opens, unique in the window, so
+    /// two tabs of the same thing (one flow's id on two runtimes) are never one tab.
+    Feature {
+        page: FeaturePage,
+        key: String,
+    },
 }
 
 impl TabKind {
-    /// The agent the tab is of.
-    pub fn agent_id(&self) -> &str {
+    /// The agent the tab is of; none for a feature's tab.
+    pub fn agent_id(&self) -> Option<&str> {
         match self {
-            Self::Chat { agent_id } | Self::Document { agent_id, .. } => agent_id,
+            Self::Chat { agent_id } | Self::Document { agent_id, .. } => Some(agent_id),
+            Self::Feature { .. } => None,
         }
     }
 
-    /// The kind's name, for a log: never what it shows.
+    /// The kind's name, for a log: never what it shows. A feature's tab is named by its page.
     pub fn name(&self) -> &'static str {
         match self {
             Self::Chat { .. } => "chat",
             Self::Document { .. } => "document",
+            Self::Feature { page, .. } => page.name(),
         }
     }
 }
@@ -108,6 +118,8 @@ pub enum TabEvent {
     },
     /// What a document tab's page shows.
     Document(DocumentContent),
+    /// What the app tells a flow page.
+    Flow(FlowPageEvent),
 }
 
 impl TabEvent {
@@ -205,7 +217,8 @@ impl<H: CenterTabHost + ?Sized> CenterTabHost for Box<H> {
     }
 }
 
-/// What the engine needs to boot a page. Only [`page_boot`] can build one.
+/// What the engine needs to boot a page. Only [`page_boot`] and [`feature_boot`] can build one; a
+/// feature's page has no daemon port, no token and no agent.
 ///
 /// For the Plan 0 IPC embedder, [`PageBoot::token`], [`PageBoot::daemon_port`],
 /// [`PageBoot::agent_id`], and [`PageBoot::ipc_host_script`] keep the daemon
@@ -216,9 +229,9 @@ impl<H: CenterTabHost + ?Sized> CenterTabHost for Box<H> {
 #[derive(Clone, PartialEq)]
 pub struct PageBoot {
     page_url: String,
-    daemon_port: u16,
-    token: DaemonToken,
-    agent_id: String,
+    daemon_port: Option<u16>,
+    token: Option<DaemonToken>,
+    agent_id: Option<String>,
     host_script: String,
     redacted_script: String,
     ipc_host_script: String,
@@ -230,19 +243,19 @@ impl PageBoot {
         &self.page_url
     }
 
-    /// Daemon loopback port for Rust-side IPC or pinned CSP.
-    pub fn daemon_port(&self) -> u16 {
+    /// Daemon loopback port for Rust-side IPC or pinned CSP; none for a feature's page.
+    pub fn daemon_port(&self) -> Option<u16> {
         self.daemon_port
     }
 
-    /// The daemon bearer token, for the native embedder in Rust only.
-    pub fn token(&self) -> &DaemonToken {
-        &self.token
+    /// The daemon bearer token, for the native embedder in Rust only; none for a feature's page.
+    pub fn token(&self) -> Option<&DaemonToken> {
+        self.token.as_ref()
     }
 
-    /// The tab's agent id.
-    pub fn agent_id(&self) -> &str {
-        &self.agent_id
+    /// The tab's agent id; none for a feature's page.
+    pub fn agent_id(&self) -> Option<&str> {
+        self.agent_id.as_deref()
     }
 
     /// The script to run at document start in interim direct-HTTP mode.
@@ -263,13 +276,13 @@ impl PageBoot {
     }
 
     /// Builds the Content-Security-Policy header value for `helmsmith://app`.
-    /// Under `ipc_mode` (`window.__SMITH_BRIDGE__`), `connect-src 'none'`; under
-    /// interim direct-HTTP mode, pinned strictly to `http://127.0.0.1:<daemon_port>`.
+    /// Under `ipc_mode` (`window.__SMITH_BRIDGE__`), and for a page with no daemon port,
+    /// `connect-src 'none'`; under interim direct-HTTP mode, pinned strictly to
+    /// `http://127.0.0.1:<daemon_port>`.
     pub fn content_security_policy(&self, script_sha256: &str, ipc_mode: bool) -> String {
-        let connect_src = if ipc_mode {
-            "connect-src 'none'".to_owned()
-        } else {
-            format!("connect-src http://127.0.0.1:{}", self.daemon_port)
+        let connect_src = match self.daemon_port {
+            Some(port) if !ipc_mode => format!("connect-src http://127.0.0.1:{port}"),
+            _ => "connect-src 'none'".to_owned(),
         };
         [
             "default-src 'none'",
@@ -361,7 +374,7 @@ pub fn page_boot(
         return Err(HostError::InvalidPort);
     }
     let origin = validated_origin(page_origin)?;
-    let agent_id = spec.kind.agent_id();
+    let agent_id = spec.kind.agent_id().unwrap_or_default();
     if token.is_empty() || agent_id.is_empty() {
         return Err(HostError::EmptyBootValue);
     }
@@ -371,14 +384,124 @@ pub fn page_boot(
         page_url: match spec.kind {
             TabKind::Chat { .. } => format!("{origin}/index.html"),
             TabKind::Document { .. } => format!("{origin}/{DOCUMENT_PAGE}"),
+            TabKind::Feature { page, .. } => format!("{origin}/{}", page.html()),
         },
-        daemon_port,
-        token: DaemonToken::new(token),
-        agent_id: agent_id.to_owned(),
+        daemon_port: Some(daemon_port),
+        token: Some(DaemonToken::new(token)),
+        agent_id: Some(agent_id.to_owned()),
         host_script: script(&theme_json, &base_url, token, agent_id)?,
         redacted_script: script(&theme_json, &base_url, "REDACTED", agent_id)?,
         ipc_host_script: format!("window.__SMITH_THEME__={theme_json};"),
     })
+}
+
+/// Builds the boot data for a feature's tab: its page under `page_origin` (checked as
+/// [`page_boot`] checks it), and its theme. No port, no token and no agent: the page reaches
+/// nothing but the app, through its bridge. `spec` must be a feature's tab.
+///
+/// # Errors
+///
+/// `InvalidOrigin` for an origin [`validated_origin`] refuses; `EmptyBootValue` for a tab that
+/// is not a feature's; `Serialize` should the theme not serialize.
+pub fn feature_boot(
+    spec: &TabSpec,
+    theme: &ThemeState,
+    page_origin: &str,
+) -> Result<PageBoot, HostError> {
+    let origin = validated_origin(page_origin)?;
+    let TabKind::Feature { page, .. } = &spec.kind else {
+        return Err(HostError::EmptyBootValue);
+    };
+    let theme_json = script_json(theme)?;
+    let ipc_host_script = format!("window.__SMITH_THEME__={theme_json};");
+    Ok(PageBoot {
+        page_url: format!("{origin}/{}", page.html()),
+        daemon_port: None,
+        token: None,
+        agent_id: None,
+        host_script: ipc_host_script.clone(),
+        redacted_script: ipc_host_script.clone(),
+        ipc_host_script,
+    })
+}
+
+/// The longest message a document page, or any page's `ready` or `activated`, may send.
+pub const PAGE_MESSAGE_MOST: usize = 4096;
+
+/// A message a page sends the app.
+#[derive(Clone, PartialEq)]
+pub enum PageMessage {
+    /// It can take what it shows now.
+    Ready,
+    /// It took the pointer or the keyboard: its tab is to be the active one.
+    Activated,
+    /// A flow page's message.
+    Flow(FlowPageMessage),
+}
+
+/// The variant, and a flow message's own `Debug`, which prints no flow.
+impl std::fmt::Debug for PageMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ready => f.write_str("Ready"),
+            Self::Activated => f.write_str("Activated"),
+            Self::Flow(message) => write!(f, "Flow({message:?})"),
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Said {
+    kind: String,
+}
+
+impl PageMessage {
+    /// What a page of tab `kind` said in `json`, by each page's allowlist:
+    /// - a document's page: only `{"kind":"ready"}` or `{"kind":"activated"}`, at most 4 KiB;
+    /// - a flow page: those, and the flow page's five messages, at most
+    ///   [`MAX_FLOW_MESSAGE`] bytes, with no unknown field and only finite positions;
+    /// - a chat: nothing.
+    ///
+    /// Anything else is `None`, and is dropped.
+    pub fn parse(kind: &TabKind, json: &str) -> Option<Self> {
+        match kind {
+            TabKind::Chat { .. } => None,
+            TabKind::Document { .. } => Self::plain(json),
+            TabKind::Feature {
+                page: FeaturePage::Flow,
+                ..
+            } => Self::plain(json).or_else(|| Self::flow(json)),
+        }
+    }
+
+    /// `ready` or `activated`.
+    fn plain(json: &str) -> Option<Self> {
+        if json.len() > PAGE_MESSAGE_MOST {
+            return None;
+        }
+        let said: Said = serde_json::from_str(json).ok()?;
+        match said.kind.as_str() {
+            "ready" => Some(Self::Ready),
+            "activated" => Some(Self::Activated),
+            _ => None,
+        }
+    }
+
+    fn flow(json: &str) -> Option<Self> {
+        if json.len() > MAX_FLOW_MESSAGE {
+            return None;
+        }
+        serde_json::from_str(json).ok().map(Self::Flow)
+    }
+}
+
+/// What a tab's listener is told: what its page said, or that the page's process ended, after
+/// which it is loaded again, or not (`for_good`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PageNews {
+    Said(PageMessage),
+    Ended { for_good: bool },
 }
 
 /// Script for live theme pushes: updates `window.__SMITH_THEME__` and notifies the
