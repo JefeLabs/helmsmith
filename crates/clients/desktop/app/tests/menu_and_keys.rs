@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use common::ui::{agent, allow_link_threads, fake_connection, open_shell_options};
 use gpui_kit::base::Root;
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Action, App, AppContext as _, Entity, Keystroke, OwnedMenuItem, TestAppContext, WindowHandle,
@@ -149,6 +150,17 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
                 ]
             ),
             (
+                "Edit".to_owned(),
+                vec![
+                    item("Undo", &Undo),
+                    item("Redo", &Redo),
+                    item("Cut", &Cut),
+                    item("Copy", &Copy),
+                    item("Paste", &Paste),
+                    item("Select All", &SelectAll),
+                ]
+            ),
+            (
                 "View".to_owned(),
                 vec![
                     item("Toggle Agents Pane", &ToggleAgentsPane),
@@ -165,6 +177,29 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
                 vec![item("Close Tab", &CloseActiveTab)]
             ),
         ]
+    );
+}
+
+#[gpui_kit::test]
+fn the_edit_menu_has_the_text_commands(cx: &mut TestAppContext) {
+    let menus = cx.update(|cx| {
+        cx.set_menus(app_menus());
+        cx.get_menus().expect("the test platform keeps the menus")
+    });
+    let Some(edit) = menus.iter().find(|menu| menu.name.as_ref() == "Edit") else {
+        panic!("the menu bar has an Edit menu");
+    };
+    let names: Vec<String> = edit
+        .items
+        .iter()
+        .map(|item| match item {
+            OwnedMenuItem::Action { name, .. } => name.clone(),
+            _ => String::new(),
+        })
+        .collect();
+    assert_eq!(
+        names,
+        ["Undo", "Redo", "", "Cut", "Copy", "Paste", "Select All"]
     );
 }
 

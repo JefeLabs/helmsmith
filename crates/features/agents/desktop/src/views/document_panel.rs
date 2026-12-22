@@ -28,7 +28,7 @@ use crate::link::LinkError;
 use crate::model::{Action, CenterTab, DocumentId};
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::{ShellDispatcher, ShellServices};
-use crate::theme_adapter::{region_token_paint, Region};
+use crate::theme_adapter::{region_paint, region_token_paint, Region};
 
 /// Element id of the header's `↻`.
 pub const DOCUMENT_REFRESH_ID: &str = "document-refresh";
@@ -219,7 +219,8 @@ impl Render for DocumentPanel {
         };
         let native = self.services.appearance.read(cx).native_theme();
         let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
-        let body = match center_page(&kind, window, cx) {
+        let (background, _) = region_paint(native, Region::Center, cx);
+        let body = match center_page(&kind, background, window, cx) {
             PageView::Shown(page) => div().flex_1().min_h_0().w_full().child(page),
             PageView::Unavailable(text) => div()
                 .flex_1()

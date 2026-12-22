@@ -195,7 +195,7 @@ fn with_no_pages_a_document_says_so(cx: &mut TestAppContext) {
         document: file("src/login.rs"),
     };
     let said = with_window(cx, shell.window, |window, cx| {
-        match center_page(&kind, window, cx) {
+        match center_page(&kind, gpui_kit::black(), window, cx) {
             PageView::Unavailable(text) => Some(text.to_string()),
             PageView::Shown(_) => None,
         }
