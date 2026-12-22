@@ -72,7 +72,11 @@ export function PropertyPanel({
             delete
           </button>
         </div>
-        <IdField key={step.id} id={step.id} onRename={(next) => onRenameStep(step.id, next)} />
+        <IdField
+          key={`id:${step.id}`}
+          id={step.id}
+          onRename={(next) => onRenameStep(step.id, next)}
+        />
         {step.kind === 'trigger' ? (
           <TriggerConfigField
             value={step.config as TriggerConfig}
@@ -102,7 +106,7 @@ export function PropertyPanel({
           </>
         ) : step.kind === 'agent' ? (
           <AgentField
-            key={step.id}
+            key={`agent:${step.id}`}
             config={step.config}
             programs={agentPrograms}
             onApply={(config) => onUpdateStep(step.id, { ...step, config })}

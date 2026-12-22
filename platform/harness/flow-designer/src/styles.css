@@ -231,6 +231,10 @@ textarea.json.invalid {
     border-color 100ms ease,
     color 100ms ease;
 }
+.btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .btn:hover {
   border-color: var(--flow-accent);
   color: var(--flow-accent);

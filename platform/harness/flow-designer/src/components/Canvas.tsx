@@ -57,7 +57,8 @@ export function decorateEdges(edges: DesignerEdge[]): DesignerEdge[] {
 export function Canvas({
   nodes,
   edges,
-  onGraphChange,
+  onNodes,
+  onEdges,
   onSelect,
   onConnect,
   onRecordPoint,
@@ -65,7 +66,12 @@ export function Canvas({
 }: {
   nodes: DesignerNode[];
   edges: DesignerEdge[];
-  onGraphChange: (nodes: DesignerNode[], edges: DesignerEdge[]) => void;
+  /** What the canvas changed, as an update of the latest state: one click
+   *  may change the steps and the connections in the same tick (selecting
+   *  a connection drops a step's selection), and neither may undo the
+   *  other. */
+  onNodes: (update: (nodes: DesignerNode[]) => DesignerNode[]) => void;
+  onEdges: (update: (edges: DesignerEdge[]) => DesignerEdge[]) => void;
   onSelect: (sel: { type: 'node' | 'edge'; id: string } | null) => void;
   onConnect: (connection: Connection) => void;
   /** History hook: called with the PRE-mutation state still current —
@@ -88,15 +94,15 @@ export function Canvas({
       if (moves.some((c) => c.dragging === false)) {
         dragActive.current = false;
       }
-      onGraphChange(changes.applyTo(nodes), edges);
+      onNodes((current) => changes.applyTo(current));
     },
-    [nodes, edges, onGraphChange, onRecordPoint],
+    [onNodes, onRecordPoint],
   );
   const handleEdgesChange = useCallback<OnEdgesChange<DesignerEdge>>(
     (changes) => {
-      onGraphChange(nodes, changes.applyTo(edges));
+      onEdges((current) => changes.applyTo(current));
     },
-    [nodes, edges, onGraphChange],
+    [onEdges],
   );
 
   return (

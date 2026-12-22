@@ -45,15 +45,16 @@ export interface FlowDesignerProps {
   onCatalogChange?: (catalog: Catalog) => void;
   /** Base URL for the harness/controlplane /v1/catalog wire shape.
    *  Default '/harness' (the dev/npx proxy path). Pass null to hide
-   *  the server ⇩/⇧ buttons entirely (file-only embedding). */
+   *  the load from / save to server buttons entirely (file-only embedding). */
   serverBase?: string | null;
   /** Theming overrides: --flow-* custom properties (see styles.css /
    *  README for the contract) set inline on the component root. Plain
    *  CSS (`.my-theme .flow-designer { --flow-accent: … }`) reaches the
    *  same properties without this prop. */
   theme?: Readonly<Record<string, string>>;
-  /** Toolbar wordmark. Defaults to the Helmsmith wordmark for the
-   *  standalone app; pass null to render no brand at all (embeds). */
+  /** Title bar wordmark. Defaults to the Helmsmith wordmark for the
+   *  standalone app; pass null to render no brand at all (embeds); with
+   *  `singleFlow` the title bar then goes too. */
   brand?: React.ReactNode | null;
   /** One flow, kept by the host: no flows list, no import or export, no
    *  server buttons, no way into a subflow. The catalog holds that flow. */
@@ -481,95 +482,110 @@ export function FlowDesigner({
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again only for another flow
   const subflowLayouts = useMemo(() => readLayouts(storage), [selectedSubflow?.flow, storage]);
 
+  const showBar = brand !== null || !singleFlow;
+
   return (
     <div
       className="flow-designer grid h-full"
-      style={{ gridTemplateRows: '52px minmax(0,1fr) 220px', ...theme } as React.CSSProperties}
+      style={
+        {
+          gridTemplateRows: `${showBar ? '44px ' : ''}minmax(0,1fr) 220px`,
+          ...theme,
+        } as React.CSSProperties
+      }
     >
-      {/* ── Toolbar ── */}
-      <header
-        className="panel flex items-center gap-4 border-x-0 border-t-0 px-4"
-        style={{ background: 'var(--flow-app-bg)' }}
-      >
-        {brand !== null && (
-          <span className="font-display text-lg" style={{ color: 'var(--flow-accent)' }}>
-            {brand}
-          </span>
-        )}
-        <span className="panel-title">flow designer</span>
-        <span className="status-lamp" style={{ background: lampColor }} title="catalog status" />
-        <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            className="btn"
-            onClick={undoAction}
-            disabled={history.past.length === 0}
-            style={history.past.length === 0 ? { opacity: 0.35, cursor: 'default' } : undefined}
-            title="undo (⌘Z)"
-          >
-            ↶
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={redoAction}
-            disabled={history.future.length === 0}
-            style={history.future.length === 0 ? { opacity: 0.35, cursor: 'default' } : undefined}
-            title="redo (⌘⇧Z)"
-          >
-            ↷
-          </button>
+      {/* ── Title bar: nothing to act on, so an embed without a brand has none ── */}
+      {showBar && (
+        <header
+          className="panel flex items-center gap-4 border-x-0 border-t-0 px-4"
+          style={{ background: 'var(--flow-app-bg)' }}
+        >
+          {brand !== null && (
+            <span className="font-display text-lg" style={{ color: 'var(--flow-accent)' }}>
+              {brand}
+            </span>
+          )}
+          <span className="panel-title">flow designer</span>
+          <span className="status-lamp" style={{ background: lampColor }} title="catalog status" />
           {serverStatus && (
             <span
-              className="font-mono text-[11px]"
+              className="ml-auto truncate font-mono text-[11px]"
               style={{ color: serverStatus.ok ? 'var(--flow-text-dim)' : 'var(--flow-error)' }}
               title={serverStatus.text}
             >
-              {serverStatus.text.length > 60
-                ? `${serverStatus.text.slice(0, 59)}…`
-                : serverStatus.text}
+              {serverStatus.text}
             </span>
           )}
-          {serverBase !== null && !singleFlow && (
-            <>
-              <button type="button" className="btn" onClick={serverLoad}>
-                server ⇩
-              </button>
-              <button type="button" className="btn" onClick={serverSave}>
-                server ⇧
-              </button>
-            </>
-          )}
-          <button type="button" className="btn" onClick={relayout}>
-            relayout
-          </button>
-          {!singleFlow && (
-            <>
-              <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
-                import
-              </button>
-              <button type="button" className="btn primary" onClick={exportCatalog}>
-                export flows.json
-              </button>
-              <input
-                ref={fileInput}
-                type="file"
-                accept="application/json"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) importCatalog(f);
-                  e.target.value = '';
-                }}
-              />
-            </>
-          )}
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* ── Main ── */}
       <div className="grid min-h-0" style={{ gridTemplateColumns: '216px minmax(0,1fr) 340px' }}>
         <aside className="panel flex min-h-0 flex-col border-y-0 border-l-0">
+          <div
+            className="flex flex-wrap gap-1.5 border-b px-3 py-2"
+            style={{ borderColor: 'var(--flow-border-soft)' }}
+          >
+            <button
+              type="button"
+              className="btn"
+              onClick={undoAction}
+              disabled={history.past.length === 0}
+              aria-label="undo"
+              title="undo (⌘Z)"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={redoAction}
+              disabled={history.future.length === 0}
+              aria-label="redo"
+              title="redo (⌘⇧Z)"
+            >
+              ↷
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={relayout}
+              title="arrange the steps left to right"
+            >
+              tidy up
+            </button>
+            {!singleFlow && (
+              <>
+                <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
+                  import
+                </button>
+                <button type="button" className="btn primary" onClick={exportCatalog}>
+                  export flows.json
+                </button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) importCatalog(f);
+                    e.target.value = '';
+                  }}
+                />
+              </>
+            )}
+            {serverBase !== null && !singleFlow && (
+              <>
+                <button type="button" className="btn" onClick={serverLoad}>
+                  load from server
+                </button>
+                <button type="button" className="btn" onClick={serverSave}>
+                  save to server
+                </button>
+              </>
+            )}
+          </div>
           {!singleFlow && (
             <div className="border-b px-3 py-2" style={{ borderColor: 'var(--flow-border-soft)' }}>
               <div className="mb-1 flex items-center justify-between">
@@ -612,7 +628,8 @@ export function FlowDesigner({
           <Canvas
             nodes={nodes}
             edges={edges}
-            onGraphChange={commitGraph}
+            onNodes={setNodes}
+            onEdges={setEdges}
             onSelect={setSelection}
             onConnect={onConnect}
             onRecordPoint={recordPoint}

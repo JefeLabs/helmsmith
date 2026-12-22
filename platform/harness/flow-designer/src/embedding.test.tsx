@@ -67,7 +67,7 @@ describe('embedding', () => {
     const html = renderToStaticMarkup(
       <FlowDesigner singleFlow initialLayouts={{}} serverBase="/x" initialCatalog={one} />,
     );
-    expect(html).not.toContain('server ⇩');
+    expect(html).not.toContain('load from server');
   });
 
   test('without the new props the designer is as it was', () => {
@@ -80,7 +80,7 @@ describe('embedding', () => {
       'type="file"',
       'executed by the runtime',
       'add step',
-      'server ⇩',
+      'load from server',
     ]) {
       expect(html).toContain(there);
     }
