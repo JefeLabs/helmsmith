@@ -1044,6 +1044,7 @@ fn register_settings(
                 crate::app::views::workspaces::move_card::data_folder_section(
                     s.appearance.downgrade(),
                     s.sign_ins(),
+                    s.chrome.downgrade(),
                     cx,
                 ),
             )

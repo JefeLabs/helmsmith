@@ -214,7 +214,7 @@ pub(crate) async fn run_command<S: Stdout>(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(RunError::Spawn)?;
+    let mut child = helmsmith_kernel::process::spawn(&mut cmd).map_err(RunError::Spawn)?;
     drop(cmd);
     // The group's id: the child's pid, which stays reserved until the child
     // is reaped, and nothing below reaps it before the group is killed.
@@ -302,7 +302,8 @@ pub(crate) async fn run_mise_use(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(|e| (RunError::Spawn(e), Vec::new()))?;
+    let mut child =
+        helmsmith_kernel::process::spawn(&mut cmd).map_err(|e| (RunError::Spawn(e), Vec::new()))?;
     drop(cmd);
     let group = child.id();
     let mut unreaped = KillGroupOnDrop(group);

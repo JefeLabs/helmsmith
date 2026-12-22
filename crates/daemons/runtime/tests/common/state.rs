@@ -59,6 +59,7 @@ pub fn app_state(services: Services) -> AppState {
         monitors: None,
         flows: None,
         flow_runs: None,
+        terminals: None,
         tasks,
         token: Arc::from(token),
         instance_id: Arc::from("0123456789abcdef"),

@@ -272,7 +272,7 @@ pub async fn spawn(
     cwd: &Path,
     word: &'static str,
 ) -> Result<Child, HarnessError> {
-    match cmd.spawn() {
+    match helmsmith_kernel::process::spawn(&mut cmd) {
         Ok(child) => Ok(child),
         Err(e) if folder_is_missing(&tokio::fs::metadata(cwd).await) => {
             tracing::debug!("{word} was not started, its working folder being gone: {e}");

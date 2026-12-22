@@ -158,7 +158,12 @@ fn the_data_folder_section_keeps_done_s_sentence_while_a_kept_folder_is_stored(
                 daemon_bin: tmp.path().join("no-helmsmithd"),
                 root: None,
             });
-            data_folder_section(services.appearance.downgrade(), services.sign_ins(), cx)
+            data_folder_section(
+                services.appearance.downgrade(),
+                services.sign_ins(),
+                services.chrome.downgrade(),
+                cx,
+            )
         })
         .unwrap_or_else(|e| panic!("the window is gone: {e}"));
     cx.run_until_parked();

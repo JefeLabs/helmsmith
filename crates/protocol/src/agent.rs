@@ -371,6 +371,13 @@ impl Agent {
         }
     }
 
+    /// Whether the agent can have a terminal: in no container and no sandbox. A Strands Box
+    /// agent whose folder is read ([`Self::folder_is_readable`]) has none all the same: a
+    /// shell there would run what the sandboxed agent wrote.
+    pub fn terminal_applies(&self) -> bool {
+        self.isolation != Isolation::Container && self.sandbox.is_none()
+    }
+
     /// The folders of its copies (`worktree_path` joined with each name) for
     /// an agent with a set; `[worktree_path]` otherwise.
     pub fn copy_folders(&self) -> Vec<PathBuf> {
@@ -1015,6 +1022,42 @@ mod tests {
             assert_eq!(
                 agent.folder_is_readable(),
                 readable,
+                "{isolation:?} {sandbox:?} {has_set}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_terminal_applies_only_with_no_container_and_no_sandbox() {
+        let ds = Some(AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        });
+        let sb = Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Scoped),
+        });
+        for (isolation, sandbox, has_set, applies) in [
+            (Isolation::Worktree, None, false, true),
+            (Isolation::Worktree, None, true, true),
+            (Isolation::Folder, None, false, true),
+            (Isolation::Container, None, false, false),
+            (Isolation::Worktree, ds, false, false),
+            (Isolation::Folder, sb, false, false),
+            (Isolation::Worktree, sb, false, false),
+            // Its folder is read, but a shell in it would run what the
+            // sandboxed agent wrote.
+            (Isolation::Worktree, sb, true, false),
+        ] {
+            let agent = Agent {
+                isolation,
+                sandbox,
+                has_set,
+                ..agent(Some("agent/earth"))
+            };
+            assert_eq!(
+                agent.terminal_applies(),
+                applies,
                 "{isolation:?} {sandbox:?} {has_set}"
             );
         }

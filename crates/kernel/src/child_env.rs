@@ -71,6 +71,37 @@ pub(crate) fn remove_plugin_secrets(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// How the names of the daemon's own variables begin, plugin secrets and git's credential
+/// among them, now and from before the rename.
+const OWN_PREFIXES: [&str; 2] = ["HELMSMITH_", "SMITHAGENTS_"];
+
+/// What a terminal's shell is given, from `snapshot` (the daemon's environment, read once):
+/// every variable but the daemon's own (`HELMSMITH_*` and `SMITHAGENTS_*`), then
+/// `TERM=xterm-256color` and `COLORTERM=truecolor`, which win. With no `LANG` and no `LC_*`
+/// (a daemon started by an app opened from the Finder has neither), also a UTF-8 `LANG`:
+/// `en_US.UTF-8` on macOS, `C.UTF-8` elsewhere. Each name once, sorted.
+pub fn terminal_process_env(
+    snapshot: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let begins =
+        |name: &OsStr, prefix: &str| name.as_encoded_bytes().starts_with(prefix.as_bytes());
+    let mut env: BTreeMap<OsString, OsString> = snapshot
+        .into_iter()
+        .filter(|(name, _)| !OWN_PREFIXES.iter().any(|prefix| begins(name, prefix)))
+        .collect();
+    env.insert("TERM".into(), "xterm-256color".into());
+    env.insert("COLORTERM".into(), "truecolor".into());
+    if !env.keys().any(|name| name == "LANG" || begins(name, "LC_")) {
+        let utf8 = if cfg!(target_os = "macos") {
+            "en_US.UTF-8"
+        } else {
+            "C.UTF-8"
+        };
+        env.insert("LANG".into(), utf8.into());
+    }
+    env.into_iter().collect()
+}
+
 /// What an agent's process is given, from `snapshot` (the daemon's
 /// environment, read once), in this order, the later winning:
 ///
@@ -415,9 +446,15 @@ impl GroupKiller {
         };
         signal_group(Some(leader), rustix::process::Signal::TERM);
         let deadline = tokio::time::Instant::now() + grace;
-        while !has_ended(leader) && tokio::time::Instant::now() < deadline {
+        while !leader_has_ended(leader) && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(STOP_POLL).await;
         }
+    }
+
+    /// Sends SIGHUP to the group, as a terminal that closes does. The guard
+    /// stays armed.
+    pub fn hang_up(&self) {
+        signal_group(self.0, rustix::process::Signal::HUP);
     }
 
     /// Kills the group now, once.
@@ -437,9 +474,10 @@ pub(crate) fn kill_group(leader: Option<u32>) {
     signal_group(leader, rustix::process::Signal::KILL);
 }
 
-/// Whether the child process with this id has ended, without reaping it.
-/// One that cannot be looked at (not ours, or gone) counts as ended.
-fn has_ended(leader: u32) -> bool {
+/// Whether the process `leader`, a child of this one, has ended. It is not
+/// reaped, so its group's id stays its own. One that cannot be looked at
+/// (not ours, or gone) counts as ended.
+pub fn leader_has_ended(leader: u32) -> bool {
     #[cfg(unix)]
     {
         use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
@@ -1312,5 +1350,90 @@ mod tests {
             kept,
             snapshot(&[("PATH", "/usr/local/bin"), ("USER", "someone")])
         );
+    }
+
+    #[test]
+    fn a_terminal_gets_no_helmsmith_variable_and_a_term() {
+        let env = terminal_process_env(snapshot(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/scratch/home"),
+            ("HELMSMITH_SECRET_SHOP__KEY", "5ecret-new"),
+            ("SMITHAGENTS_SECRET_SHOP__KEY", "5ecret-old"),
+            (TOKEN_VAR, "5ecret-token"),
+            (USER_VAR, "5ecret-user"),
+            ("HELMSMITH_RUNTIME_HOME", "/scratch/runtime"),
+            ("SMITHAGENTS_HOME", "/scratch/old"),
+            ("TERM", "dumb"),
+            ("COLORTERM", "no"),
+        ]));
+        let utf8 = if cfg!(target_os = "macos") {
+            "en_US.UTF-8"
+        } else {
+            "C.UTF-8"
+        };
+        assert_eq!(
+            env,
+            snapshot(&[
+                ("COLORTERM", "truecolor"),
+                ("HOME", "/scratch/home"),
+                ("LANG", utf8),
+                ("PATH", "/usr/bin:/bin"),
+                ("TERM", "xterm-256color"),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_terminal_keeps_the_daemon_s_own_locale() {
+        let with_lang = terminal_process_env(snapshot(&[("LANG", "fr_FR.UTF-8")]));
+        assert!(with_lang.contains(&("LANG".into(), "fr_FR.UTF-8".into())));
+        let with_lc = terminal_process_env(snapshot(&[("LC_ALL", "C")]));
+        assert!(with_lc.iter().all(|(name, _)| name != "LANG"));
+        assert!(with_lc.contains(&("LC_ALL".into(), "C".into())));
+    }
+
+    /// The leader ends by its own trap, looked at before it is reaped, and
+    /// what it started is hung up with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hang_up_reaches_every_process_of_the_group() {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::Stdio;
+
+        use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        // Started before the trap is set: until a child of a shell that traps a signal becomes
+        // its program, it has the trap's handler and a signal then is lost.
+        let script = helmsmith_test_support::shell_script(
+            &dir.path().join("group"),
+            "sleep 30 &\ntrap 'exit 7' HUP\nprintf '%s\\n' \"$!\"\nwait",
+        );
+        let mut cmd = std::process::Command::new(script);
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = Command::from(cmd).spawn().unwrap();
+        let leader = child.id().unwrap();
+        let mut group = GroupKiller::of(Some(leader));
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        // The line comes after the trap is set.
+        let started: u32 = lines.next_line().await.unwrap().unwrap().parse().unwrap();
+        assert!(!leader_has_ended(leader));
+
+        group.hang_up();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !leader_has_ended(leader) {
+            assert!(tokio::time::Instant::now() < deadline, "still running");
+            tokio::time::sleep(STOP_POLL).await;
+        }
+        let status = child.wait().await.unwrap();
+        group.disarm();
+        assert_eq!(status.code(), Some(7), "its own trap ended it");
+        helmsmith_test_support::wait_until_ended(started, Duration::from_secs(5)).unwrap();
+        assert!(leader_has_ended(leader), "a reaped one counts as ended");
     }
 }

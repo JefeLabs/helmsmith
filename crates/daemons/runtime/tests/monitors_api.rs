@@ -282,6 +282,7 @@ async fn fixture_over(store: Store, monitors: bool) -> Fx {
         monitors,
         flows: None,
         flow_runs: None,
+        terminals: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("test-instance"),

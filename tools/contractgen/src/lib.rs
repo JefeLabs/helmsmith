@@ -35,7 +35,7 @@ use helmsmith_protocol::flow_run::{
 use helmsmith_protocol::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, WorkSessionId};
+use helmsmith_protocol::ids::{AgentId, MessageId, RepoId, TerminalId, WorkSessionId};
 use helmsmith_protocol::intent::{
     AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
     IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
@@ -70,6 +70,10 @@ use helmsmith_protocol::secrets::{
 };
 use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
+};
+use helmsmith_protocol::terminal::{
+    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalList, TerminalServerFrame,
+    TerminalSize,
 };
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -288,6 +292,7 @@ macro_rules! wire_types {
             NewPromptOperation,
             OnAlert,
             OpenPullRequest,
+            OpenTerminalRequest,
             OperationAppliesTo,
             OperationCall,
             OperationCallOrigin,
@@ -348,6 +353,12 @@ macro_rules! wire_types {
             StartRunsRequest,
             StepDecisionRequest,
             StepMergeRequest,
+            Terminal,
+            TerminalClientFrame,
+            TerminalId,
+            TerminalList,
+            TerminalServerFrame,
+            TerminalSize,
             ToolInfo,
             Unplaced,
             UnplacedRoute,

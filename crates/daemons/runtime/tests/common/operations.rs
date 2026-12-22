@@ -1081,6 +1081,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         monitors: Some(monitors.clone()),
         flows: None,
         flow_runs: None,
+        terminals: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("test-instance"),

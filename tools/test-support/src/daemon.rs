@@ -14,10 +14,11 @@ use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo};
 use helmsmith_protocol::plugin::{AGENT_COMMAND_LOOKED_UP, MISE_INSTALL_STARTED};
 use helmsmith_protocol::VERSION;
 
-use crate::{daemon_bin, fake_claude, no_agy_or_codex};
+use crate::{daemon_bin, fake_claude, no_agy_or_codex, stand_in_shell};
 
 /// How long a stopped daemon gets to remove its lockfile before SIGKILL. Covers
-/// the daemon's 5 s shutdown grace.
+/// the daemon's 5 s shutdown grace and its terminals' 3 s (2 s for their shells
+/// to stop, then 1 s to say so).
 const STOP_PATIENCE: Duration = Duration::from_secs(10);
 /// How long a daemon that is still starting is waited for: asked again
 /// while it starts, and waited for by a home being dropped until it has
@@ -368,8 +369,8 @@ pub async fn local_daemon(home: &TestHome) -> DaemonInfo {
 }
 
 /// How [`local_daemon`] starts the daemon of `home`: fake-claude, no agy or
-/// Codex, two minutes idle before it stops, and no key from the shell
-/// ([`without_shell_keys`]).
+/// Codex, a stand-in for the person's shell ([`stand_in_shell`]), two minutes
+/// idle before it stops, and no key from the shell ([`without_shell_keys`]).
 fn local_daemon_options(home: &Path) -> SpawnOptions {
     let mut options = SpawnOptions {
         args: vec![
@@ -377,6 +378,8 @@ fn local_daemon_options(home: &Path) -> SpawnOptions {
             fake_claude().into(),
             "--idle-timeout-secs".into(),
             "120".into(),
+            "--terminal-shell".into(),
+            stand_in_shell().into(),
         ],
         env: Vec::new(),
     };
@@ -424,7 +427,7 @@ mod tests {
 
     use helmsmith_client::SpawnOptions;
 
-    use super::{drop_shell_keys, local_daemon_options, without_shell_keys};
+    use super::{drop_shell_keys, local_daemon_options, stand_in_shell, without_shell_keys};
 
     #[test]
     fn a_tests_own_start_drops_the_shells_keys() {
@@ -462,6 +465,13 @@ mod tests {
             options.args.iter().any(|arg| arg == "--agy-bin"),
             "{:?}",
             options.args
+        );
+        assert!(
+            options
+                .args
+                .windows(2)
+                .any(|two| two[0] == "--terminal-shell" && two[1] == stand_in_shell()),
+            "no terminal of a test runs the person's shell"
         );
     }
 
