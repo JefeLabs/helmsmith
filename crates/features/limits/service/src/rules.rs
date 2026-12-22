@@ -254,13 +254,46 @@ pub fn agy_model_family(model: &str) -> Option<&'static str> {
 /// `claude_and_gpt_models`). A group of no family is of none, so it holds
 /// nothing.
 fn of_family(window: &str, family: &str) -> bool {
-    window
-        .split_once('.')
-        .and_then(|(group, _)| group.strip_prefix(family))
+    group_of(window)
+        .and_then(|group| group.strip_prefix(family))
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
 }
 
-/// agy's plan hold: while a window of the group of `model`'s family ([`of_family`]) reads `rejected` in its newest
+/// The group of agy's `window` (`group.window`), if it has one.
+fn group_of(window: &str) -> Option<&str> {
+    window.split_once('.').map(|(group, _)| group)
+}
+
+/// The groups agy is known to print for `family`'s models: Gemini's, and
+/// the Claude group under the name agy 1.6.1 gives it and the one it may
+/// give it once no GPT model is left.
+fn known_groups(family: &str) -> &'static [&'static str] {
+    match family {
+        "gemini" => &["gemini_models"],
+        "claude" => &["claude_and_gpt_models", "claude_models"],
+        _ => &[],
+    }
+}
+
+/// Whether agy's `window` holds a model of `family`, among agy's readings
+/// `plan`: while a group known for that family ([`known_groups`]) is read,
+/// only such a group does, so a new group agy adds beside it (such as a
+/// `gemini_pro_models`) governs none of the family's models; while none is
+/// read, any group of the family's word does ([`of_family`]).
+fn holds_family(plan: &[PlanWindow], window: &str, family: &str) -> bool {
+    let known = known_groups(family);
+    let is_known = |window: &str| group_of(window).is_some_and(|group| known.contains(&group));
+    let any_known = plan
+        .iter()
+        .any(|w| w.program == AgentProgram::Agy && is_known(&w.window));
+    if any_known {
+        is_known(window)
+    } else {
+        of_family(window, family)
+    }
+}
+
+/// agy's plan hold: while a window of the group of `model`'s family ([`holds_family`]) reads `rejected` in its newest
 /// reading; until the latest believed reset of those windows, else `PLAN_RETRY_AFTER`
 /// after the newest of them; naming the rejected window whose end is latest. None while
 /// agy runs on a key (`on_key`), which the login's windows do not govern.
@@ -278,7 +311,7 @@ pub fn agy_plan_hold(
     let mut newest: BTreeMap<&str, &PlanWindow> = BTreeMap::new();
     let group = plan
         .iter()
-        .filter(|w| w.program == AgentProgram::Agy && of_family(&w.window, family));
+        .filter(|w| w.program == AgentProgram::Agy && holds_family(plan, &w.window, family));
     for reading in group {
         let kept = newest.entry(reading.window.as_str()).or_insert(reading);
         if reading.seen_at >= kept.seen_at {
@@ -1576,6 +1609,29 @@ mod tests {
                 "{group}"
             );
         }
+    }
+
+    #[test]
+    fn a_new_group_beside_a_known_one_holds_none_of_the_familys_models() {
+        use PlanStatus::{Allowed, Rejected};
+        let seen = "2026-11-28T14:50:00Z";
+        let spent = |window| agy(window, Rejected, seen, Some("2026-11-28T17:40:00Z"));
+        // Gemini's group is read and allowed: a spent group agy added beside
+        // it does not hold the Gemini models.
+        let beside = vec![
+            agy("gemini_models.five_hour", Allowed, seen, None),
+            spent("gemini_pro_models.five_hour"),
+        ];
+        assert_eq!(
+            agy_plan_hold(&beside, now(), Some(GEMINI_MODEL), false),
+            None
+        );
+        // With no known group read, the family's word decides.
+        let alone = vec![spent("gemini_pro_models.five_hour")];
+        assert_eq!(
+            agy_plan_hold(&alone, now(), Some(GEMINI_MODEL), false),
+            agy_held("gemini_pro_models.five_hour", "2026-11-28T17:40:00Z")
+        );
     }
 
     #[test]
