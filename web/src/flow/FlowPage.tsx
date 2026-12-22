@@ -190,15 +190,24 @@ export function FlowPage({ bridge }: { bridge: Bridge }) {
   useEffect(() => {
     const root = page.current;
     if (!root) return;
+    // A field of the flow: in the designer, but not in its bottom panel, whose playgrounds hold
+    // text that is never part of the flow.
     const inDesigner = (target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement =>
-      target instanceof Element && isTextField(target) && target.closest(".flow-designer") !== null;
+      target instanceof Element &&
+      isTextField(target) &&
+      target.closest(".flow-designer") !== null &&
+      target.closest("footer") === null;
     const onInput = (event: Event) => {
       if (inDesigner(event.target)) outbox.typing(event.target.value);
     };
     const onLeave = (event: Event) => {
-      if (!inDesigner(event.target) || event.target.classList.contains("invalid")) return;
-      // After the flow the field applies is reported.
-      setTimeout(() => outbox.typing(null), 0);
+      const field = event.target;
+      if (!inDesigner(field)) return;
+      // Heard before the field's own blur, which applies its text, or marks it not valid: so
+      // read once it has, and after the flow it applies is reported.
+      setTimeout(() => {
+        if (!field.classList.contains("invalid")) outbox.typing(null);
+      }, 0);
     };
     root.addEventListener("input", onInput, true);
     root.addEventListener("focusout", onLeave, true);

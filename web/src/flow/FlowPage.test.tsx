@@ -370,3 +370,46 @@ describe("the flow page with the real designer", () => {
     expect(p.sent.slice(before).filter((m) => m.kind === "flow")).toEqual([]);
   });
 });
+
+describe("the flow page's text fields, with the real designer", () => {
+  beforeEach(() => {
+    designer.real = true;
+    stubLayout();
+  });
+
+  test("text_that_does_not_parse_stays_and_is_told_on_an_ask", async () => {
+    const p = page();
+    p.tell(open(1, REVIEW));
+    await settle();
+    fireEvent.click(screen.getAllByText("builder")[0] as HTMLElement);
+    await settle();
+    const json = [...document.querySelectorAll(".flow-designer textarea.json")].find(
+      (field) => field.closest("footer") === null,
+    );
+    if (!(json instanceof HTMLTextAreaElement)) throw new Error("the step has no JSON field");
+    act(() => json.focus());
+    fireEvent.input(json, { target: { value: "{ half" } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    act(() => json.blur());
+    await settle();
+    expect(json.classList.contains("invalid")).toBe(true);
+    const typing = p.sent.filter((m) => m.kind === "typing");
+    expect(typing).toEqual([{ kind: "typing", round: 1, text: "{ half" }]);
+    p.tell({ event: "ask", round: 1, ask: 4 });
+    await settle();
+    expect(p.sent.at(-1)).toMatchObject({ kind: "flow", ask: 4, unapplied: true });
+  });
+
+  test("a_playground_s_text_is_not_the_flow_s", async () => {
+    const p = page();
+    p.tell(open(1, REVIEW));
+    await settle();
+    fireEvent.click(screen.getByText("expression playground"));
+    await settle();
+    const field = document.querySelector(".flow-designer footer textarea");
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error("no playground field");
+    fireEvent.input(field, { target: { value: "{}" } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(p.sent.filter((m) => m.kind === "typing")).toEqual([]);
+  });
+});
