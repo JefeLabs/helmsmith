@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,11 +10,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use helmsmith_protocol::agent::{
-    Agent, AgentPatch, AgentState, ChatMessage, CloseAgentRequest, CreateAgentRequest,
-    DeliverAnswer, ListAgentsQuery, ListMessagesQuery, SendMessageRequest, TurnMode,
+    Agent, AgentPatch, ChatMessage, CloseAgentRequest, CreateAgentRequest, DeliverAnswer,
+    ListAgentsQuery, ListMessagesQuery, Role, SendMessageRequest, TurnMode,
 };
-use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::chat::{ByeReason, ChatFrame, LiveKind, TurnOutcome};
 use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::parts::PartKind;
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::agent_files::AgentIntents;
@@ -22,7 +23,7 @@ use crate::rows::agents::AgentRows;
 use crate::rows::messages::MessageRows;
 use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
 use crate::{AgentService, ServiceError};
-use helmsmith_kernel::events::{DeltaHub, DeltaItem, DeltaRx, EventBus, TurnDelta};
+use helmsmith_kernel::events::{DeltaHub, DeltaRx, EventBus, TurnDelta};
 use helmsmith_kernel::http::{
     agent_id, detached, json_body, not_found, parse_cursor, query, ApiBytes, ApiError, ApiPath,
     CursorKey, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_MESSAGE_LIMIT,
@@ -206,9 +207,10 @@ pub(super) fn message_body(body: &Bytes) -> Result<(String, TurnMode), ApiError>
 
 /// Sends a message and streams the reply as an AI SDK UI message stream.
 ///
-/// The stream only observes the event bus; the turn runs in the service's own
-/// task, so dropping the response never cancels it. Subscribing happens before
-/// `send_message` so no delta is missed.
+/// The stream only reads the agent's hub, which carries the turn's frames in
+/// the order they happened; the turn runs in the service's own task, so
+/// dropping the response never cancels it. Subscribing happens before
+/// `send_message` so no frame is missed.
 pub(super) async fn chat(
     State(s): State<AgentRoutes>,
     ApiPath(id): ApiPath<String>,
@@ -216,11 +218,6 @@ pub(super) async fn chat(
 ) -> Result<Response, ApiError> {
     let id = agent_id(&id)?;
     let (text, mode) = message_body(&body)?;
-    // `subscribe(None)` cannot fail (only resuming with `since` can).
-    let sub = s
-        .bus
-        .subscribe(None)
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
     let deltas = s.deltas.subscribe(id);
     let svc = s.service.clone();
     let msg = detached(&s.tasks, async move {
@@ -231,7 +228,6 @@ pub(super) async fn chat(
     let stream = chat_stream(ChatStream::new(
         id,
         msg.id,
-        sub.live,
         deltas,
         Box::new(move || svc.turn_in_flight(id)),
     ));
@@ -264,21 +260,34 @@ enum Open {
     Thought(MessageId),
 }
 
-/// Observes the event bus and per-agent delta hub for one chat turn and yields SSE strings.
+impl Open {
+    fn of(id: MessageId, kind: LiveKind) -> Open {
+        match kind {
+            LiveKind::Text => Open::Text(id),
+            LiveKind::Thought => Open::Thought(id),
+        }
+    }
+
+    fn id(self) -> MessageId {
+        match self {
+            Open::Text(id) | Open::Thought(id) => id,
+        }
+    }
+}
+
+/// Reads the agent's hub for one chat turn and yields SSE strings.
 pub(super) struct ChatStream {
     agent: AgentId,
-    live: broadcast::Receiver<Event>,
     deltas: DeltaRx,
-    deltas_closed: bool,
     in_flight: Box<dyn Fn() -> bool + Send>,
     pub(super) pending: VecDeque<String>,
     open: Option<Open>,
-    /// Id of the user message that started this turn. Events of this agent
-    /// published before it were published by an earlier turn (it publishes
-    /// everything before releasing the agent, and our message is appended
-    /// after our reservation), so they are ignored until it is seen.
+    /// The kind of each live part started on this stream, kept after it
+    /// ends: a delta after a new card opens it again under its id.
+    kinds: HashMap<MessageId, LiveKind>,
+    /// Id of the user message that started this turn: only the frames of
+    /// this turn are read.
     fence: MessageId,
-    fenced: bool,
     finished: bool,
 }
 
@@ -286,20 +295,17 @@ impl ChatStream {
     pub(super) fn new(
         agent: AgentId,
         fence: MessageId,
-        live: broadcast::Receiver<Event>,
         deltas: DeltaRx,
         in_flight: Box<dyn Fn() -> bool + Send>,
     ) -> Self {
         let mut me = Self {
             agent,
-            live,
             deltas,
-            deltas_closed: false,
             in_flight,
             pending: VecDeque::new(),
             open: None,
+            kinds: HashMap::new(),
             fence,
-            fenced: false,
             finished: false,
         };
         me.push(&Chunk::Start {
@@ -369,88 +375,105 @@ impl ChatStream {
         }
     }
 
-    /// A part row; one with no kind or no part sends nothing. A new card
-    /// (`rev` 0) ends what is open first; a change of one written while a
-    /// text or a thought is open leaves it open, so its next delta goes on
-    /// under the same id.
+    /// A stored row. A text or thought row whose id is open ends it; any
+    /// other text or thought row, a person's row and a row with no kind or
+    /// no part send nothing. Any other kind is a card: a new one (`rev` 0)
+    /// ends what is open first; a change of one written while a text or a
+    /// thought is open leaves it open, so its next delta goes on under the
+    /// same id.
     fn part(&mut self, row: ChatMessage) {
-        let (Some(kind), Some(part)) = (row.kind, row.part) else {
-            return;
-        };
-        if row.rev == 0 {
-            self.end_open();
-        }
-        let data = PartData {
-            seq: row.seq,
-            rev: row.rev,
-            kind,
-            part,
-        };
-        self.push(&Chunk::DataPart {
-            id: row.id.to_string(),
-            data,
-        });
-    }
-
-    fn on_delta(&mut self, delta: TurnDelta) {
-        if delta.agent_id != self.agent || delta.message_id != self.fence {
+        if row.role == Role::User {
             return;
         }
-        match delta.item {
-            DeltaItem::Text { id, text } => self.delta(Open::Text(id), &text),
-            DeltaItem::ThoughtStarted { id } => self.open(Open::Thought(id)),
-            DeltaItem::Thought { id, text } => self.delta(Open::Thought(id), &text),
-            DeltaItem::ThoughtTokens { id, estimated } => self.push(&Chunk::DataThinking {
-                id: id.to_string(),
-                data: ThinkingData {
-                    estimated_tokens: estimated,
-                },
-                transient: true,
-            }),
-            DeltaItem::Ended { id } => {
-                if matches!(self.open, Some(Open::Text(open) | Open::Thought(open)) if open == id) {
+        match row.kind {
+            Some(PartKind::Text | PartKind::Thought) => {
+                if self.open.map(Open::id) == Some(row.id) {
                     self.end_open();
                 }
             }
-            DeltaItem::Part(row) => self.part(*row),
+            Some(kind) => {
+                let Some(part) = row.part else {
+                    return;
+                };
+                if row.rev == 0 {
+                    self.end_open();
+                }
+                let data = PartData {
+                    seq: row.seq,
+                    rev: row.rev,
+                    kind,
+                    part,
+                };
+                self.push(&Chunk::DataPart {
+                    id: row.id.to_string(),
+                    data,
+                });
+            }
+            None => {}
         }
     }
 
+    fn on_delta(&mut self, delta: TurnDelta) {
+        if delta.agent_id != self.agent || delta.turn != Some(self.fence) {
+            return;
+        }
+        self.on_frame(delta.frame);
+    }
+
+    fn on_frame(&mut self, frame: ChatFrame) {
+        match frame {
+            ChatFrame::TurnStarted { .. } => {}
+            ChatFrame::PartStarted { id, kind } => {
+                self.kinds.insert(id, kind);
+                self.open(Open::of(id, kind));
+            }
+            ChatFrame::PartDelta { id, text } => {
+                // A delta for an id never started on this stream is dropped.
+                if let Some(&kind) = self.kinds.get(&id) {
+                    self.delta(Open::of(id, kind), &text);
+                }
+            }
+            ChatFrame::PartTokens {
+                id,
+                estimated_tokens,
+            } => {
+                if self.kinds.get(&id) == Some(&LiveKind::Thought) {
+                    self.push(&Chunk::DataThinking {
+                        id: id.to_string(),
+                        data: ThinkingData { estimated_tokens },
+                        transient: true,
+                    });
+                }
+            }
+            ChatFrame::Part { message } => self.part(*message),
+            ChatFrame::TurnEnded { outcome, .. } => match outcome {
+                TurnOutcome::Completed | TurnOutcome::Stopped => self.finish(None),
+                TurnOutcome::Failed => self.finish(Some(STOPPED)),
+            },
+            ChatFrame::Bye { reason } => match reason {
+                ByeReason::Lagged => self.finish(Some(LAGGED)),
+                ByeReason::AgentClosed | ByeReason::Closing => self.finish(Some(CLOSED)),
+            },
+        }
+    }
+
+    /// Reads every frame already on the hub, until the stream finishes.
     fn drain_deltas(&mut self) {
-        loop {
+        while !self.finished {
             match self.deltas.try_recv() {
                 Ok(delta) => self.on_delta(delta),
                 Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                    self.finish(Some(LAGGED));
-                    return;
+                    self.on_frame(ChatFrame::Bye {
+                        reason: ByeReason::Lagged,
+                    });
                 }
-                Err(_) => return,
+                Err(broadcast::error::TryRecvError::Closed) => {
+                    self.on_frame(ChatFrame::Bye {
+                        reason: ByeReason::Closing,
+                    });
+                }
+                Err(broadcast::error::TryRecvError::Empty) => return,
             }
-        }
-    }
-
-    fn on_event(&mut self, event: Event) {
-        match event.kind {
-            EventKind::MessageAppended(m) if m.agent_id == self.agent && m.id == self.fence => {
-                self.fenced = true;
-            }
-            _ if !self.fenced => {}
-            EventKind::AgentUpdated(agent) if agent.id == self.agent => match agent.state {
-                AgentState::Done => {
-                    self.drain_deltas();
-                    if !self.finished {
-                        self.finish(None);
-                    }
-                }
-                AgentState::Dead => {
-                    self.drain_deltas();
-                    if !self.finished {
-                        self.finish(Some(STOPPED));
-                    }
-                }
-                _ => {}
-            },
-            _ => {}
         }
     }
 }
@@ -474,7 +497,9 @@ fn pieces(mut text: &str) -> impl Iterator<Item = &str> {
 
 pub(super) const LAGGED: &str =
     "The stream fell behind; the full reply will appear when the agent finishes.";
-pub(super) const STOPPED: &str = "The agent stopped unexpectedly.";
+pub(super) const STOPPED: &str = helmsmith_protocol::chat::TURN_FAILED_SENTENCE;
+/// The hub closed under the stream.
+pub(super) const CLOSED: &str = "The event stream closed.";
 
 pub(super) fn chat_stream(
     state: ChatStream,
@@ -490,42 +515,25 @@ pub(super) fn chat_stream(
                 return None;
             }
             tokio::select! {
-                received = st.live.recv() => match received {
-                    Ok(event) => st.on_event(event),
-                    Err(RecvError::Lagged(_)) => st.finish(Some(LAGGED)),
-                    Err(RecvError::Closed) => st.finish(Some("The event stream closed.")),
-                },
-                received = async {
-                    if st.deltas_closed {
-                        std::future::pending().await
-                    } else {
-                        st.deltas.recv().await
-                    }
-                } => match received {
+                received = st.deltas.recv() => match received {
                     Ok(delta) => st.on_delta(delta),
-                    Err(RecvError::Lagged(_)) => st.finish(Some(LAGGED)),
-                    Err(RecvError::Closed) => {
-                        st.deltas_closed = true;
-                    }
+                    Err(RecvError::Lagged(_)) => st.on_frame(ChatFrame::Bye {
+                        reason: ByeReason::Lagged,
+                    }),
+                    Err(RecvError::Closed) => st.on_frame(ChatFrame::Bye {
+                        reason: ByeReason::Closing,
+                    }),
                 },
                 _ = tick.tick() => {
-                    // Safety net: a turn that ended without a terminal event
-                    // must not leave the stream open forever. Check the turn
-                    // first, then drain what is already queued, so a turn
+                    // Safety net: a turn that ended without its end on the
+                    // hub must not leave the stream open forever. Check the
+                    // turn first, then drain what is already queued: a turn's
+                    // end is on the hub before its slot is free, so a turn
                     // that finished is never mislabeled.
                     if (st.in_flight)() {
                         st.pending.push_back(KEEP_ALIVE_SSE.to_string());
                     } else {
                         st.drain_deltas();
-                        while !st.finished {
-                            match st.live.try_recv() {
-                                Ok(event) => st.on_event(event),
-                                Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                                    st.finish(Some(LAGGED));
-                                }
-                                Err(_) => break,
-                            }
-                        }
                         if !st.finished {
                             st.finish(Some(STOPPED));
                         }

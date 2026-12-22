@@ -3,7 +3,7 @@
 
 use helmsmith_kernel::git::{self, CopyRecord};
 use helmsmith_kernel::paths::UnitKey;
-use helmsmith_protocol::ids::{AgentId, MessageId};
+use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::parts::NoticeSeverity;
 use helmsmith_repositories_service::rows::repos::RepoRows;
 
@@ -51,7 +51,7 @@ impl AgentService {
             }
         }
         self.close_agent(agent).await?;
-        self.append_notice(agent, MessageId::new(), line, NoticeSeverity::Info, "flow")
+        self.append_notice(agent, None, line, NoticeSeverity::Info, "flow")
             .await?;
         Ok(CloseAnswer::Closed)
     }

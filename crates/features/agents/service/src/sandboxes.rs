@@ -786,7 +786,13 @@ impl AgentService {
         if let Some(said) = said {
             let said = masker.mask(&said);
             if let Err(e) = self
-                .append_notice(agent, message_id, &said, NoticeSeverity::Info, "sandbox")
+                .append_notice(
+                    agent,
+                    Some(message_id),
+                    &said,
+                    NoticeSeverity::Info,
+                    "sandbox",
+                )
                 .await
             {
                 tracing::error!(

@@ -30,12 +30,13 @@ use crate::rows::messages::MessageRows;
 use crate::rows::working_copies::WorkingCopyRows;
 use helmsmith_agent_run::fake::FakeHarness;
 use helmsmith_contracts::agent::{Harness, HarnessEvent};
-use helmsmith_kernel::events::{DeltaHub, DeltaItem, DeltaRx, EventBus};
+use helmsmith_kernel::events::{DeltaHub, DeltaRx, EventBus};
 use helmsmith_kernel::paths::Paths;
 use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_limits_service::{FixedClock, LimitsMonitor, ScriptedProbe};
 use helmsmith_programs_service::ProgramService;
+use helmsmith_protocol::chat::{ChatFrame, LiveKind};
 use helmsmith_repositories_service::repo_coord::{RepoCoordinator, RepositoryUsers};
 use helmsmith_repositories_service::rows::repos::repo_folders;
 use helmsmith_secrets_service::AgentEnvSource;
@@ -191,12 +192,27 @@ impl Fx {
     }
 }
 
-/// The texts `drx` holds now, in order; its other items are passed over.
+/// The deltas of live texts `drx` holds now, in order; its other frames
+/// are passed over.
 pub fn texts(drx: &mut DeltaRx) -> Vec<String> {
+    text_deltas(std::iter::from_fn(|| drx.try_recv().ok()).map(|delta| delta.frame))
+}
+
+/// The deltas of `frames`' live texts, in order: the deltas of each id a
+/// `part_started` of kind `text` began.
+pub fn text_deltas(frames: impl IntoIterator<Item = ChatFrame>) -> Vec<String> {
+    let mut started = std::collections::HashSet::new();
     let mut texts = Vec::new();
-    while let Ok(delta) = drx.try_recv() {
-        if let DeltaItem::Text { text, .. } = delta.item {
-            texts.push(text);
+    for frame in frames {
+        match frame {
+            ChatFrame::PartStarted {
+                id,
+                kind: LiveKind::Text,
+            } => {
+                started.insert(id);
+            }
+            ChatFrame::PartDelta { id, text } if started.contains(&id) => texts.push(text),
+            _ => {}
         }
     }
     texts

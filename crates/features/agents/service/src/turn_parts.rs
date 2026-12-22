@@ -23,8 +23,8 @@
 //! status and its length.
 
 use helmsmith_protocol::parts::{
-    EntryMeta, EntryStatus, FoldMeta, Notice, NoticeMeta, NoticeSeverity, Part, PartKind,
-    PlanEntry, PlanPart, Priority, ResourceLink, Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
+    EntryMeta, EntryStatus, FoldMeta, Notice, NoticeMeta, NoticeSeverity, Part, PlanEntry,
+    PlanPart, Priority, ResourceLink, Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
 };
 use tokio::time::Instant;
 
@@ -36,7 +36,7 @@ use crate::parts::bound::{
 use crate::parts::{close_open, open_while_running, plain_line, UPDATE_EVERY};
 use crate::rows::messages::{MessageRows, NewMessage};
 use helmsmith_contracts::agent::{PartEvent, TodoChange};
-use helmsmith_kernel::events::DeltaItem;
+use helmsmith_protocol::chat::{ChatFrame, LiveKind};
 
 /// What a turn has written of its parts, so a later change of a part
 /// changes its row.
@@ -228,11 +228,11 @@ impl AgentService {
                 if let Some(thought) = &mut parts.thought {
                     text.truncate(thought.push(&text));
                     if !text.is_empty() {
-                        let item = DeltaItem::Thought {
+                        let delta = ChatFrame::PartDelta {
                             id: thought.id,
                             text,
                         };
-                        self.inner.deltas.publish(agent, fence, item);
+                        self.inner.deltas.publish(agent, Some(fence), delta);
                     }
                 }
             }
@@ -240,11 +240,11 @@ impl AgentService {
                 if let Some(thought) = &mut parts.thought {
                     thought.tokens = Some(estimated);
                     if thought.send_tokens(Instant::now()) {
-                        let item = DeltaItem::ThoughtTokens {
+                        let tokens = ChatFrame::PartTokens {
                             id: thought.id,
-                            estimated,
+                            estimated_tokens: estimated,
                         };
-                        self.inner.deltas.publish(agent, fence, item);
+                        self.inner.deltas.publish(agent, Some(fence), tokens);
                     }
                 }
             }
@@ -277,9 +277,11 @@ impl AgentService {
     /// A thought begins, and goes on the stream.
     fn begin_thought(&self, agent: AgentId, fence: MessageId, parts: &mut TurnParts) {
         let id = parts.begin_thought();
-        self.inner
-            .deltas
-            .publish(agent, fence, DeltaItem::ThoughtStarted { id });
+        let started = ChatFrame::PartStarted {
+            id,
+            kind: LiveKind::Thought,
+        };
+        self.inner.deltas.publish(agent, Some(fence), started);
     }
 
     /// Before a tool call, a to-do change, a plan or an artifact: the
@@ -293,19 +295,6 @@ impl AgentService {
     ) -> Result<(), ServiceError> {
         self.store_thought(agent, fence, parts).await?;
         self.save_reply(agent, fence, reply).await
-    }
-
-    /// Puts the part row `row`, as the store gave it back (its part
-    /// folded), on the turn's stream: every kind but a text and a thought,
-    /// which stream as their own items, and never a row with no part.
-    fn stream_part(&self, agent: AgentId, fence: MessageId, row: &ChatMessage) {
-        let structured = row
-            .kind
-            .is_some_and(|kind| !matches!(kind, PartKind::Text | PartKind::Thought));
-        if structured && row.part.is_some() {
-            let item = DeltaItem::Part(Box::new(row.clone()));
-            self.inner.deltas.publish(agent, fence, item);
-        }
     }
 
     /// Bounds `part`, then inserts it (`row` `None`, a new id) or changes
@@ -336,7 +325,7 @@ impl AgentService {
         };
         let written = match row {
             Some(_) => self.put_part(agent, fence, id, &part).await?,
-            None => Some(self.insert_bounded(agent, fence, id, &part).await?),
+            None => Some(self.insert_bounded(agent, Some(fence), id, &part).await?),
         };
         // Once the write returned: the next is at least `UPDATE_EVERY` after it.
         row_writes.wrote(Instant::now());
@@ -344,9 +333,9 @@ impl AgentService {
     }
 
     /// Writes `part`, bounded already, to the row `row` as it is (a stored
-    /// part is never bounded again), and publishes `MessageUpdated` with the
-    /// row returned, and the row on the turn's stream. `Ok(None)`: the agent
-    /// has no such row.
+    /// part is never bounded again), and publishes the row returned as
+    /// `MessageUpdated` and on the hub of the turn fenced by `fence`.
+    /// `Ok(None)`: the agent has no such row.
     async fn put_part(
         &self,
         agent: AgentId,
@@ -355,17 +344,15 @@ impl AgentService {
         part: &Part,
     ) -> Result<Option<ChatMessage>, ServiceError> {
         let (text, json) = row_of(part)?;
+        let store = &self.inner.store;
+        let open = open_while_running(part);
         let changed = self
-            .inner
-            .store
-            .update_part(agent, row, &text, &json, open_while_running(part))
+            .store_row(agent, Some(fence), RowChange::Updated, || {
+                store.update_part(agent, row, &text, &json, open)
+            })
             .await?;
-        if let Some(message) = &changed {
+        if changed.is_some() {
             log_stored(agent, part, json.len());
-            self.inner
-                .bus
-                .publish(EventKind::MessageUpdated(message.clone()));
-            self.stream_part(agent, fence, message);
         }
         Ok(changed)
     }
@@ -426,14 +413,15 @@ impl AgentService {
     /// The daemon's own sentence, masked already, as a `notice` row: a
     /// [`Notice`] of `sentence`, of `severity`, from `source` (`sandbox` or
     /// `sign_in`), bounded and never open. Published as `MessageAppended`,
-    /// and on the stream of the turn fenced by `fence`.
+    /// and on the hub under the turn `turn`, or under none when it is
+    /// written outside a turn.
     ///
     /// # Errors
     /// A store error.
     pub(super) async fn append_notice(
         &self,
         agent: AgentId,
-        fence: MessageId,
+        turn: Option<MessageId>,
         sentence: &str,
         severity: NoticeSeverity,
         source: &str,
@@ -447,16 +435,16 @@ impl AgentService {
             },
         });
         let part = Part::Notice(notice);
-        self.insert_bounded(agent, fence, MessageId::new(), &part)
+        self.insert_bounded(agent, turn, MessageId::new(), &part)
             .await
     }
 
-    /// Inserts `part`, bounded already, as the row `id`, publishing
-    /// `MessageAppended`, and the row on the turn's stream.
+    /// Inserts `part`, bounded already, as the row `id`, publishing it as
+    /// `MessageAppended` and on the hub under the turn `turn`.
     async fn insert_bounded(
         &self,
         agent: AgentId,
-        fence: MessageId,
+        turn: Option<MessageId>,
         id: MessageId,
         part: &Part,
     ) -> Result<ChatMessage, ServiceError> {
@@ -470,12 +458,11 @@ impl AgentService {
             part: Some(json),
             open: open_while_running(part),
         };
-        let message = self.inner.store.insert_message(agent, new).await?;
+        let store = &self.inner.store;
+        let message = self
+            .store_new_row(agent, turn, || store.insert_message(agent, new))
+            .await?;
         log_stored(agent, part, len);
-        self.inner
-            .bus
-            .publish(EventKind::MessageAppended(message.clone()));
-        self.stream_part(agent, fence, &message);
         Ok(message)
     }
 
@@ -498,8 +485,9 @@ impl AgentService {
 
     /// Stores `thought` under the id it was given when it began, done: its
     /// length the program's (`duration_ms`) or else the clock's. The stored
-    /// text past what streamed of it (the cut's mark, when it was cut) then
-    /// goes on the stream, and its end, so its deltas join to its row.
+    /// text past what streamed of it (the cut's mark, when it was cut) goes
+    /// on the stream first, so its deltas join to its row, and the row,
+    /// which comes after them, ends it.
     async fn write_thought(
         &self,
         agent: AgentId,
@@ -519,17 +507,15 @@ impl AgentService {
             estimated_tokens: thought.tokens,
             meta: FoldMeta { more: false },
         });
-        self.insert_bounded(agent, fence, thought.id, &part).await?;
         if !rest.is_empty() {
-            let item = DeltaItem::Thought {
+            let tail = ChatFrame::PartDelta {
                 id: thought.id,
                 text: rest,
             };
-            self.inner.deltas.publish(agent, fence, item);
+            self.inner.deltas.publish(agent, Some(fence), tail);
         }
-        self.inner
-            .deltas
-            .publish(agent, fence, DeltaItem::Ended { id: thought.id });
+        self.insert_bounded(agent, Some(fence), thought.id, &part)
+            .await?;
         Ok(())
     }
 
@@ -706,7 +692,8 @@ impl AgentService {
     /// Closes each open row of `agent` as [`close_open`] does (a row whose
     /// close fails is left, counted in the log, and the rest are still
     /// closed), and publishes each row closed as `MessageUpdated` and on
-    /// the stream of the turn fenced by `fence`. The number closed.
+    /// the hub of the turn fenced by `fence`, in order, all under one hold
+    /// of the agent's row lock. The number closed.
     ///
     /// # Errors
     /// A store error reading the open rows.
@@ -715,13 +702,12 @@ impl AgentService {
         agent: AgentId,
         fence: MessageId,
     ) -> Result<usize, ServiceError> {
+        let guard = self.row_lock(agent).await;
         let closed = close_open(&self.inner.store, agent).await?;
-        let count = closed.rows.len();
-        for message in closed.rows {
-            self.stream_part(agent, fence, &message);
-            self.inner.bus.publish(EventKind::MessageUpdated(message));
+        for message in &closed.rows {
+            self.publish_row(&guard, Some(fence), RowChange::Updated, message);
         }
-        Ok(count)
+        Ok(closed.rows.len())
     }
 }
 
