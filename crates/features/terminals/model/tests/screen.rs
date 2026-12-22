@@ -444,3 +444,18 @@ fn matches_are_found_again_once_for_many_feeds() {
     screen.feed(b"foo");
     assert_eq!(screen.next_match(true), Some((0, 5)));
 }
+
+#[test]
+fn the_size_offset_and_cursor_are_read_without_a_frame() {
+    let mut screen = screen(10, 3);
+    for n in 0..5 {
+        screen.feed(format!("{n}\r\n").as_bytes());
+    }
+    screen.feed(b"ab");
+    let frame = screen.frame();
+    assert_eq!(screen.size(), frame.size);
+    assert_eq!(screen.cursor(), frame.cursor);
+    screen.scroll_lines(-2);
+    assert_eq!(screen.display_offset(), screen.frame().display_offset);
+    assert_eq!(screen.cursor(), screen.frame().cursor);
+}

@@ -811,7 +811,7 @@ impl TerminalView {
 
     /// Scrolls the scrollback by a screen less one line: up when `up`.
     fn page(&mut self, up: bool, cx: &mut Context<Self>) {
-        let rows = i32::from(self.screen.frame().size.rows.saturating_sub(1).max(1));
+        let rows = i32::from(self.screen.size().rows.saturating_sub(1).max(1));
         self.screen.scroll_lines(if up { -rows } else { rows });
         cx.notify();
     }
@@ -819,7 +819,7 @@ impl TerminalView {
     /// The cursor's cell within the grid at `origin`.
     fn cursor_bounds(&self, origin: gpui_kit::Point<Pixels>) -> Option<Bounds<Pixels>> {
         let metrics = self.metrics?;
-        let cursor = self.screen.frame().cursor?;
+        let cursor = self.screen.cursor()?;
         Some(Bounds::new(
             gpui_kit::point(
                 origin.x + metrics.width * f32::from(cursor.col),
@@ -868,7 +868,7 @@ impl TerminalView {
     /// The shown cell under `position`, column then line, clamped to the grid.
     fn cell_at(&self, position: gpui_kit::Point<Pixels>) -> Option<(u16, u16)> {
         let (bounds, metrics) = (self.grid_bounds?, self.metrics?);
-        let size = self.screen.frame().size;
+        let size = self.screen.size();
         let cell = |offset: Pixels, side: Pixels, count: u16| {
             let index = (f32::from(offset) / f32::from(side)).floor().max(0.0);
             let last = f32::from(count.saturating_sub(1));
@@ -885,7 +885,7 @@ impl TerminalView {
 
     /// The grid's place of shown cell `(col, line)`.
     fn grid_point(&self, (col, line): (u16, u16)) -> GridPoint {
-        let offset = i32::try_from(self.screen.frame().display_offset).unwrap_or(i32::MAX);
+        let offset = i32::try_from(self.screen.display_offset()).unwrap_or(i32::MAX);
         GridPoint {
             line: i32::from(line) - offset,
             col,

@@ -326,6 +326,25 @@ impl Screen {
         *self.term.mode()
     }
 
+    /// The grid's size, without a frame.
+    #[must_use]
+    pub fn size(&self) -> GridSize {
+        self.size
+    }
+
+    /// How many lines the view is scrolled up into the scrollback, without a frame.
+    #[must_use]
+    pub fn display_offset(&self) -> usize {
+        self.term.grid().display_offset()
+    }
+
+    /// Where the cursor is drawn on a shown line, without a frame; `None` when it is hidden or
+    /// scrolled away.
+    #[must_use]
+    pub fn cursor(&self) -> Option<FrameCursor> {
+        self.frame_cursor(self.display_offset())
+    }
+
     /// Scrolls the view by `delta` lines: negative goes up into the scrollback.
     pub fn scroll_lines(&mut self, delta: i32) {
         self.term
