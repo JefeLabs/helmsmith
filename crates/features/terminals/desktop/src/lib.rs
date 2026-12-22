@@ -7,6 +7,7 @@ pub mod keys;
 pub mod link;
 pub mod metrics;
 pub mod panel;
+pub mod search;
 pub mod view;
 
 pub use keys::{init, KEY_CONTEXT};

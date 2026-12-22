@@ -8,13 +8,16 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    canvas, div, App, Bounds, ClipboardItem, Context, ElementId, ElementInputHandler,
-    EntityInputHandler, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TestSupportExt as _, UTF16Selection, Window,
+    canvas, div, App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
+    UTF16Selection, Window,
 };
 use helmsmith_client::{ClientError, TerminalEvent, TerminalStreamError};
 use helmsmith_desktop::link::LinkError;
@@ -22,16 +25,23 @@ use helmsmith_desktop::model::{Action, CenterTab, Connection};
 use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
 use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, token_paint, Region};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
+use helmsmith_protocol::terminal::MAX_FRAME_BYTES;
 use helmsmith_protocol::terminal::{Terminal, TerminalSize};
 use helmsmith_terminals_model::{
-    encode_key, focus_report, grid_size_for, Copied, GridSize, KeyPress, Os, Palette, Rgb, Screen,
+    encode_key, encode_mouse, focus_report, grid_size_for, paste_bytes, wheel_as_keys, Copied,
+    GridPoint, GridSize, KeyPress, MouseAction, MouseButton as TermButton, MouseMods, Os, Palette,
+    Rgb, Screen, SelectKind, TermMode,
 };
 use helmsmith_theme::tokens::Appearance;
 
-use crate::grid::{paint_frame, paint_marked};
-use crate::keys::{ScrollPageDown, ScrollPageUp, KEY_CONTEXT};
+use crate::grid::{paint_frame, paint_link, paint_marked};
+use crate::keys::{
+    CloseFind, Copy, Find, FindNext, FindPrevious, Paste, ScrollPageDown, ScrollPageUp,
+    FIND_CONTEXT, KEY_CONTEXT,
+};
 use crate::link::{PipeError, TerminalCommandsOf as _, TerminalPipe};
 use crate::metrics::{cell_metrics, CellMetrics};
+use crate::search::{count_text, FindBar};
 
 /// While it waits for its terminal.
 pub const STARTING: &str = "Starting the terminal…";
@@ -54,6 +64,11 @@ pub const FLOW_STEP: &str =
     "A flow run's step agent has no terminal: a commit made there would stop the run's publish.";
 /// Any other refusal.
 pub const COULD_NOT_START: &str = "The terminal could not start.";
+/// A paste longer than one frame.
+pub const PASTE_TOO_LONG: &str = "The paste was not sent: a terminal takes at most 64 KB at once.";
+
+/// Lines a wheel's line scrolls.
+const WHEEL_LINES: f32 = 3.0;
 
 /// Element id of the bar above a terminal's grid.
 pub const TERMINAL_BAR_ID: &str = "terminal-bar";
@@ -156,8 +171,17 @@ pub struct TerminalView {
     retry: Option<Task<()>>,
     retries: usize,
     sync_timer: Option<Task<()>>,
-    /// Text the input method is composing: drawn at the cursor, never sent.
+    /// Text the input method composes: drawn at the cursor, never sent.
     marked: Option<String>,
+    /// Where the grid was last laid out.
+    grid_bounds: Option<Bounds<Pixels>>,
+    /// A press that selects is held.
+    selecting: bool,
+    /// The link under the pointer while the link key is held: its shown line and columns.
+    hovered_link: Option<(u16, std::ops::Range<u16>)>,
+    /// A wheel's turn not yet a whole line.
+    wheel_rest: f32,
+    find: Option<FindBar>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -208,6 +232,11 @@ impl TerminalView {
             retries: 0,
             sync_timer: None,
             marked: None,
+            grid_bounds: None,
+            selecting: false,
+            hovered_link: None,
+            wheel_rest: 0.0,
+            find: None,
             focus,
             _subscriptions: subscriptions,
         };
@@ -625,6 +654,7 @@ impl TerminalView {
     fn measure(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let metrics = cell_metrics(window, cx);
         self.metrics = Some(metrics);
+        self.grid_bounds = Some(bounds);
         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let (cell_w, cell_h) = (f32::from(metrics.width), f32::from(metrics.height));
         if width < cell_w || height < cell_h || cell_w <= 0.0 || cell_h <= 0.0 {
@@ -723,19 +753,279 @@ impl TerminalView {
     }
 }
 
-impl Focusable for TerminalView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+/// The key that opens a link with a click: command on macOS, ctrl elsewhere.
+fn link_key(modifiers: &Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.platform
+    } else {
+        modifiers.control
     }
 }
 
-impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let native = self.services.appearance.read(cx).native_theme();
-        let (surface, _) = region_paint(native, Region::Center, cx);
-        let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
+fn term_button(button: MouseButton) -> Option<TermButton> {
+    match button {
+        MouseButton::Left => Some(TermButton::Left),
+        MouseButton::Middle => Some(TermButton::Middle),
+        MouseButton::Right => Some(TermButton::Right),
+        MouseButton::Navigate(_) => None,
+    }
+}
+
+fn mouse_mods(modifiers: &Modifiers) -> MouseMods {
+    MouseMods {
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+        ctrl: modifiers.control,
+    }
+}
+
+/// The mouse, the clipboard and find.
+impl TerminalView {
+    /// The shown cell under `position`, column then line, clamped to the grid.
+    fn cell_at(&self, position: gpui_kit::Point<Pixels>) -> Option<(u16, u16)> {
+        let (bounds, metrics) = (self.grid_bounds?, self.metrics?);
+        let size = self.screen.frame().size;
+        let cell = |offset: Pixels, side: Pixels, count: u16| {
+            let index = (f32::from(offset) / f32::from(side)).floor().max(0.0);
+            let last = f32::from(count.saturating_sub(1));
+            // Clamped to the grid just above.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let index = index.min(last) as u16;
+            index
+        };
+        Some((
+            cell(position.x - bounds.origin.x, metrics.width, size.cols),
+            cell(position.y - bounds.origin.y, metrics.height, size.rows),
+        ))
+    }
+
+    /// The grid's place of shown cell `(col, line)`.
+    fn grid_point(&self, (col, line): (u16, u16)) -> GridPoint {
+        let offset = i32::try_from(self.screen.frame().display_offset).unwrap_or(i32::MAX);
+        GridPoint {
+            line: i32::from(line) - offset,
+            col,
+        }
+    }
+
+    /// Whether the program asked for the mouse and shift does not take it back.
+    fn reports_mouse(&self, modifiers: &Modifiers) -> bool {
+        self.screen.mode().intersects(TermMode::MOUSE_MODE) && !modifiers.shift
+    }
+
+    fn report(
+        &self,
+        button: TermButton,
+        action: MouseAction,
+        at: (u16, u16),
+        modifiers: &Modifiers,
+    ) {
+        let mode = self.screen.mode();
+        if let Some(bytes) = encode_mouse(button, action, at, mouse_mods(modifiers), mode) {
+            self.write(bytes);
+        }
+    }
+
+    /// A press: a link opened with the link key held, a report the program asked for, else
+    /// a selection: one click by cell, two by word, three by line.
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        let Some(at) = self.cell_at(event.position) else {
+            return;
+        };
+        if link_key(&event.modifiers) && event.button == MouseButton::Left {
+            // Only a web link ever opens: `link_at` gives no other.
+            if let Some(link) = self.screen.link_at(self.grid_point(at)) {
+                tracing::debug!("a terminal link opened");
+                cx.open_url(&link);
+            }
+            return;
+        }
+        if self.reports_mouse(&event.modifiers) {
+            if let Some(button) = term_button(event.button) {
+                self.report(button, MouseAction::Press, at, &event.modifiers);
+            }
+            return;
+        }
+        if event.button != MouseButton::Left {
+            return;
+        }
+        let kind = match event.click_count {
+            0 | 1 => SelectKind::Simple,
+            2 => SelectKind::Word,
+            _ => SelectKind::Line,
+        };
+        self.screen.select(self.grid_point(at), kind);
+        self.selecting = true;
+        cx.notify();
+    }
+
+    /// A move: reported as a drag or a motion when asked, else it extends a held selection;
+    /// and a link under the pointer shows while the link key is held.
+    fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(at) = self.cell_at(event.position) else {
+            return;
+        };
+        let hovered = link_key(&event.modifiers)
+            .then(|| self.screen.link_span(self.grid_point(at)))
+            .flatten()
+            .map(|(_, cols)| (at.1, cols));
+        if hovered != self.hovered_link {
+            self.hovered_link = hovered;
+            cx.notify();
+        }
+        if self.reports_mouse(&event.modifiers) {
+            match event.pressed_button.and_then(term_button) {
+                Some(button) => self.report(button, MouseAction::Drag, at, &event.modifiers),
+                None => self.report(TermButton::Left, MouseAction::Move, at, &event.modifiers),
+            }
+            return;
+        }
+        if self.selecting && event.pressed_button == Some(MouseButton::Left) {
+            self.screen.extend_selection(self.grid_point(at));
+            cx.notify();
+        }
+    }
+
+    /// A release: reported when asked; a selection is kept, and copies nothing by itself.
+    fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        self.selecting = false;
+        let Some(at) = self.cell_at(event.position) else {
+            return;
+        };
+        if self.reports_mouse(&event.modifiers) {
+            if let Some(button) = term_button(event.button) {
+                self.report(button, MouseAction::Release, at, &event.modifiers);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The wheel: reported when asked; else arrow keys in a full-screen program that wants
+    /// them, else the scrollback scrolls. A line of the wheel is three lines; a pixel delta
+    /// counts by the cell's height.
+    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(metrics) = self.metrics else {
+            return;
+        };
+        let turned = match event.delta {
+            ScrollDelta::Lines(delta) => delta.y * WHEEL_LINES,
+            ScrollDelta::Pixels(delta) => f32::from(delta.y) / f32::from(metrics.height),
+        };
+        let total = self.wheel_rest + turned;
+        let whole = total.trunc();
+        self.wheel_rest = total - whole;
+        // A wheel turned up (a positive delta) goes up the scrollback: negative lines.
+        #[allow(clippy::cast_possible_truncation)]
+        let lines = (-whole).clamp(-10_000.0, 10_000.0) as i32;
+        if lines == 0 {
+            return;
+        }
+        if self.reports_mouse(&event.modifiers) {
+            let at = self.cell_at(event.position).unwrap_or((0, 0));
+            let button = if lines < 0 {
+                TermButton::WheelUp
+            } else {
+                TermButton::WheelDown
+            };
+            for _ in 0..lines.unsigned_abs() {
+                self.report(button, MouseAction::Press, at, &event.modifiers);
+            }
+            return;
+        }
+        match wheel_as_keys(lines, self.screen.mode()) {
+            Some(keys) => self.write(keys),
+            None => {
+                self.screen.scroll_lines(lines);
+                cx.notify();
+            }
+        }
+    }
+
+    /// `Copy`: the selection to the clipboard; nothing without one.
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.screen.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// `Paste`: the clipboard's text, as the program asked for pastes, sent as one write; a
+    /// paste longer than a frame is not sent, and the tab says so.
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let bytes = paste_bytes(&text, self.screen.mode());
+        if bytes.len() > MAX_FRAME_BYTES {
+            tracing::info!(agent = %self.agent, "a paste too long for one frame was not sent");
+            self.notice = Some(PASTE_TOO_LONG);
+            cx.notify();
+            return;
+        }
+        self.typed(bytes, cx);
+    }
+
+    /// `Find`: the find bar, its field focused.
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(find) = &self.find {
+            let input = find.input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
+        let bar = FindBar::new(window, cx, |input: &Entity<InputState>, window, cx| {
+            cx.subscribe_in(
+                input,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => this.find_typed(cx),
+                    // `enter` and `shift-enter` go on to the find bar's own `FindNext` and
+                    // `FindPrevious`.
+                    InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
+                },
+            )
+        });
+        self.find = Some(bar);
+        cx.notify();
+    }
+
+    /// The find bar's text changed: the matches are found again, and the first is shown.
+    fn find_typed(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let text = find.text(cx);
+        let count = self.screen.search(&text);
+        let at = (count > 0).then(|| self.screen.next_match(true)).flatten();
+        if let Some(find) = &mut self.find {
+            find.count = count_text(at);
+        }
+        cx.notify();
+    }
+
+    /// The next match, or the one before.
+    fn find_next(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let at = self.screen.next_match(forward);
+        if let Some(find) = &mut self.find {
+            find.count = count_text(at);
+        }
+        cx.notify();
+    }
+
+    /// The find bar goes, its matches with it, and the keyboard goes back to the grid.
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find = None;
+        self.screen.clear_search();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+}
+
+/// The parts the view draws.
+impl TerminalView {
+    /// The bar above the grid: the state's text or the notice, with `Use here` when taken over.
+    fn bar(&self, muted: gpui_kit::Hsla, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let taken = self.state == TerminalState::TakenOver;
-        let bar = self.bar_text().map(|text| {
+        self.bar_text().map(|text| {
             h_flex()
                 .id(TERMINAL_BAR_ID)
                 .test_support()
@@ -757,48 +1047,120 @@ impl Render for TerminalView {
                             .on_click(cx.listener(|this, _, _, cx| this.use_here(cx))),
                     )
                 })
-        });
+        })
+    }
+
+    /// The grid's canvas: it measures the grid as it is laid out, then paints the frame.
+    fn grid_canvas(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let (entity, focus) = (cx.entity(), self.focus.clone());
-        let grid = canvas(
+        canvas(
             move |bounds, window, cx| {
                 view.update(cx, |this, cx| {
                     this.measure(bounds, window, cx);
                     let metrics = this.metrics?;
                     let focused = this.focus.is_focused(window);
                     let marked = this.marked.clone();
-                    Some((this.screen.frame(), metrics, this.palette, focused, marked))
+                    let link = this.hovered_link.clone();
+                    Some((
+                        this.screen.frame(),
+                        metrics,
+                        this.palette,
+                        focused,
+                        (marked, link),
+                    ))
                 })
                 .ok()
                 .flatten()
             },
             move |bounds, painted, window, cx| {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-                if let Some((frame, metrics, palette, focused, marked)) = painted {
+                if let Some((frame, metrics, palette, focused, (marked, link))) = painted {
                     paint_frame(&frame, bounds, metrics, &palette, focused, window, cx);
+                    if let Some((line, cols)) = link {
+                        paint_link(line, cols, bounds, metrics, &palette, window);
+                    }
                     if let Some(marked) = marked {
                         paint_marked(&frame, &marked, bounds, metrics, &palette, window, cx);
                     }
                 }
             },
         )
-        .size_full();
-        v_flex().size_full().bg(surface).children(bar).child(
+        .size_full()
+    }
+}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let native = self.services.appearance.read(cx).native_theme();
+        let (surface, _) = region_paint(native, Region::Center, cx);
+        let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
+        let bar = self.bar(muted, cx);
+        let grid = self.grid_canvas(cx);
+        let find = self.find.as_ref().map(|find| {
             div()
-                .id(terminal_grid_id(self.agent, self.slot))
-                .test_support()
-                .track_focus(&self.focus)
-                .key_context(KEY_CONTEXT)
-                .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| this.page(true, cx)))
-                .on_action(cx.listener(|this, _: &ScrollPageDown, _, cx| this.page(false, cx)))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    this.key_down(event, cx);
-                }))
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(grid),
-        )
+                .key_context(FIND_CONTEXT)
+                .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_next(true, cx)))
+                .on_action(cx.listener(|this, _: &FindPrevious, _, cx| this.find_next(false, cx)))
+                .on_action(
+                    cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)),
+                )
+                .on_action(cx.listener(|this, _: &Escape, window, cx| this.close_find(window, cx)))
+                .child(find.element())
+        });
+        let pointing = self.hovered_link.is_some();
+        let down = |this: &mut Self,
+                    event: &MouseDownEvent,
+                    window: &mut Window,
+                    cx: &mut Context<Self>| {
+            this.mouse_down(event, window, cx);
+        };
+        let up = |this: &mut Self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.mouse_up(event, cx);
+        };
+        v_flex()
+            .size_full()
+            .bg(surface)
+            .children(bar)
+            .children(find)
+            .child(
+                div()
+                    .id(terminal_grid_id(self.agent, self.slot))
+                    .test_support()
+                    .track_focus(&self.focus)
+                    .key_context(KEY_CONTEXT)
+                    .when(pointing, |grid| grid.cursor(CursorStyle::PointingHand))
+                    .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| this.page(true, cx)))
+                    .on_action(cx.listener(|this, _: &ScrollPageDown, _, cx| this.page(false, cx)))
+                    .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_selection(cx)))
+                    .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+                    .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        this.key_down(event, cx);
+                    }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(down))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(down))
+                    .on_mouse_down(MouseButton::Right, cx.listener(down))
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        this.mouse_move(event, cx);
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(up))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(up))
+                    .on_mouse_up(MouseButton::Right, cx.listener(up))
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                        this.wheel(event, cx);
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(grid),
+            )
     }
 }
 

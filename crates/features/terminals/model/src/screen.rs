@@ -408,14 +408,33 @@ impl Screen {
     /// The http or https link under `at`: an OSC 8 hyperlink, else a URL in the line's text.
     #[must_use]
     pub fn link_at(&self, at: GridPoint) -> Option<String> {
+        self.link_span(at).map(|(link, _)| link)
+    }
+
+    /// [`Self::link_at`], with the columns of `at`'s line the link covers.
+    #[must_use]
+    pub fn link_span(&self, at: GridPoint) -> Option<(String, Range<u16>)> {
         if !self.in_grid(at) {
             return None;
         }
         let point = point_of(at);
-        if let Some(link) = self.term.grid()[point].hyperlink() {
-            return links::is_web(link.uri()).then(|| link.uri().to_owned());
-        }
         let row = &self.term.grid()[point.line];
+        if let Some(link) = row[point.column].hyperlink() {
+            if !links::is_web(link.uri()) {
+                return None;
+            }
+            let same = |col: usize| row[Column(col)].hyperlink().as_ref() == Some(&link);
+            let first = (0..point.column.0)
+                .rev()
+                .take_while(|col| same(*col))
+                .last()
+                .unwrap_or(point.column.0);
+            let end = (point.column.0..self.term.columns())
+                .take_while(|col| same(*col))
+                .last()
+                .map_or(point.column.0 + 1, |last| last + 1);
+            return Some((link.uri().to_owned(), col16(first)..col16(end)));
+        }
         let mut text = String::new();
         let mut cols = Vec::new();
         for col in 0..self.term.columns() {
@@ -437,7 +456,7 @@ impl Screen {
             let last = *cols.get(range.end.checked_sub(1)?)?;
             (first..=last)
                 .contains(&col)
-                .then(|| text[range].to_owned())
+                .then(|| (text[range].to_owned(), col16(first)..col16(last + 1)))
         })
     }
 

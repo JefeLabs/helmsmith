@@ -303,6 +303,15 @@ fn links_are_found_and_only_http_ones() {
     );
     assert!(screen.frame().rows[1][0].style.link);
 
+    assert_eq!(
+        screen.link_span(GridPoint { line: 1, col: 0 }),
+        Some(("https://example.com/b".to_owned(), 0..4))
+    );
+    assert_eq!(
+        screen.link_span(GridPoint { line: 0, col: 6 }),
+        Some(("https://example.com/a".to_owned(), 4..25))
+    );
+
     screen.feed(b"file:///etc/passwd\r\n");
     assert_eq!(screen.link_at(GridPoint { line: 2, col: 3 }), None);
 

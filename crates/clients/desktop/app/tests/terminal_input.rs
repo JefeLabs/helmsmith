@@ -10,17 +10,22 @@ mod common;
 
 use std::rc::Rc;
 
-use common::steps::frame;
+use common::steps::{frame, label_of, with_window};
 use common::tab_groups::{open_tabs_shell_with, TabsShell};
 use common::terminals::FakeTerminals;
 use common::ui::agent;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AppContext as _, Entity, EntityInputHandler as _, Focusable as _, KeyBinding, TestAppContext,
+    point, AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _,
+    KeyBinding, Modifiers, MouseButton, Pixels, Point, ScrollDelta, TestAppContext,
 };
 use helmsmith_client::TerminalEvent;
 use helmsmith_desktop_app::app::model::{Action, CenterTab};
 use helmsmith_desktop_app::app::shell::{CloseActiveTab, ToggleAgentsPane};
-use helmsmith_desktop_app::app::terminals::{TerminalPanel, TerminalView};
+use helmsmith_desktop_app::app::terminals::keys::{Copy, Find, Paste};
+use helmsmith_desktop_app::app::terminals::search::FIND_COUNT_ID;
+use helmsmith_desktop_app::app::terminals::view::{terminal_grid_id, PASTE_TOO_LONG};
+use helmsmith_desktop_app::app::terminals::{cell_metrics, TerminalPanel, TerminalView};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::Agent;
 
@@ -272,4 +277,159 @@ fn focus_changes_are_reported_only_when_asked(cx: &mut TestAppContext) {
         typing.fake.written(),
         [b"\x1b[O".to_vec(), b"\x1b[I".to_vec()]
     );
+}
+
+impl Typing {
+    /// The window position of the middle of shown cell `(col, line)`.
+    fn cell(&self, cx: &mut TestAppContext, col: u16, line: u16) -> Point<Pixels> {
+        let grid = self.shell.bounds(cx, terminal_grid_id(self.mercury.id, 0));
+        let metrics = with_window(cx, self.shell.window, |window, cx| cell_metrics(window, cx));
+        point(
+            grid.origin.x + metrics.width * (f32::from(col) + 0.5),
+            grid.origin.y + metrics.height * (f32::from(line) + 0.5),
+        )
+    }
+
+    fn act(&self, cx: &mut TestAppContext, action: impl gpui_kit::Action) {
+        self.focus(cx);
+        self.in_window(cx, |window, cx| {
+            window.dispatch_action(Box::new(action), cx)
+        });
+    }
+
+    fn notice(&self, cx: &TestAppContext) -> Option<&'static str> {
+        let view = self.view(cx);
+        cx.read(|cx| view.read(cx).notice())
+    }
+
+    /// Clicks shown cell `(col, line)` with `modifiers` held.
+    fn click_with(&self, cx: &mut TestAppContext, col: u16, line: u16, modifiers: Modifiers) {
+        let at = self.cell(cx, col, line);
+        self.in_window(cx, |window, cx| {
+            window.change_modifiers(modifiers, cx);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+            window.change_modifiers(Modifiers::default(), cx);
+        });
+    }
+}
+
+/// The key that opens a link with a click, held.
+fn link_key() -> Modifiers {
+    if cfg!(target_os = "macos") {
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        }
+    } else {
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_paste_is_bracketed_when_the_program_asks(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"\x1b[?2004h");
+    cx.write_to_clipboard(ClipboardItem::new_string("a\x1b[201~b".to_owned()));
+    typing.act(cx, Paste);
+    assert_eq!(
+        typing.fake.written(),
+        [b"\x1b[200~a[201~b\x1b[201~".to_vec()],
+        "one write"
+    );
+}
+
+#[gpui_kit::test]
+fn a_paste_too_long_for_one_frame_is_not_sent(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("a".repeat(70_000)));
+    typing.act(cx, Paste);
+    assert!(typing.fake.written().is_empty());
+    assert_eq!(typing.notice(cx), Some(PASTE_TOO_LONG));
+}
+
+#[gpui_kit::test]
+fn a_drag_selects_and_copy_copies(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"hello world");
+    let (from, to) = (typing.cell(cx, 6, 0), typing.cell(cx, 10, 0));
+    typing.in_window(cx, |window, cx| {
+        window.pointer_move(from, None, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    assert!(typing.written().is_empty(), "a selection sends nothing");
+    typing.act(cx, Copy);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("world"));
+}
+
+#[gpui_kit::test]
+fn a_click_is_reported_when_the_program_asks(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"\x1b[?1000h\x1b[?1006h");
+    typing.click_with(cx, 0, 0, Modifiers::default());
+    assert_eq!(
+        typing.fake.written(),
+        [b"\x1b[<0;1;1M".to_vec(), b"\x1b[<0;1;1m".to_vec()]
+    );
+}
+
+#[gpui_kit::test]
+fn motion_is_reported_under_any_motion_mode(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"\x1b[?1003h\x1b[?1006h");
+    let at = typing.cell(cx, 2, 0);
+    typing.in_window(cx, |window, cx| window.pointer_move(at, None, cx));
+    assert!(typing.fake.written().contains(&b"\x1b[<35;3;1M".to_vec()));
+}
+
+#[gpui_kit::test]
+fn a_modifier_click_opens_only_http_links(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"https://example.com/x file:///etc/x");
+    typing.click_with(cx, 25, 0, link_key());
+    assert_eq!(cx.opened_url(), None, "a file link never opens");
+    typing.click_with(cx, 3, 0, link_key());
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/x"));
+    assert!(typing.written().is_empty());
+}
+
+#[gpui_kit::test]
+fn find_counts_and_moves(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    typing.output(cx, b"foo bar foo");
+    typing.act(cx, Find);
+    typing.input(cx, "foo");
+    let count = |cx: &mut TestAppContext| label_of(cx, typing.shell.window, FIND_COUNT_ID);
+    assert_eq!(count(cx).as_deref(), Some("1 of 2"));
+    typing.keys(cx, "enter");
+    assert_eq!(count(cx).as_deref(), Some("2 of 2"));
+    assert!(typing.written().is_empty(), "nothing reached the shell");
+    typing.keys(cx, "escape");
+    assert_eq!(count(cx), None, "the bar is gone");
+    let view = typing.view(cx);
+    let focused = with_window(cx, typing.shell.window, |window, cx| {
+        view.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(focused, "the keyboard is back in the grid");
+}
+
+#[gpui_kit::test]
+fn the_wheel_scrolls_the_scrollback(cx: &mut TestAppContext) {
+    let typing = Typing::open(cx);
+    let lines: String = (0..200).map(|n| format!("line {n}\r\n")).collect();
+    typing.output(cx, lines.as_bytes());
+    let grid = terminal_grid_id(typing.mercury.id, 0);
+    typing.in_window(cx, |window, cx| {
+        window.scroll(grid, ScrollDelta::Lines(point(0., 1.)), cx);
+    });
+    assert!(typing.display_offset(cx) > 0);
+    assert!(typing.written().is_empty());
+    typing.input(cx, "a");
+    assert_eq!(typing.display_offset(cx), 0);
 }

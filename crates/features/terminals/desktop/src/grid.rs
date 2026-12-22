@@ -309,6 +309,25 @@ pub(crate) fn paint_marked(
     );
 }
 
+/// Underlines the link under the pointer: columns `cols` of shown line `line`.
+pub(crate) fn paint_link(
+    line: u16,
+    cols: Range<u16>,
+    bounds: Bounds<Pixels>,
+    metrics: CellMetrics,
+    palette: &Palette,
+    window: &mut Window,
+) {
+    let cells = Cells {
+        origin: bounds.origin,
+        metrics,
+    };
+    let span = cells.span(line, cols);
+    let y = span.origin.y + span.size.height - px(1.);
+    let under = Bounds::new(point(span.origin.x, y), size(span.size.width, px(1.)));
+    window.paint_quad(fill(under, hsla(palette.foreground)));
+}
+
 #[cfg(test)]
 mod tests {
     use helmsmith_terminals_model::{
