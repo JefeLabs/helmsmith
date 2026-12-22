@@ -71,7 +71,7 @@ use gpui_kit::{
     OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
-use helmsmith_center_host::CenterTabHost;
+use helmsmith_center_host::{CenterTabHost, TabId};
 use helmsmith_theme::native::NativeTheme;
 use helmsmith_theme::tokens::ThemeSet;
 
@@ -276,6 +276,29 @@ pub fn init(cx: &mut App) {
 /// then, after a separator, the text size) and Window (Close Tab, enabled
 /// only while a tab is active: the shell handles [`CloseActiveTab`] only
 /// then). Set once with `App::set_menus`; each item shows its key binding.
+/// A press or the keyboard going into a page is seen by the page alone: the tab host tells
+/// it, and the shell makes that page's tab the active one ([`Shell::page_activated`]). Told
+/// through a channel, so the host's hook holds no shell; the task ends with the shell.
+fn follow_page_activations(services: &ShellServices, cx: &mut Context<Shell>) {
+    let (activated, mut pages) = futures::channel::mpsc::unbounded();
+    services.tabs.update(cx, |tabs, _| {
+        tabs.on_page_activated(Box::new(move |id| {
+            let _ = activated.unbounded_send(id);
+        }));
+    });
+    cx.spawn(async move |this, cx| {
+        while let Some(id) = futures::StreamExt::next(&mut pages).await {
+            if this
+                .update(cx, |shell, cx| shell.page_activated(id, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(WINDOW_TITLE).items([
@@ -677,6 +700,7 @@ impl Shell {
             );
             tabs.attach_tab_host(&*window, cx);
         });
+        follow_page_activations(&services, cx);
 
         let appearance = services.appearance.clone();
         let right_surface: SurfaceOf = Rc::new(move |cx| {
@@ -1772,6 +1796,19 @@ impl Shell {
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.set_left_expanded_width(width, cx));
+    }
+
+    /// The page of the tab the host knows by `id` took the pointer or the keyboard: its tab
+    /// becomes the active one, and its group the group last used.
+    fn page_activated(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let tabs = self.services.tabs.read(cx);
+        let Some(tab) = tabs.tab_for(id) else {
+            return;
+        };
+        if tabs.active_tab() != Some(tab) {
+            tracing::debug!(tab = id.0, "a page made its tab the active one");
+            crate::views::tabs_area::activate(&self.services, tab, cx);
+        }
     }
 
     fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {

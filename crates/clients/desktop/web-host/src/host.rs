@@ -15,8 +15,8 @@ use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt as _;
 use gpui_kit::{App, Hsla, Window};
 use helmsmith_center_host::{
-    navigation_allowed, CenterTabHost, ExternalUrl, HostError, PageBoot, PixelRect, TabEvent,
-    TabId, TabKind, TabSpec,
+    navigation_allowed, CenterTabHost, ExternalUrl, HostError, PageActivated, PageBoot, PixelRect,
+    TabEvent, TabId, TabKind, TabSpec,
 };
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
@@ -55,6 +55,8 @@ enum HostWork {
 
 struct Inner {
     tabs: Tabs<EmbeddedPage>,
+    /// Whom to tell of a page that took the pointer or the keyboard.
+    activated: Option<Rc<dyn Fn(TabId)>>,
     web_root: Arc<Path>,
     /// The color behind a page until it paints: the center's.
     background: Cell<Hsla>,
@@ -73,6 +75,7 @@ impl WebHost {
     pub fn new(web_root: PathBuf, cx: &mut App) -> Self {
         let inner = Rc::new(RefCell::new(Inner {
             tabs: Tabs::new(cfg!(debug_assertions)),
+            activated: None,
             web_root: Arc::from(web_root),
             background: Cell::new(gpui_kit::transparent_black()),
         }));
@@ -133,22 +136,36 @@ impl WebHost {
 
 /// Applies `work` to the tabs; redraws the windows when what a tab shows changed.
 fn take(inner: &Rc<RefCell<Inner>>, work: HostWork, cx: &mut App) {
-    let redraw = {
+    let (redraw, activated) = {
         let mut inner = inner.borrow_mut();
-        let tabs = &mut inner.tabs;
-        match work {
-            HostWork::Message(id, PageMessage::Ready) => tabs.ready(id),
-            HostWork::Loading(id) => tabs.page_loading(id),
+        let activated = match work {
+            // Told once the tabs are let go of: the one told may read them.
+            HostWork::Message(id, PageMessage::Activated) => {
+                inner.activated.clone().map(|activated| (activated, id))
+            }
+            HostWork::Message(id, PageMessage::Ready) => {
+                inner.tabs.ready(id);
+                None
+            }
+            HostWork::Loading(id) => {
+                inner.tabs.page_loading(id);
+                None
+            }
             HostWork::Crashed(id) => {
                 tracing::warn!(tab = id.0, "a page's web content process ended");
-                tabs.crashed(id);
+                inner.tabs.crashed(id);
+                None
             }
             HostWork::OpenExternal(url) => {
                 cx.open_url(url.as_str());
+                None
             }
-        }
-        tabs.take_redraw()
+        };
+        (inner.tabs.take_redraw(), activated)
     };
+    if let Some((activated, id)) = activated {
+        activated(id);
+    }
     if redraw {
         cx.refresh_windows();
     }
@@ -234,5 +251,9 @@ impl CenterTabHost for WebHost {
 
     fn shutdown(&mut self) {
         self.inner.borrow_mut().tabs.clear();
+    }
+
+    fn on_page_activated(&mut self, activated: PageActivated) {
+        self.inner.borrow_mut().activated = Some(Rc::from(activated));
     }
 }
