@@ -422,15 +422,16 @@ fn taken_over_says_so_and_use_here_takes_it_back(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn a_gone_terminal_is_replaced_with_a_notice(cx: &mut TestAppContext) {
+/// A shell brought back with a saved terminal tab whose attach the daemon answers with a 404 of
+/// `code`: the new terminal replaces it, with the notice.
+fn a_gone_terminal_answered_with(cx: &mut TestAppContext, code: &'static str) {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
     let fake = Rc::new(FakeTerminals::default());
     let mercury = agent("Mercury");
     let (shell, gone) = saved_with_a_terminal(cx, home.path(), &mercury, &fake);
     close(cx, shell);
     let fake = Rc::new(FakeTerminals::default());
-    fake.answer_attach(AttachAnswer::Refused(404, "terminal_not_found"));
+    fake.answer_attach(AttachAnswer::Refused(404, code));
     let again = open_over(cx, home.path(), &mercury, &fake);
     assert_eq!(fake.attaches(), [(mercury.id, gone)]);
     // Brought back behind the chat, it opens a new terminal once it is shown and has a size.
@@ -447,6 +448,43 @@ fn a_gone_terminal_is_replaced_with_a_notice(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).notice(), Some(REPLACED));
         assert_ne!(view.read(cx).terminal(), Some(gone));
     });
+}
+
+#[gpui_kit::test]
+fn a_gone_terminal_is_replaced_with_a_notice(cx: &mut TestAppContext) {
+    a_gone_terminal_answered_with(cx, "terminal_not_found");
+}
+
+/// Over a relay the upgrade's 404 can come without its body: its code is then `http_404`.
+#[gpui_kit::test]
+fn a_gone_remote_terminal_is_replaced_too(cx: &mut TestAppContext) {
+    a_gone_terminal_answered_with(cx, "http_404");
+}
+
+#[gpui_kit::test]
+fn a_refused_tab_tries_again_on_enter(cx: &mut TestAppContext) {
+    let mercury = agent("Mercury");
+    let fake = Rc::new(FakeTerminals::default());
+    fake.refuse_open(409, "terminal_limit");
+    let shell = open_tabs_shell_with(cx, options(&fake), (1200., 800.), &[&mercury], &[]);
+    let scene = Scene {
+        shell,
+        mercury,
+        fake,
+    };
+    scene.open_terminal(cx);
+    assert!(matches!(scene.state(cx), TerminalState::Failed(_)));
+    let view = scene.view(cx, 0);
+    let pressed = cx.update_window(scene.shell.window.into(), |_, window, cx| {
+        view.read(cx).focus_handle(cx).focus(window, cx);
+        window.press("enter", cx);
+    });
+    if let Err(e) = pressed {
+        panic!("the shell's window: {e}");
+    }
+    frame(cx, scene.shell.window);
+    assert_eq!(scene.fake.opens().len(), 2, "tried again");
+    assert_eq!(scene.fake.attaches().len(), 1, "and attached");
 }
 
 #[gpui_kit::test]

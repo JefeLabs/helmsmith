@@ -131,6 +131,15 @@ fn refusal_code(error: &LinkError) -> Option<&str> {
     }
 }
 
+/// Whether an attach's refusal says the terminal is gone: any 404. Over a relay the upgrade's
+/// answer can come without its body, and then its code is only `http_404`.
+fn is_gone(error: &LinkError) -> bool {
+    matches!(
+        error,
+        LinkError::Client(ClientError::Api { status: 404, .. })
+    )
+}
+
 /// Where a terminal tab is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalState {
@@ -418,7 +427,7 @@ impl TerminalView {
         }
         match attached {
             Ok(pipe) => self.hold(pipe, cx),
-            Err(error) if refusal_code(&error) == Some("terminal_not_found") => {
+            Err(error) if is_gone(&error) => {
                 tracing::info!(agent = %self.agent, "the terminal had ended; starting a new one");
                 self.terminal = None;
                 self.notice = Some(REPLACED);
@@ -733,13 +742,18 @@ impl TerminalView {
         }
     }
 
-    /// A key in the grid. `Enter` in an ended terminal starts a new one in the same tab. While
+    /// A key in the grid. `Enter` in an ended or refused terminal starts a new one in the same
+    /// tab (a refusal such as too many terminals may have passed). While
     /// the input method composes, every key is its own. Else a key that sends bytes of its
     /// own sends them, scrolls to the live screen and drops the selection; a key that types
     /// text is left to the input handler.
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        if matches!(self.state, TerminalState::Ended { .. }) && keystroke.key == "enter" {
+        let over = matches!(
+            self.state,
+            TerminalState::Ended { .. } | TerminalState::Failed(_)
+        );
+        if over && keystroke.key == "enter" {
             self.terminal = None;
             self.notice = None;
             self.set_state(TerminalState::Starting, cx);
