@@ -77,6 +77,7 @@ members = [
     "crates/features/secrets/desktop",
     "crates/features/sign-ins/model",
     "crates/features/sign-ins/desktop",
+    "crates/features/terminals/model",
     "crates/features/workspaces/desktop",
     "crates/clients/desktop/app",
     "crates/providers/runtime/ssh",
@@ -189,6 +190,10 @@ wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macr
 # The system's web view for document tabs (crates/clients/desktop/web-host), macOS only there.
 # Default features only: never `devtools`, which would put Web Inspector in a release build.
 wry = "0.58.2"
+# The desktop's terminal emulator (crates/features/terminals/model). Only its grid and
+# parser are used, never its `tty` or `event_loop`: the daemon owns the PTY. Pinned
+# exactly: its API changes between releases; upgrade on purpose.
+alacritty_terminal = "=0.26.0"
 # Window capture for feedback (crates/clients/desktop/capture). Pinned exactly: its platform
 # capture code changes between releases; upgrade on purpose.
 xcap = "=0.9.10"
