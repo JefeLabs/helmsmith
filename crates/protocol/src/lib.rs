@@ -103,7 +103,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// never written; a chat message's part typed by its kind in the schema; the
 /// chat frames.
 /// 29: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
-pub const PROTOCOL: u32 = 29;
+/// 30: a terminal's kind (OpenTerminalRequest.kind, Terminal.kind), a shell or a sidekick, and
+/// the error sidekick_unavailable.
+pub const PROTOCOL: u32 = 30;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
