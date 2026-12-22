@@ -83,8 +83,9 @@ MINOS=$(vtool -show-build "$BIN/$APPBIN" | awk '$1 == "minos" {print $2; exit}')
 if [ "$KIND" = dist ]; then
   BAKED_PATH=$DIST_PATH
 else
-  # The shell's PATH with repeats removed, order kept.
-  BAKED_PATH=$(printf '%s' "$PATH" | awk -v RS=: '$0 != "" && !seen[$0]++ {printf "%s%s", sep, $0; sep=":"}')
+  # The shell's PATH, absolute entries only (a relative or empty one would be looked up in whatever
+  # folder the app starts in), repeats removed, order kept.
+  BAKED_PATH=$(printf '%s' "$PATH" | awk -v RS=: '/^\// && !seen[$0]++ {printf "%s%s", sep, $0; sep=":"}')
 fi
 
 rm -rf "$STAGE"

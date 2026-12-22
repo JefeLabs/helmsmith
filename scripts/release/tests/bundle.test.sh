@@ -121,8 +121,18 @@ else
 fi
 
 echo "--- bundle-check fails a dev bundle under --dist"
-bash "$R/bundle-macos.sh" "$CLONE" release "$S/dev" > "$S/dev.out" 2>&1
+# A relative or empty PATH entry would make the app look programs up in whatever folder it starts in.
+PATH="relative/bin:.::/usr/bin:/bin" /bin/bash "$R/bundle-macos.sh" "$CLONE" release "$S/dev" > "$S/dev.out" 2>&1
 code=$?
+DEV_PATH="$(plutil -extract LSEnvironment.PATH raw "$S/dev/Helmsmith.app/Contents/Info.plist" 2>/dev/null)"
+if [ "$DEV_PATH" = "/usr/bin:/bin" ]; then
+  ok "a dev bundle bakes only the shell's absolute PATH entries"
+else
+  bad "a dev bundle baked PATH entries that are not absolute"
+fi
+HELMSMITH_BUNDLE_KIND=release bash "$R/bundle-macos.sh" "$CLONE" release "$S/unknown-kind" > "$S/unknown-kind.out" 2>&1
+code_kind=$?
+if [ "$code_kind" -eq 1 ]; then ok "an unknown HELMSMITH_BUNDLE_KIND is refused"; else bad "HELMSMITH_BUNDLE_KIND=release exits $code_kind"; fi
 if [ "$code" -eq 0 ] && [ "$(plutil -extract LSEnvironment.HELMSMITH_NO_REAL_HOME raw "$S/dev/Helmsmith.app/Contents/Info.plist" 2>/dev/null)" = 1 ]; then
   ok "a dev bundle from a detached HEAD still carries the guard"
 else
