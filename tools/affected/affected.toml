@@ -32,6 +32,8 @@ extra-edges = [
     ["contractgen", "contractgen"],
     ["fake-ssh", "helmsmith-client"],
     ["helmsmith-flow-spec", "helmsmith-flow-spec"],
+    # Until the live service uses it, its own tests are all that do.
+    ["helmsmith-live-window", "helmsmith-live-window"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-plugin-host"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-plugins-tool"],
     ["helmsmith-plugin-fixture-wasm", "helmsmith-runtime"],
