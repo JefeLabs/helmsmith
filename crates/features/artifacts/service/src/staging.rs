@@ -54,6 +54,33 @@ pub fn open_dir_no_follow(parent: Option<&OwnedFd>, path: &Path) -> io::Result<O
     .map_err(io::Error::from)
 }
 
+/// Creates `name` in the folder `dir`, never over a file there. It blocks.
+fn create_in(dir: &OwnedFd, name: &str) -> Result<std::fs::File, FileRefusal> {
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match rustix::fs::openat(dir, name, flags, Mode::from_raw_mode(0o600)) {
+        Ok(fd) => Ok(std::fs::File::from(fd)),
+        Err(Errno::EXIST) => Err(FileRefusal::NotAFileName),
+        Err(_) => Err(FileRefusal::Unreadable),
+    }
+}
+
+/// Opens `name` in the folder `dir` to read it, never through a link. It
+/// blocks.
+fn open_in(dir: &OwnedFd, name: &str) -> io::Result<std::fs::File> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(rustix::fs::openat(dir, name, flags, Mode::empty())?.into())
+}
+
+/// Runs `work` on the blocking pool; a task that does not end is a file
+/// that could not be read or written.
+async fn off_workers<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, FileRefusal> + Send + 'static,
+) -> Result<T, FileRefusal> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or(Err(FileRefusal::Unreadable))
+}
+
 /// One file while it is copied: its count, its checks and its digest.
 struct Incoming {
     media: Media,
@@ -223,23 +250,21 @@ impl Staging {
     /// Creates `name` in the staging folder, never over a file there: a disk
     /// that takes two names as one refuses the second.
     fn create_file(&self, name: &str) -> Result<std::fs::File, FileRefusal> {
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        match rustix::fs::openat(&self.dir, name, flags, Mode::from_raw_mode(0o600)) {
-            Ok(fd) => Ok(std::fs::File::from(fd)),
-            Err(Errno::EXIST) => Err(FileRefusal::NotAFileName),
-            Err(_) => Err(FileRefusal::Unreadable),
-        }
+        create_in(&self.dir, name)
     }
 
     /// Opens the staged copy of `name` to read it.
     fn open_staged(&self, name: &str) -> io::Result<std::fs::File> {
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        Ok(rustix::fs::openat(&self.dir, name, flags, Mode::empty())?.into())
+        open_in(&self.dir, name)
     }
 
     fn remove_staged(&self, name: &str) {
         let _ = rustix::fs::unlinkat(&self.dir, name, AtFlags::empty());
+    }
+
+    /// A handle of the staging folder, for work on the blocking pool.
+    fn dir_handle(&self) -> Result<OwnedFd, FileRefusal> {
+        self.dir.try_clone().map_err(|_| FileRefusal::Unreadable)
     }
 
     /// Keeps a copied file, once a JSON file is read back as JSON.
@@ -302,7 +327,10 @@ impl Staging {
     ) -> Result<(), FileRefusal> {
         let mut incoming = self.begin(name)?;
         let media = incoming.media;
-        let mut target = tokio::fs::File::from_std(self.create_file(name)?);
+        let dir = self.dir_handle()?;
+        let owned = name.to_owned();
+        let created = off_workers(move || create_in(&dir, &owned)).await?;
+        let mut target = tokio::fs::File::from_std(created);
         let copied = async {
             let mut chunks = std::pin::pin!(chunks);
             while let Some(chunk) = chunks.next().await {
@@ -321,16 +349,14 @@ impl Staging {
         drop(target);
         let checked = match copied {
             Ok(done) if media == Media::Json => {
-                let staged = self.open_staged(name).map_err(|_| FileRefusal::Unreadable);
-                match staged {
-                    Ok(file) => {
-                        tokio::task::spawn_blocking(move || check_json(BufReader::new(file)))
-                            .await
-                            .unwrap_or(Err(FileRefusal::Unreadable))
-                            .map(|()| done)
-                    }
-                    Err(why) => Err(why),
-                }
+                let dir = self.dir_handle()?;
+                let owned = name.to_owned();
+                off_workers(move || {
+                    let staged = open_in(&dir, &owned).map_err(|_| FileRefusal::Unreadable)?;
+                    check_json(BufReader::new(staged))
+                })
+                .await
+                .map(|()| done)
             }
             other => other,
         };
@@ -340,7 +366,14 @@ impl Staging {
                 Ok(())
             }
             Err(why) => {
-                self.remove_staged(name);
+                if let Ok(dir) = self.dir_handle() {
+                    let owned = name.to_owned();
+                    let _ = off_workers(move || {
+                        let _ = rustix::fs::unlinkat(&dir, owned.as_str(), AtFlags::empty());
+                        Ok(())
+                    })
+                    .await;
+                }
                 Err(why)
             }
         }
@@ -456,6 +489,13 @@ impl Staging {
         file.flush()
     }
 
+    /// Removes the staging folder now, on this thread. It blocks: call it
+    /// on the blocking pool.
+    pub(crate) fn discard(mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+        self.placed = true;
+    }
+
     /// Renames the staging folder to `to`; it is no longer removed when
     /// dropped.
     pub(crate) fn place(&mut self, to: &Path) -> io::Result<()> {
@@ -466,9 +506,19 @@ impl Staging {
 }
 
 impl Drop for Staging {
+    /// A staging folder not placed is removed: on the blocking pool when a
+    /// runtime is running, else here.
     fn drop(&mut self) {
-        if !self.placed {
-            let _ = std::fs::remove_dir_all(&self.path);
+        if self.placed {
+            return;
+        }
+        let path = std::mem::take(&mut self.path);
+        let remove = move || {
+            let _ = std::fs::remove_dir_all(&path);
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => drop(handle.spawn_blocking(remove)),
+            Err(_) => remove(),
         }
     }
 }

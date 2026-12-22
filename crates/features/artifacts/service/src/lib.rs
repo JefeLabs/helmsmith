@@ -461,6 +461,101 @@ fn rewrite_manifest(folder: &Path, artifact: &Artifact) -> io::Result<()> {
     std::fs::rename(next, folder.join("manifest.json"))
 }
 
+/// What a commit's rows did.
+enum Rows {
+    /// The row is in, with the walkthroughs whose videos were dropped.
+    Added(Vec<(Artifact, Vec<String>)>),
+    /// The key's newest has the same content.
+    Unchanged(ArtifactId),
+}
+
+/// Runs `work` on the blocking pool.
+async fn blocking<T: Send + 'static>(
+    what: &'static str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ArtifactsError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| ArtifactsError::Io(what))
+}
+
+/// Checks what the kind must hold, reads the body and takes the content's
+/// hash, on the blocking pool. A refused staging is removed there.
+async fn check_files(
+    staging: Staging,
+    header: ArtifactHeader,
+) -> Result<(Staging, Option<ArtifactBody>, String), ArtifactsError> {
+    blocking("check an artifact's files", move || {
+        let checked = must_hold(header.kind, staging.kept())
+            .map_err(ArtifactsError::BadManifest)
+            .and_then(|()| body_of(header.kind, &staging));
+        match checked {
+            Ok(body) => {
+                let hash = content_hash(&header, &staging);
+                Ok((staging, body, hash))
+            }
+            Err(e) => {
+                staging.discard();
+                Err(e)
+            }
+        }
+    })
+    .await?
+}
+
+/// Writes `artifact`'s `manifest.json` into the staging folder and renames
+/// it to `folder`, on the blocking pool. A failure removes the staging.
+async fn place(
+    mut staging: Staging,
+    artifact: &Artifact,
+    folder: PathBuf,
+) -> Result<(), ArtifactsError> {
+    let manifest = serde_json::to_vec_pretty(artifact)
+        .map_err(|_| ArtifactsError::Io("write an artifact's manifest"))?;
+    blocking("put an artifact in place", move || {
+        if staging.write_manifest(&manifest).is_err() {
+            staging.discard();
+            return Err(ArtifactsError::Io("write an artifact's manifest"));
+        }
+        if staging.place(&folder).is_err() {
+            staging.discard();
+            return Err(ArtifactsError::Io("put an artifact in place"));
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// Removes a placed folder whose rows were not kept, off the async workers.
+async fn remove_placed(folder: PathBuf) {
+    let removed = blocking("remove an artifact's folder", move || {
+        std::fs::remove_dir_all(&folder)
+    })
+    .await;
+    if !matches!(removed, Ok(Ok(()))) {
+        tracing::warn!("a placed artifact folder whose rows were not kept could not be removed");
+    }
+}
+
+/// Removes the dropped videos' files and rewrites their artifacts'
+/// manifests, once their rows are committed. It blocks.
+fn finish_drops(dir: &Path, dropped: Vec<(Artifact, Vec<String>)>) {
+    for (artifact, names) in dropped {
+        let folder = dir.join(artifact.id.to_string());
+        let mut failed = false;
+        for name in names {
+            failed |= std::fs::remove_file(folder.join(name)).is_err();
+        }
+        failed |= rewrite_manifest(&folder, &artifact).is_err();
+        if failed {
+            tracing::warn!(
+                artifact = %artifact.id,
+                "a dropped video's file or its artifact's manifest could not be written"
+            );
+        }
+    }
+}
+
 impl ArtifactsService {
     /// Makes the artifacts folder private, removes what a commit left
     /// staged, and sets aside each folder no row names.
@@ -522,11 +617,16 @@ impl ArtifactsService {
 
     /// Keeps the staged files as an artifact under `header`.
     ///
-    /// Checks what its kind must hold and reads its body, then, in one write
-    /// transaction: answers [`Committed::Unchanged`] when the newest of its
-    /// owner and key has the same content; drops the owner's oldest
-    /// walkthrough videos past the owner's cap; refuses it past the
-    /// runtime's; and inserts its row and renames its folder into place.
+    /// Off the async workers, it checks what the kind must hold, reads the
+    /// body and takes the content's hash. An artifact whose key's newest has
+    /// the same hash answers [`Committed::Unchanged`] before any file moves.
+    /// Then, still off the async workers, it writes `manifest.json` and
+    /// renames the folder into place. Only then does it take the store's
+    /// write transaction, for the rows alone: the newest's check again, the
+    /// owner's cap (dropping the owner's oldest walkthrough videos), the
+    /// runtime's cap and the insert. Files come first, then rows: a placed
+    /// folder whose rows are refused or fail is removed, and a crash between
+    /// the two leaves a folder with no record, which `open` sets aside.
     ///
     /// # Errors
     ///
@@ -536,12 +636,10 @@ impl ArtifactsService {
     /// kept. Nothing is kept then.
     pub async fn commit(
         &self,
-        mut staging: Staging,
+        staging: Staging,
         header: ArtifactHeader,
     ) -> Result<Committed, ArtifactsError> {
-        must_hold(header.kind, staging.kept()).map_err(ArtifactsError::BadManifest)?;
-        let body = body_of(header.kind, &staging)?;
-        let hash = content_hash(&header, &staging);
+        let (staging, body, hash) = check_files(staging, header.clone()).await?;
         let data_bytes = staging.total();
         let mut artifact = Artifact {
             id: ArtifactId::new(),
@@ -559,20 +657,89 @@ impl ArtifactsService {
             body,
             made_from: header.made_from,
         };
-        let store = &self.inner.store;
-        let mut tx = store.begin_write().await?;
+        // A first look on the reader: the same content answers unchanged
+        // before a file moves, and the newest goes into the manifest.
         if let Some(key) = &header.key {
-            if let Some((newest, newest_hash)) = newest_from_in(&mut tx, &header.owner, key).await?
-            {
-                if newest_hash == hash {
-                    tx.rollback().await.map_err(StoreError::from)?;
+            let newest = {
+                let mut reader = self
+                    .inner
+                    .store
+                    .reader()
+                    .acquire()
+                    .await
+                    .map_err(StoreError::from)?;
+                newest_from_in(&mut reader, &header.owner, key).await?
+            };
+            match newest {
+                Some((newest, newest_hash)) if newest_hash == hash => {
+                    blocking("remove a staging folder", move || staging.discard()).await?;
                     return Ok(Committed::Unchanged(newest));
                 }
-                artifact.supersedes = Some(newest);
+                Some((newest, _)) => artifact.supersedes = Some(newest),
+                None => {}
             }
         }
-        let dropped = self.make_room(&mut tx, &header.owner, data_bytes).await?;
-        let Some(dropped) = dropped else {
+        let folder = self.inner.dir.join(artifact.id.to_string());
+        place(staging, &artifact, folder.clone()).await?;
+        let predicted = artifact.supersedes;
+        let rows = self
+            .add_rows(&header, &mut artifact, hash, data_bytes)
+            .await;
+        let dropped = match rows {
+            Ok(Rows::Added(dropped)) => dropped,
+            Ok(Rows::Unchanged(newest)) => {
+                remove_placed(folder).await;
+                return Ok(Committed::Unchanged(newest));
+            }
+            Err(e) => {
+                remove_placed(folder).await;
+                return Err(e);
+            }
+        };
+        // After the rows: the dropped videos go, and the manifest is written
+        // again when a newer artifact came in between.
+        let stale = (artifact.supersedes != predicted).then(|| artifact.clone());
+        let dir = self.inner.dir.clone();
+        let finished = blocking("finish an artifact's commit", move || {
+            finish_drops(&dir, dropped);
+            if let Some(artifact) = stale {
+                if rewrite_manifest(&folder, &artifact).is_err() {
+                    tracing::warn!(artifact = %artifact.id, "an artifact's manifest could not be written again");
+                }
+            }
+        })
+        .await;
+        if finished.is_err() {
+            tracing::warn!(artifact = %artifact.id, "an artifact's commit could not be finished");
+        }
+        self.inner
+            .bus
+            .publish(EventKind::ArtifactAdded(artifact.for_event()));
+        Ok(Committed::Added(artifact))
+    }
+
+    /// The rows of a placed artifact, in one write transaction: the
+    /// newest's check, the owner's cap with its drops, the runtime's cap
+    /// and the insert. No file is touched while it is held.
+    async fn add_rows(
+        &self,
+        header: &ArtifactHeader,
+        artifact: &mut Artifact,
+        hash: String,
+        data_bytes: u64,
+    ) -> Result<Rows, ArtifactsError> {
+        let mut tx = self.inner.store.begin_write().await?;
+        if let Some(key) = &header.key {
+            match newest_from_in(&mut tx, &header.owner, key).await? {
+                Some((newest, newest_hash)) if newest_hash == hash => {
+                    tx.rollback().await.map_err(StoreError::from)?;
+                    return Ok(Rows::Unchanged(newest));
+                }
+                Some((newest, _)) => artifact.supersedes = Some(newest),
+                None => artifact.supersedes = None,
+            }
+        }
+        let Some(dropped) = self.make_room(&mut tx, &header.owner, data_bytes).await? else {
             tx.rollback().await.map_err(StoreError::from)?;
             return Err(ArtifactsError::NoRoom(OWNER_FULL));
         };
@@ -581,32 +748,14 @@ impl ArtifactsService {
             tx.rollback().await.map_err(StoreError::from)?;
             return Err(ArtifactsError::NoRoom(RUNTIME_FULL));
         }
-        let manifest = serde_json::to_vec_pretty(&artifact)
-            .map_err(|_| ArtifactsError::Io("write an artifact's manifest"))?;
-        if staging.write_manifest(&manifest).is_err() {
-            tx.rollback().await.map_err(StoreError::from)?;
-            return Err(ArtifactsError::Io("write an artifact's manifest"));
-        }
         let row = RowKey {
             key: header.key.clone(),
             hash,
             data_bytes,
         };
-        insert_artifact_in(&mut tx, &artifact, &row).await?;
-        let folder = self.inner.dir.join(artifact.id.to_string());
-        if staging.place(&folder).is_err() {
-            tx.rollback().await.map_err(StoreError::from)?;
-            return Err(ArtifactsError::Io("put an artifact in place"));
-        }
-        if let Err(e) = tx.commit().await {
-            let _ = std::fs::remove_dir_all(&folder);
-            return Err(StoreError::from(e).into());
-        }
-        self.finish_drops(dropped);
-        self.inner
-            .bus
-            .publish(EventKind::ArtifactAdded(artifact.for_event()));
-        Ok(Committed::Added(artifact))
+        insert_artifact_in(&mut tx, artifact, &row).await?;
+        tx.commit().await.map_err(StoreError::from)?;
+        Ok(Rows::Added(dropped))
     }
 
     /// Makes room for `adding` bytes under `owner`'s cap, dropping the videos
@@ -654,25 +803,6 @@ impl ArtifactsService {
             }
         }
         Ok(None)
-    }
-
-    /// Removes the dropped videos' files and rewrites their artifacts'
-    /// manifests, once their rows are committed.
-    fn finish_drops(&self, dropped: Vec<(Artifact, Vec<String>)>) {
-        for (artifact, names) in dropped {
-            let folder = self.inner.dir.join(artifact.id.to_string());
-            let mut failed = false;
-            for name in names {
-                failed |= std::fs::remove_file(folder.join(name)).is_err();
-            }
-            failed |= rewrite_manifest(&folder, &artifact).is_err();
-            if failed {
-                tracing::warn!(
-                    artifact = %artifact.id,
-                    "a dropped video's file or its artifact's manifest could not be written"
-                );
-            }
-        }
     }
 
     /// The group of `intent`, as the runtime knows it.

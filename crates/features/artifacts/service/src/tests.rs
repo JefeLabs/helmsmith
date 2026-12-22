@@ -666,3 +666,104 @@ async fn list_needs_exactly_one_of_intent_and_group() {
         ));
     }
 }
+
+/// Makes the artifacts folder read-only until dropped, so nothing can be
+/// renamed into it; dropped, it is writable again even when a test fails.
+struct ReadOnly(std::path::PathBuf);
+
+impl ReadOnly {
+    fn new(dir: &Path) -> ReadOnly {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        ReadOnly(dir.to_path_buf())
+    }
+}
+
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+#[tokio::test]
+async fn files_are_placed_before_rows_so_a_failed_placement_leaves_no_row() {
+    let fx = Fx::new(SMALL).await;
+    let owner = of_intent(IntentId::new());
+    let mut staging = fx.service.staging().await.unwrap();
+    staging.add_file("design.md", &b"# Flow"[..]).await.unwrap();
+    let read_only = ReadOnly::new(&fx.dir());
+    let refused = fx
+        .service
+        .commit(staging, routed(ArtifactKind::Design, owner))
+        .await;
+    drop(read_only);
+    assert!(matches!(refused, Err(ArtifactsError::Io(_))), "{refused:?}");
+    let listed = fx
+        .service
+        .list(ArtifactsQuery {
+            intent: owner.intent(),
+            group: None,
+        })
+        .await
+        .unwrap();
+    assert!(listed.artifacts.is_empty(), "a row with no folder");
+}
+
+#[tokio::test]
+async fn a_placed_folder_never_outlives_a_failed_insert() {
+    let fx = Fx::new(SMALL).await;
+    sqlx::query(
+        "CREATE TRIGGER no_artifacts BEFORE INSERT ON artifacts \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(fx.store.writer())
+    .await
+    .unwrap();
+    let refused = fx
+        .commit(
+            routed(ArtifactKind::Design, of_intent(IntentId::new())),
+            &[("design.md", b"# Flow")],
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(ArtifactsError::Store(_))),
+        "{refused:?}"
+    );
+    assert!(entries(&fx.dir()).is_empty(), "{:?}", entries(&fx.dir()));
+}
+
+/// The files are written and placed before the store's write transaction is
+/// taken, so no disk work runs while every other write of the daemon waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_are_placed_before_the_write_transaction_is_taken() {
+    let fx = Arc::new(Fx::new(SMALL).await);
+    let held = fx.store.begin_write().await.unwrap();
+    let committing = Arc::clone(&fx);
+    let commit = tokio::spawn(async move {
+        committing
+            .commit(
+                routed(ArtifactKind::Design, of_intent(IntentId::new())),
+                &[("design.md", b"# Flow")],
+            )
+            .await
+    });
+    let placed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let placed = entries(&fx.dir())
+                .iter()
+                .any(|name| name.parse::<ArtifactId>().is_ok());
+            if placed {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    drop(held);
+    assert!(
+        placed.is_ok(),
+        "nothing was placed while the writer was held"
+    );
+    assert!(matches!(commit.await.unwrap(), Ok(Committed::Added(_))));
+}
