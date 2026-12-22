@@ -474,8 +474,8 @@ impl ArtifactsService {
     }
 
     /// Listens for turns' ends and files each agent's folder after its turn,
-    /// in the service's tasks. It subscribes first, then reads every open
-    /// agent, so no turn's end after the read is missed.
+    /// each filing in the service's tasks. It subscribes first, then reads
+    /// every open agent, so no turn's end after the read is missed.
     pub fn follow(&self) {
         // With no position asked for, a subscription cannot fail today; a
         // later change that lets it fail ends the listener, logged.
@@ -492,7 +492,10 @@ impl ArtifactsService {
         };
         let service = self.clone();
         let cancel = self.inner.tasks.child_token();
-        self.inner.tasks.spawn(async move {
+        // The listener runs outside the daemon's task scope, so waiting for
+        // events never keeps the daemon from its idle exit; each filing runs
+        // in the scope, and ends with it. The scope's end stops it.
+        tokio::spawn(async move {
             tokio::select! {
                 () = cancel.cancelled() => {}
                 () = service.listen(live) => {}

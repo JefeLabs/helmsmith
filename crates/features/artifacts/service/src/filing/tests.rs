@@ -738,3 +738,23 @@ async fn a_second_agent_on_the_same_intent_does_not_refile_the_first_s_documents
     assert_eq!(filed.len(), 1);
     assert_eq!(filed[0].made_by.agent, Some(first.id));
 }
+
+#[tokio::test]
+async fn the_listener_never_keeps_the_daemon_from_its_idle_exit() {
+    let w = World::new().await;
+    let agent = w.stored(AgentState::Working).await;
+    write(&folder(&agent).join("design.md"), "# Flow\n");
+    w.service.follow();
+    w.turn_end(&agent).await;
+    w.until_filed(&agent, 1).await;
+    // A filing counts while it runs; the listener never does.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while w.tasks.active_count() > 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the daemon's task scope still counts {} tasks once nothing is filed",
+            w.tasks.active_count()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
