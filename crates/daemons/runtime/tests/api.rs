@@ -2744,10 +2744,7 @@ async fn a_model_that_is_not_a_model_name_is_refused_and_nothing_is_stored() {
         .call(Method::PUT, "/v1/settings/agent-defaults", Some(body))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        answer["programs"]["agy"]["model"],
-        "gemini-4-carbon-low"
-    );
+    assert_eq!(answer["programs"]["agy"]["model"], "gemini-4-carbon-low");
 
     // Each program's model is checked, not Codex's alone, and a body that
     // is refused changes nothing of what the one before it stored.
