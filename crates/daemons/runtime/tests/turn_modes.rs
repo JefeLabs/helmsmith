@@ -805,7 +805,14 @@ async fn plan_turns_get_the_packs_and_hooks_off() {
     .await
     .unwrap_or_else(|e| panic!("not marked fetched: {e}"));
     let folder = paths.skill_packs_dir().join("shop-pack").join(&commit);
-    std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("no pack folder: {e}"));
+    // A manifest that declares no server, as the default packs' do: a Plan turn takes it.
+    std::fs::create_dir_all(folder.join(".claude-plugin"))
+        .unwrap_or_else(|e| panic!("no pack folder: {e}"));
+    std::fs::write(
+        folder.join(".claude-plugin/plugin.json"),
+        r#"{"name":"shop-pack"}"#,
+    )
+    .unwrap_or_else(|e| panic!("no manifest: {e}"));
     let packs = SkillPacksService::open(config())
         .await
         .unwrap_or_else(|e| panic!("no skill packs: {e}"));

@@ -1,5 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use async_trait::async_trait;
@@ -4838,8 +4838,14 @@ async fn ready_packs_in(
     .await
     .unwrap_or_else(|e| panic!("{e}"));
     for (pack, digit) in packs {
-        std::fs::create_dir_all(pack_folder_in(paths, pack, *digit))
-            .unwrap_or_else(|e| panic!("{e}"));
+        // A manifest that declares no server, as the default packs' do.
+        let manifest = pack_folder_in(paths, pack, *digit).join(".claude-plugin");
+        std::fs::create_dir_all(&manifest).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            manifest.join("plugin.json"),
+            format!(r#"{{"name":"{pack}"}}"#),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
     }
     SkillPacksService::open(config())
         .await
@@ -4942,7 +4948,7 @@ async fn a_pack_folder_removed_since_its_fetch_is_not_given() {
     fx.svc.set_skill_packs(Some(
         ready_packs(&fx, &[("shop-pack", '1'), ("shop-skills", '2')]).await,
     ));
-    std::fs::remove_dir(pack_folder(&fx, "shop-pack", '1')).unwrap();
+    remove_pack_folder(&pack_folder(&fx, "shop-pack", '1'));
     let packs = fx
         .svc
         .turn_packs(
@@ -5132,7 +5138,7 @@ async fn a_pack_folder_that_is_now_a_link_is_not_given() {
     let folder = pack_folder(&fx, "shop-pack", '1');
     let elsewhere = fx.tmp.path().join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    std::fs::remove_dir(&folder).unwrap();
+    remove_pack_folder(&folder);
     std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
     for place in [TurnPlace::Host, container_place(None)] {
         let packs = fx
@@ -5147,4 +5153,48 @@ async fn a_pack_folder_that_is_now_a_link_is_not_given() {
         assert!(packs.mounts.iter().all(|m| m.host != folder), "{place:?}");
         assert!(!packs.plugin_dirs.contains(&folder), "{place:?}");
     }
+}
+
+#[tokio::test]
+async fn a_plan_turn_gets_only_the_packs_that_declare_no_server_and_an_agent_turn_gets_all() {
+    use helmsmith_contracts::agent::TurnPlace;
+    let fx = fixture(vec![]).await;
+    let packs = [("shop-pack", '1'), ("shop-mcp", '2'), ("shop-lsp", '3')];
+    fx.svc.set_skill_packs(Some(ready_packs(&fx, &packs).await));
+    std::fs::write(pack_folder(&fx, "shop-mcp", '2').join(".mcp.json"), "{}").unwrap();
+    std::fs::write(
+        pack_folder(&fx, "shop-lsp", '3').join(".claude-plugin/plugin.json"),
+        r#"{"name":"shop-lsp","lspServers":{}}"#,
+    )
+    .unwrap();
+    let given = |mode| {
+        let svc = fx.svc.clone();
+        async move {
+            svc.turn_packs(AgentProgram::ClaudeCode, &TurnPlace::Host, mode)
+                .await
+                .plugin_dirs
+        }
+    };
+    use helmsmith_protocol::agent::TurnMode;
+    assert_eq!(
+        given(TurnMode::Plan).await,
+        [pack_folder(&fx, "shop-pack", '1')]
+    );
+    assert_eq!(
+        given(TurnMode::Agent).await,
+        [
+            pack_folder(&fx, "shop-pack", '1'),
+            pack_folder(&fx, "shop-mcp", '2'),
+            pack_folder(&fx, "shop-lsp", '3'),
+        ]
+    );
+}
+
+/// Removes a pack folder as `ready_packs` made it: its manifest, then the
+/// emptied folders.
+fn remove_pack_folder(folder: &Path) {
+    let manifest = folder.join(".claude-plugin");
+    std::fs::remove_file(manifest.join("plugin.json")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_dir(&manifest).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_dir(folder).unwrap_or_else(|e| panic!("{e}"));
 }

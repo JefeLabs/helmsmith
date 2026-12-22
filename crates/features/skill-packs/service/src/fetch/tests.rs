@@ -14,6 +14,7 @@ use helmsmith_protocol::skill_packs::{
 };
 use tempfile::TempDir;
 
+use crate::fetch::declares_servers;
 use crate::rows::SkillPackRows;
 use crate::{PackFolder, SkillPacksConfig, SkillPacksError, SkillPacksService, MAX_PACK_BYTES};
 
@@ -254,6 +255,7 @@ async fn fetch_answers_fetching_at_once_then_ready_and_turn_packs_holds_the_fold
         [PackFolder {
             pack: "shop-pack".into(),
             folder: folder.clone(),
+            declares_servers: false,
         }]
     );
     assert!(folder.join("skills/tdd/SKILL.md").is_file());
@@ -797,4 +799,41 @@ fn durations_and_sizes_read_as_a_person_says_them() {
     assert_eq!(spoken(Duration::from_millis(200)), "1 second");
     assert_eq!(spoken_bytes(64 * 1024 * 1024), "64 MiB");
     assert_eq!(spoken_bytes(4096), "4 KiB");
+}
+
+#[test]
+fn a_pack_declares_a_server_by_its_files_or_its_manifest() {
+    let tmp = TempDir::new().unwrap();
+    let pack = |name: &str, manifest: Option<&str>, beside: &[&str]| -> PathBuf {
+        let folder = tmp.path().join(name);
+        std::fs::create_dir_all(folder.join(".claude-plugin")).unwrap();
+        if let Some(text) = manifest {
+            std::fs::write(folder.join(".claude-plugin/plugin.json"), text).unwrap();
+        }
+        for file in beside {
+            std::fs::write(folder.join(file), "{}").unwrap();
+        }
+        folder
+    };
+    let plain = r#"{"name":"shop-pack","skills":"./skills"}"#;
+    assert!(!declares_servers(&pack("plain", Some(plain), &[])));
+    for (name, manifest, beside) in [
+        ("mcp-file", Some(plain), &[".mcp.json"][..]),
+        ("lsp-file", Some(plain), &[".lsp.json"][..]),
+        (
+            "mcp-key",
+            Some(r#"{"name":"shop-pack","mcpServers":"./servers.json"}"#),
+            &[][..],
+        ),
+        (
+            "lsp-key",
+            Some(r#"{"name":"shop-pack","lspServers":{}}"#),
+            &[][..],
+        ),
+        ("no-manifest", None, &[][..]),
+        ("not-json", Some("{ not json"), &[][..]),
+        ("not-an-object", Some("[]"), &[][..]),
+    ] {
+        assert!(declares_servers(&pack(name, manifest, beside)), "{name}");
+    }
 }

@@ -136,13 +136,16 @@ async fn turn_packs_holds_ready_packs_that_are_on_in_list_order() {
     assert_eq!(
         packs,
         [
+            // No manifest in these folders: each counts as declaring a server.
             PackFolder {
                 pack: "a".into(),
                 folder: fx.make_folder("a", '1'),
+                declares_servers: true,
             },
             PackFolder {
                 pack: "d".into(),
                 folder: fx.make_folder("d", '4'),
+                declares_servers: true,
             },
         ]
     );
@@ -164,6 +167,7 @@ async fn a_pack_folder_prints_no_path() {
     let folder = PackFolder {
         pack: "a".into(),
         folder: fx.paths.skill_packs_dir().join("a"),
+        declares_servers: false,
     };
     let shown = format!("{folder:?}");
     assert!(

@@ -39,10 +39,11 @@ A runtime whose daemon is older than skill packs is asked nothing; its info area
 - **Claude Code in a container** once its image's Claude Code takes packs: each pack is then mounted read-only at `/helmsmith/skill-packs/<pack>`. The built image's Claude Code is older than the version that loads a pack this way, and an image of your own is not known, so container agents get none yet.
 - **Sandboxed agents and the other programs** (agy, Codex) take no plugin: they are given their role's skills as text, each skill's `SKILL.md` whole up to 12 KB, else its headings and first paragraphs.
 - **Ask turns get no pack.** Their tools only read, so a pack would bring them nothing but its hooks.
+- **Plan turns get only the packs that declare no MCP or LSP server**: no `.mcp.json` or `.lsp.json` at the top of the fetched copy, and no `mcpServers` or `lspServers` in its `plugin.json` (a `plugin.json` that cannot be read counts as declaring one). The two default packs declare none. **Agent turns get every pack.**
 
 ## Hooks, MCP and LSP servers
 
-A pack's hooks are code. Ask and Plan turns run with every hook off. Agent turns, which already change files, run a pack's hooks. Plan turns start none of a pack's MCP or LSP servers, and run with no MCP server but the turn's own. Whether a pack's MCP and LSP servers start in Agent turns has not been observed.
+A pack's hooks are code. Ask and Plan turns run with every hook off. Agent turns, which already change files, run a pack's hooks. A pack's MCP and LSP servers are code too: a Plan turn is never given a pack that declares one, so whether such a server would start in a Plan turn does not arise. Whether a pack's servers start in Agent turns has not been observed.
 
 ## The empty data folder
 

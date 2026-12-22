@@ -345,6 +345,28 @@ fn check_checkout(checkout: &Path, pack: &str, max_bytes: u64) -> Result<(), Str
     std::fs::remove_dir_all(checkout.join(".git")).map_err(|_| not_kept(pack))
 }
 
+/// Whether the fetched pack at `folder` declares an MCP or an LSP server: a
+/// `.mcp.json` or `.lsp.json` at its top, or `mcpServers` or `lspServers` in
+/// its manifest. A manifest that cannot be read, or is not an object,
+/// counts as declaring one.
+pub(crate) fn declares_servers(folder: &Path) -> bool {
+    let beside = [".mcp.json", ".lsp.json"]
+        .iter()
+        .any(|name| std::fs::symlink_metadata(folder.join(name)).is_ok());
+    if beside {
+        return true;
+    }
+    let manifest = folder.join(".claude-plugin").join("plugin.json");
+    match read_at_most(&manifest, MANIFEST_MAX)
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+    {
+        Some(serde_json::Value::Object(fields)) => {
+            fields.contains_key("mcpServers") || fields.contains_key("lspServers")
+        }
+        _ => true,
+    }
+}
+
 /// The whole of `file` when it holds at most `max` bytes; `None` when it is
 /// longer or cannot be read.
 pub(crate) fn read_at_most(file: &Path, max: u64) -> Option<Vec<u8>> {

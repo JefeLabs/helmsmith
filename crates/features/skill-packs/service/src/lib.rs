@@ -100,12 +100,16 @@ struct Known {
 pub struct PackFolder {
     pub pack: String,
     pub folder: PathBuf,
+    /// The pack declares an MCP or an LSP server, which a Plan turn could
+    /// start: a Plan turn is not given it.
+    pub declares_servers: bool,
 }
 
 impl fmt::Debug for PackFolder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PackFolder")
             .field("pack", &self.pack)
+            .field("declares_servers", &self.declares_servers)
             .finish_non_exhaustive()
     }
 }
@@ -242,9 +246,13 @@ impl SkillPacksService {
             .iter()
             .filter(|row| row.choice.on && fetched_at_pin(row))
             .filter(|row| self.is_folder(&row.choice.pin.pack, &row.choice.pin.commit))
-            .map(|row| PackFolder {
-                pack: row.choice.pin.pack.clone(),
-                folder: self.folder(&row.choice.pin.pack, &row.choice.pin.commit),
+            .map(|row| {
+                let folder = self.folder(&row.choice.pin.pack, &row.choice.pin.commit);
+                PackFolder {
+                    pack: row.choice.pin.pack.clone(),
+                    declares_servers: fetch::declares_servers(&folder),
+                    folder,
+                }
             })
             .collect()
     }
