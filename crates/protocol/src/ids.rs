@@ -103,6 +103,11 @@ id_type!(
     FlowRunId
 );
 
+id_type!(
+    /// Identifies a terminal: a shell the daemon runs in an agent's folder.
+    TerminalId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

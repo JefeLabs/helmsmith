@@ -335,7 +335,7 @@ const NOT_IN_A_ROUTE_FILE: [&str; 8] = [
 /// The route files `routes()` merges that a feature's crate holds: the
 /// module each is merged as, and the file's path from the repository's
 /// root. Any other is `src/api/<module>.rs` in this crate.
-const FEATURE_ROUTE_FILES: [(&str, &str); 16] = [
+const FEATURE_ROUTE_FILES: [(&str, &str); 17] = [
     (
         "actions",
         "crates/features/plugins/service/src/routes/actions.rs",
@@ -388,6 +388,10 @@ const FEATURE_ROUTE_FILES: [(&str, &str); 16] = [
     (
         "repos",
         "crates/features/repositories/service/src/routes/repos.rs",
+    ),
+    (
+        "terminals",
+        "crates/features/agents/service/src/routes/terminals.rs",
     ),
     ("secrets", "crates/features/secrets/service/src/routes.rs"),
     ("sign_ins", "crates/features/sign-ins/service/src/routes.rs"),
@@ -857,6 +861,7 @@ async fn state(tmp: &TempDir) -> AppState {
         monitors: None,
         flows: None,
         flow_runs: None,
+        terminals: None,
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("0123456789abcdef"),
@@ -962,6 +967,24 @@ fn requests() -> Vec<(Method, String)> {
     requests.push((Method::GET, "/".to_owned()));
     requests.push((Method::DELETE, "/v1/health".to_owned()));
     requests
+}
+
+/// The control for a route file of a feature's crate: the terminals' four routes, merged
+/// from the agents' service, are among those checked, the socket's included.
+#[test]
+fn the_terminals_routes_are_among_those_checked() {
+    let checked = requests();
+    for (method, path) in [
+        (Method::POST, "/v1/agents/x/terminals"),
+        (Method::GET, "/v1/agents/x/terminals"),
+        (Method::DELETE, "/v1/agents/x/terminals/x"),
+        (Method::GET, "/v1/agents/x/terminals/x/stream"),
+    ] {
+        assert!(
+            checked.contains(&(method.clone(), path.to_owned())),
+            "{method} {path} is not checked"
+        );
+    }
 }
 
 /// Without the token, every request is refused with 401 and the daemon's

@@ -5467,7 +5467,7 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
-const KEPT: [(&str, &str); 11] = [
+const KEPT: [(&str, &str); 14] = [
     (
         "crates/daemons/runtime/tests/move_home.rs",
         "move_home_command sets them; it runs the move-home subcommand, which starts no daemon",
@@ -5487,6 +5487,19 @@ const KEPT: [(&str, &str); 11] = [
     (
         "crates/daemons/runtime/tests/daemon_process.rs",
         "spawn_in_env sets them",
+    ),
+    (
+        "crates/features/terminals/service/src/session.rs",
+        "a terminal's shell is the person's own, as in any terminal: it gets no variable of the \
+         daemon's, the switches included; a test daemon's is a stand-in, which starts no daemon",
+    ),
+    (
+        "crates/features/terminals/service/src/shell.rs",
+        "a command built only to read the password database's shell; it is never started",
+    ),
+    (
+        "crates/features/terminals/service/src/tests.rs",
+        "a stand-in that only looks at its own descriptors, no daemon",
     ),
     (
         "crates/kernel/src/child_env.rs",

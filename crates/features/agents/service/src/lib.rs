@@ -659,6 +659,7 @@ pub mod rows {
 pub mod routes {
     pub mod agent_files;
     pub mod agents;
+    pub mod terminals;
     #[cfg(test)]
     mod tests;
 }

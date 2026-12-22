@@ -1384,6 +1384,31 @@ impl ChromeState {
         }
     }
 
+    /// Scrolls Settings to `section`, only while Settings is the pane on
+    /// screen. Unlike [`ChromeState::request_settings_focus`], it never
+    /// shows Settings, opens the dock or expands the section, so work that
+    /// ends later (a data folder's move) does not pull the person back from
+    /// wherever they went. Settings moves the keyboard focus to the header
+    /// of Secrets and of Sign-ins only, as it does on any request.
+    pub fn keep_settings_section_in_view(
+        &mut self,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.right_dock_open || self.right_view(cx) != RightView::Entry(RailEntry::Settings) {
+            return;
+        }
+        tracing::debug!(?section, "settings section kept in view");
+        cx.emit(ChromeEvent::FocusSettings(section));
+        if !self.hooks.in_facade() {
+            if let Some(compat) = &self.compat {
+                let _ = compat.update(cx, |_, cx| {
+                    cx.emit(ShellEvent::FocusSettings(section));
+                });
+            }
+        }
+    }
+
     pub fn reveal(&mut self, entry: RailEntry, cx: &mut Context<Self>) {
         tracing::debug!(?entry, "reveal requested");
         cx.emit(ChromeEvent::Reveal(entry));

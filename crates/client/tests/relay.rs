@@ -16,12 +16,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::{Stream, StreamExt};
-use helmsmith_client::{Client, EventStreamError, SpawnOptions};
+use helmsmith_client::{Client, EventStreamError, SpawnOptions, TerminalEvent, TERMINAL_SILENCE};
 use helmsmith_protocol::agent::{AddSourceControl, Agent};
 use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonToken, Fingerprint};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::terminal::TerminalSize;
 use helmsmith_runtime_ssh::{connect_pinned, PinError, Relay, RelayLimits, Upstream};
+use helmsmith_test_support::stand_in_shell;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 
@@ -295,6 +297,8 @@ async fn daemon_with_https() -> (TestHome, DaemonInfo) {
             fake_claude().into(),
             "--listen".into(),
             "127.0.0.1:0".into(),
+            "--terminal-shell".into(),
+            stand_in_shell().into(),
         ],
         env: vec![],
     };
@@ -373,6 +377,42 @@ async fn the_relay_carries_the_daemons_api_over_pinned_tls() {
         .unwrap();
     let agent = new_agent(&client, &home, "plain").await;
     created(&mut events, agent.id).await;
+}
+
+/// A terminal's socket crosses the relay as any other.
+#[tokio::test]
+async fn the_relay_carries_a_terminal() {
+    let (home, info) = daemon_with_https().await;
+    let relay = Relay::start().await.unwrap();
+    relay.set_token(Some(info.token.clone()));
+    relay.set_upstream(Some(https_of(&info)));
+    let client = through(&relay, &info);
+    let agent = new_agent(&client, &home, "plain").await;
+    let size = TerminalSize { cols: 80, rows: 24 };
+    let terminal = within("a terminal", client.open_terminal(agent.id, size))
+        .await
+        .unwrap();
+    let socket = within(
+        "the terminal's socket",
+        client.attach_terminal(agent.id, terminal.id, TERMINAL_SILENCE),
+    )
+    .await
+    .unwrap();
+    let mut output = socket.output;
+    socket.input.write(b"relayed\r".to_vec()).await.unwrap();
+    within("the echo", async {
+        let mut text = String::new();
+        while !text.contains("got:relayed") {
+            match output.next().await {
+                Some(Ok(TerminalEvent::Bytes(bytes))) => {
+                    text.push_str(&String::from_utf8_lossy(&bytes));
+                }
+                Some(Ok(_)) => {}
+                _ => panic!("no echo in {} bytes", text.len()),
+            }
+        }
+    })
+    .await;
 }
 
 /// One response read off a connection: its status, its header lines in

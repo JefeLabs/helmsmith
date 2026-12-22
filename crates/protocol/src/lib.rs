@@ -92,8 +92,14 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// origin flow_step, and the event flow_run_updated; a working copy's note in
 /// GET /v1/agents/{id}/changes, and GET /v1/agents/{id}/files' refusal
 /// agent_files_conditional_settings.
-/// 27: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
-pub const PROTOCOL: u32 = 27;
+/// 27: terminals: POST, GET /v1/agents/{id}/terminals, DELETE
+/// …/terminals/{terminal}, the socket …/terminals/{terminal}/stream and its
+/// frames (a replay frame names its length), and the errors
+/// terminal_unavailable, terminal_flow_step, terminal_folder_gone,
+/// terminal_limit, terminal_not_found, invalid_terminal_size,
+/// terminal_not_started and terminals_unavailable.
+/// 28: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
+pub const PROTOCOL: u32 = 28;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -124,6 +130,7 @@ pub mod prompt_operation;
 pub mod sandbox;
 pub mod secrets;
 pub mod sign_ins;
+pub mod terminal;
 /// The one rule for the characters a plugin's text may not show
 /// ([`text::hidden`]) and the line such a text is shown as ([`text::line`]),
 /// from the plugin contract, so the daemon and the app clean by one rule.

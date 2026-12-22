@@ -677,6 +677,7 @@ pub fn api_with_env(
             monitors: None,
             flows: None,
             flow_runs: None,
+            terminals: None,
             tasks,
             token: Arc::from(DAEMON_TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

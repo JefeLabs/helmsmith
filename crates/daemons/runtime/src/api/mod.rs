@@ -46,6 +46,7 @@ use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
 use crate::store::Store;
 use crate::tasks::TaskScope;
+use crate::terminals::TerminalService;
 use crate::ui_stream::STREAM_HEADER;
 use helmsmith_programs_service::ProgramService;
 
@@ -73,6 +74,9 @@ pub struct AppState {
     /// The flows' runs; routes answer `503 flow_runs_unavailable` where it is
     /// `None`.
     pub flow_runs: Option<FlowRuns>,
+    /// The agents' terminals; routes answer `503 terminals_unavailable` where
+    /// it is `None`.
+    pub terminals: Option<TerminalService>,
     pub tasks: TaskScope,
     pub token: Arc<str>,
     /// Identifies this daemon process; see `lifecycle::generate_instance_id`.
@@ -115,6 +119,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router {
         .merge(hosts::routes(RepositoryRoutes::from_ref(state)))
         .merge(agents::routes(AgentRoutes::from_ref(state)))
         .merge(agent_files::routes(AgentRoutes::from_ref(state)))
+        .merge(terminals::routes(TerminalRoutes::from_ref(state)))
         .merge(sandbox_records::routes(IsolationRoutes::from_ref(state)))
         .merge(container_image::routes(IsolationRoutes::from_ref(state)))
         .merge(intents::routes(IntentRoutes::from_ref(state)))
@@ -238,6 +243,17 @@ impl FromRef<AppState> for AgentRoutes {
             intents: agent_intents(&s.store),
             bus: s.bus.clone(),
             deltas: s.deltas.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for TerminalRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            service: s.service.clone(),
+            intents: agent_intents(&s.store),
+            terminals: s.terminals.clone(),
             tasks: s.tasks.clone(),
         }
     }
@@ -429,6 +445,7 @@ mod connection;
 mod error;
 mod events;
 mod gathered;
+use helmsmith_agents_service::routes::terminals::{self, TerminalRoutes};
 use helmsmith_agents_service::routes::{agent_files, agents};
 use helmsmith_feedback_service::routes::feedback;
 use helmsmith_flows_service::routes::flows::{self, FlowRoutes};

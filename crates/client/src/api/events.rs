@@ -7,9 +7,6 @@ use std::time::Duration;
 
 use futures::{Stream, StreamExt};
 use helmsmith_protocol::event::{Event, EventKind};
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
-use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message};
 
@@ -57,15 +54,11 @@ impl Client {
         since: Option<u64>,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<Message, tungstenite::Error>> + Send>>, ClientError>
     {
-        let mut url = format!("ws://127.0.0.1:{}/v1/events", self.port);
+        let mut path = "/v1/events".to_owned();
         if let Some(since) = since {
-            url.push_str(&format!("?since={since}"));
+            path.push_str(&format!("?since={since}"));
         }
-        let mut request = url.into_client_request().map_err(from_tungstenite)?;
-        let mut auth = HeaderValue::from_str(&format!("Bearer {}", self.token.expose()))
-            .map_err(|e| ClientError::WebSocket(e.to_string()))?;
-        auth.set_sensitive(true);
-        request.headers_mut().insert(AUTHORIZATION, auth);
+        let request = self.socket_request(&path)?;
 
         let mut ws_config = WebSocketConfig::default();
         ws_config.max_message_size = Some(MAX_ANSWER_BYTES);
@@ -91,7 +84,7 @@ impl Client {
             .map(|ws| Box::pin(ws) as _)
     }
 
-    async fn finish_handshake<S>(
+    pub(super) async fn finish_handshake<S>(
         &self,
         handshake: impl std::future::Future<
             Output = Result<(S, tungstenite::handshake::client::Response), tungstenite::Error>,
