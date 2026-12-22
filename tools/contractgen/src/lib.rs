@@ -18,7 +18,7 @@ use helmsmith_protocol::agent_files::{
     FolderListing,
 };
 use helmsmith_protocol::chat::{
-    ByeReason, CHAT_VERSION, ChatFrame, LiveKind, TurnError, TurnOutcome,
+    AgUiMessage, AgUiRunInput, ByeReason, CHAT_VERSION, ChatFrame, LiveKind, TurnError, TurnOutcome,
 };
 use helmsmith_protocol::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
@@ -230,6 +230,8 @@ macro_rules! wire_types {
             ActionBatch,
             ActionRun,
             AddRepoRequest,
+            AgUiMessage,
+            AgUiRunInput,
             Agent,
             AgentChanges,
             AgentColor,

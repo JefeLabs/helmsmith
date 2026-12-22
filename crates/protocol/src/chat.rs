@@ -10,10 +10,11 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::agent::{ChatMessage, TurnMode};
-use crate::ids::MessageId;
+use crate::ids::{AgentId, MessageId};
 
 /// The chat protocol's version, for readers not built with the daemon. It
 /// is a draft until the desktop draws every built kind from it.
@@ -179,11 +180,304 @@ pub enum ByeReason {
     Closing,
 }
 
+/// The most bytes an AG-UI run's `runId` may take; it is echoed in every
+/// run's start and end.
+pub const RUN_ID_MAX: usize = 256;
+
+/// The body of `POST /v1/agents/{id}/chat/ag-ui`: AG-UI's `RunAgentInput`,
+/// only the fields the daemon reads. Every other field (`tools`, `context`,
+/// `state`, and any a newer client sends) is accepted and ignored: a client
+/// cannot give the agent a tool, an instruction or a history this way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AgUiRunInput {
+    /// Must be the agent's id.
+    pub thread_id: String,
+    /// Echoed in the run's events; at most [`RUN_ID_MAX`] bytes.
+    pub run_id: String,
+    /// The last is the person's message; the rest are ignored, since the
+    /// daemon's own transcript is the history.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub messages: Vec<AgUiMessage>,
+    /// Only `helmsmith.mode` is read.
+    #[serde(default)]
+    pub forwarded_props: Option<Value>,
+    /// Answers to a run's interrupts; refused until a turn can wait.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub resume: Vec<Value>,
+}
+
+/// One message of an AG-UI run's input: its role and its content, text or
+/// a list of parts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgUiMessage {
+    pub role: String,
+    #[serde(default)]
+    pub content: Option<Value>,
+}
+
+/// Why an AG-UI run's input is refused, before any stream: a 400 with
+/// `code` (`bad_request`, or `resume_unsupported`) and a fixed `message`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgUiRefusal {
+    pub code: &'static str,
+    pub message: &'static str,
+}
+
+impl AgUiRefusal {
+    const fn bad_request(message: &'static str) -> AgUiRefusal {
+        AgUiRefusal {
+            code: "bad_request",
+            message,
+        }
+    }
+}
+
+impl AgUiRunInput {
+    /// The last message's text and the mode, or the refusal: another
+    /// thread, a `resume`, a `runId` too long, a last message that is not
+    /// the person's, no text (media alone is dropped), or a mode this build
+    /// does not know.
+    ///
+    /// # Errors
+    /// The [`AgUiRefusal`] of the first rule the input breaks.
+    pub fn text_and_mode(&self, agent: AgentId) -> Result<(String, TurnMode), AgUiRefusal> {
+        if self.thread_id != agent.to_string() {
+            return Err(AgUiRefusal::bad_request("threadId must be the agent's id"));
+        }
+        if !self.resume.is_empty() {
+            return Err(AgUiRefusal {
+                code: "resume_unsupported",
+                message: "resume is not supported yet",
+            });
+        }
+        if self.run_id.len() > RUN_ID_MAX {
+            return Err(AgUiRefusal::bad_request("runId must be at most 256 bytes"));
+        }
+        let last = self
+            .messages
+            .last()
+            .filter(|message| message.role == "user")
+            .ok_or(AgUiRefusal::bad_request(
+                "the last message must be the person's",
+            ))?;
+        let text = text_of(last.content.as_ref());
+        if text.trim().is_empty() {
+            return Err(AgUiRefusal::bad_request("text must not be empty"));
+        }
+        let mode = self
+            .forwarded_props
+            .as_ref()
+            .and_then(|props| props.get("helmsmith"))
+            .and_then(|ours| ours.get("mode"))
+            .filter(|mode| !mode.is_null());
+        let mode = match mode {
+            None => TurnMode::Agent,
+            Some(word) => {
+                word.as_str()
+                    .and_then(TurnMode::from_word)
+                    .ok_or(AgUiRefusal::bad_request(
+                        "the mode must be ask, plan or agent",
+                    ))?
+            }
+        };
+        Ok((text, mode))
+    }
+}
+
+/// A message's text: its content when that is text, or its `text` parts
+/// joined by a line break; every other part is dropped.
+fn text_of(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter(|part| part["type"] == "text")
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// A `null` read as the type's default, as an absent field is.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    const AGENT: &str = "5e2a9d71-3c48-4f06-8b1e-9a7c4d2f6e15";
+
+    fn agent() -> AgentId {
+        AGENT.parse().unwrap()
+    }
+
+    /// A run input of the agent's thread with `messages`, plus `more`.
+    fn input(messages: serde_json::Value, more: serde_json::Value) -> AgUiRunInput {
+        let mut body = json!({"threadId": AGENT, "runId": "run-1", "messages": messages});
+        if let (Some(body), Some(more)) = (body.as_object_mut(), more.as_object()) {
+            body.extend(more.clone());
+        }
+        serde_json::from_value(body).unwrap()
+    }
+
+    fn refusal(input: &AgUiRunInput) -> AgUiRefusal {
+        input.text_and_mode(agent()).unwrap_err()
+    }
+
+    #[test]
+    fn ag_ui_takes_only_the_last_text_and_the_mode() {
+        let run = input(
+            json!([
+                {"id": "1", "role": "user", "content": "first"},
+                {"id": "2", "role": "assistant", "content": "an answer"},
+                {"id": "3", "role": "user", "content": "Run the tests"}
+            ]),
+            json!({
+                "tools": [{"name": "rm", "description": "x", "parameters": {}}],
+                "state": {"a": 1},
+                "context": [{"description": "x", "value": "y"}],
+                "parentRunId": "p",
+                "unknownField": true,
+                "forwardedProps": {"helmsmith": {"mode": "plan", "other": 1}, "else": 2}
+            }),
+        );
+        assert_eq!(
+            run.text_and_mode(agent()),
+            Ok(("Run the tests".to_owned(), TurnMode::Plan))
+        );
+        let plain = input(
+            json!([{"id": "1", "role": "user", "content": "hi"}]),
+            json!({}),
+        );
+        assert_eq!(
+            plain.text_and_mode(agent()),
+            Ok(("hi".to_owned(), TurnMode::Agent))
+        );
+        let nulls = input(
+            json!([{"id": "1", "role": "user", "content": "hi"}]),
+            json!({"forwardedProps": null, "resume": null, "state": null}),
+        );
+        assert_eq!(
+            nulls.text_and_mode(agent()),
+            Ok(("hi".to_owned(), TurnMode::Agent))
+        );
+    }
+
+    #[test]
+    fn a_parts_message_gives_its_text_parts_joined() {
+        let run = input(
+            json!([{"id": "1", "role": "user", "content": [
+                {"type": "text", "text": "Look at"},
+                {"type": "binary", "mimeType": "image/png", "data": "AAAA"},
+                {"type": "text", "text": "this."}
+            ]}]),
+            json!({}),
+        );
+        assert_eq!(
+            run.text_and_mode(agent()),
+            Ok(("Look at\nthis.".to_owned(), TurnMode::Agent))
+        );
+    }
+
+    #[test]
+    fn a_media_only_message_is_empty_text() {
+        let run = input(
+            json!([{"id": "1", "role": "user", "content": [
+                {"type": "binary", "mimeType": "image/png", "data": "AAAA"}
+            ]}]),
+            json!({}),
+        );
+        assert_eq!(refusal(&run).message, "text must not be empty");
+        let blank = input(
+            json!([{"id": "1", "role": "user", "content": "  "}]),
+            json!({}),
+        );
+        assert_eq!(refusal(&blank).message, "text must not be empty");
+    }
+
+    #[test]
+    fn another_thread_is_refused() {
+        let mut run = input(
+            json!([{"id": "1", "role": "user", "content": "hi"}]),
+            json!({}),
+        );
+        run.thread_id = AgentId::new().to_string();
+        let refused = refusal(&run);
+        assert_eq!(
+            (refused.code, refused.message),
+            ("bad_request", "threadId must be the agent's id")
+        );
+    }
+
+    #[test]
+    fn a_resume_is_refused() {
+        let run = input(
+            json!([{"id": "1", "role": "user", "content": "hi"}]),
+            json!({"resume": [{"interruptId": "i1", "status": "resolved"}]}),
+        );
+        let refused = refusal(&run);
+        assert_eq!(
+            (refused.code, refused.message),
+            ("resume_unsupported", "resume is not supported yet")
+        );
+    }
+
+    #[test]
+    fn the_last_message_must_be_the_person_s() {
+        let run = input(
+            json!([
+                {"id": "1", "role": "user", "content": "hi"},
+                {"id": "2", "role": "assistant", "content": "hello"}
+            ]),
+            json!({}),
+        );
+        assert_eq!(
+            refusal(&run).message,
+            "the last message must be the person's"
+        );
+        let none = input(json!([]), json!({}));
+        assert_eq!(
+            refusal(&none).message,
+            "the last message must be the person's"
+        );
+    }
+
+    #[test]
+    fn a_long_run_id_is_refused() {
+        let mut run = input(
+            json!([{"id": "1", "role": "user", "content": "hi"}]),
+            json!({}),
+        );
+        run.run_id = "r".repeat(256);
+        assert!(run.text_and_mode(agent()).is_ok());
+        run.run_id = "r".repeat(257);
+        assert_eq!(refusal(&run).message, "runId must be at most 256 bytes");
+    }
+
+    #[test]
+    fn a_bad_mode_is_refused() {
+        let run = input(
+            json!([{"id": "1", "role": "user", "content": "hi"}]),
+            json!({"forwardedProps": {"helmsmith": {"mode": "yolo"}}}),
+        );
+        let refused = refusal(&run);
+        assert_eq!(
+            (refused.code, refused.message),
+            ("bad_request", "the mode must be ask, plan or agent")
+        );
+    }
 
     #[test]
     fn each_frame_s_type_is_its_word_on_the_wire() {

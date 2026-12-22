@@ -51,6 +51,10 @@
     },
     {
       "method": "POST",
+      "path": "/v1/agents/{id}/chat/ag-ui"
+    },
+    {
+      "method": "POST",
       "path": "/v1/agents/{id}/close"
     },
     {
@@ -1535,6 +1539,78 @@
         "path"
       ],
       "title": "AddRepoRequest",
+      "type": "object"
+    },
+    "AgUiMessage": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One message of an AG-UI run's input: its role and its content, text or\na list of parts.",
+      "properties": {
+        "content": {
+          "default": null
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "title": "AgUiMessage",
+      "type": "object"
+    },
+    "AgUiRunInput": {
+      "$defs": {
+        "AgUiMessage": {
+          "description": "One message of an AG-UI run's input: its role and its content, text or\na list of parts.",
+          "properties": {
+            "content": {
+              "default": null
+            },
+            "role": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `POST /v1/agents/{id}/chat/ag-ui`: AG-UI's `RunAgentInput`,\nonly the fields the daemon reads. Every other field (`tools`, `context`,\n`state`, and any a newer client sends) is accepted and ignored: a client\ncannot give the agent a tool, an instruction or a history this way.",
+      "properties": {
+        "forwardedProps": {
+          "default": null,
+          "description": "Only `helmsmith.mode` is read."
+        },
+        "messages": {
+          "default": [],
+          "description": "The last is the person's message; the rest are ignored, since the\ndaemon's own transcript is the history.",
+          "items": {
+            "$ref": "#/$defs/AgUiMessage"
+          },
+          "type": "array"
+        },
+        "resume": {
+          "default": [],
+          "description": "Answers to a run's interrupts; refused until a turn can wait.",
+          "items": true,
+          "type": "array"
+        },
+        "runId": {
+          "description": "Echoed in the run's events; at most [`RUN_ID_MAX`] bytes.",
+          "type": "string"
+        },
+        "threadId": {
+          "description": "Must be the agent's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId",
+        "runId"
+      ],
+      "title": "AgUiRunInput",
       "type": "object"
     },
     "Agent": {

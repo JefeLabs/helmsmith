@@ -9,13 +9,14 @@ use axum::http::{header, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use helmsmith_chat_adapters::ag_ui::AgUi;
 use helmsmith_chat_adapters::ai_sdk::{AiSdk, STREAM_HEADER};
 use helmsmith_chat_adapters::{ChatEncoder, Flow, FrameView};
 use helmsmith_protocol::agent::{
     Agent, AgentPatch, ChatMessage, CloseAgentRequest, CreateAgentRequest, DeliverAnswer,
     ListAgentsQuery, ListMessagesQuery, SendMessageRequest, TurnMode,
 };
-use helmsmith_protocol::chat::{ByeReason, TurnError, TurnOutcome};
+use helmsmith_protocol::chat::{AgUiRunInput, ByeReason, TurnError, TurnOutcome};
 use helmsmith_protocol::ids::{AgentId, MessageId};
 use tokio::sync::broadcast::{self, error::RecvError};
 
@@ -56,6 +57,7 @@ pub fn routes(state: AgentRoutes) -> Router {
         )
         .route("/v1/agents/{id}/messages/{seq}", get(get_message))
         .route("/v1/agents/{id}/chat", post(chat))
+        .route("/v1/agents/{id}/chat/ag-ui", post(ag_ui_chat))
         .with_state(state)
 }
 
@@ -239,6 +241,47 @@ pub(super) async fn chat(
                 header::HeaderName::from_static(STREAM_HEADER.0),
                 STREAM_HEADER.1,
             ),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
+}
+
+/// `POST /v1/agents/{id}/chat/ag-ui`: sends the last message of an AG-UI
+/// run's input, in its mode, and streams the turn as that run's AG-UI 1.0
+/// events. The input is read for its text and mode alone
+/// ([`AgUiRunInput::text_and_mode`]); a refusal is a 400 before any stream,
+/// as `/chat`'s errors are. As `/chat`, it subscribes to the hub before it
+/// sends, and dropping the response never cancels the turn.
+pub(super) async fn ag_ui_chat(
+    State(s): State<AgentRoutes>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Response, ApiError> {
+    let id = agent_id(&id)?;
+    let input: AgUiRunInput = json_body(&body)?;
+    let (text, mode) = input
+        .text_and_mode(id)
+        .map_err(|refusal| ApiError::new(StatusCode::BAD_REQUEST, refusal.code, refusal.message))?;
+    let deltas = s.deltas.subscribe(id);
+    let svc = s.service.clone();
+    let msg = detached(&s.tasks, async move {
+        svc.send_message_as(id, text, mode).await
+    })
+    .await?;
+    let svc = s.service;
+    let encoder = AgUi::new(&id.to_string(), &input.run_id);
+    let stream = chat_stream(ChatStream::with_encoder(
+        id,
+        msg.id,
+        deltas,
+        Box::new(move || svc.turn_in_flight(id)),
+        Box::new(encoder),
+    ));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-cache"),
         ],
         Body::from_stream(stream),
     )
