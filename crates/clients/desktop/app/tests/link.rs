@@ -2658,3 +2658,43 @@ async fn a_save_over_a_set_changed_meanwhile_sends_nothing() {
         VocabularySaved::Changed(PluginVocabulary::default())
     );
 }
+
+/// The real side push to a runtime whose daemon is there but stopped says so and never starts
+/// it: no lockfile is written, and the `ssh` stand-in, which records each call's arguments,
+/// was asked only what a connect told not to start a daemon asks.
+#[tokio::test]
+async fn the_real_side_push_never_starts_a_stopped_daemon() {
+    use helmsmith_desktop_app::app::app_root::SideTarget;
+    use helmsmith_desktop_app::app::link::SideOutcome;
+    use helmsmith_desktop_app::app::real_side_push;
+    use helmsmith_desktop_app::app::workspaces::SshRuntime;
+    let fake = FakeRemote::new();
+    let config = fake.config(None);
+    let ssh = SshRuntime {
+        home: config.home.clone(),
+        ..SshRuntime::new(config.destination.clone())
+    };
+    let push = real_side_push(VERSION.to_owned(), fake.ssh().program().to_owned());
+    let outcome = push(
+        SideTarget::Ssh {
+            ssh,
+            runtime: "Studio".to_owned(),
+        },
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(outcome, SideOutcome::NotRunning);
+    assert!(
+        read_lockfile(&fake.daemon_home()).unwrap().is_none(),
+        "the side push started the daemon"
+    );
+    // One call: the check, given its nonce and the home. A start would be a second call, given
+    // the listen address too.
+    let calls = fake.ssh().calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let command = calls[0].last().map(String::as_str).unwrap_or_default();
+    let words: Vec<&str> = command.split(' ').collect();
+    assert_eq!(words[..3], ["sh", "-s", "--"], "{command}");
+    assert_eq!(words.len(), 5, "{command}");
+    assert_eq!(words[4], "'~/.smithagents'", "{command}");
+}

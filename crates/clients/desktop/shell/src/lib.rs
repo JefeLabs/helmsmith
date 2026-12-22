@@ -36,7 +36,7 @@ pub mod view_models;
 pub mod views;
 
 pub use app::{
-    init, init_root, main_window_options, remote_options, run, shell_options, AppConfig, AppError,
-    AppPersistence, DAEMONS_DIR_ENV,
+    init, init_root, main_window_options, real_side_push, remote_options, run, shell_options,
+    AppConfig, AppError, AppPersistence, DAEMONS_DIR_ENV,
 };
 pub use views::title_bar::WINDOW_TITLE;

@@ -24,8 +24,8 @@ pub use helmsmith_desktop::{
     tool_icons, update, view_models,
 };
 pub use helmsmith_desktop::{
-    init, init_root, main_window_options, remote_options, run, shell_options, AppConfig, AppError,
-    AppPersistence, DAEMONS_DIR_ENV, WINDOW_TITLE,
+    init, init_root, main_window_options, real_side_push, remote_options, run, shell_options,
+    AppConfig, AppError, AppPersistence, DAEMONS_DIR_ENV, WINDOW_TITLE,
 };
 
 pub use helmsmith_agents_model::{
