@@ -1609,6 +1609,44 @@ mod tests {
     }
 
     #[test]
+    fn each_of_agys_models_is_held_by_one_group_agy_prints() {
+        // agy 1.6.1's two groups, as its `/usage` prints them: Gemini's
+        // (Helium and the orchestrators among them) and the one of Claude
+        // and GPT, which holds the Claude models.
+        let text = include_str!("../../../../daemons/runtime/tests/fixtures/agy_usage.txt");
+        let groups: std::collections::BTreeSet<String> =
+            helmsmith_agent_agy::agy_usage::read_usage(text)
+                .into_iter()
+                .filter_map(|r| r.window.split_once('.').map(|(group, _)| group.to_owned()))
+                .collect();
+        assert_eq!(
+            groups.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["claude_and_gpt_models", "gemini_models"]
+        );
+        let agent = helmsmith_plugins_service::embedded_plugins()
+            .into_iter()
+            .find(|plugin| {
+                plugin.manifest.id().as_ref() == helmsmith_plugins_service::AGY_PLUGIN_ID
+            })
+            .and_then(|plugin| plugin.manifest.provides().agent.clone())
+            .unwrap();
+        for model in agent.models.iter().map(|model| model.id.as_str()) {
+            let family = agy_model_family(model).unwrap();
+            let of: Vec<&str> = groups
+                .iter()
+                .map(String::as_str)
+                .filter(|group| of_family(&format!("{group}.weekly"), family))
+                .collect();
+            let wanted = if model.starts_with("claude-") {
+                "claude_and_gpt_models"
+            } else {
+                "gemini_models"
+            };
+            assert_eq!(of, [wanted], "{model}");
+        }
+    }
+
+    #[test]
     fn an_agy_hold_follows_the_models_group() {
         let plan = gemini_five_hour_spent();
         assert_eq!(
