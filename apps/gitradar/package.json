@@ -28,7 +28,7 @@
     "url": "git+https://github.com/JefeLabs/helmsmith.git",
     "directory": "apps/gitradar"
   },
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "engines": {
     "bun": ">=1.3"
   },

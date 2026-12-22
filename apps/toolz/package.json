@@ -56,5 +56,5 @@
     "url": "git+https://github.com/JefeLabs/helmsmith.git",
     "directory": "apps/toolz"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }

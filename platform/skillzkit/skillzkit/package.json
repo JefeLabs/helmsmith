@@ -66,5 +66,5 @@
     "url": "git+https://github.com/JefeLabs/helmsmith.git",
     "directory": "platform/skillzkit/skillzkit"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }

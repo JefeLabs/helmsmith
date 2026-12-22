@@ -32,5 +32,5 @@
     "url": "git+https://github.com/JefeLabs/helmsmith.git",
     "directory": "platform/skillzkit/skillzkit-types-lib"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }

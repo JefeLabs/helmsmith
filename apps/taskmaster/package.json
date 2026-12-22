@@ -34,7 +34,7 @@
     "complexity",
     "scoring"
   ],
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "dependencies": {
     "@helmsmith/agent-auth": "workspace:*",
     "@helmsmith/cli-kit": "workspace:*",

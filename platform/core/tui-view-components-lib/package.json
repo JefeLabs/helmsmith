@@ -50,5 +50,5 @@
     "url": "git+https://github.com/JefeLabs/helmsmith.git",
     "directory": "platform/core/tui-view-components-lib"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }

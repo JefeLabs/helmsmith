@@ -69,5 +69,5 @@
     "url": "git+https://github.com/JefeLabs/helmsmith.git",
     "directory": "apps/mech-pencil"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }
