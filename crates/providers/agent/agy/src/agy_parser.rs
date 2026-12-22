@@ -163,7 +163,13 @@ impl AgyLines {
                     events.push(HarnessEvent::Refusal(refusal));
                 }
                 let first = error.lines().next().unwrap_or_default();
-                let text = (!first.is_empty()).then(|| cut(first));
+                let text = if let Some(model) = unknown_model_of(first) {
+                    // The daemon's option, not agy failing: not counted.
+                    events.push(HarnessEvent::OptionRefused);
+                    Some(unknown_model_text(model))
+                } else {
+                    (!first.is_empty()).then(|| cut(first))
+                };
                 events.push(completed(true, text));
             }
         }
@@ -214,6 +220,44 @@ impl RunParser for AgyLines {
 
 /// What an unreadable line is logged as.
 const NOT_AN_OBJECT: &str = "not a JSON object";
+
+/// The words of agy's refusal of a model it does not know, before any turn:
+/// `invalid model selection (...): model <id> is not recognized as a known
+/// model or custom model in settings`.
+const UNKNOWN_MODEL: &str = " is not recognized as a known model";
+
+/// The longest model name an unknown model's sentence holds: the longest a
+/// model name may be.
+const MODEL_MAX_CHARS: usize = 100;
+
+/// The model of agy's refusal of a model it does not know, in the first line
+/// of its error: `Some("")` when that model cannot be read, `None` for
+/// another error.
+fn unknown_model_of(first: &str) -> Option<&str> {
+    let (head, _) = first.split_once(UNKNOWN_MODEL)?;
+    Some(
+        head.rsplit_once("model ")
+            .map(|(_, model)| model)
+            .filter(|model| !model.is_empty() && !model.contains(char::is_whitespace))
+            .unwrap_or_default(),
+    )
+}
+
+/// The daemon's sentence for agy's refusal of `model` (empty when it could
+/// not be read), cut to [`MODEL_MAX_CHARS`].
+fn unknown_model_text(model: &str) -> String {
+    let named = if model.is_empty() {
+        "the agent's model".to_owned()
+    } else {
+        let mut chars = model.chars();
+        let mut head: String = chars.by_ref().take(MODEL_MAX_CHARS).collect();
+        if chars.next().is_some() {
+            head.push(CUT);
+        }
+        format!("the model {head}")
+    };
+    format!("agy does not know {named}. Choose another model for this agent, or for agy in Agent defaults.")
+}
 
 /// agy's own refusal of its sign-in in an error's text: `API key not valid`
 /// (a key it refused) is `AuthenticationFailed`, `authentication required`
@@ -523,6 +567,71 @@ mod tests {
             }) => text.clone(),
             other => panic!("not an error completion: {other:?}"),
         }
+    }
+
+    /// agy's refusal of `model`, before any turn, as agy 1.6.1 prints it:
+    /// no conversation, its words, then its list of models.
+    fn unknown_model_line(model: &str) -> String {
+        let error = format!(
+            "invalid model selection (--model \"{model}\" --effort \"\"): model {model} is not \
+             recognized as a known model or custom model in settings\nAvailable models:\n  \
+             Gemini Carbon (Medium)"
+        );
+        json!({"event":"result","result":{"conversation_id":"","status":"ERROR",
+            "response":"","error":error,"num_turns":0,"finished_reason":"error"}})
+        .to_string()
+    }
+
+    #[test]
+    fn an_unknown_model_is_a_refused_option_with_the_daemons_sentence() {
+        let got = AgyLines::turn()
+            .line(&unknown_model_line("gemini-3.8-flash-low"))
+            .unwrap_or_else(|e| panic!("the line was not read: {e}"));
+        assert_eq!(
+            got,
+            [
+                usage(0, 0, 0),
+                HarnessEvent::OptionRefused,
+                HarnessEvent::TurnCompleted {
+                    session_id: String::new(),
+                    is_error: true,
+                    result_text: Some(
+                        "agy does not know the model gemini-3.8-flash-low. Choose another \
+                         model for this agent, or for agy in Agent defaults."
+                            .into()
+                    ),
+                },
+            ]
+        );
+        // No refusal of the sign-in is read in it.
+        assert!(!got.iter().any(|e| matches!(e, HarnessEvent::Refusal(_))));
+    }
+
+    #[test]
+    fn an_unknown_models_name_is_kept_to_100_characters() {
+        assert_eq!(
+            unknown_model_of("model x is not recognized as a known model"),
+            Some("x")
+        );
+        assert_eq!(
+            unknown_model_of(" is not recognized as a known model"),
+            Some("")
+        );
+        assert_eq!(unknown_model_of("API key not valid"), None);
+        assert_eq!(
+            unknown_model_text(""),
+            "agy does not know the agent's model. Choose another model for this agent, or \
+             for agy in Agent defaults."
+        );
+        let long = "m".repeat(150);
+        let text = unknown_model_text(&long);
+        assert!(
+            text.starts_with(&format!(
+                "agy does not know the model {}…. ",
+                "m".repeat(100)
+            )),
+            "{text}"
+        );
     }
 
     #[test]

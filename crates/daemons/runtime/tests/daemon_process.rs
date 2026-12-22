@@ -2918,6 +2918,117 @@ async fn an_agy_agents_own_model_reaches_agy() {
     }
 }
 
+/// A model agy does not know: one agy 1.6.1 dropped.
+#[cfg(unix)]
+const UNKNOWN_AGY_MODEL: &str = "gemini-3.8-flash-low";
+
+/// What an agent's chat says when agy refuses [`UNKNOWN_AGY_MODEL`].
+#[cfg(unix)]
+const UNKNOWN_AGY_MODEL_TEXT: &str = "Agent process failed: agy does not know the model gemini-3.8-flash-low. Choose another model for this agent, or for agy in Agent defaults.";
+
+/// An agy stand-in that refuses [`UNKNOWN_AGY_MODEL`] as agy does, before
+/// any turn, and answers any other model with a hello.
+#[cfg(unix)]
+fn agy_refusing_the_unknown_model(dir: &Path) -> PathBuf {
+    let refuses = [("FAKE_AGY_REFUSE_MODEL", UNKNOWN_AGY_MODEL)];
+    agy_stand_in(dir, "agy_stream_hello.jsonl", &refuses)
+}
+
+/// The last message of agent `id`'s chat.
+#[cfg(unix)]
+async fn last_chat_text(client: &helmsmith_client::Client, id: AgentId) -> String {
+    let chat = client
+        .messages(id, 0)
+        .await
+        .unwrap_or_else(|e| panic!("the chat could not be read: {e}"));
+    chat.last().map(|m| m.text.clone()).unwrap_or_default()
+}
+
+/// An agy agent whose own model agy does not know ends its turn at once, its
+/// chat saying which model and where to choose another; agy is not held, and
+/// the next turn, on agy's default, runs.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agy_agents_own_model_agy_does_not_know_fails_its_turn_and_says_so() {
+    use helmsmith_protocol::agent::AgentPatch;
+    let tmp = tempfile::tempdir().unwrap();
+    let agy = agy_refusing_the_unknown_model(tmp.path());
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    let patch = |model: Option<&str>| AgentPatch {
+        model: Some(model.map(str::to_owned)),
+        ..AgentPatch::default()
+    };
+    client
+        .patch_agent(agent.id, &patch(Some(UNKNOWN_AGY_MODEL)))
+        .await
+        .unwrap_or_else(|e| panic!("PATCH: {e}; log:\n{}", daemon.log_text()));
+    for _ in 0..2 {
+        send_turn(&client, &daemon, agent.id, "hi").await;
+        assert_eq!(
+            last_chat_text(&client, agent.id).await,
+            UNKNOWN_AGY_MODEL_TEXT,
+            "log:\n{}",
+            daemon.log_text()
+        );
+    }
+    until_agys_hold(&client, &daemon, None).await;
+
+    client
+        .patch_agent(agent.id, &patch(None))
+        .await
+        .unwrap_or_else(|e| panic!("PATCH: {e}; log:\n{}", daemon.log_text()));
+    let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+    assert_eq!(
+        agys_last_value_of(tmp.path(), "--model"),
+        Some(agy_default_model())
+    );
+}
+
+/// A model agy does not know, stored as agy's model in Agent defaults, fails
+/// each turn of an agent that has none of its own with the same sentence,
+/// and holds nothing of agy, however many turns it fails: it is the daemon's
+/// option, not agy failing. Once another is chosen, the next turn runs.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unknown_agy_model_in_agent_defaults_never_holds_agy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let agy = agy_refusing_the_unknown_model(tmp.path());
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    let set_model = |model: Option<&str>| {
+        let client = client.clone();
+        let model = model.map(str::to_owned);
+        async move {
+            let mut defaults = client
+                .agent_defaults()
+                .await
+                .unwrap_or_else(|e| panic!("the defaults could not be read: {e}"));
+            defaults.programs.agy.model = model;
+            client
+                .set_agent_defaults(defaults)
+                .await
+                .unwrap_or_else(|e| panic!("the defaults could not be kept: {e}"));
+        }
+    };
+    set_model(Some(UNKNOWN_AGY_MODEL)).await;
+    for _ in 0..3 {
+        send_turn(&client, &daemon, agent.id, "hi").await;
+        assert_eq!(
+            last_chat_text(&client, agent.id).await,
+            UNKNOWN_AGY_MODEL_TEXT,
+            "log:\n{}",
+            daemon.log_text()
+        );
+    }
+    until_agys_hold(&client, &daemon, None).await;
+
+    set_model(Some("gemini-4-carbon-low")).await;
+    let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn agys_refused_key_holds_agy_at_once() {
