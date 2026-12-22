@@ -101,15 +101,12 @@ fn tab_host(cx: &mut gpui_kit::App) -> Box<dyn CenterTabHost> {
     Box::new(PlaceholderHost)
 }
 
-/// The repository's built pages, which a debug build outside a bundle uses.
+/// The repository's built pages, which a debug build outside a bundle uses: `web/dist` of
+/// the folder it is run from, as `cargo run` at the repository's root runs it.
 #[cfg(debug_assertions)]
 fn repository_dist() -> PathBuf {
-    // This crate is `crates/clients/desktop/app`: the repository is four folders up.
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .ancestors()
-        .nth(4)
-        .unwrap_or(manifest)
+    std::env::current_dir()
+        .unwrap_or_default()
         .join("web")
         .join("dist")
 }
