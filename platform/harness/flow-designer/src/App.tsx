@@ -2,6 +2,7 @@ import type { Catalog, FlowDef, Edge as SpecEdge, TaskStep } from '@helmsmith/fl
 import { validateUnifiedCatalog } from '@helmsmith/flow-spec';
 import type { Connection } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type AgentProgram, DEFAULT_ADAPTER, type SkillPack } from './agent-model.ts';
 import {
   loadServerCatalog,
   loadServerLayout,
@@ -13,6 +14,7 @@ import { BottomPanel } from './components/BottomPanel.tsx';
 import { Canvas } from './components/Canvas.tsx';
 import { PropertyPanel } from './components/PropertyPanel.tsx';
 import { SubflowPreview } from './components/SubflowPreview.tsx';
+import { renamedStep, renameProblem, withoutElements } from './edit-model.ts';
 import type { DesignerEdge, DesignerNode } from './graph-model.ts';
 import { flowToGraph, graphToFlow, newStep } from './graph-model.ts';
 import { emptyHistory, type History, recorded, redone, undone } from './history.ts';
@@ -43,15 +45,16 @@ export interface FlowDesignerProps {
   onCatalogChange?: (catalog: Catalog) => void;
   /** Base URL for the harness/controlplane /v1/catalog wire shape.
    *  Default '/harness' (the dev/npx proxy path). Pass null to hide
-   *  the server ⇩/⇧ buttons entirely (file-only embedding). */
+   *  the load from / save to server buttons entirely (file-only embedding). */
   serverBase?: string | null;
   /** Theming overrides: --flow-* custom properties (see styles.css /
    *  README for the contract) set inline on the component root. Plain
    *  CSS (`.my-theme .flow-designer { --flow-accent: … }`) reaches the
    *  same properties without this prop. */
   theme?: Readonly<Record<string, string>>;
-  /** Toolbar wordmark. Defaults to the Helmsmith wordmark for the
-   *  standalone app; pass null to render no brand at all (embeds). */
+  /** Title bar wordmark. Defaults to the Helmsmith wordmark for the
+   *  standalone app; pass null to render no brand at all (embeds); with
+   *  `singleFlow` the title bar then goes too. */
   brand?: React.ReactNode | null;
   /** One flow, kept by the host: no flows list, no import or export, no
    *  server buttons, no way into a subflow. The catalog holds that flow. */
@@ -62,6 +65,14 @@ export interface FlowDesignerProps {
   /** Told the positions, by flow id, each time a flow's arrangement
    *  changes; never for the arrangement a flow opened with. */
   onLayoutChange?: (layouts: LayoutMap) => void;
+  /** The programs an agent step may run on. The agent form then offers
+   *  these, and a new agent step takes the first. Without it the program
+   *  is typed, and a new agent step takes 'claude-sdk'. */
+  agentPrograms?: readonly AgentProgram[];
+  /** The skill packs an agent step may name, written to the agent's
+   *  `config.skillPacks`. Pass them only when what runs the flow reads
+   *  that key; without them the form does not offer packs. */
+  skillPacks?: readonly SkillPack[];
 }
 
 type LayoutStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -89,6 +100,8 @@ export function FlowDesigner({
   singleFlow = false,
   initialLayouts,
   onLayoutChange,
+  agentPrograms,
+  skillPacks,
 }: FlowDesignerProps = {}) {
   // The host's latest callback, so the storage chosen at mount never
   // calls a stale one.
@@ -221,6 +234,7 @@ export function FlowDesigner({
       const step = newStep(
         kind,
         nodes.map((n) => n.data.step),
+        agentPrograms?.[0]?.adapter ?? DEFAULT_ADAPTER,
       );
       recordPoint();
       const maxX = nodes.reduce((m, n) => Math.max(m, n.position.x), 0);
@@ -233,7 +247,7 @@ export function FlowDesigner({
       commitGraph([...nodes, node], edges);
       setSelection({ type: 'node', id: step.id });
     },
-    [nodes, edges, commitGraph, recordPoint],
+    [nodes, edges, commitGraph, recordPoint, agentPrograms],
   );
 
   const onConnect = useCallback(
@@ -268,19 +282,14 @@ export function FlowDesigner({
   );
 
   const renameStep = useCallback(
-    (id: string, nextId: string) => {
+    (id: string, nextId: string): string | null => {
+      const problem = renameProblem({ nodes, edges }, id, nextId);
+      if (problem) return problem;
       recordPoint();
-      commitGraph(
-        nodes.map((n) =>
-          n.id === id ? { ...n, id: nextId, data: { step: { ...n.data.step, id: nextId } } } : n,
-        ),
-        edges.map((e) => ({
-          ...e,
-          source: e.source === id ? nextId : e.source,
-          target: e.target === id ? nextId : e.target,
-        })),
-      );
+      const next = renamedStep({ nodes, edges }, id, nextId);
+      commitGraph(next.nodes, next.edges);
       setSelection({ type: 'node', id: nextId });
+      return null;
     },
     [nodes, edges, commitGraph, recordPoint],
   );
@@ -298,22 +307,24 @@ export function FlowDesigner({
     [nodes, edges, commitGraph, recordPoint],
   );
 
+  /** The one way anything leaves the graph: one undo entry, and never a
+   *  connection to a step that is gone. */
+  const deleteElements = useCallback(
+    (nodeIds: readonly string[], edgeIds: readonly string[]) => {
+      if (nodeIds.length === 0 && edgeIds.length === 0) return;
+      recordPoint();
+      const next = withoutElements({ nodes, edges }, new Set(nodeIds), new Set(edgeIds));
+      commitGraph(next.nodes, next.edges);
+      setSelection(null);
+    },
+    [nodes, edges, commitGraph, recordPoint],
+  );
+
   const deleteSelection = useCallback(() => {
     if (!selection) return;
-    recordPoint();
-    if (selection.type === 'node') {
-      commitGraph(
-        nodes.filter((n) => n.id !== selection.id),
-        edges.filter((e) => e.source !== selection.id && e.target !== selection.id),
-      );
-    } else {
-      commitGraph(
-        nodes,
-        edges.filter((e) => e.id !== selection.id),
-      );
-    }
-    setSelection(null);
-  }, [selection, nodes, edges, commitGraph, recordPoint]);
+    if (selection.type === 'node') deleteElements([selection.id], []);
+    else deleteElements([], [selection.id]);
+  }, [selection, deleteElements]);
 
   const relayout = useCallback(() => {
     if (!currentFlow) return;
@@ -476,95 +487,110 @@ export function FlowDesigner({
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again only for another flow
   const subflowLayouts = useMemo(() => readLayouts(storage), [selectedSubflow?.flow, storage]);
 
+  const showBar = brand !== null || !singleFlow;
+
   return (
     <div
       className="flow-designer grid h-full"
-      style={{ gridTemplateRows: '52px minmax(0,1fr) 220px', ...theme } as React.CSSProperties}
+      style={
+        {
+          gridTemplateRows: `${showBar ? '44px ' : ''}minmax(0,1fr) 220px`,
+          ...theme,
+        } as React.CSSProperties
+      }
     >
-      {/* ── Toolbar ── */}
-      <header
-        className="panel flex items-center gap-4 border-x-0 border-t-0 px-4"
-        style={{ background: 'var(--flow-app-bg)' }}
-      >
-        {brand !== null && (
-          <span className="font-display text-lg" style={{ color: 'var(--flow-accent)' }}>
-            {brand}
-          </span>
-        )}
-        <span className="panel-title">flow designer</span>
-        <span className="status-lamp" style={{ background: lampColor }} title="catalog status" />
-        <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            className="btn"
-            onClick={undoAction}
-            disabled={history.past.length === 0}
-            style={history.past.length === 0 ? { opacity: 0.35, cursor: 'default' } : undefined}
-            title="undo (⌘Z)"
-          >
-            ↶
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={redoAction}
-            disabled={history.future.length === 0}
-            style={history.future.length === 0 ? { opacity: 0.35, cursor: 'default' } : undefined}
-            title="redo (⌘⇧Z)"
-          >
-            ↷
-          </button>
+      {/* ── Title bar: nothing to act on, so an embed without a brand has none ── */}
+      {showBar && (
+        <header
+          className="panel flex items-center gap-4 border-x-0 border-t-0 px-4"
+          style={{ background: 'var(--flow-app-bg)' }}
+        >
+          {brand !== null && (
+            <span className="font-display text-lg" style={{ color: 'var(--flow-accent)' }}>
+              {brand}
+            </span>
+          )}
+          <span className="panel-title">flow designer</span>
+          <span className="status-lamp" style={{ background: lampColor }} title="catalog status" />
           {serverStatus && (
             <span
-              className="font-mono text-[11px]"
+              className="ml-auto truncate font-mono text-[11px]"
               style={{ color: serverStatus.ok ? 'var(--flow-text-dim)' : 'var(--flow-error)' }}
               title={serverStatus.text}
             >
-              {serverStatus.text.length > 60
-                ? `${serverStatus.text.slice(0, 59)}…`
-                : serverStatus.text}
+              {serverStatus.text}
             </span>
           )}
-          {serverBase !== null && !singleFlow && (
-            <>
-              <button type="button" className="btn" onClick={serverLoad}>
-                server ⇩
-              </button>
-              <button type="button" className="btn" onClick={serverSave}>
-                server ⇧
-              </button>
-            </>
-          )}
-          <button type="button" className="btn" onClick={relayout}>
-            relayout
-          </button>
-          {!singleFlow && (
-            <>
-              <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
-                import
-              </button>
-              <button type="button" className="btn primary" onClick={exportCatalog}>
-                export flows.json
-              </button>
-              <input
-                ref={fileInput}
-                type="file"
-                accept="application/json"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) importCatalog(f);
-                  e.target.value = '';
-                }}
-              />
-            </>
-          )}
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* ── Main ── */}
       <div className="grid min-h-0" style={{ gridTemplateColumns: '216px minmax(0,1fr) 340px' }}>
         <aside className="panel flex min-h-0 flex-col border-y-0 border-l-0">
+          <div
+            className="flex flex-wrap gap-1.5 border-b px-3 py-2"
+            style={{ borderColor: 'var(--flow-border-soft)' }}
+          >
+            <button
+              type="button"
+              className="btn"
+              onClick={undoAction}
+              disabled={history.past.length === 0}
+              aria-label="undo"
+              title="undo (⌘Z)"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={redoAction}
+              disabled={history.future.length === 0}
+              aria-label="redo"
+              title="redo (⌘⇧Z)"
+            >
+              ↷
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={relayout}
+              title="arrange the steps left to right"
+            >
+              tidy up
+            </button>
+            {!singleFlow && (
+              <>
+                <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
+                  import
+                </button>
+                <button type="button" className="btn primary" onClick={exportCatalog}>
+                  export flows.json
+                </button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) importCatalog(f);
+                    e.target.value = '';
+                  }}
+                />
+              </>
+            )}
+            {serverBase !== null && !singleFlow && (
+              <>
+                <button type="button" className="btn" onClick={serverLoad}>
+                  load from server
+                </button>
+                <button type="button" className="btn" onClick={serverSave}>
+                  save to server
+                </button>
+              </>
+            )}
+          </div>
           {!singleFlow && (
             <div className="border-b px-3 py-2" style={{ borderColor: 'var(--flow-border-soft)' }}>
               <div className="mb-1 flex items-center justify-between">
@@ -607,10 +633,12 @@ export function FlowDesigner({
           <Canvas
             nodes={nodes}
             edges={edges}
-            onGraphChange={commitGraph}
+            onNodes={setNodes}
+            onEdges={setEdges}
             onSelect={setSelection}
             onConnect={onConnect}
             onRecordPoint={recordPoint}
+            onDelete={deleteElements}
           />
           {selectedSubflow && (
             <SubflowPreview
@@ -632,6 +660,8 @@ export function FlowDesigner({
             onRenameStep={renameStep}
             onUpdateEdge={updateEdge}
             onDeleteSelection={deleteSelection}
+            agentPrograms={agentPrograms}
+            skillPacks={skillPacks}
           />
         </aside>
       </div>

@@ -6,8 +6,11 @@ import type {
   TransformConfig,
   TriggerConfig,
 } from '@helmsmith/flow-spec';
+import { useState } from 'react';
+import type { AgentProgram, SkillPack } from '../agent-model.ts';
 import type { DesignerEdge, DesignerNode } from '../graph-model.ts';
 import { kindColor } from '../kinds.ts';
+import { AgentField } from './AgentField.tsx';
 import { AssertionsField, ExpressionField } from './ExpressionField.tsx';
 import { InputMappingField } from './InputMappingField.tsx';
 import { JsonField } from './JsonField.tsx';
@@ -30,14 +33,21 @@ export function PropertyPanel({
   onRenameStep,
   onUpdateEdge,
   onDeleteSelection,
+  agentPrograms,
+  skillPacks,
 }: {
   selection: { type: 'node' | 'edge'; id: string } | null;
   nodes: DesignerNode[];
   edges: DesignerEdge[];
   onUpdateStep: (id: string, step: TaskStep) => void;
-  onRenameStep: (id: string, nextId: string) => void;
+  /** Renames the step, or says why it cannot. */
+  onRenameStep: (id: string, nextId: string) => string | null;
   onUpdateEdge: (id: string, edge: SpecEdge) => void;
   onDeleteSelection: () => void;
+  /** The programs an agent step may run on, when the host names them. */
+  agentPrograms?: readonly AgentProgram[];
+  /** The skill packs an agent step may name, when the host offers some. */
+  skillPacks?: readonly SkillPack[];
 }) {
   if (!selection) {
     return (
@@ -65,18 +75,11 @@ export function PropertyPanel({
             delete
           </button>
         </div>
-        <div className="mb-3">
-          <span className="field-label">id</span>
-          <input
-            className="input mt-1"
-            defaultValue={step.id}
-            key={step.id}
-            onBlur={(e) => {
-              const next = e.target.value.trim();
-              if (next && next !== step.id) onRenameStep(step.id, next);
-            }}
-          />
-        </div>
+        <IdField
+          key={`id:${step.id}`}
+          id={step.id}
+          onRename={(next) => onRenameStep(step.id, next)}
+        />
         {step.kind === 'trigger' ? (
           <TriggerConfigField
             value={step.config as TriggerConfig}
@@ -104,6 +107,14 @@ export function PropertyPanel({
               />
             </div>
           </>
+        ) : step.kind === 'agent' ? (
+          <AgentField
+            key={`agent:${step.id}`}
+            config={step.config}
+            programs={agentPrograms}
+            skillPacks={skillPacks}
+            onApply={(config) => onUpdateStep(step.id, { ...step, config })}
+          />
         ) : (
           <JsonField
             label="config"
@@ -281,6 +292,39 @@ export function PropertyPanel({
             }
           />
         </>
+      )}
+    </div>
+  );
+}
+
+/** The step's id. One that cannot be taken goes back to the id in use,
+ *  and the reason stays until the next edit. */
+function IdField({ id, onRename }: { id: string; onRename: (next: string) => string | null }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <div className="mb-3">
+      <label>
+        <span className="field-label">id</span>
+        <input
+          className="input mt-1"
+          defaultValue={id}
+          spellCheck={false}
+          onChange={() => setProblem(null)}
+          onBlur={(e) => {
+            const next = e.target.value.trim();
+            const refused = next && next !== id ? onRename(next) : null;
+            if (refused || next === '') e.target.value = id;
+            if (refused) setProblem(refused);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+        />
+      </label>
+      {problem && (
+        <p className="field-problem" role="alert">
+          {problem}
+        </p>
       )}
     </div>
   );
