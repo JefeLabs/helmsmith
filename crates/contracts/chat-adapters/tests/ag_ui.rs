@@ -472,14 +472,28 @@ fn a_call_s_result_says_its_status_in_its_metadata() {
 }
 
 #[test]
-fn a_folded_call_has_empty_arguments() {
-    let events = golden_events(GOLDENS[0]);
-    let args = events
-        .iter()
-        .find(|e| e["type"] == "TOOL_CALL_ARGS")
-        .expect("the call's arguments");
-    assert_eq!(args["delta"], "{}");
-    assert_eq!(args["metadata"]["helmsmith"]["more"], true);
+fn a_call_with_no_input_has_empty_arguments_and_its_own_fold() {
+    // A call with no input has `{}`; `more` is its part's own fold, so a
+    // call that simply has no input does not claim one.
+    let arguments = |folded: bool| -> Value {
+        let mut part = call("completed", false, "ok");
+        part["_meta"]["more"] = json!(folded);
+        let frames = [
+            turn_started("u1"),
+            tool_row("m1", 2, 0, &part),
+            ended("u1", TurnOutcome::Completed, None),
+        ];
+        let got = encode(&mut AgUi::new(THREAD, RUN), &frames);
+        events(&got)
+            .into_iter()
+            .find(|e| e["type"] == "TOOL_CALL_ARGS")
+            .expect("the call's arguments")
+    };
+    for folded in [true, false] {
+        let args = arguments(folded);
+        assert_eq!(args["delta"], "{}");
+        assert_eq!(args["metadata"]["helmsmith"]["more"], json!(folded));
+    }
 }
 
 #[test]

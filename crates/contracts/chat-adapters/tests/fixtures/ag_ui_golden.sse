@@ -24,7 +24,7 @@ data: {"activityType":"helmsmith.tool_call","content":{"open":false,"part":{"_me
 
 data: {"parentMessageId":"m3:call","toolCallId":"m3","toolCallName":"Bash","type":"TOOL_CALL_START"}
 
-data: {"delta":"{}","metadata":{"helmsmith":{"more":true,"status":"completed"}},"toolCallId":"m3","type":"TOOL_CALL_ARGS"}
+data: {"delta":"{}","metadata":{"helmsmith":{"more":false,"status":"completed"}},"toolCallId":"m3","type":"TOOL_CALL_ARGS"}
 
 data: {"toolCallId":"m3","type":"TOOL_CALL_END"}
 

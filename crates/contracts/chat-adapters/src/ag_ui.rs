@@ -208,8 +208,8 @@ impl AgUi {
 
     /// A tool call's revision: its Activity, then the standard call once
     /// its status is past `pending` (its input as the arguments, or `{}`
-    /// with `more` when the folded part holds none), and its result once it
-    /// has completed or failed.
+    /// when the part holds none, with `more` its part's own fold), and its
+    /// result once it has completed or failed.
     fn call_row(&mut self, row: &RowView<'_>, out: &mut Vec<String>) {
         push(out, activity(row, PartKind::ToolCall));
         let Some(part) = row.part else {
@@ -224,10 +224,11 @@ impl AgUi {
                 json!({"type": "TOOL_CALL_START", "toolCallId": id, "toolCallName": name,
                        "parentMessageId": format!("{id}:call")}),
             );
-            let (arguments, more) = match part.get("rawInput") {
-                Some(input) if !input.is_null() => (input.to_string(), false),
-                Some(_) | None => ("{}".to_owned(), true),
+            let arguments = match part.get("rawInput") {
+                Some(input) if !input.is_null() => input.to_string(),
+                Some(_) | None => "{}".to_owned(),
             };
+            let more = part["_meta"]["more"].as_bool().unwrap_or(false);
             let mut args = json!({"type": "TOOL_CALL_ARGS", "toolCallId": id, "delta": arguments});
             set_metadata(&mut args, json!({"status": status, "more": more}));
             push(out, args);
