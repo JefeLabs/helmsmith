@@ -87,6 +87,14 @@ const COMMAND_STATUS: &str = ".status()";
 /// build of the daemon turns on, as `cargo tree` resolves them (`cargo metadata` would add
 /// what the tests' features turn on).
 fn linked_crates(root: &Path) -> Vec<String> {
+    linked_packages(root)
+        .into_iter()
+        .map(|(_, folder)| folder)
+        .collect()
+}
+
+/// [`linked_crates`], each with its package's name.
+fn linked_packages(root: &Path) -> Vec<(String, String)> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let out = std::process::Command::new(cargo)
         .args(["tree", "-p", "helmsmith-runtime", "--edges", "normal"])
@@ -96,9 +104,10 @@ fn linked_crates(root: &Path) -> Vec<String> {
         .unwrap_or_else(|e| panic!("cargo tree did not start: {e}"));
     assert!(out.status.success(), "cargo tree failed");
     let root = format!("{}/", root.to_string_lossy().replace('\\', "/"));
-    let mut crates: Vec<String> = String::from_utf8_lossy(&out.stdout)
+    let mut crates: Vec<(String, String)> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
+            let name = line.split(' ').next()?.to_owned();
             // `name v0.1.0 (/path/to/crate)` for a crate of a path; `(*)` marks one seen.
             let folder = line
                 .split_once(" (")?
@@ -107,7 +116,7 @@ fn linked_crates(root: &Path) -> Vec<String> {
                 .next()?
                 .replace('\\', "/");
             let rel = folder.strip_prefix(&root)?;
-            Some(format!("{rel}/"))
+            Some((name, format!("{rel}/")))
         })
         .collect();
     crates.sort();
@@ -476,27 +485,26 @@ fn the_guard_finds_every_start_and_skips_what_is_not_code() {
     assert!(!is_source("crates/kernel/tests/home_entries.rs"));
 }
 
-/// The crates read are the daemon's, as cargo links it, and none of the app's.
+/// The crates read are the daemon's, as cargo links it, and none of the app's. They are named
+/// by their packages: another crate's folder named here would be a read of it.
 #[test]
 fn the_crates_read_are_those_the_daemon_links() {
-    let crates = linked_crates(helmsmith_test_support::repo_root());
-    for linked in [
-        "crates/daemons/runtime/",
-        "crates/kernel/",
-        "crates/features/terminals/service/",
-        "crates/providers/isolation/strands-box/",
+    let linked = linked_packages(helmsmith_test_support::repo_root());
+    let is_read = |name: &str| linked.iter().any(|(read, _)| read == name);
+    for name in [
+        "helmsmith-runtime",
+        "helmsmith-kernel",
+        "helmsmith-terminals-service",
+        "helmsmith-isolation-strands-box",
     ] {
-        assert!(crates.iter().any(|c| c == linked), "{linked} is not read");
+        assert!(is_read(name), "{name} is not read");
     }
-    for not_linked in [
-        "crates/client/",
-        "crates/clients/desktop/app/",
-        "tools/test-support/",
+    for name in [
+        "helmsmith-client",
+        "helmsmith-desktop-app",
+        "helmsmith-test-support",
     ] {
-        assert!(
-            !crates.iter().any(|c| c == not_linked),
-            "{not_linked} is read"
-        );
+        assert!(!is_read(name), "{name} is read");
     }
 }
 
