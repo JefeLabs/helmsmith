@@ -101,6 +101,8 @@ struct FeedInner {
     ticks: HashMap<String, u64>,
     /// Rows: the keys each view's window holds, which are never forgotten.
     held: HashMap<ViewId, HashSet<String>>,
+    /// Whether its source has given it a whole state yet.
+    replaced: bool,
 }
 
 impl Feed {
@@ -114,6 +116,7 @@ impl Feed {
                 recency: BTreeMap::new(),
                 ticks: HashMap::new(),
                 held: HashMap::new(),
+                replaced: false,
             }),
             tx,
             points_kept,
@@ -135,6 +138,10 @@ impl Feed {
 
     pub(crate) fn seq(&self) -> u64 {
         self.lock().seq
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.lock().replaced
     }
 
     pub(crate) fn with_rows<R>(
@@ -229,6 +236,7 @@ impl FeedSender {
     /// raised, then `Replaced` broadcast with it.
     pub fn replace(&self, state: FeedState) {
         let mut inner = self.feed.lock();
+        inner.replaced = true;
         inner.recency.clear();
         inner.ticks.clear();
         inner.state = match state {

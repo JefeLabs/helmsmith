@@ -57,6 +57,14 @@ impl Registry {
         self.sources.iter().map(|(decl, _)| decl.clone()).collect()
     }
 
+    /// The declaration of the source `id`.
+    pub fn declaration(&self, id: &str) -> Option<SourceDecl> {
+        self.sources
+            .iter()
+            .find(|(decl, _)| decl.id == id)
+            .map(|(decl, _)| decl.clone())
+    }
+
     fn running(&self) -> MutexGuard<'_, HashMap<String, Running>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -203,6 +211,12 @@ impl FeedHandle {
     /// The number of the feed's last update.
     pub fn seq(&self) -> u64 {
         self.feed.seq()
+    }
+
+    /// Whether the source has given its feed a whole state yet: a reset
+    /// taken before then would be empty, and followed by another.
+    pub fn is_ready(&self) -> bool {
+        self.feed.is_ready()
     }
 
     /// Rows only: runs `f` on the rows and the number of the last update,

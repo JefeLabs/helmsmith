@@ -98,6 +98,11 @@ impl View {
         &self.query
     }
 
+    /// Whether its feed has had a whole state from its source yet.
+    pub fn is_ready(&self) -> bool {
+        self.feed.is_ready()
+    }
+
     /// Adds `sub`, which starts marked "needs reset".
     pub fn add(&self, sub: u32) {
         let mut pending = Pending::new(self.query.window());

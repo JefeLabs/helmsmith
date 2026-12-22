@@ -22,6 +22,8 @@ helmsmith-kernel.workspace = true
 helmsmith-live-window.workspace = true
 helmsmith-protocol.workspace = true
 async-trait.workspace = true
+axum.workspace = true
+futures.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -30,4 +32,8 @@ tracing.workspace = true
 [dev-dependencies]
 # The crate's own test hooks, so its tests run.
 helmsmith-live-service = { workspace = true, features = ["test-util"] }
+# A raw socket with a small receive buffer, and a WebSocket client, for the
+# tests over real TCP.
+socket2.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite.workspace = true

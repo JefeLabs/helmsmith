@@ -92,13 +92,14 @@ const WIRE_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/wire_golden
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
-const ROUTE_PLACES: [&str; 12] = [
+const ROUTE_PLACES: [&str; 13] = [
     "crates/daemons/runtime/src/api",
     "crates/features/agents/service/src/routes",
     "crates/features/feedback/service/src/routes",
     "crates/features/flows/service/src/routes",
     "crates/features/intents/service/src/routes",
     "crates/features/isolation/service/src/routes",
+    "crates/features/live/service/src/routes",
     "crates/features/monitors/service/src/routes",
     "crates/features/operations/service/src/routes",
     "crates/features/plugins/service/src/routes",
@@ -1068,13 +1069,14 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 13] = [
+    const ROUTE_CODE: [&str; 14] = [
         "crates/daemons/runtime/src/api",
         "crates/features/agents/service/src/routes",
         "crates/features/feedback/service/src/routes",
         "crates/features/flows/service/src/routes",
         "crates/features/intents/service/src/routes",
         "crates/features/isolation/service/src/routes",
+        "crates/features/live/service/src/routes",
         "crates/features/monitors/service/src/routes",
         "crates/features/operations/service/src/routes",
         "crates/features/plugins/service/src/routes",

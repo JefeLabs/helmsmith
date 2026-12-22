@@ -4,13 +4,18 @@
 
 pub mod feeds;
 pub mod query;
+pub mod routes;
+pub mod service;
+pub mod socket;
 pub mod source;
 #[cfg(feature = "test-util")]
 pub mod testing;
 pub mod view;
 
 pub use feeds::{FeedHandle, Registry, FEED_LINGER, FEED_UPDATES, MAX_TRACKED_KEYS};
+pub use helmsmith_protocol::live::LiveCode;
 pub use query::{check, Query};
+pub use service::{LiveService, SocketSlot};
 pub use source::{Entry, FeedSender, FeedState, FeedUpdate, Numbered, Point, Source, ViewId};
 pub use view::{StateSink, View};
 
