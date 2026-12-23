@@ -107,6 +107,20 @@ fn kind_labels_and_choices() {
                 "alt-m",
                 "⌥M"
             ),
+            (
+                IntentKind::Design,
+                "Design",
+                "a design document",
+                "alt-d",
+                "⌥D"
+            ),
+            (
+                IntentKind::Plan,
+                "Plan",
+                "a step-by-step plan",
+                "alt-p",
+                "⌥P"
+            ),
         ]
     );
     assert!(KIND_CHOICES.iter().all(|c| c.kind != IntentKind::Task));
@@ -2268,5 +2282,102 @@ fn an_idea_actions_lasting_refusals_say_the_daemons_sentence() {
     assert_eq!(
         intent_error_text(&api_error("invalid_state", "the agent is still working")),
         "The intent changed, so this is no longer possible."
+    );
+}
+
+// ---- the document kinds and References ------------------------------------
+
+#[test]
+fn kind_choices_end_with_design_and_plan_and_keys_are_unique() {
+    let kinds: Vec<IntentKind> = KIND_CHOICES.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds.len(), 7);
+    assert_eq!(kinds[5..], [IntentKind::Design, IntentKind::Plan]);
+    assert!(!kinds.contains(&IntentKind::Task));
+    let design = KIND_CHOICES[5];
+    assert_eq!(
+        (
+            design.title,
+            design.description,
+            design.key,
+            design.shortcut
+        ),
+        ("Design", "a design document", "alt-d", "⌥D")
+    );
+    let plan = KIND_CHOICES[6];
+    assert_eq!(
+        (plan.title, plan.description, plan.key, plan.shortcut),
+        ("Plan", "a step-by-step plan", "alt-p", "⌥P")
+    );
+    let mut keys: Vec<&str> = KIND_CHOICES.iter().map(|c| c.key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), KIND_CHOICES.len(), "every key is its own");
+}
+
+fn ref_draft(repo: Option<RepoId>, path: &str, anchor: &str) -> ReferenceDraft {
+    ReferenceDraft {
+        kind: helmsmith_protocol::references::ReferenceKind::Design,
+        repo,
+        path: path.into(),
+        anchor: anchor.into(),
+    }
+}
+
+#[test]
+fn reference_of_refuses_no_repository_and_a_path_outside() {
+    let repo = Some(RepoId::new());
+    assert_eq!(
+        reference_of(&ref_draft(None, "docs/design.md", "")),
+        Err("Choose a repository.")
+    );
+    for path in ["../x", "/etc/passwd", "", "a//b", ".git/config"] {
+        assert_eq!(
+            reference_of(&ref_draft(repo, path, "")),
+            Err("Write a path inside the repository, such as docs/design.md."),
+            "{path}"
+        );
+    }
+    for path in [".env", "config/.ENV.local", "deploy/key.pem", "id_ed25519"] {
+        assert_eq!(
+            reference_of(&ref_draft(repo, path, "")),
+            Err("A secret file cannot be referenced."),
+            "{path}"
+        );
+    }
+    let taken = reference_of(&ref_draft(repo, "  docs/design.md ", " 4.2 ")).unwrap();
+    assert_eq!(taken.anchor.as_deref(), Some("4.2"));
+    assert_eq!(taken.label, None);
+    assert!(matches!(
+        &taken.at,
+        helmsmith_protocol::references::ReferenceAt::Repo { path, commit: None, .. } if path == "docs/design.md"
+    ));
+    assert_eq!(
+        reference_of(&ref_draft(repo, "docs/design.md", "  "))
+            .unwrap()
+            .anchor,
+        None
+    );
+}
+
+#[test]
+fn reference_line_shows_label_kind_and_folder() {
+    let web = Repo {
+        id: RepoId::new(),
+        path: "/path/to/shop-web".into(),
+        source_control: Some(SourceControl::Git {
+            default_branch: "main".into(),
+        }),
+        created_at: Utc::now(),
+    };
+    let mut r = reference_of(&ref_draft(Some(web.id), "docs/design.md", "4.2")).unwrap();
+    assert_eq!(
+        reference_line(&r, std::slice::from_ref(&web)),
+        "design.md §4.2 · Design · shop-web"
+    );
+    r.label = Some("The design".into());
+    r.kind = helmsmith_protocol::references::ReferenceKind::PlanTask;
+    assert_eq!(
+        reference_line(&r, &[]),
+        "The design §4.2 · Plan task · a repository not here"
     );
 }

@@ -23,10 +23,12 @@ use helmsmith_desktop_app::app::model::{Action, ShellModel};
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::shell_state::ShellState;
 use helmsmith_desktop_app::app::views::intents::{
-    also_works_in_item_id, create_repo_item_id, kind_row_id, Busy, IntentsPane, Screen,
-    ALSO_WORKS_IN_ID, CREATE_CLOSE_ID, CREATE_INPUT_ID, CREATE_REPO_ID, CREATE_SCREEN_ID,
-    DETAIL_BACK_ID, INTENTS_NEW_ID, INTENT_ERROR_ID, KIND_DESCRIPTION_ID, KIND_SHORTCUT_ID,
-    KIND_TITLE_ID,
+    also_works_in_item_id, create_reference_line_id, create_reference_remove_id,
+    create_repo_item_id, kind_row_id, Busy, IntentsPane, Screen, ALSO_WORKS_IN_ID,
+    CREATE_ADD_REFERENCE_ID, CREATE_CLOSE_ID, CREATE_INPUT_ID, CREATE_REFERENCE_ADD_ID,
+    CREATE_REFERENCE_ERROR_ID, CREATE_REFERENCE_PATH_ID, CREATE_REPO_ID, CREATE_SCREEN_ID,
+    DETAIL_BACK_ID, INTENTS_NEW_ID, INTENT_ERROR_ID, KIND_DESCRIPTION_ID, KIND_NOTE_ID,
+    KIND_SHORTCUT_ID, KIND_TITLE_ID,
 };
 use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::app::views::settings::SETTINGS_TITLE_ID;
@@ -373,6 +375,8 @@ fn each_option_key_creates_its_kind(cx: &mut TestAppContext) {
             Some(IntentKind::Bug),
             Some(IntentKind::Refactor),
             Some(IntentKind::Maintenance),
+            Some(IntentKind::Design),
+            Some(IntentKind::Plan),
         ]
     );
 }
@@ -393,7 +397,7 @@ fn shortcuts_work_only_on_the_create_screen(cx: &mut TestAppContext) {
 // ---- The screen --------------------------------------------------------------
 
 #[gpui_kit::test]
-fn the_screen_shows_five_kinds_with_descriptions_and_shortcuts(cx: &mut TestAppContext) {
+fn the_screen_shows_seven_kinds_with_descriptions_and_shortcuts(cx: &mut TestAppContext) {
     let opened = open(cx, vec![repo("/work/alpha", "20")]);
     let window = opened.window;
 
@@ -411,6 +415,8 @@ fn the_screen_shows_five_kinds_with_descriptions_and_shortcuts(cx: &mut TestAppC
                 "Bug, a capability that misbehaves",
                 "Refactor, restructure, same behavior",
                 "Maintenance, upgrades, config, housekeeping",
+                "Design, a design document",
+                "Plan, a step-by-step plan",
             ]
         );
         assert!(rows.iter().all(|row| row.role() == Some(Role::Button)));
@@ -435,15 +441,15 @@ fn the_screen_shows_five_kinds_with_descriptions_and_shortcuts(cx: &mut TestAppC
             assert_eq!(read(KIND_SHORTCUT_ID).as_deref(), Some(choice.shortcut));
         }
 
-        // The close button and the five rows are the screen's only buttons:
-        // the old app's paperclip is not drawn.
+        // The close button, Add reference… and the seven rows are the screen's only
+        // buttons: the old app's paperclip is not drawn.
         let buttons: Vec<_> = window
             .within(CREATE_SCREEN_ID)
             .find_all_by_role(Role::Button)
             .into_iter()
             .map(|button| button.label().unwrap_or_default().to_owned())
             .collect();
-        assert_eq!(buttons.len(), 6, "{buttons:?}");
+        assert_eq!(buttons.len(), 9, "{buttons:?}");
         assert!(buttons.contains(&"Close".to_owned()));
         assert!(window.try_find_by_label("Attach").is_none());
         assert!(window.try_find_by_label("Attach files").is_none());
@@ -461,12 +467,12 @@ fn the_screen_shows_five_kinds_with_descriptions_and_shortcuts(cx: &mut TestAppC
 fn rows_are_disabled_until_there_is_text(cx: &mut TestAppContext) {
     let opened = open(cx, vec![repo("/work/alpha", "20")]);
     let window = opened.window;
-    assert_eq!(rows_disabled(cx, window), [true; 5], "empty");
+    assert_eq!(rows_disabled(cx, window), [true; 7], "empty");
 
     type_text(cx, window, "   ");
     press(cx, window, "enter");
     assert_eq!(text(cx, window), "   \n", "Enter adds a line");
-    assert_eq!(rows_disabled(cx, window), [true; 5], "only blanks");
+    assert_eq!(rows_disabled(cx, window), [true; 7], "only blanks");
     click(cx, window, kind_row_id(IntentKind::Bug));
     press(cx, window, "alt-b");
     assert!(
@@ -475,7 +481,7 @@ fn rows_are_disabled_until_there_is_text(cx: &mut TestAppContext) {
     );
 
     type_text(cx, window, "x");
-    assert_eq!(rows_disabled(cx, window), [false; 5]);
+    assert_eq!(rows_disabled(cx, window), [false; 7]);
 }
 
 #[gpui_kit::test]
@@ -575,7 +581,7 @@ fn the_row_shows_the_spinner_while_creating(cx: &mut TestAppContext) {
         opened.pane.read_with(cx, |pane, _| pane.busy()),
         Some(Busy::Create)
     );
-    assert_eq!(rows_disabled(cx, window), [true; 5], "while creating");
+    assert_eq!(rows_disabled(cx, window), [true; 7], "while creating");
 
     click(cx, window, kind_row_id(IntentKind::Bug));
     press(cx, window, "alt-e");
@@ -610,7 +616,7 @@ fn a_failed_create_keeps_the_text(cx: &mut TestAppContext) {
     );
     assert_eq!(text(cx, window), "A very long story");
     assert_eq!(screen(cx, &opened), Screen::Create);
-    assert_eq!(rows_disabled(cx, window), [false; 5], "free to try again");
+    assert_eq!(rows_disabled(cx, window), [false; 7], "free to try again");
     with_window(cx, window, |window, _| {
         let line = window.find(INTENT_ERROR_ID).bounds();
         let last = window.find(kind_row_id(IntentKind::Maintenance)).bounds();
@@ -681,7 +687,13 @@ fn tab_leaves_the_box_for_the_other_controls(cx: &mut TestAppContext) {
         "then to the other repository's box"
     );
     press(cx, window, "tab");
+    assert!(
+        focused(cx, CREATE_ADD_REFERENCE_ID.into()),
+        "then to Add reference…"
+    );
+    press(cx, window, "tab");
     assert!(focused(cx, kind_row_id(IntentKind::NewFeature)));
+    press(cx, window, "shift-tab");
     press(cx, window, "shift-tab");
     press(cx, window, "shift-tab");
     press(cx, window, "shift-tab");
@@ -691,7 +703,7 @@ fn tab_leaves_the_box_for_the_other_controls(cx: &mut TestAppContext) {
     assert_eq!(text(cx, window), "Fix the zoom", "Tab typed nothing");
 
     // Enter on a focused row chooses it.
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(cx, window, "tab");
     }
     assert!(focused(cx, kind_row_id(IntentKind::Enhancement)));
@@ -779,7 +791,7 @@ fn no_repository_points_to_settings(cx: &mut TestAppContext) {
         Some("Add a source repository first")
     );
     type_text(cx, window, "Fix the zoom");
-    assert_eq!(rows_disabled(cx, window), [true; 5], "no repository");
+    assert_eq!(rows_disabled(cx, window), [true; 7], "no repository");
     press(cx, window, "alt-b");
     assert!(creates(&opened).is_empty());
 
@@ -1145,4 +1157,165 @@ fn a_refused_create_keeps_the_ticks(cx: &mut TestAppContext) {
         ..create_request(&web, IntentKind::Bug, "make it faster")
     };
     assert_eq!(creates(&opened), [sent.clone(), sent]);
+}
+
+// ---- Design, Plan and References ---------------------------------------------
+
+#[gpui_kit::test]
+fn design_is_created_from_its_row_and_its_key(cx: &mut TestAppContext) {
+    let only = repo("/work/alpha", "20");
+    let opened = open(cx, vec![only.clone()]);
+    let window = opened.window;
+    type_text(cx, window, "Design the applicants' page");
+    press(cx, window, "alt-d");
+    assert_eq!(
+        creates(&opened),
+        [create_request(
+            &only,
+            IntentKind::Design,
+            "Design the applicants' page"
+        )]
+    );
+    // Plan from its row.
+    let opened = open(cx, vec![only.clone()]);
+    let window = opened.window;
+    type_text(cx, window, "Plan the move");
+    click(cx, window, kind_row_id(IntentKind::Plan));
+    assert_eq!(
+        creates(&opened),
+        [create_request(&only, IntentKind::Plan, "Plan the move")]
+    );
+}
+
+/// Opens Add reference…, types `path` in its Path box and presses Add.
+fn add_reference(cx: &mut TestAppContext, window: WindowHandle<Root>, path: &str) {
+    if with_window(cx, window, |window, _| {
+        window.try_find(CREATE_REFERENCE_PATH_ID).is_none()
+    }) {
+        click(cx, window, CREATE_ADD_REFERENCE_ID);
+    }
+    click(cx, window, CREATE_REFERENCE_PATH_ID);
+    type_text(cx, window, path);
+    click(cx, window, CREATE_REFERENCE_ADD_ID);
+}
+
+#[gpui_kit::test]
+fn an_added_reference_is_sent_with_the_intent(cx: &mut TestAppContext) {
+    let only = repo("/path/to/shop-web", "20");
+    let opened = open(cx, vec![only.clone()]);
+    let window = opened.window;
+    add_reference(cx, window, "docs/design.md");
+    assert_eq!(
+        label_of(cx, window, create_reference_line_id(0)).as_deref(),
+        Some("design.md · Design · shop-web")
+    );
+    click(cx, window, CREATE_INPUT_ID);
+    type_text(cx, window, "Check the page");
+    click(cx, window, kind_row_id(IntentKind::Bug));
+    let sent = creates(&opened);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].references,
+        [helmsmith_protocol::references::Reference {
+            kind: helmsmith_protocol::references::ReferenceKind::Design,
+            at: helmsmith_protocol::references::ReferenceAt::Repo {
+                repo_id: only.id,
+                path: "docs/design.md".into(),
+                commit: None,
+            },
+            anchor: None,
+            label: None,
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_bad_path_says_why_under_the_row(cx: &mut TestAppContext) {
+    let only = repo("/path/to/shop-web", "20");
+    let opened = open(cx, vec![only]);
+    let window = opened.window;
+    add_reference(cx, window, "../x");
+    assert_eq!(
+        label_of(cx, window, CREATE_REFERENCE_ERROR_ID).as_deref(),
+        Some("Write a path inside the repository, such as docs/design.md.")
+    );
+    let opened = open(cx, vec![repo("/path/to/shop-web", "20")]);
+    let window = opened.window;
+    add_reference(cx, window, ".env");
+    assert_eq!(
+        label_of(cx, window, CREATE_REFERENCE_ERROR_ID).as_deref(),
+        Some("A secret file cannot be referenced.")
+    );
+    assert!(
+        with_window(cx, window, |window, _| window
+            .try_find(create_reference_line_id(0))
+            .is_none()),
+        "nothing was added"
+    );
+}
+
+#[gpui_kit::test]
+fn design_says_why_it_cannot_start_under_a_sandbox_default(cx: &mut TestAppContext) {
+    let mut defaults = isolation_default(Isolation::Worktree);
+    defaults.isolation.sandbox.default = Some(SandboxKind::StrandsBox);
+    let opened = open_with(cx, vec![repo("/work/alpha", "20")], None, Some(defaults));
+    let window = opened.window;
+    let note = |cx: &mut TestAppContext, kind: IntentKind| {
+        with_window(cx, window, |window, _| {
+            window
+                .within(kind_row_id(kind))
+                .try_find(KIND_NOTE_ID)
+                .and_then(|n| n.value().map(str::to_owned))
+        })
+    };
+    let said = "Kept only from a worktree with no sandbox: this runtime's agents run in a sandbox.";
+    assert_eq!(note(cx, IntentKind::Design).as_deref(), Some(said));
+    assert_eq!(note(cx, IntentKind::Plan).as_deref(), Some(said));
+    assert_eq!(note(cx, IntentKind::Bug), None);
+    // A container default refuses it too.
+    let opened = open_with(
+        cx,
+        vec![repo("/work/alpha", "20")],
+        None,
+        Some(isolation_default(Isolation::Container)),
+    );
+    let window = opened.window;
+    let note = with_window(cx, window, |window, _| {
+        window
+            .within(kind_row_id(IntentKind::Design))
+            .try_find(KIND_NOTE_ID)
+            .and_then(|n| n.value().map(str::to_owned))
+    });
+    assert_eq!(
+        note.as_deref(),
+        Some("Kept only from a worktree with no sandbox: this runtime's agents run in containers.")
+    );
+}
+
+#[gpui_kit::test]
+fn references_are_cleared_with_the_text(cx: &mut TestAppContext) {
+    let only = repo("/path/to/shop-web", "20");
+    let opened = open(cx, vec![only.clone()]);
+    let window = opened.window;
+    add_reference(cx, window, "docs/design.md");
+    click(cx, window, CREATE_INPUT_ID);
+    type_text(cx, window, "Check the page");
+    click(cx, window, kind_row_id(IntentKind::Bug));
+    let mut made = intent(
+        "check-the-page",
+        IntentState::Draft,
+        Phase::Polishing { pass: 1 },
+    );
+    made.repo_id = only.id;
+    opened.fake.answer(Ok(made));
+    frame(cx, window);
+    click(cx, window, DETAIL_BACK_ID);
+    click(cx, window, INTENTS_NEW_ID);
+    assert!(
+        with_window(cx, window, |window, _| window
+            .try_find(create_reference_line_id(0))
+            .is_none()),
+        "the references went with the text"
+    );
+    let _ = create_reference_remove_id(0);
 }

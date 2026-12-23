@@ -185,16 +185,23 @@ impl IntentsPane {
             intent.state == IntentState::Draft && matches!(intent.phase, Phase::Failed { .. });
         let sections: Vec<AnyElement> = SectionKind::ALL
             .into_iter()
-            .filter(|kind| !failed || has_entries(intent, *kind))
-            .map(|kind| {
-                let content = match kind {
-                    SectionKind::Questions => self.questions(intent, paint, cx),
-                    SectionKind::Preconditions
-                    | SectionKind::Criteria
-                    | SectionKind::Stories
-                    | SectionKind::DependsOn => self.items(intent, kind, paint, cx),
-                };
-                self.section(intent, kind, content, paint, cx)
+            .flat_map(|kind| {
+                let section = (!failed || has_entries(intent, kind)).then(|| {
+                    let content = match kind {
+                        SectionKind::Questions => self.questions(intent, paint, cx),
+                        SectionKind::Preconditions
+                        | SectionKind::Criteria
+                        | SectionKind::Stories
+                        | SectionKind::DependsOn => self.items(intent, kind, paint, cx),
+                    };
+                    self.section(intent, kind, content, paint, cx)
+                });
+                // The References come right after the acceptance criteria, drawn even
+                // when a failed polish leaves no criteria.
+                let references = (kind == SectionKind::Criteria)
+                    .then(|| self.detail_references(intent, paint, cx))
+                    .flatten();
+                section.into_iter().chain(references)
             })
             .collect();
         if sections.is_empty() {

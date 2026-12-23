@@ -25,20 +25,25 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use gpui_kit::{
-    div, rems, AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
+    div, rems, AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::{CreateIntentRequest, Intent, IntentKind, SeedInput};
+use helmsmith_protocol::references::{Reference, ReferenceKind, MAX_REFERENCES};
 
 use super::{Busy, IntentsPane, Paint, Screen};
 use crate::agent_rows_vm::{repo_choices, RepoChoiceVm};
-use crate::intent_vm::{default_repo, KindChoice, KIND_CHOICES};
+use crate::intent_vm::{
+    default_repo, document_kind_note, reference_kind_label, reference_line, reference_of,
+    KindChoice, ReferenceDraft, KIND_CHOICES, REFERENCE_KINDS,
+};
 use crate::link::intents::IntentCommandsOf;
 use crate::shell_state::agents::AgentsOf;
 use crate::view_models::{SettingsSection, NEED_REPO_TEXT, NOT_CONNECTED_TEXT};
@@ -58,6 +63,10 @@ gpui_kit::actions!(
         ChooseRefactor,
         /// On the create screen: create the intent as maintenance.
         ChooseMaintenance,
+        /// On the create screen: create the intent as a design.
+        ChooseDesign,
+        /// On the create screen: create the intent as a plan.
+        ChoosePlan,
     ]
 );
 
@@ -79,6 +88,20 @@ pub const CREATE_REPO_ID: &str = "intent-create-repo";
 pub const KIND_TITLE_ID: &str = "title";
 pub const KIND_DESCRIPTION_ID: &str = "description";
 pub const KIND_SHORTCUT_ID: &str = "shortcut";
+/// Element id of the line under the Design and Plan rows that says why their start would
+/// be refused here.
+pub const KIND_NOTE_ID: &str = "note";
+/// Element id of the create screen's References block.
+pub const CREATE_REFERENCES_ID: &str = "intent-create-references";
+/// Element id of the button that opens the Add reference row.
+pub const CREATE_ADD_REFERENCE_ID: &str = "intent-create-add-reference";
+/// Element ids of the Add reference row's parts.
+pub const CREATE_REFERENCE_KIND_ID: &str = "intent-create-reference-kind";
+pub const CREATE_REFERENCE_REPO_ID: &str = "intent-create-reference-repo";
+pub const CREATE_REFERENCE_PATH_ID: &str = "intent-create-reference-path";
+pub const CREATE_REFERENCE_ANCHOR_ID: &str = "intent-create-reference-anchor";
+pub const CREATE_REFERENCE_ADD_ID: &str = "intent-create-reference-add";
+pub const CREATE_REFERENCE_ERROR_ID: &str = "intent-create-reference-error";
 
 const TITLE: &str = "New intent";
 const INPUT_LABEL: &str = "Describe what you want";
@@ -91,10 +114,70 @@ const CLOSE_LABEL: &str = "Close";
 const REPO_MENU_LABEL: &str = "New intent in";
 /// The repository menu's widest, in rems.
 const REPO_MENU_MAX_WIDTH: f32 = 26.;
+const REFERENCES_LABEL: &str = "References";
+const ADD_REFERENCE_LABEL: &str = "Add reference…";
+const TOO_MANY_REFERENCES: &str = "At most 32 references.";
+const REFERENCE_PATH_LABEL: &str = "Path";
+const REFERENCE_PATH_PLACEHOLDER: &str = "docs/design.md";
+const REFERENCE_ANCHOR_LABEL: &str = "Anchor";
+const REFERENCE_ANCHOR_PLACEHOLDER: &str = "section, optional";
+const REFERENCE_ADD_LABEL: &str = "Add";
+const REMOVE_REFERENCE_LABEL: &str = "Remove reference";
 
 /// Element id of `kind`'s row.
 pub fn kind_row_id(kind: IntentKind) -> ElementId {
     ElementId::Name(format!("intent-kind-{}", kind.wire_name()).into())
+}
+
+/// Element id of the create screen's `n`th Reference (from 0).
+pub fn create_reference_line_id(n: usize) -> ElementId {
+    ElementId::Name(format!("intent-create-reference-{n}").into())
+}
+
+/// Element id of the remove button of the create screen's `n`th Reference.
+pub fn create_reference_remove_id(n: usize) -> ElementId {
+    ElementId::Name(format!("intent-create-reference-remove-{n}").into())
+}
+
+/// Element id of `kind`'s entry in the Add reference row's kind menu.
+pub fn create_reference_kind_item_id(kind: ReferenceKind) -> ElementId {
+    ElementId::Name(format!("intent-create-reference-kind-{kind:?}").into())
+}
+
+/// Element id of `repo`'s entry in the Add reference row's repository menu.
+pub fn create_reference_repo_item_id(repo: RepoId) -> ElementId {
+    ElementId::Name(format!("intent-create-reference-repo-{repo}").into())
+}
+
+/// The References the next intent is sent with, and the Add reference row: its
+/// choices when open, its boxes, and why its last Add was refused.
+pub(super) struct ReferenceForm {
+    pub(super) references: Vec<Reference>,
+    pub(super) row: Option<ReferenceRow>,
+    pub(super) path: Entity<InputState>,
+    pub(super) anchor: Entity<InputState>,
+    pub(super) error: Option<String>,
+}
+
+impl ReferenceForm {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            references: Vec::new(),
+            row: None,
+            path: cx.new(|cx| InputState::new(window, cx).placeholder(REFERENCE_PATH_PLACEHOLDER)),
+            anchor: cx
+                .new(|cx| InputState::new(window, cx).placeholder(REFERENCE_ANCHOR_PLACEHOLDER)),
+            error: None,
+        }
+    }
+
+    /// Forgets the References and closes the row, as when the text is sent. The boxes
+    /// keep what was typed in them.
+    pub(super) fn clear(&mut self) {
+        self.references.clear();
+        self.row = None;
+        self.error = None;
+    }
 }
 
 /// Element id of `repo`'s entry in the repository menu.
@@ -118,8 +201,10 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
                 IntentKind::Bug => KeyBinding::new(key, ChooseBug, context),
                 IntentKind::Refactor => KeyBinding::new(key, ChooseRefactor, context),
                 IntentKind::Maintenance => KeyBinding::new(key, ChooseMaintenance, context),
+                IntentKind::Design => KeyBinding::new(key, ChooseDesign, context),
+                IntentKind::Plan => KeyBinding::new(key, ChoosePlan, context),
                 // Not offered.
-                IntentKind::Task | IntentKind::Design | IntentKind::Plan => return None,
+                IntentKind::Task => return None,
             })
         })
         .chain([KeyBinding::new("escape", Escape, context)])
@@ -246,7 +331,7 @@ impl IntentsPane {
             kind: Some(kind),
             seed: SeedInput::Text(text.clone()),
             more_repo_ids,
-            references: vec![],
+            references: self.new_references.references.clone(),
         };
         let Some(command) = self
             .services
@@ -289,6 +374,7 @@ impl IntentsPane {
         if self.text_box.read(cx).value() == sent {
             self.picked_repo = None;
             self.picked_more.clear();
+            self.new_references.clear();
             // Unlike `set_value`, `clean` leaves the focus where it is.
             self.text_box
                 .update(cx, |text_box, cx| text_box.clean(window, cx));
@@ -331,6 +417,12 @@ impl IntentsPane {
             .on_action(cx.listener(|this, _: &ChooseMaintenance, window, cx| {
                 this.choose_kind(IntentKind::Maintenance, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &ChooseDesign, window, cx| {
+                this.choose_kind(IntentKind::Design, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ChoosePlan, window, cx| {
+                this.choose_kind(IntentKind::Plan, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.open_screen(Screen::List, window, cx)
             }))
@@ -364,13 +456,15 @@ impl IntentsPane {
                                     .child(self.repo_line_element(repo_line, paint, cx)),
                             )
                             .children(self.create_also_works_in(paint, cx))
+                            .child(self.create_references_block(paint, cx))
                             .child(
                                 v_flex()
                                     .w_full()
                                     .gap_1p5()
                                     .children(KIND_CHOICES.iter().map(|choice| {
                                         let loading = creating == Some(choice.kind);
-                                        self.kind_row(*choice, enabled, loading, paint, cx)
+                                        let note = self.kind_note(choice.kind, cx);
+                                        self.kind_row(*choice, (enabled, loading), note, paint, cx)
                                     })),
                             ),
                     )
@@ -451,8 +545,8 @@ impl IntentsPane {
     fn kind_row(
         &self,
         choice: KindChoice,
-        enabled: bool,
-        loading: bool,
+        (enabled, loading): (bool, bool),
+        note: Option<&'static str>,
         paint: &Paint,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -491,7 +585,13 @@ impl IntentsPane {
                                     .text_xs()
                                     .text_color(muted)
                                     .truncate(),
-                            ),
+                            )
+                            .children(note.map(|note| {
+                                Label::new(note)
+                                    .id(KIND_NOTE_ID)
+                                    .text_xs()
+                                    .text_color(muted)
+                            })),
                     )
                     .child(
                         Label::new(choice.shortcut)
@@ -503,6 +603,259 @@ impl IntentsPane {
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose_kind(kind, window, cx)))
     }
+}
+
+/// The Add reference row's choices: its kind and its repository (none: the create's own).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReferenceRow {
+    pub(super) kind: ReferenceKind,
+    pub(super) repo: Option<RepoId>,
+}
+
+impl IntentsPane {
+    /// Why a design or plan made now could not start here, for `kind`'s row: none for a
+    /// work kind.
+    fn kind_note(&self, kind: IntentKind, cx: &App) -> Option<&'static str> {
+        if !kind.is_document() {
+            return None;
+        }
+        let agents = self.services.agents().read(cx);
+        let plain = self
+            .create_repo(cx)
+            .and_then(|id| agents.repos().iter().find(|repo| repo.id == id))
+            .is_some_and(|repo| repo.is_plain());
+        document_kind_note(agents.agent_defaults(), plain)
+    }
+
+    /// The References the next intent is sent with, each with its remove button, then Add
+    /// reference… (disabled at the most an intent holds) or the open Add reference row.
+    fn create_references_block(&self, paint: &Paint, cx: &Context<Self>) -> AnyElement {
+        let muted = paint.muted_foreground;
+        let repos = self.services.agents().read(cx).repos().to_vec();
+        let idle = self.busy().is_none();
+        let lines = self
+            .new_references
+            .references
+            .iter()
+            .enumerate()
+            .map(|(n, reference)| {
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        Label::new(reference_line(reference, &repos))
+                            .id(create_reference_line_id(n))
+                            .min_w_0()
+                            .text_xs()
+                            .truncate(),
+                    )
+                    .child(
+                        Button::new(create_reference_remove_id(n))
+                            .icon(Icon::new(IconName::X).text_color(muted))
+                            .ghost()
+                            .xsmall()
+                            .disabled(!idle)
+                            .tooltip(REMOVE_REFERENCE_LABEL)
+                            .accessibility_label(REMOVE_REFERENCE_LABEL)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if n < this.new_references.references.len() {
+                                    this.new_references.references.remove(n);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+            });
+        let full = self.new_references.references.len() >= MAX_REFERENCES;
+        let tail = match self.new_references.row {
+            Some(row) if !full => self.reference_row_element(row, &repos, paint, cx),
+            _ => v_flex()
+                .gap_0p5()
+                .child(
+                    Button::new(CREATE_ADD_REFERENCE_ID)
+                        .label(ADD_REFERENCE_LABEL)
+                        .ghost()
+                        .xsmall()
+                        .text_color(muted)
+                        .disabled(full || !idle)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.new_references.row = Some(ReferenceRow {
+                                kind: ReferenceKind::Design,
+                                repo: None,
+                            });
+                            this.new_references.error = None;
+                            this.new_references
+                                .path
+                                .update(cx, |path, cx| path.focus(window, cx));
+                            cx.notify();
+                        })),
+                )
+                .children(full.then(|| Label::new(TOO_MANY_REFERENCES).text_xs().text_color(muted)))
+                .into_any_element(),
+        };
+        v_flex()
+            .id(CREATE_REFERENCES_ID)
+            .w_full()
+            .gap_1()
+            .child(Label::new(REFERENCES_LABEL).text_xs().text_color(muted))
+            .children(lines)
+            .child(tail)
+            .into_any_element()
+    }
+
+    /// The open Add reference row: its kind and repository menus, its Path and Anchor
+    /// boxes, Add, and why the last Add was refused.
+    fn reference_row_element(
+        &self,
+        row: ReferenceRow,
+        repos: &[helmsmith_protocol::agent::Repo],
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let muted = paint.muted_foreground;
+        let pane = cx.entity().downgrade();
+        let chosen_repo = row.repo.or_else(|| self.create_repo(cx));
+        let repo_title = chosen_repo
+            .and_then(|id| repos.iter().find(|repo| repo.id == id))
+            .and_then(|repo| repo.path.file_name())
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let kind_menu = reference_kind_menu(row.kind, pane.clone(), muted);
+        let repo_choices: Vec<(RepoId, String)> = repos
+            .iter()
+            .map(|repo| {
+                let title = repo
+                    .path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                (repo.id, title)
+            })
+            .collect();
+        let repo_menu = crate::views::overlay::dropdown_menu(
+            Button::new(CREATE_REFERENCE_REPO_ID)
+                .label(format!("In {repo_title}"))
+                .ghost()
+                .xsmall()
+                .dropdown_caret(true)
+                .text_color(muted),
+            move |mut menu, _, _| {
+                for (id, title) in &repo_choices {
+                    let (id, pane) = (*id, pane.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(title.clone())
+                            .checked(Some(id) == chosen_repo)
+                            .on_click(move |_, _, cx| {
+                                let _ = pane.update(cx, |pane, cx| {
+                                    if let Some(row) = pane.new_references.row.as_mut() {
+                                        row.repo = Some(id);
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            },
+        );
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(h_flex().gap_1().child(kind_menu).child(repo_menu))
+            .child(
+                Input::new(&self.new_references.path)
+                    .id(CREATE_REFERENCE_PATH_ID)
+                    .aria_label(REFERENCE_PATH_LABEL)
+                    .small(),
+            )
+            .child(
+                Input::new(&self.new_references.anchor)
+                    .id(CREATE_REFERENCE_ANCHOR_ID)
+                    .aria_label(REFERENCE_ANCHOR_LABEL)
+                    .small(),
+            )
+            .child(
+                h_flex().child(
+                    Button::new(CREATE_REFERENCE_ADD_ID)
+                        .label(REFERENCE_ADD_LABEL)
+                        .outline()
+                        .xsmall()
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.add_reference(window, cx)),
+                        ),
+                ),
+            )
+            .children(self.new_references.error.clone().map(|error| {
+                Label::new(error)
+                    .id(CREATE_REFERENCE_ERROR_ID)
+                    .text_xs()
+                    .text_color(paint.token("status-error", cx))
+            }))
+            .into_any_element()
+    }
+
+    /// Adds the row's Reference to the next intent's, or says why not under the row.
+    fn add_reference(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.new_references.row else {
+            return;
+        };
+        let draft = ReferenceDraft {
+            kind: row.kind,
+            repo: row.repo.or_else(|| self.create_repo(cx)),
+            path: self.new_references.path.read(cx).value().to_string(),
+            anchor: self.new_references.anchor.read(cx).value().to_string(),
+        };
+        match reference_of(&draft) {
+            Ok(reference) => {
+                tracing::debug!(
+                    count = self.new_references.references.len() + 1,
+                    "a reference added"
+                );
+                self.new_references.references.push(reference);
+                self.new_references.error = None;
+                self.new_references
+                    .path
+                    .update(cx, |path, cx| path.set_value("", window, cx));
+                self.new_references
+                    .anchor
+                    .update(cx, |anchor, cx| anchor.set_value("", window, cx));
+            }
+            Err(why) => self.new_references.error = Some(why.to_owned()),
+        }
+        cx.notify();
+    }
+}
+
+/// The Add reference row's kind menu, `chosen` checked.
+fn reference_kind_menu(
+    chosen: ReferenceKind,
+    pane: WeakEntity<IntentsPane>,
+    muted: Hsla,
+) -> impl IntoElement {
+    crate::views::overlay::dropdown_menu(
+        Button::new(CREATE_REFERENCE_KIND_ID)
+            .label(reference_kind_label(chosen))
+            .ghost()
+            .xsmall()
+            .dropdown_caret(true)
+            .text_color(muted),
+        move |mut menu, _, _| {
+            for (kind, label) in REFERENCE_KINDS {
+                let pane = pane.clone();
+                menu = menu.item(PopupMenuItem::new(label).checked(kind == chosen).on_click(
+                    move |_, _, cx| {
+                        let _ = pane.update(cx, |pane, cx| {
+                            if let Some(row) = pane.new_references.row.as_mut() {
+                                row.kind = kind;
+                            }
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
+            menu
+        },
+    )
 }
 
 /// The repository menu: one entry per repository, its folder's name over

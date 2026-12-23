@@ -4,12 +4,15 @@
 use chrono::{DateTime, FixedOffset, Utc};
 use helmsmith_client::ClientError;
 use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Repo};
-use helmsmith_protocol::ids::{IntentId, ItemId};
+use helmsmith_protocol::ids::{IntentId, ItemId, RepoId};
 use helmsmith_protocol::intent::{
     Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Phase, Question,
 };
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::references::{
+    is_reference_path, is_secret_name, Reference, ReferenceAt, ReferenceKind,
+};
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::text;
 
@@ -66,8 +69,9 @@ pub struct KindChoice {
     pub shortcut: &'static str,
 }
 
-/// The kinds the create screen offers, in order. Task is not offered.
-pub const KIND_CHOICES: [KindChoice; 5] = [
+/// The kinds the create screen offers, in order: the five work kinds, then
+/// the two whose result is a document. Task is not offered.
+pub const KIND_CHOICES: [KindChoice; 7] = [
     KindChoice {
         kind: IntentKind::NewFeature,
         title: "New feature",
@@ -103,7 +107,125 @@ pub const KIND_CHOICES: [KindChoice; 5] = [
         key: "alt-m",
         shortcut: "⌥M",
     },
+    KindChoice {
+        kind: IntentKind::Design,
+        title: "Design",
+        description: "a design document",
+        key: "alt-d",
+        shortcut: "⌥D",
+    },
+    KindChoice {
+        kind: IntentKind::Plan,
+        title: "Plan",
+        description: "a step-by-step plan",
+        key: "alt-p",
+        shortcut: "⌥P",
+    },
 ];
+
+// ---- References --------------------------------------------------------------
+
+/// The kinds of Reference the create screen offers, each with its name.
+pub const REFERENCE_KINDS: [(ReferenceKind, &str); 6] = [
+    (ReferenceKind::Design, "Design"),
+    (ReferenceKind::PlanTask, "Plan task"),
+    (ReferenceKind::Adr, "ADR"),
+    (ReferenceKind::JourneyStep, "Journey step"),
+    (ReferenceKind::Criterion, "Criterion"),
+    (ReferenceKind::Doc, "Document"),
+];
+
+/// The name of a Reference's kind on the screen.
+pub fn reference_kind_label(kind: ReferenceKind) -> &'static str {
+    REFERENCE_KINDS
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or("Document", |(_, label)| label)
+}
+
+/// Why a design or plan intent made now could not be started where it is: the
+/// runtime's agents run in a sandbox or in containers, or the repository has no source
+/// control. Said under the Design and Plan rows; the row still makes the intent, since
+/// the defaults may change before it is sent. `None` when nothing known refuses it.
+pub fn document_kind_note(
+    defaults: Option<&helmsmith_protocol::intent::AgentDefaults>,
+    repo_is_plain: bool,
+) -> Option<&'static str> {
+    use helmsmith_protocol::agent::Isolation;
+    let sandbox = defaults.is_some_and(|d| d.isolation.sandbox.default.is_some());
+    let container = defaults.is_some_and(|d| d.isolation.default == Isolation::Container);
+    if sandbox {
+        Some("Kept only from a worktree with no sandbox: this runtime's agents run in a sandbox.")
+    } else if container {
+        Some("Kept only from a worktree with no sandbox: this runtime's agents run in containers.")
+    } else if repo_is_plain {
+        Some("Kept only from a worktree with no sandbox: this repository has no source control.")
+    } else {
+        None
+    }
+}
+
+/// What the create screen's Add reference row holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceDraft {
+    pub kind: ReferenceKind,
+    pub repo: Option<RepoId>,
+    pub path: String,
+    pub anchor: String,
+}
+
+/// The Reference a draft makes: its path and anchor trimmed (an empty
+/// anchor is none), in its repository, with no commit (the person's
+/// references follow their copy) and no label (the file's name is shown).
+/// The daemon also checks the runtime's own secret files and the home
+/// folder's keys.
+///
+/// # Errors
+///
+/// The sentence shown under the row.
+pub fn reference_of(draft: &ReferenceDraft) -> Result<Reference, &'static str> {
+    let repo_id = draft.repo.ok_or("Choose a repository.")?;
+    let path = draft.path.trim();
+    if !is_reference_path(path) {
+        return Err("Write a path inside the repository, such as docs/design.md.");
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if is_secret_name(name, &[]) {
+        return Err("A secret file cannot be referenced.");
+    }
+    let anchor = draft.anchor.trim();
+    Ok(Reference {
+        kind: draft.kind,
+        at: ReferenceAt::Repo {
+            repo_id,
+            path: path.to_owned(),
+            commit: None,
+        },
+        anchor: (!anchor.is_empty()).then(|| anchor.to_owned()),
+        label: None,
+    })
+}
+
+/// A Reference as a list shows it: its shown label, its kind and its
+/// repository's folder (or "an artifact"), joined by ` · `.
+pub fn reference_line(reference: &Reference, repos: &[Repo]) -> String {
+    let place = match &reference.at {
+        ReferenceAt::Repo { repo_id, .. } => repos
+            .iter()
+            .find(|repo| repo.id == *repo_id)
+            .and_then(|repo| repo.path.file_name())
+            .map_or_else(
+                || "a repository not here".to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+        ReferenceAt::Artifact { .. } => "an artifact".to_owned(),
+    };
+    format!(
+        "{} · {} · {place}",
+        reference.shown_label(),
+        reference_kind_label(reference.kind)
+    )
+}
 
 // ---- State and filter --------------------------------------------------------
 
