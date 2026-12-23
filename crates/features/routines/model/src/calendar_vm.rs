@@ -60,6 +60,96 @@ pub struct CalendarItem {
     pub text: String,
 }
 
+/// What the calendar is, under its toolbar.
+pub const INTRO_TEXT: &str = "Each block is a time a routine is due, or a run that happened. Past runs are coloured by what happened: point at one to read why. A routine's times are changed in its form; the calendar only shows them.";
+/// What it does not show.
+pub const NOTE_TEXT: &str =
+    "A routine run on demand shows here only when it runs. A paused routine shows no times ahead.";
+
+/// One key of the legend: its swatch's token and fill, its label, and
+/// what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegendKey {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub meaning: &'static str,
+    pub token: &'static str,
+    pub filled: bool,
+}
+
+/// The legend: the six outcomes, a busy hour, near the daily limit, and a
+/// band.
+pub const LEGEND: [LegendKey; 9] = [
+    LegendKey {
+        id: "due",
+        label: DUE_TEXT,
+        meaning: "A time the routine is due to run.",
+        token: "muted-foreground",
+        filled: false,
+    },
+    LegendKey {
+        id: "ran",
+        label: "Ran",
+        meaning: "The run started.",
+        token: "status-ok",
+        filled: true,
+    },
+    LegendKey {
+        id: "waiting",
+        label: WAITING_TO_START_TEXT,
+        meaning: "The run waits for a limit, a hold or a free slot, and starts if it can.",
+        token: "status-info",
+        filled: true,
+    },
+    LegendKey {
+        id: "skipped",
+        label: "Skipped",
+        meaning: "Not started: the last run was still working, or waiting for your answer.",
+        token: "status-warn",
+        filled: true,
+    },
+    LegendKey {
+        id: "missed",
+        label: "Missed",
+        meaning: "Not started: Helmsmith was not running, this computer was asleep, or the routine clock was late.",
+        token: "status-error",
+        filled: false,
+    },
+    LegendKey {
+        id: "not-run",
+        label: "Not run",
+        meaning: "Not started: a cap, a limit or a problem stopped it. Runs that failed show here too.",
+        token: "status-error",
+        filled: true,
+    },
+    LegendKey {
+        id: "busy-hour",
+        label: "Busy hour",
+        meaning: "More than 3 routines are due within an hour. This runtime starts at most 3 automatic runs at once, so some wait.",
+        token: "status-warn",
+        filled: true,
+    },
+    LegendKey {
+        id: "near-limit",
+        label: "Near the daily limit",
+        meaning: "About 40 or more routine runs on this day. This runtime starts at most 50 routine runs and automatic operations in any 24 hours, runs by hand included, so later runs may not run.",
+        token: "status-warn",
+        filled: true,
+    },
+    LegendKey {
+        id: "band",
+        label: "Many times a day",
+        meaning: "A routine due every hour or more often is drawn as one band. Open it to list its times.",
+        token: "muted-foreground",
+        filled: true,
+    },
+];
+
+/// A legend key's name: `{label}: {meaning}`.
+pub fn legend_text(key: &LegendKey) -> String {
+    format!("{}: {}", key.label, key.meaning)
+}
+
 /// The token an outcome is painted in.
 pub fn outcome_token(outcome: RunOutcome) -> &'static str {
     match outcome {

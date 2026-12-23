@@ -53,6 +53,7 @@ use crate::model::Connection;
 use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::views::answered;
+use crate::views::calendar_legend::legend;
 use crate::views::calendar_week::{body, headings, minute_px, WeekActions, WeekPaint, WeekState};
 use crate::views::routines_view::ROUTINES_VIEW;
 use helmsmith_desktop::view_models::{command_error_text, DAEMON_SILENT_TEXT};
@@ -70,6 +71,10 @@ pub const TODAY_ID: &str = "calendar-today";
 pub const NEXT_ID: &str = "calendar-next";
 pub const STATUS_ID: &str = "calendar-status";
 pub const TRY_AGAIN_ID: &str = "calendar-try-again";
+/// Where and why the answer is cut.
+pub const CUT_ID: &str = "calendar-cut";
+/// What stands in the grid's place when nothing is in it.
+pub const EMPTY_ID: &str = "calendar-empty";
 
 gpui_kit::actions!(
     helmsmith_routines,
@@ -487,6 +492,19 @@ impl RoutinesCalendar {
     }
 }
 
+/// A line of the calendar's own words, named by them.
+fn said(id: &'static str, text: String, color: gpui_kit::Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .px_4()
+        .py_1()
+        .text_sm()
+        .text_color(color)
+        .aria_label(text.clone())
+        .child(Label::new(text))
+}
+
 /// A read's answer as the model keeps it, logged by its number and counts:
 /// never a label, a reason or a daemon's sentence.
 fn kept_answer(
@@ -534,6 +552,10 @@ impl Render for RoutinesCalendar {
             self.scroll_first_show(week);
         }
         let paint = WeekPaint::of(&self.services, cx);
+        let empty = week
+            .as_ref()
+            .and_then(|week| week.empty)
+            .map(|text| said(EMPTY_ID, text.to_owned(), paint.muted));
         let grid = week.as_ref().map(|week| {
             let state = WeekState {
                 selected_day: self.model.selected_day(),
@@ -552,6 +574,13 @@ impl Render for RoutinesCalendar {
             .min_w_0()
             .h_full()
             .child(self.toolbar(cx))
+            .child(legend(&paint))
+            .children(
+                week.as_ref()
+                    .and_then(|week| week.cut.clone())
+                    .map(|cut| said(CUT_ID, cut, paint.token("status-warn"))),
+            )
+            .children(empty)
             .children(week.as_ref().map(|week| headings(week, &paint)))
             .child(
                 v_flex()

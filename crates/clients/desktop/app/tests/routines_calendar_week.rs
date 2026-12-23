@@ -426,3 +426,72 @@ fn a_disconnected_calendar_is_greyed_and_still_opens_routines(cx: &mut TestAppCo
         Some(routines[0].id)
     );
 }
+
+#[gpui_kit::test]
+fn the_intro_and_the_legend_say_what_each_mark_means(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::calendar_legend::{legend_id, INTRO_ID, NOTE_ID};
+    use helmsmith_routines_model::calendar_vm::{legend_text, INTRO_TEXT, LEGEND, NOTE_TEXT};
+    let opened = shown(cx, routines(), the_week());
+    assert_eq!(
+        name_of(cx, opened.window, INTRO_ID).as_deref(),
+        Some(INTRO_TEXT)
+    );
+    assert_eq!(
+        name_of(cx, opened.window, NOTE_ID).as_deref(),
+        Some(NOTE_TEXT)
+    );
+    for key in &LEGEND {
+        assert_eq!(
+            name_of(cx, opened.window, legend_id(key)),
+            Some(legend_text(key)),
+            "{}",
+            key.label
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn with_no_routines_the_calendar_says_how_to_start(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::routines_calendar::EMPTY_ID;
+    use helmsmith_routines_model::calendar_vm::NO_ROUTINES_TEXT;
+    let opened = shown(cx, Vec::new(), the_week());
+    assert_eq!(
+        name_of(cx, opened.window, EMPTY_ID).as_deref(),
+        Some(NO_ROUTINES_TEXT)
+    );
+}
+
+#[gpui_kit::test]
+fn an_empty_week_says_so(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::routines_calendar::EMPTY_ID;
+    use helmsmith_routines_model::calendar_vm::EMPTY_WEEK_TEXT;
+    let opened = shown(cx, routines(), the_week());
+    assert_eq!(
+        name_of(cx, opened.window, EMPTY_ID).as_deref(),
+        Some(EMPTY_WEEK_TEXT)
+    );
+    let routines = routines();
+    let opened = shown(cx, routines.clone(), two_blocks(&routines[0]));
+    assert!(!drawn(cx, opened.window, EMPTY_ID));
+}
+
+#[gpui_kit::test]
+fn a_cut_week_says_where_and_why(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::routines_calendar::CUT_ID;
+    use helmsmith_protocol::routine::{CutWhy, ScheduleCut};
+    for (why, said) in [
+        (CutWhy::Full, "Too many times to show after Thu, Jan 14 at 9:00 AM."),
+        (
+            CutWhy::Late,
+            "This runtime was slow to read the times after Thu, Jan 14 at 9:00 AM. Try again in a moment.",
+        ),
+    ] {
+        let mut span = the_week();
+        span.cut = Some(ScheduleCut {
+            at: local("2027-01-14 09:00"),
+            why,
+        });
+        let opened = shown(cx, routines(), span);
+        assert_eq!(name_of(cx, opened.window, CUT_ID).as_deref(), Some(said));
+    }
+}

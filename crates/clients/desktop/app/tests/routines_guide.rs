@@ -16,6 +16,11 @@ use helmsmith_desktop_app::app::install_vm::{
 use helmsmith_desktop_app::app::intent_vm::{FROM_ROUTINES_LABEL, ROUTINE_INTENTS_HIDDEN_TEXT};
 use helmsmith_desktop_model::words::NEWER_DAEMON_BANNER;
 use helmsmith_protocol::routine::{RoutineWork, RunReason, StartedBy, WorkRun};
+use helmsmith_routines_model::calendar_vm::{
+    CALENDAR_FAILED_TEXT, CALENDAR_LABEL, CALENDAR_READING_TEXT, EMPTY_WEEK_TEXT, INTRO_TEXT,
+    LEGEND, LIST_LABEL, NEXT_WEEK_LABEL, NOTE_TEXT, NO_ROUTINES_TEXT, PREVIOUS_WEEK_LABEL,
+    TODAY_LABEL,
+};
 use helmsmith_routines_model::form_vm::{
     ADVANCED_LABEL, AS_SEND_CHOOSES, CANCEL_LABEL, CHANGED_ELSEWHERE_TEXT, CREW_GOAL_ITEM,
     CREW_LATER_TEXT, CREW_MESSAGE_ITEM, CUSTOM_HELP, CUSTOM_LABEL, DELETE_TEXT, FLEET_ITEM,
@@ -207,6 +212,17 @@ const QUOTED: &[&str] = &[
     START_STEP,
     CONNECT_STEP,
     CHIEF_OF_STAFF,
+    LIST_LABEL,
+    CALENDAR_LABEL,
+    PREVIOUS_WEEK_LABEL,
+    TODAY_LABEL,
+    NEXT_WEEK_LABEL,
+    INTRO_TEXT,
+    NOTE_TEXT,
+    CALENDAR_READING_TEXT,
+    CALENDAR_FAILED_TEXT,
+    NO_ROUTINES_TEXT,
+    EMPTY_WEEK_TEXT,
 ];
 
 /// Every text the page quotes, as the app has it.
@@ -219,6 +235,9 @@ fn quoted() -> Vec<String> {
         local_restart_work(0, Some(0)),
         "Routines on".to_owned(),
     ]);
+    for key in &LEGEND {
+        texts.push(format!("{}: {}", key.label, key.meaning));
+    }
     for reason in [
         RunReason::LastRunWaiting,
         RunReason::Asleep,
@@ -265,6 +284,10 @@ fn the_page_s_examples_are_what_the_app_says() {
     assert!(page.contains(&line), "{line}");
     assert!(page.contains(&format!("newest {MAX_RUN_NOTICES}")));
     assert!(page.contains("A held program's routines wait until you use that program once."));
+    assert!(
+        page.contains("[the calendar](#the-calendar)"),
+        "the contents link it"
+    );
 }
 
 #[test]

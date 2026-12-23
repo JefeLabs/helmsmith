@@ -637,3 +637,17 @@ fn an_empty_week_says_so() {
         None
     );
 }
+
+#[test]
+fn the_legend_follows_the_outcomes() {
+    use helmsmith_routines_model::calendar_vm::{legend_text, LEGEND};
+    for (key, outcome) in LEGEND.iter().zip(RunOutcome::ALL) {
+        assert_eq!(
+            (key.token, key.filled),
+            (outcome_token(outcome), outcome_filled(outcome)),
+            "{}",
+            key.label
+        );
+    }
+    assert_eq!(legend_text(&LEGEND[1]), "Ran: The run started.");
+}

@@ -16,6 +16,7 @@ use helmsmith_routines_model::routines;
 pub mod views {
     pub use helmsmith_desktop::views::*;
 
+    pub mod calendar_legend;
     pub mod calendar_week;
     pub mod mention_menu;
     pub mod routine_form;
