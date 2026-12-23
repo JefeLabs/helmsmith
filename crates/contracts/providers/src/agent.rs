@@ -586,7 +586,7 @@ impl fmt::Debug for CliLogRequest {
 
 /// What a CLI's log holds since its open, as neutral entries; the session it ended on; and
 /// the usage of every assistant message written since the open, each once.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct CliLog {
     pub entries: Vec<CliEntry>,
     pub ended_on: String,
@@ -606,7 +606,7 @@ impl fmt::Debug for CliLog {
 }
 
 /// One entry of a CLI's log. `Debug` prints its kind only.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct CliEntry {
     /// Its id in the log, unique within its session.
     pub id: String,
@@ -623,20 +623,34 @@ impl fmt::Debug for CliEntry {
     }
 }
 
-/// What one entry of a CLI's log is.
-#[derive(Clone)]
+/// What one entry of a CLI's log is. `Debug` prints its kind and counts, never its text.
+#[derive(Clone, PartialEq)]
 pub enum CliEntryKind {
     /// What the person typed.
-    Prompt {
-        text: String,
-    },
+    Prompt { text: String },
     /// What the program did, as a turn's stream would say it.
     Events(Vec<HarnessEvent>),
+    /// The session was rewound past what the chat holds.
     Rewound,
+    /// The session's context was compacted.
     Compacted,
+    /// The context was cleared, and CLI went on in a session that names this one.
     Cleared,
+    /// CLI left the session for one no log names.
     Moved,
+    /// CLI ended while the agent had not replied to the last prompt.
     Cut,
+}
+
+/// Its kind and counts, never its text.
+impl fmt::Debug for CliEntryKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Prompt { text } => f.debug_struct("Prompt").field("text", &text.len()).finish(),
+            Self::Events(events) => f.debug_tuple("Events").field(&events.len()).finish(),
+            other => f.write_str(other.word()),
+        }
+    }
 }
 
 impl CliEntryKind {
