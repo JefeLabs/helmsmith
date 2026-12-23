@@ -806,17 +806,14 @@ fn a_send_during_the_swap_ends_its_wait(cx: &mut TestAppContext) {
         "a new turn ends the wait at once"
     );
 
-    // The new turn's first text comes before the old reply's parse lands:
-    // that parse must not end a wait that is no longer there, nor take the
-    // new turn's live reply with it.
+    // The old reply's parse lands after the new turn began, before or after
+    // its first text (which comes first is the test scheduler's choice, by
+    // its seed): either way that parse must not end a wait that is no
+    // longer there, nor take the new turn's live reply with it.
     text(&next, "Second");
     while h.live(cx, earth.id).is_none() {
         assert!(cx.executor().tick(), "the new turn's text never came");
     }
-    assert!(
-        !cx.read(|cx| parsed(&row, cx)),
-        "the old reply's parse landed before the new turn's text"
-    );
     frame(cx, h.window);
     assert!(
         cx.read(|cx| parsed(&row, cx)),
