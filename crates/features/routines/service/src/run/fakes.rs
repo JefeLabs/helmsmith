@@ -588,7 +588,7 @@ impl SoloRuns for FakeSolo {
             "a made-up panic in a make-and-send"
         );
         let answer = *lock(&self.answer);
-        let id = lock(&self.next_id).take().unwrap_or_else(IntentId::new);
+        let id = lock(&self.next_id).take().unwrap_or_default();
         let (state, agent) = match answer {
             SendAnswer::NotMade => return SoloStart::NotMade,
             SendAnswer::Sent => (IntentState::Sent, Some(AgentId::new())),
