@@ -48,7 +48,7 @@ use sha2::{Digest, Sha256};
 use crate::rows::{
     artifact_in, ids_made_by_in, insert_artifact_in, newest_from_in, oldest_walkthroughs_in,
     owner_bytes_in, replace_artifact_in, rewrite_artifact_in, same_content_after_in,
-    total_bytes_in, ArtifactRows, Newest, RowKey,
+    strictest_mark_in, total_bytes_in, ArtifactRows, RowKey,
 };
 use crate::staging::STAGING_PREFIX;
 
@@ -414,14 +414,14 @@ impl From<ArtifactsError> for ApiError {
     }
 }
 
-/// The mark of an artifact that supersedes `newest`: its own, `own`, or, for the same content
-/// (`hash`) another agent filed marked, the stricter of the two, so a mark is never washed
-/// off by another agent filing the same file.
-fn inherited_mark(own: ArtifactUse, newest: &Newest, hash: &str) -> ArtifactUse {
-    if newest.hash == hash && mark_rank(newest.use_) > mark_rank(own) {
-        newest.use_
-    } else {
-        own
+/// The mark of a new artifact: its own, `own`, or the strictest mark of every earlier
+/// artifact of the same owner, key and content (`earlier`), when that is stricter, so a mark
+/// is never washed off by filing the same file again, however many other versions came
+/// between.
+fn inherited_mark(own: ArtifactUse, earlier: Option<ArtifactUse>) -> ArtifactUse {
+    match earlier {
+        Some(earlier) if mark_rank(earlier) > mark_rank(own) => earlier,
+        _ => own,
     }
 }
 
@@ -769,8 +769,11 @@ impl ArtifactsService {
                     .acquire()
                     .await
                     .map_err(StoreError::from)?;
-                newest_from_in(&mut reader, &header.owner, key).await?
+                let newest = newest_from_in(&mut reader, &header.owner, key).await?;
+                let earlier = strictest_mark_in(&mut reader, &header.owner, key, &hash).await?;
+                (newest, earlier)
             };
+            let (newest, earlier) = newest;
             // Unchanged only when this maker made the same content: another's is never
             // taken for it, and never takes its mark.
             match newest {
@@ -780,7 +783,7 @@ impl ArtifactsService {
                 }
                 Some(newest) => {
                     artifact.supersedes = Some(newest.id);
-                    artifact.use_ = inherited_mark(header.use_, &newest, &hash);
+                    artifact.use_ = inherited_mark(header.use_, earlier);
                 }
                 None => {}
             }
@@ -913,6 +916,7 @@ impl ArtifactsService {
     ) -> Result<Rows, ArtifactsError> {
         let mut tx = self.inner.store.begin_write().await?;
         if let Some(key) = &header.key {
+            let earlier = strictest_mark_in(&mut tx, &header.owner, key, &hash).await?;
             match newest_from_in(&mut tx, &header.owner, key).await? {
                 Some(newest) if newest.hash == hash && newest.maker == header.made_by.agent => {
                     tx.rollback().await.map_err(StoreError::from)?;
@@ -920,7 +924,7 @@ impl ArtifactsService {
                 }
                 Some(newest) => {
                     artifact.supersedes = Some(newest.id);
-                    artifact.use_ = inherited_mark(header.use_, &newest, &hash);
+                    artifact.use_ = inherited_mark(header.use_, earlier);
                 }
                 None => {
                     artifact.supersedes = None;

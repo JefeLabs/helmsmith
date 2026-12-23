@@ -254,6 +254,34 @@ pub(crate) async fn same_content_after_in(
         .collect()
 }
 
+/// The strictest mark of every artifact of `owner` from `key` with the content hash `hash`;
+/// none when there is none.
+pub(crate) async fn strictest_mark_in(
+    tx: &mut SqliteConnection,
+    owner: &Owner,
+    key: &SourceKey,
+    hash: &str,
+) -> Result<Option<ArtifactUse>, StoreError> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT artifact_json FROM artifacts \
+         WHERE intent_id IS ? AND group_id IS ? AND source = ? AND content_hash = ?",
+    )
+    .bind(owner.intent().map(|i| i.to_string()))
+    .bind(owner.group().map(|g| g.to_string()))
+    .bind(key.stored())
+    .bind(hash)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut strictest = None;
+    for json in &rows {
+        let use_ = artifact_of(json)?.use_;
+        if strictest.is_none_or(|kept| crate::mark_rank(use_) > crate::mark_rank(kept)) {
+            strictest = Some(use_);
+        }
+    }
+    Ok(strictest)
+}
+
 /// Writes `artifact`'s record over its row, its bytes and hash as they are.
 pub(crate) async fn rewrite_artifact_in(
     tx: &mut SqliteConnection,

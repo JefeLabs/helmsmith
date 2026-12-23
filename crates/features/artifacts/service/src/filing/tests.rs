@@ -1462,3 +1462,28 @@ async fn a_later_raise_reaches_the_same_content_filed_after_it() {
         stored.iter().map(|a| a.use_).collect::<Vec<_>>()
     );
 }
+
+#[tokio::test]
+async fn the_same_content_after_another_takes_every_earlier_copy_s_mark() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Changed);
+    assert_eq!(
+        w.service.file_from(&reviewer).await[0].use_,
+        ArtifactUse::ChangedFiles
+    );
+    // Another agent files other content over it, clean.
+    let builder = another_of(&w, &reviewer, None).await;
+    write(&folder(&builder).join("findings.md"), "# Other findings\n");
+    assert_eq!(
+        w.service.file_from(&builder).await[0].use_,
+        ArtifactUse::Used
+    );
+    // A third files the first content again: the newest is clean, an earlier copy is not.
+    let third = another_of(&w, &reviewer, None).await;
+    write(&folder(&third).join("findings.md"), "# Findings\n");
+    let again = w.service.file_from(&third).await;
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].use_, ArtifactUse::ChangedFiles);
+}
