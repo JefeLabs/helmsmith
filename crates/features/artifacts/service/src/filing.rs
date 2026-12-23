@@ -772,8 +772,9 @@ impl ArtifactsService {
     }
 
     /// The agent `id` read again at its turn's end ([`Self::agent_to_read`]). A reviewer
-    /// or checker back at work before that end was checked has its mark kept unread: what
-    /// the turn did is not known, so its mark can never stay clean.
+    /// or checker back at work before that end was checked has its mark kept unread, and
+    /// what it filed already raised to it: what the turn did is not known, so its mark can
+    /// never stay clean.
     async fn agent_at_its_turn_end(&self, id: AgentId) -> Option<Agent> {
         match self.agent_to_read(id).await {
             Ok(agent) => Some(agent),
@@ -781,6 +782,11 @@ impl ArtifactsService {
                 if reviews(&busy) {
                     tracing::info!(agent_id = %id, "a reviewer's turn end was not checked; its mark is kept unread");
                     self.inner.changes.check_skipped(id).await;
+                    // What it filed already is raised now, not at a later filing that may
+                    // never come.
+                    if let Err(e) = self.raise_marks_of(id, ArtifactUse::ChangesUnread).await {
+                        tracing::warn!(agent_id = %id, class = e.class(), "a reviewer's raised mark could not be kept");
+                    }
                 }
                 None
             }

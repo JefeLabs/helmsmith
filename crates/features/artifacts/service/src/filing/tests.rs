@@ -1382,3 +1382,23 @@ async fn another_maker_s_identical_artifact_keeps_its_mark_and_a_new_one_is_file
         .unwrap_or_else(|| panic!("the builder's artifact"));
     assert_eq!(kept.use_, ArtifactUse::Used);
 }
+
+#[tokio::test]
+async fn a_reviewer_back_at_work_before_its_check_has_what_it_filed_marked_unread() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    assert_eq!(
+        w.service.file_from(&reviewer).await[0].use_,
+        ArtifactUse::Used
+    );
+    // Its next turn starts before the end of this one is checked.
+    w.store
+        .update_agent_state(reviewer.id, AgentState::Working)
+        .await
+        .unwrap();
+    assert!(w.service.file_from(&reviewer).await.is_empty());
+    let stored = w.of(&reviewer).await;
+    assert_eq!(stored[0].use_, ArtifactUse::ChangesUnread);
+}

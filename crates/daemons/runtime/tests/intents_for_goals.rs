@@ -1729,6 +1729,17 @@ mod review_mark {
     }
 
     #[tokio::test]
+    #[ignore = "an untouched checkout git converts (eol=crlf, a smudge filter) reads Changed: asked in questions.md, Q11"]
+    async fn a_checkout_that_converts_line_endings_is_not_a_change() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        // git writes `app.txt` with CRLF in the copy: its bytes are not the blob's.
+        let (agent, _copy) =
+            reviewer_of(&fx, &web, &[(".gitattributes", "*.txt text eol=crlf\n")]).await;
+        let _ = agent;
+    }
+
+    #[tokio::test]
     async fn a_committed_filter_does_not_hide_an_edit() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;
