@@ -217,7 +217,9 @@ A **reviewer** or a **checker** reviews and changes nothing. It writes its findi
 
 ### The reviewer's mark
 
-Helmsmith checks a reviewer's or a checker's working copies itself at each turn's end, and again just before its findings are filed. It compares each copy with the commit it was cut from, which Helmsmith recorded and the agent cannot move. When a copy changed, or could not be read, the findings are filed with a mark: "This review changed files; its findings were not used." or "This review's working copies could not be read; its findings were not used." The mark is kept on the agent and is never lifted. Every later filing of that agent is marked too, and so is one whose turn's end was never checked because the next turn had already started.
+Helmsmith checks a reviewer's or a checker's working copies itself, with no git looking at them: at each turn's end, again just before each of its findings is filed, and once more when the filing is done. It compares each copy, file by file, with the commit it was cut from, which Helmsmith recorded and the agent cannot move. A commit, an edit, a file added or removed, another mode, a link pointed elsewhere, and files git would ignore (build output included) are all changes.
+
+When a copy changed, or could not be read, the findings are marked: "This review changed files; its findings were not used." or "This review's working copies could not be read; its findings were not used." The mark is kept on the agent and is never lifted. Everything that agent has filed is marked too, the findings it filed before as well as later ones, with no new artifact. So is everything it filed when its next turn started before the end of the last one was checked. Another agent's artifacts never take its mark.
 
 The mark is a strong signal of what a reviewer touched, not proof: an agent that can run anything on its machine cannot be fully constrained.
 
