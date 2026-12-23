@@ -179,6 +179,10 @@ pub(crate) struct CopyToRead {
     /// The hash of the local settings the daemon copied into the copy; `None` when it copied
     /// none ([`crate::copy_settings::settings_hash`]).
     pub settings_hash: Option<String>,
+    /// The daemon's record of the copy (its repository's registered folder, its entry and its
+    /// folder), from which a reviewer's check finds its git folders in either mode; `None`
+    /// for a copy no row describes.
+    pub record: Option<CopyRecord>,
     pub git: bool,
     /// How the daemon's git treats the copy ([`ContentGit`]).
     pub content: ContentGit,
@@ -240,47 +244,46 @@ pub(crate) async fn unit_copies_to_read(
         return Ok(Vec::new());
     };
     let rows = store.live_copies(unit).await?;
-    let repositories = if guarded {
-        let mut folders = HashMap::new();
-        for row in &rows {
-            if folders.contains_key(&row.repo_id) {
-                continue;
-            }
-            if let Some(repo) = store.get_repo(row.repo_id).await? {
-                folders.insert(row.repo_id, repo.path);
-            }
+    let mut repositories = HashMap::new();
+    for row in &rows {
+        if repositories.contains_key(&row.repo_id) {
+            continue;
         }
-        Some(folders)
-    } else {
-        None
-    };
+        if let Some(repo) = store.get_repo(row.repo_id).await? {
+            repositories.insert(row.repo_id, repo.path);
+        }
+    }
     Ok(copies_to_read(
         &agent.worktree_path,
         rows,
-        repositories.as_ref(),
+        &repositories,
+        guarded,
     ))
 }
 
 /// The copies of `rows`, the live copies of a unit whose agent's folder is `agent_folder`, to
 /// read: in their order, each opened from that folder by its name, against its own base, and
-/// with no row that has no folder of its own here. With `repositories` (the folder each
-/// repository is registered at), each is `Guarded` with its row's record; else `Trusted`.
-/// Only [`unit_copies_to_read`] decides which.
+/// with no row that has no folder of its own here. Each carries its row's record, with the
+/// folder its repository is registered at (`repositories`); when `guarded`, each is
+/// `Guarded` with that record, else `Trusted`. Only [`unit_copies_to_read`] decides which.
 fn copies_to_read(
     agent_folder: &Path,
     rows: Vec<CopyRow>,
-    repositories: Option<&HashMap<RepoId, PathBuf>>,
+    repositories: &HashMap<RepoId, PathBuf>,
+    guarded: bool,
 ) -> Vec<CopyToRead> {
     rows.into_iter()
         .filter_map(|row| {
             let folder = row.path?;
-            let content = match repositories {
-                Some(repositories) => ContentGit::Guarded(CopyRecord {
-                    repository: repositories.get(&row.repo_id).cloned(),
-                    entry: row.git_entry,
-                    work_tree: folder.clone(),
-                }),
-                None => ContentGit::Trusted,
+            let record = CopyRecord {
+                repository: repositories.get(&row.repo_id).cloned(),
+                entry: row.git_entry,
+                work_tree: folder.clone(),
+            };
+            let content = if guarded {
+                ContentGit::Guarded(record.clone())
+            } else {
+                ContentGit::Trusted
             };
             Some(CopyToRead {
                 folder,
@@ -290,6 +293,7 @@ fn copies_to_read(
                 base: Some(row.base),
                 start_commit: row.start_commit,
                 settings_hash: row.settings_hash,
+                record: Some(record),
                 git: true,
                 content,
             })
@@ -1216,7 +1220,7 @@ mod tests {
             row("shop-meta", Some(folder.join("shop-meta")), 2),
         ];
 
-        let copies = copies_to_read(folder, rows, None);
+        let copies = copies_to_read(folder, rows, &HashMap::new(), false);
 
         let names: Vec<&str> = copies.iter().map(|copy| copy.name.as_str()).collect();
         assert_eq!(names, ["shop-web", "shop-meta"]);
@@ -1245,7 +1249,7 @@ mod tests {
         let registered = PathBuf::from("/path/to/shop-web");
         let repositories = HashMap::from([(web.repo_id, registered.clone())]);
 
-        let copies = copies_to_read(folder, vec![web, api], Some(&repositories));
+        let copies = copies_to_read(folder, vec![web, api], &repositories, true);
 
         let records: Vec<&ContentGit> = copies.iter().map(|copy| &copy.content).collect();
         assert_eq!(
@@ -1439,6 +1443,7 @@ mod tests {
             content: ContentGit::Trusted,
             start_commit: None,
             settings_hash: None,
+            record: None,
         };
 
         let read = git::with_git_program(
@@ -1456,15 +1461,17 @@ mod tests {
     }
 }
 
-/// What `copy` did since the commit recorded when it was cut ([`git::review_changes`]),
-/// within `time`, its folder opened from the agent's by name and never through a link. The
+/// What `copy` did since the commit recorded when it was cut ([`git::review_changes`]: no git
+/// looks at its work tree), within `time`, its folder opened from the agent's by name and
+/// never through a link, its git folders found from the daemon's record of it. The
 /// daemon's own settings copy is not the reviewer's: it is left out only when the daemon
 /// recorded copying it and it is still that file
 /// ([`crate::copy_settings::settings_copy_is_intact`]); one that is not is a change. `None`
-/// when it cannot be checked: no commit recorded, no source control, a folder not there, git
-/// failing or past its time (logged by class).
+/// when it cannot be checked: no commit or record kept, no source control, a folder not
+/// there, git failing or past its time (logged by class).
 async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewChange> {
     let start = copy.start_commit.as_deref()?;
+    let record = copy.record.as_ref()?;
     if !copy.git {
         return None;
     }
@@ -1479,7 +1486,13 @@ async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewCha
             &[crate::copy_settings::LOCAL_SETTINGS]
         }
     };
-    let checked = git::review_changes(&folder.path, start, daemon_files, &copy.content);
+    let checked = git::review_changes(
+        &copy.content,
+        record,
+        start,
+        (Arc::clone(&folder.handle), time),
+        daemon_files,
+    );
     match tokio::time::timeout(time, checked).await {
         Ok(Ok(change)) => Some(change),
         Ok(Err(e)) => {

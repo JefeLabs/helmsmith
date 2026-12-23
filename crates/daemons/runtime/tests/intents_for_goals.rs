@@ -1807,7 +1807,7 @@ mod review_mark {
     }
 
     #[tokio::test]
-    async fn the_repository_s_own_attributes_file_makes_the_check_unread() {
+    async fn the_repository_s_own_attributes_file_hides_no_edit() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;
         let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
@@ -1819,7 +1819,62 @@ mod review_mark {
         write_file(&copy.join("app.txt"), b"two\n");
         assert_eq!(
             fx.agents.copies_changed(agent).await.must(),
-            CopiesChanged::Unread
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_changed_only_in_case_is_a_change() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
+        // git told to ignore case reads `APP.TXT` as `app.txt`.
+        scratch_git(&copy, &["config", "core.ignoreCase", "true"]);
+        std::fs::rename(copy.join("app.txt"), copy.join("APP.TXT")).must();
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_work_tree_named_elsewhere_by_the_copy_s_settings_is_not_looked_at() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
+        // A clean folder the copy's own settings name as its work tree.
+        let decoy = copy.parent().must().join("decoy");
+        write_file(&decoy.join("app.txt"), b"one\n");
+        scratch_git(&copy, &["config", "extensions.worktreeConfig", "true"]);
+        scratch_git(
+            &copy,
+            &[
+                "config",
+                "--worktree",
+                "core.worktree",
+                decoy.to_str().must(),
+            ],
+        );
+        write_file(&copy.join("app.txt"), b"two\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_pointed_elsewhere_is_a_change() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        std::os::unix::fs::symlink("app.txt", web.path.join("link")).must();
+        scratch_git(&web.path, &["add", "link"]);
+        scratch_git(&web.path, &["commit", "-q", "-m", "a link"]);
+        let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
+        std::fs::remove_file(copy.join("link")).must();
+        std::os::unix::fs::symlink("elsewhere.txt", copy.join("link")).must();
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
         );
     }
 
