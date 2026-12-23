@@ -893,6 +893,9 @@ async fn run(
     let scheduler_passing = scheduler.busy_flag();
     // A monitor that is on keeps the daemon up: it never needs a client open.
     let watching = monitors;
+    // A scheduled routine that is on, or a run waiting to start, keeps the
+    // daemon up: it fires with no client open.
+    let keeping_up = routines.clone();
     // The work in flight besides agents' turns: what `/v1/health` says as
     // `busy`, so an update restarts a daemon with none and no agent working
     // without asking. What survives a restart or is no work (the monitors'
@@ -909,6 +912,7 @@ async fn run(
     let idle = opts.idle_exit.then(|| {
         IdleMonitor::new(opts.idle_timeout, ws_clients, move || {
             watching.watching()
+                + keeping_up.as_ref().map_or(0, RoutineService::keeping_up)
                 + service.running_agent_count()
                 + limits.waiting()
                 + held_programs.waiting()

@@ -195,7 +195,8 @@ pub trait DueRuns: Send + Sync + 'static {
     }
 }
 
-/// Runs are not built yet: every due time is recorded, not run.
+/// No runs: every due time is recorded, not run (a service given no run
+/// parts, and the clock's own tests).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NotBuiltYet;
 
@@ -627,8 +628,9 @@ impl RoutineService {
     /// tick sleeps until the earliest due time or release (between 250 ms
     /// and 30 s), or 5 s while a wake settles, until `cancel`. A change of
     /// the limits or the programs ends the sleep at once while a held row is
-    /// left. It is not one of the
-    /// daemon's tasks, so it never keeps the daemon from idling out.
+    /// left. It is not one of the daemon's tasks: what keeps the daemon up
+    /// for the routines is [`RoutineService::keeping_up`], never work in
+    /// flight.
     pub fn start_clock(&self, parts: ClockParts, cancel: CancellationToken) -> RoutineClockHandle {
         let mut clock = RoutineClock::new(self.clone(), parts);
         let (sender, ticks) = tokio::sync::watch::channel((0u64, TickKind::First));
