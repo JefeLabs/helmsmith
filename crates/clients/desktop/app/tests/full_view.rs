@@ -34,7 +34,7 @@ use helmsmith_desktop_app::app::link::{AgentCommands, LinkError};
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection, ShellModel};
 use helmsmith_desktop_app::app::registry::{FullView, FullViewPane, Registry, ViewMark};
 use helmsmith_desktop_app::app::shell::{CHANGES_PANE, LEFT_PANE_ID};
-use helmsmith_desktop_app::app::shell_state::{ChromeState, ShellServices};
+use helmsmith_desktop_app::app::shell_state::{ChromeState, FullViewAt, ShellServices};
 use helmsmith_desktop_app::app::view_models::LeftPaneMode;
 use helmsmith_desktop_app::app::views::agents::{agent_row_id, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID};
 use helmsmith_desktop_app::app::views::banner::{
@@ -131,6 +131,7 @@ fn stand_in(id: &'static str, name: &'static str, body: &'static str) -> FullVie
             FullViewPane {
                 view: view.into(),
                 focus,
+                cards: None,
             }
         }),
     }
@@ -343,6 +344,65 @@ fn the_button_opens_it_over_the_center_and_the_rail(cx: &mut TestAppContext) {
     assert!(
         drawn(cx, shell.window, LEFT_PANE_CONTENT_ID),
         "the agents stay"
+    );
+}
+
+#[gpui_kit::test]
+fn a_view_opens_on_its_cards_and_a_feature_can_show_its_page(cx: &mut TestAppContext) {
+    let [mercury, _, _] = planets();
+    let shell = open_views(cx, &[&mercury], &[&mercury]);
+    let chrome = chrome(cx, &shell);
+    let at = |cx: &mut TestAppContext| {
+        chrome.read_with(cx, |chrome, _| (chrome.full_view(), chrome.full_view_at()))
+    };
+    assert_eq!(at(cx), (None, FullViewAt::Cards), "none open is on cards");
+
+    chrome.update(cx, |chrome, cx| chrome.show_full_view(ONE, cx));
+    assert_eq!(
+        at(cx),
+        (Some(ONE), FullViewAt::Cards),
+        "it opens on its cards"
+    );
+
+    chrome.update(cx, |chrome, cx| chrome.show_full_view_page(ONE, cx));
+    assert_eq!(
+        at(cx),
+        (Some(ONE), FullViewAt::Page),
+        "a feature shows its page"
+    );
+
+    chrome.update(cx, |chrome, cx| chrome.show_full_view(ONE, cx));
+    assert_eq!(
+        at(cx),
+        (Some(ONE), FullViewAt::Page),
+        "showing the view open changes nothing"
+    );
+
+    chrome.update(cx, |chrome, cx| chrome.show_full_view_cards(cx));
+    assert_eq!(at(cx), (Some(ONE), FullViewAt::Cards), "back to the cards");
+
+    chrome.update(cx, |chrome, cx| chrome.show_full_view_page(ONE, cx));
+    chrome.update(cx, |chrome, cx| chrome.show_full_view(TWO, cx));
+    assert_eq!(
+        at(cx),
+        (Some(TWO), FullViewAt::Cards),
+        "another view opens on its cards"
+    );
+
+    chrome.update(cx, |chrome, cx| chrome.leave_full_view(cx));
+    assert_eq!(at(cx), (None, FullViewAt::Cards), "left, none is open");
+    chrome.update(cx, |chrome, cx| chrome.show_full_view_cards(cx));
+    assert_eq!(
+        at(cx),
+        (None, FullViewAt::Cards),
+        "cards with none open do nothing"
+    );
+
+    chrome.update(cx, |chrome, cx| chrome.show_full_view_page(TWO, cx));
+    assert_eq!(
+        at(cx),
+        (Some(TWO), FullViewAt::Page),
+        "a feature's page opens its view"
     );
 }
 
@@ -1200,6 +1260,7 @@ fn paged_view(registry: &mut Registry, services: &ShellServices) {
             FullViewPane {
                 view: view.into(),
                 focus,
+                cards: None,
             }
         }),
     });

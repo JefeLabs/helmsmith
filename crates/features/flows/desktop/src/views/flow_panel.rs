@@ -164,6 +164,7 @@ pub fn register(registry: &mut Registry, services: &ShellServices) {
             FullViewPane {
                 view: panel.into(),
                 focus,
+                cards: None,
             }
         }),
     });

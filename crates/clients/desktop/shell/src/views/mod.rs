@@ -7,6 +7,7 @@ pub mod bottom_pane;
 pub mod center;
 pub mod command_slot;
 pub(crate) mod dock_skin;
+pub mod full_view_frame;
 pub mod full_views;
 pub mod input_form;
 pub mod keys;
