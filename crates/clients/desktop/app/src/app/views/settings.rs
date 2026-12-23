@@ -14,6 +14,7 @@ use helmsmith_programs_desktop::views::settings::agent_programs;
 use helmsmith_repositories_desktop::views::settings::repositories;
 use helmsmith_secrets_desktop::views::settings::secrets;
 use helmsmith_sign_ins_desktop::views::settings::sign_ins;
+pub use helmsmith_skill_packs_desktop::views::settings::skill_packs;
 
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,

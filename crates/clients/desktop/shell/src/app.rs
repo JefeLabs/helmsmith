@@ -129,7 +129,32 @@ pub fn remote_options(app: &AppConfig, daemons_dir_env: Option<OsString>) -> Rem
             Arc::new(SshRemote::new(ssh.remote_config(&ssh_program))) as Arc<dyn Remote>
         }),
         bundles: BundleRoots::for_app(&app.app_home, &daemon_bin, daemons_dir_env),
+        side_push: real_side_push(app.version.clone(), app.ssh_program.clone()),
     }
+}
+
+/// The side push over the real reaches ([`crate::link::push_without_starting`]):
+/// a runtime on another machine over the system's `ssh`.
+pub fn real_side_push(version: String, ssh_program: PathBuf) -> crate::app_root::SidePush {
+    Arc::new(move |target, packs| {
+        let place = match target {
+            crate::app_root::SideTarget::ThisComputer { home } => crate::link::DaemonPlace::Local {
+                home,
+                daemon_bin: PathBuf::new(),
+                spawn: helmsmith_client::SpawnOptions::default(),
+            },
+            crate::app_root::SideTarget::Ssh { ssh, runtime } => crate::link::DaemonPlace::Remote {
+                remote: Arc::new(SshRemote::new(ssh.remote_config(&ssh_program)))
+                    as Arc<dyn Remote>,
+                runtime,
+            },
+        };
+        Box::pin(crate::link::push_without_starting(
+            place,
+            version.clone(),
+            packs,
+        ))
+    })
 }
 
 /// Shared background coalescing persistence worker installed globally during

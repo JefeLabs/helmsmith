@@ -38,3 +38,7 @@ test-util = ["dep:helmsmith-test-support"]
 helmsmith-agent-claude = { workspace = true, features = ["test-util"] }
 # The test sandbox adapter, for a sandboxed turn's command line.
 helmsmith-contracts = { workspace = true, features = ["test-util"] }
+# The log capture, for what the plugin data sweep logs.
+helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# Temporary folders for the plugin data sweep.
+tempfile.workspace = true

@@ -19,6 +19,7 @@ use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
+use helmsmith_protocol::skill_packs::SkillPacks;
 use helmsmith_runtime_ssh::PathInUse;
 
 use super::center_tabs::{CenterTab, DocumentId};
@@ -46,7 +47,16 @@ pub struct ShellCore {
     sign_ins: Option<SignInsOverview>,
     repo_hosts: Option<Vec<RepoHost>>,
     programs: Option<ProgramsStatus>,
+    /// The runtime's skill packs, as its daemon holds them.
+    skill_packs: Option<SkillPacks>,
+    /// The daemon answered that it has no skill packs (it is older).
+    skill_packs_older: bool,
+    /// Why the daemon refused the list last pushed, until a push is taken.
+    skill_packs_refused: Option<String>,
 }
+
+/// The most characters of a refusal kept to show.
+const REFUSAL_SHOWN: usize = 200;
 
 impl ShellCore {
     /// Open agents, oldest first (ties broken by id).
@@ -153,6 +163,22 @@ impl ShellCore {
     /// fails (the shell's `Action::SecretsUnknown`).
     pub fn secrets(&self) -> Option<&SecretsOverview> {
         self.secrets.as_ref()
+    }
+
+    /// The runtime's skill packs, while they are known.
+    pub fn skill_packs(&self) -> Option<&SkillPacks> {
+        self.skill_packs.as_ref()
+    }
+
+    /// Whether the daemon is older than skill packs.
+    pub fn skill_packs_older(&self) -> bool {
+        self.skill_packs_older
+    }
+
+    /// Why the daemon refused the list last pushed, while no push since was
+    /// taken; at most 200 characters.
+    pub fn skill_packs_refused(&self) -> Option<&str> {
+        self.skill_packs_refused.as_deref()
     }
 
     /// The daemon's sign-ins overview, once loaded; kept across a reconnect
@@ -266,6 +292,33 @@ impl ShellCore {
         true
     }
 
+    /// The agent's open tabs, in tab order.
+    pub fn tabs_of(&self, agent: AgentId) -> Vec<CenterTab> {
+        self.tabs
+            .iter()
+            .copied()
+            .filter(|tab| tab.agent() == agent)
+            .collect()
+    }
+
+    /// Opens `CenterTab::Terminal { agent, slot }`, or focuses it when it is open, and selects
+    /// the agent; nothing for an agent the model does not have.
+    pub fn open_terminal(&mut self, agent: AgentId, slot: u8, effects: &mut Vec<Effect>) -> bool {
+        if !self.has_agent(agent) {
+            return false;
+        }
+        self.selected = Some(agent);
+        let tab = CenterTab::Terminal { agent, slot };
+        if self.tabs.contains(&tab) {
+            effects.push(Effect::FocusCenterTab(tab));
+        } else {
+            self.tabs.push(tab);
+            effects.push(Effect::OpenCenterTab(tab));
+        }
+        self.active_tab = Some(tab);
+        true
+    }
+
     /// Adds `repo`, or replaces the repository of its id.
     pub fn upsert_repo(&mut self, repo: Repo) -> bool {
         match self.repos.iter_mut().find(|r| r.id == repo.id) {
@@ -334,6 +387,40 @@ impl ShellCore {
     /// Drops the secrets overview.
     pub fn forget_secrets(&mut self) -> bool {
         self.secrets.take().is_some()
+    }
+
+    /// The runtime's skill packs as a read gives them: replaces the held
+    /// list. A kept refusal stays: the daemon may still hold its old list.
+    pub fn load_skill_packs(&mut self, packs: SkillPacks) -> bool {
+        let changed = self.skill_packs.as_ref() != Some(&packs) || self.skill_packs_older;
+        self.skill_packs = Some(packs);
+        self.skill_packs_older = false;
+        changed
+    }
+
+    /// The answer of a push the daemon took: the list, and no refusal.
+    pub fn take_pushed_skill_packs(&mut self, packs: SkillPacks) -> bool {
+        let refused = self.skill_packs_refused.take().is_some();
+        self.load_skill_packs(packs) || refused
+    }
+
+    /// Drops the skill packs, which could not be read.
+    pub fn forget_skill_packs(&mut self) -> bool {
+        self.skill_packs.take().is_some()
+    }
+
+    /// The daemon is older than skill packs: drops the list.
+    pub fn skill_packs_are_older(&mut self) -> bool {
+        let changed = self.skill_packs.take().is_some() || !self.skill_packs_older;
+        self.skill_packs_older = true;
+        changed
+    }
+
+    /// The daemon refused the list pushed, with `sentence` (cut to 200
+    /// characters).
+    pub fn refuse_skill_packs(&mut self, sentence: &str) -> bool {
+        let kept: String = sentence.chars().take(REFUSAL_SHOWN).collect();
+        self.skill_packs_refused.replace(kept.clone()) != Some(kept)
     }
 
     /// The daemon's sign-ins overview: replaces the held one.
@@ -424,6 +511,9 @@ impl ShellCore {
             | EventKind::MessageUpdated(_)
             | EventKind::TurnDelta { .. }
             | EventKind::SecretsUpdated {} => false,
+            // The skill packs' list and the artifacts are read again by
+            // whoever shows them.
+            EventKind::SkillPacksUpdated {} | EventKind::ArtifactAdded(_) => false,
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,
@@ -439,6 +529,8 @@ impl ShellCore {
             | EventKind::MonitorUpdated(_) => false,
             // The flows' events are the Flows pane's own.
             EventKind::FlowsChanged {} | EventKind::FlowRunUpdated { .. } => false,
+            // The routines' events are read again by whoever shows them.
+            EventKind::RoutinesChanged {} | EventKind::RoutineRunUpdated(_) => false,
         }
     }
 

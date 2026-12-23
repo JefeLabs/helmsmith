@@ -46,6 +46,32 @@ pub struct AppearanceSettings {
     pub font: String,
     #[serde(deserialize_with = "lenient_side_pane_text")]
     pub side_pane_text: SidePaneText,
+    /// Which Option key sends Meta in a terminal (macOS).
+    #[serde(deserialize_with = "lenient_option_as_meta")]
+    pub option_as_meta: OptionAsMeta,
+}
+
+/// Which Option key sends Meta in a terminal, on macOS: ESC then the key, as Alt does on
+/// Linux, so a program's `<M-…>` keys work. Off, the Option key types its layout's character.
+/// Saved by its code: `"off"`, `"left"`, `"right"`, `"both"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OptionAsMeta {
+    #[default]
+    Off,
+    Left,
+    Right,
+    Both,
+}
+
+impl OptionAsMeta {
+    /// Every choice, in the order Settings shows them.
+    pub const ALL: [OptionAsMeta; 4] = [
+        OptionAsMeta::Off,
+        OptionAsMeta::Left,
+        OptionAsMeta::Right,
+        OptionAsMeta::Both,
+    ];
 }
 
 /// How the side panes' text reads beside the center's: the same, or one of
@@ -89,6 +115,7 @@ impl Default for AppearanceSettings {
             text_scale: 1.0,
             font: "system".into(),
             side_pane_text: SidePaneText::SameAsMain,
+            option_as_meta: OptionAsMeta::Off,
         }
     }
 }
@@ -100,6 +127,13 @@ fn lenient_side_pane_text<'de, D: serde::Deserializer<'de>>(
 ) -> Result<SidePaneText, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     Ok(SidePaneText::deserialize(v).unwrap_or_default())
+}
+
+fn lenient_option_as_meta<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<OptionAsMeta, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(OptionAsMeta::deserialize(v).unwrap_or_default())
 }
 
 fn lenient_f64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {

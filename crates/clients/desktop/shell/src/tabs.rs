@@ -217,7 +217,8 @@ impl<H: CenterTabHost> TabManager<H> {
     ///
     /// - `OpenCenterTab`: needs `agent` (the model's record of that agent)
     ///   and `conn` (the daemon's port and token), and for a document tab its
-    ///   `document`, else `UnknownAgent` or `NotConnected` with no host call. Boots the page with the theme in
+    ///   `document`, else `UnknownAgent` or `NotConnected` with no host call. A terminal
+    ///   tab has no page: nothing is opened for it. Boots the page with the theme in
     ///   effect, then opens, positions (when a rectangle is known) and shows
     ///   the tab. A tab already open is only shown. On an error nothing is
     ///   recorded: the caller must drop the tab from its model.
@@ -358,6 +359,10 @@ impl<H: CenterTabHost> TabManager<H> {
         conn: Option<(u16, &DaemonToken)>,
         document: Option<&DocumentRef>,
     ) -> Result<(), TabError> {
+        // A terminal tab has no page: the app draws it itself.
+        if matches!(tab, CenterTab::Terminal { .. }) {
+            return Ok(());
+        }
         if self.find(tab).is_some() {
             self.show(tab);
             return Ok(());
@@ -395,6 +400,8 @@ impl<H: CenterTabHost> TabManager<H> {
                 let document = document.clone();
                 (TabKind::Document { agent_id, document }, title)
             }
+            // Never asked: `open_and_show` opens no page for a terminal.
+            CenterTab::Terminal { .. } => return Err(TabError::UnknownAgent),
         };
         let id = TabId(self.next_id);
         self.next_id += 1;

@@ -194,7 +194,8 @@ impl TerminalRefusal {
                     | TerminalError::Limit
                     | TerminalError::FolderGone
                     | TerminalError::InputFull
-                    | TerminalError::TakenOver => S::CONFLICT,
+                    | TerminalError::TakenOver
+                    | TerminalError::SidekickUnavailable => S::CONFLICT,
                     TerminalError::NotStarted(_) => S::INTERNAL_SERVER_ERROR,
                     TerminalError::Stopping => S::SERVICE_UNAVAILABLE,
                 };

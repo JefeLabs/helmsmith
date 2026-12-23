@@ -130,12 +130,17 @@ impl fmt::Debug for Connected {
 pub struct ConnectLimits {
     /// How long one health request through the relay may take.
     pub health: Duration,
+    /// Whether a daemon of this app's version that is not running there is
+    /// started (the link's connect). When false, such a connect answers
+    /// [`RemoteError::NotRunning`] and starts nothing.
+    pub start_missing: bool,
 }
 
 impl Default for ConnectLimits {
     fn default() -> Self {
         Self {
             health: Duration::from_secs(5),
+            start_missing: true,
         }
     }
 }
@@ -520,7 +525,8 @@ impl Connector {
         self.this_apps(version)?;
         match report.running {
             Some(info) => Ok(info),
-            None => self.remote.start().await,
+            None if self.limits.start_missing => self.remote.start().await,
+            None => Err(RemoteError::NotRunning),
         }
     }
 

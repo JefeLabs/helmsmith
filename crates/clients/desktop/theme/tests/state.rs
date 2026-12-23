@@ -1,5 +1,5 @@
 use helmsmith_theme::state::{
-    AppearanceSettings, SidePaneText, ThemeChoice, ThemeController, ThemeState,
+    AppearanceSettings, OptionAsMeta, SidePaneText, ThemeChoice, ThemeController, ThemeState,
 };
 use helmsmith_theme::tokens::{Appearance, ThemeSet};
 
@@ -24,6 +24,7 @@ fn settings(theme: ThemeChoice, scale: f64, font: &str) -> AppearanceSettings {
         text_scale: scale,
         font: font.into(),
         side_pane_text: SidePaneText::SameAsMain,
+        option_as_meta: OptionAsMeta::Off,
     }
 }
 

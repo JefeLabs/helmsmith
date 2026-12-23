@@ -62,12 +62,12 @@ pub use hosts::{
     MAX_HOSTS, MAX_HOST_CHARS,
 };
 pub use manifest::{
-    host_matches, is_plain_word, normalise_host, normalise_host_pattern, AgentCommand, AgentRole,
-    CommandDecl, CommandSource, HostMode, IsolationCommand, IsolationRole, Manifest, ManifestError,
-    ManifestNote, ModelDecl, PlanWindows, PluginId, PluginIdError, Provides, ResourceDecl,
-    SecretDecl, SecretsCommand, SecretsRole, SettingDecl, SettingKind, SettingsError,
-    SignInCommand, SignInDecl, SyncPostDecl, EFFORT_WORDS, MAX_COMMAND_ENV, MAX_ISOLATION_WORDS,
-    MODE_WORDS, REFERENCE_PLACEHOLDER,
+    host_matches, is_plain_word, is_reserved_plugin_id, normalise_host, normalise_host_pattern,
+    AgentCommand, AgentRole, CommandDecl, CommandSource, HostMode, IsolationCommand, IsolationRole,
+    Manifest, ManifestError, ManifestNote, ModelDecl, PlanWindows, PluginId, PluginIdError,
+    Provides, ResourceDecl, SecretDecl, SecretsCommand, SecretsRole, SettingDecl, SettingKind,
+    SettingsError, SignInCommand, SignInDecl, SyncPostDecl, EFFORT_WORDS, MAX_COMMAND_ENV,
+    MAX_ISOLATION_WORDS, MODE_WORDS, REFERENCE_PLACEHOLDER, RESERVED_PLUGIN_IDS,
 };
 pub use monitors::{
     check_rules, filter_shows_as_text, message_keys, render_message, AlertLevel, CheckedRules,

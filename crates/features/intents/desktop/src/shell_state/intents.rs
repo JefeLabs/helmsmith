@@ -87,6 +87,7 @@ impl IntentsState {
         agent_defaults: Option<&AgentDefaults>,
         sign_ins: Option<&SignInsOverview>,
         parts: &[RuntimeInfoPart],
+        more: Vec<Action>,
     ) -> Option<RuntimeInfoVm> {
         let mut model = ShellModel::new();
         model.apply(Action::ConnectionChanged(conn.connection()));
@@ -107,6 +108,10 @@ impl IntentsState {
         }
         model.apply(Action::DaemonHostLoaded(conn.daemon_host().cloned()));
         model.apply(Action::DataPathChanged(conn.data_path().cloned()));
+        // What higher features keep for the info area's parts.
+        for action in more {
+            model.apply(action);
+        }
         let now = conn.now().with_timezone(&Utc);
         let zone = conn.zone();
         let given = given_lines(parts, &model, now, &*zone);

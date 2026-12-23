@@ -24,13 +24,14 @@ use helmsmith_center_host::{
 };
 use helmsmith_desktop_app::app::app_lock::LockState;
 use helmsmith_desktop_app::app::app_root::{
-    AppRoot, AppRootOptions, RemoteFactory, RemoteOptions, ShellFactory,
+    AppRoot, AppRootOptions, RemoteFactory, RemoteOptions, ShellFactory, SidePush,
 };
 use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::feedback::draft::DraftStore;
 use helmsmith_desktop_app::app::feedback::state::FeedbackOptions;
 use helmsmith_desktop_app::app::layout_store::LayoutStore;
 use helmsmith_desktop_app::app::link::LinkConfig;
+use helmsmith_desktop_app::app::link::SideOutcome;
 use helmsmith_desktop_app::app::model::{Action, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::TabHostFactory;
 use helmsmith_desktop_app::app::tabs::SharedHost;
@@ -406,7 +407,14 @@ pub fn no_remote(scratch: &Path) -> RemoteOptions {
             own: None,
             daemons_dir: scratch.join("daemons"),
         },
+        side_push: no_side_push(),
     }
+}
+
+/// A side push that reaches nothing and answers at once that it did not
+/// reach: no test's runtime not shown is ever reached by accident.
+pub fn no_side_push() -> SidePush {
+    Arc::new(|_, _| Box::pin(std::future::ready(SideOutcome::NotReached)))
 }
 
 /// A factory giving `remote` for every runtime, recording the runtimes it
@@ -426,6 +434,7 @@ pub fn scripted_remote(
     let options = RemoteOptions {
         remotes,
         bundles: daemons_with_bundle(scratch),
+        side_push: no_side_push(),
     };
     (options, asked)
 }

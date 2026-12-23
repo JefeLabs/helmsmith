@@ -25,10 +25,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JefeLabs/helmsmith.git",
-    "directory": "apps/gitradar"
+    "url": "https://github.com/JefeLabs/helmsmith-releases"
   },
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "engines": {
     "bun": ">=1.3"
   },

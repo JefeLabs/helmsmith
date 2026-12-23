@@ -133,8 +133,9 @@ pub const CHANGED_FILES_COPY_ID: &str = "changed-files-copy";
 /// Element id prefix of the one line under a copy's heading, `(CHANGED_FILES_COPY_NOTE_ID, copy index)`.
 pub const CHANGED_FILES_COPY_NOTE_ID: &str = "changed-files-copy-note";
 
-/// The light of `tool` for the active agent: its repository and whether the app knows its
-/// intent, read from the state, then the tool's own rule.
+/// The light of `tool` for the active agent: its repository, whether the app knows its
+/// intent and whether that intent is a flow run's step, read from the state, then the tool's
+/// own rule.
 pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight {
     let agents = services.agents().read(cx);
     let Some(agent) = active_agent_of(services.tabs.read(cx), agents) else {
@@ -142,15 +143,18 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
     };
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
     let reads = view_reads(services);
-    let intent_known = agent
+    let intent = agent
         .intent_id
-        .is_some_and(|id| reads.is_some_and(|reads| reads.intent(id, cx).is_some()));
+        .and_then(|id| reads.and_then(|reads| reads.intent(id, cx)));
+    let intent_known = intent.is_some();
+    let flow_step = intent.is_some_and(|intent| intent.flow_step_origin().is_some());
     tool_light(
         tool,
         Some(&ToolSubject {
             agent,
             repo,
             intent_known,
+            flow_step,
         }),
     )
 }

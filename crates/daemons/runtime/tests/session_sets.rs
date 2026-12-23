@@ -738,3 +738,44 @@ async fn an_agy_turn_gathers_no_deny_rules_and_says_nothing_of_them() {
     let dir = fx.paths.turn_settings_dir();
     assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
 }
+
+/// The file of an Ask or a Plan turn turns every hook off beside its rules; an Agent turn's
+/// holds its rules alone. Each turn is held open, so its file is read while it runs.
+#[tokio::test]
+async fn an_ask_or_plan_turn_s_file_turns_hooks_off_and_an_agent_turn_s_is_what_it_was() {
+    use helmsmith_protocol::agent::TurnMode;
+    for (mode, want) in [
+        (
+            TurnMode::Ask,
+            r#"{"permissions":{"deny":["Bash(curl*)"]},"disableAllHooks":true}"#,
+        ),
+        (
+            TurnMode::Plan,
+            r#"{"permissions":{"deny":["Bash(curl*)"]},"disableAllHooks":true}"#,
+        ),
+        (
+            TurnMode::Agent,
+            r#"{"permissions":{"deny":["Bash(curl*)"]}}"#,
+        ),
+    ] {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let api = fx.repo("shop-api").await;
+        commit_file(
+            &api.path,
+            ".claude/settings.json",
+            r#"{"permissions":{"deny":["Bash(curl*)"]}}"#,
+        );
+        let agent = fx.agents.create_agent(web.id).await.unwrap();
+        fx.harness.pending_turn();
+        fx.agents
+            .send_message_as(agent.id, "go".into(), mode)
+            .await
+            .unwrap();
+        let req = fx.first_request().await;
+        let file = req.copies.settings_file.clone().unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), want, "{mode:?}");
+        assert!(fx.harness.end_pending_turn(Vec::new()), "{mode:?}");
+        wait_until(|| !file.exists()).await;
+    }
+}

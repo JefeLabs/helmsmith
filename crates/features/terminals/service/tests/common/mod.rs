@@ -14,7 +14,7 @@ use helmsmith_kernel::child_env::terminal_process_env;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::TerminalSize;
 use helmsmith_terminals_service::{
-    Attachment, Output, TerminalConfig, TerminalLimits, TerminalService,
+    Attachment, Launch, Output, TerminalConfig, TerminalLimits, TerminalService,
 };
 use helmsmith_test_support::shell_script;
 use tokio::time::{sleep, timeout_at, Instant};
@@ -58,7 +58,12 @@ impl World {
             ("HOME", home.into()),
         ];
         let env = terminal_process_env(snapshot.map(|(name, value)| (name.into(), value)));
-        let service = TerminalService::new(TerminalConfig { shell, env, limits });
+        let service = TerminalService::new(TerminalConfig {
+            shell,
+            env,
+            limits,
+            sidekick: None,
+        });
         Self { service, dir }
     }
 
@@ -68,7 +73,7 @@ impl World {
 
     pub fn open(&self, agent: AgentId) -> TerminalId {
         self.service
-            .open(agent, &self.folder(), SIZE)
+            .open(agent, &self.folder(), SIZE, &Launch::Shell)
             .unwrap_or_else(|e| panic!("the terminal did not open: {e}"))
             .id
     }

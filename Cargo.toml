@@ -6,6 +6,7 @@ members = [
     # shared
     "crates/contracts/chat-adapters",
     "crates/contracts/flow-spec",
+    "crates/contracts/live-window",
     "crates/contracts/plugin-protocol",
     "crates/contracts/plugin-sdk",
     "crates/contracts/providers",
@@ -27,18 +28,22 @@ members = [
     # daemon track
     "crates/daemons/runtime",
     "crates/features/agents/service",
+    "crates/features/artifacts/service",
     "crates/features/feedback/service",
     "crates/features/flows/service",
     "crates/features/intents/service",
     "crates/features/isolation/service",
     "crates/features/limits/service",
+    "crates/features/live/service",
     "crates/features/monitors/service",
     "crates/features/operations/service",
     "crates/features/plugins/service",
     "crates/features/programs/service",
     "crates/features/repositories/service",
+    "crates/features/routines/service",
     "crates/features/secrets/service",
     "crates/features/sign-ins/service",
+    "crates/features/skill-packs/service",
     "crates/features/terminals/service",
     "crates/providers/agent/agy",
     "crates/providers/agent/claude",
@@ -81,6 +86,10 @@ members = [
     "crates/features/secrets/desktop",
     "crates/features/sign-ins/model",
     "crates/features/sign-ins/desktop",
+    "crates/features/skill-packs/model",
+    "crates/features/skill-packs/desktop",
+    "crates/features/terminals/model",
+    "crates/features/terminals/desktop",
     "crates/features/workspaces/desktop",
     "crates/clients/desktop/app",
     "crates/providers/runtime/ssh",
@@ -91,7 +100,7 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 publish = false
 
 [workspace.lints.rust]
@@ -107,6 +116,10 @@ cognitive_complexity = "warn"
 
 [workspace.dependencies]
 aho-corasick = "1.1.5"
+# Time zones for the routines' schedules, with the zone data built in
+# (jiff-tzdb), so a machine with no zone data still knows every zone. Read
+# only through `TimeZoneDatabase::bundled()`.
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 tokio = { version = "1.54.1", features = ["full"] }
 axum = { version = "0.8.9", features = ["ws", "multipart"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "chrono", "uuid"] }
@@ -196,6 +209,13 @@ wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macr
 # The system's web view for document tabs (crates/clients/desktop/web-host), macOS only there.
 # Default features only: never `devtools`, which would put Web Inspector in a release build.
 wry = "0.58.2"
+# The desktop's terminal emulator (crates/features/terminals/model). Only its grid and
+# parser are used, never its `tty` or `event_loop`: the daemon owns the PTY. Pinned
+# exactly: its API changes between releases; upgrade on purpose.
+alacritty_terminal = "=0.26.0"
+# Already in the lock through GPUI; the terminal reads which Option key is held (macOS), which
+# GPUI does not tell. Pinned exactly, as GPUI pins it.
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["CGEventSource", "CGEventTypes"] }
 # Window capture for feedback (crates/clients/desktop/capture). Pinned exactly: its platform
 # capture code changes between releases; upgrade on purpose.
 xcap = "=0.9.10"
@@ -214,6 +234,7 @@ helmsmith-chat-adapters = { path = "crates/contracts/chat-adapters" }
 helmsmith-contracts = { path = "crates/contracts/providers" }
 helmsmith-flow-spec = { path = "crates/contracts/flow-spec" }
 helmsmith-kernel = { path = "crates/kernel" }
+helmsmith-live-window = { path = "crates/contracts/live-window" }
 helmsmith-plugin-fixture = { path = "plugins/fixture" }
 helmsmith-plugin-github = { path = "plugins/github" }
 helmsmith-plugin-protocol = { path = "crates/contracts/plugin-protocol" }
@@ -228,6 +249,7 @@ helmsmith-agent-agy = { path = "crates/providers/agent/agy" }
 helmsmith-agents-service = { path = "crates/features/agents/service" }
 helmsmith-agent-claude = { path = "crates/providers/agent/claude" }
 helmsmith-agent-run = { path = "crates/providers/agent/run" }
+helmsmith-artifacts-service = { path = "crates/features/artifacts/service" }
 helmsmith-feedback-service = { path = "crates/features/feedback/service" }
 helmsmith-flows-service = { path = "crates/features/flows/service" }
 helmsmith-intents-service = { path = "crates/features/intents/service" }
@@ -235,15 +257,18 @@ helmsmith-isolation-docker-sandboxes = { path = "crates/providers/isolation/dock
 helmsmith-isolation-service = { path = "crates/features/isolation/service" }
 helmsmith-isolation-strands-box = { path = "crates/providers/isolation/strands-box" }
 helmsmith-limits-service = { path = "crates/features/limits/service" }
+helmsmith-live-service = { path = "crates/features/live/service" }
 helmsmith-monitors-service = { path = "crates/features/monitors/service" }
 helmsmith-operations-service = { path = "crates/features/operations/service" }
 helmsmith-plugin-host = { path = "crates/providers/context/host" }
 helmsmith-plugins-service = { path = "crates/features/plugins/service" }
 helmsmith-programs-service = { path = "crates/features/programs/service" }
 helmsmith-repositories-service = { path = "crates/features/repositories/service" }
+helmsmith-routines-service = { path = "crates/features/routines/service" }
 helmsmith-runtime = { path = "crates/daemons/runtime" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
 helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }
+helmsmith-skill-packs-service = { path = "crates/features/skill-packs/service" }
 helmsmith-terminals-service = { path = "crates/features/terminals/service" }
 
 # desktop track
@@ -279,8 +304,12 @@ helmsmith-secrets-model = { path = "crates/features/secrets/model" }
 helmsmith-secrets-desktop = { path = "crates/features/secrets/desktop" }
 helmsmith-sign-ins-model = { path = "crates/features/sign-ins/model" }
 helmsmith-sign-ins-desktop = { path = "crates/features/sign-ins/desktop" }
+helmsmith-skill-packs-model = { path = "crates/features/skill-packs/model" }
+helmsmith-skill-packs-desktop = { path = "crates/features/skill-packs/desktop" }
 helmsmith-workspaces-desktop = { path = "crates/features/workspaces/desktop" }
 helmsmith-ssh-options = { path = "crates/providers/runtime/ssh-options" }
+helmsmith-terminals-desktop = { path = "crates/features/terminals/desktop" }
+helmsmith-terminals-model = { path = "crates/features/terminals/model" }
 helmsmith-theme = { path = "crates/clients/desktop/theme" }
 helmsmith-web-host = { path = "crates/clients/desktop/web-host" }
 

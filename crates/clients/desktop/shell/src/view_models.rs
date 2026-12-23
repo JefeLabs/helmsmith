@@ -13,7 +13,7 @@ use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_theme::regions::RegionColors;
-use helmsmith_theme::state::{SidePaneText, ThemeChoice};
+use helmsmith_theme::state::{OptionAsMeta, SidePaneText, ThemeChoice};
 use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
 
 pub use crate::desktop_model::banners::{
@@ -358,6 +358,9 @@ pub enum SettingsSection {
     /// Workspace scope: the limit on agents working at once. The limits, in
     /// the same record, have a section of their own.
     AgentDefaults,
+    /// Workspace scope: the skill packs the Workspace's Claude Code agents
+    /// take, and what the runtime shown holds of each.
+    SkillPacks,
     /// Runtime scope: what the runtime's daemon is signed in to, and Check
     /// now, Check all and Check every.
     SignIns,
@@ -382,9 +385,10 @@ impl SettingsSection {
     /// Every section of every app, in the pane's order (the order is the
     /// scroll index); [`SettingsSection::DataFolder`] comes after them when
     /// it is drawn.
-    pub const ALL: [SettingsSection; 7] = [
+    pub const ALL: [SettingsSection; 8] = [
         SettingsSection::Appearance,
         SettingsSection::AgentDefaults,
+        SettingsSection::SkillPacks,
         SettingsSection::SignIns,
         SettingsSection::Secrets,
         SettingsSection::Repositories,
@@ -397,6 +401,7 @@ impl SettingsSection {
         match self {
             SettingsSection::Appearance => "Appearance",
             SettingsSection::AgentDefaults => "Agent defaults",
+            SettingsSection::SkillPacks => "Skill packs",
             SettingsSection::SignIns => "Sign-ins",
             SettingsSection::Secrets => "Secrets",
             SettingsSection::Repositories => "Source repositories",
@@ -411,6 +416,7 @@ impl SettingsSection {
         match self {
             SettingsSection::Appearance => "appearance",
             SettingsSection::AgentDefaults => "agent_defaults",
+            SettingsSection::SkillPacks => "skill_packs",
             SettingsSection::SignIns => "sign_ins",
             SettingsSection::Secrets => "secrets",
             SettingsSection::Repositories => "repositories",
@@ -433,12 +439,13 @@ impl SettingsSection {
         match self {
             SettingsSection::Appearance => 0,
             SettingsSection::AgentDefaults => 1,
-            SettingsSection::SignIns => 2,
-            SettingsSection::Secrets => 3,
-            SettingsSection::Repositories => 4,
-            SettingsSection::Limits => 5,
-            SettingsSection::PromptOperations => 6,
-            SettingsSection::DataFolder => 7,
+            SettingsSection::SkillPacks => 2,
+            SettingsSection::SignIns => 3,
+            SettingsSection::Secrets => 4,
+            SettingsSection::Repositories => 5,
+            SettingsSection::Limits => 6,
+            SettingsSection::PromptOperations => 7,
+            SettingsSection::DataFolder => 8,
         }
     }
 }
@@ -703,6 +710,14 @@ pub const SIDE_PANE_TEXT_OPTIONS: [(SidePaneText, &str); 4] = [
     (SidePaneText::Soft, "Soft"),
     (SidePaneText::Muted, "Muted"),
     (SidePaneText::Faint, "Faint"),
+];
+
+/// The choices of which Option key sends Meta in a terminal, by name.
+pub const OPTION_AS_META_OPTIONS: [(OptionAsMeta, &str); 4] = [
+    (OptionAsMeta::Off, "Off"),
+    (OptionAsMeta::Left, "Left Option"),
+    (OptionAsMeta::Right, "Right Option"),
+    (OptionAsMeta::Both, "Both"),
 ];
 
 /// One entry of the font choice.

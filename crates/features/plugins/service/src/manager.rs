@@ -1319,6 +1319,7 @@ impl PluginManager {
             vocabulary: status::vocabulary(),
             monitors: Vec::new(),
             operations: Vec::new(),
+            live_sources: Vec::new(),
         }
     }
 

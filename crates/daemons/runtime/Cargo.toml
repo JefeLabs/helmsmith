@@ -17,6 +17,7 @@ helmsmith-agent-agy.workspace = true
 helmsmith-agent-claude.workspace = true
 helmsmith-agent-run.workspace = true
 helmsmith-agents-service.workspace = true
+helmsmith-artifacts-service.workspace = true
 helmsmith-contracts.workspace = true
 helmsmith-feedback-service.workspace = true
 helmsmith-flow-spec.workspace = true
@@ -27,6 +28,7 @@ helmsmith-isolation-service.workspace = true
 helmsmith-isolation-strands-box.workspace = true
 helmsmith-kernel.workspace = true
 helmsmith-limits-service.workspace = true
+helmsmith-live-service.workspace = true
 helmsmith-monitors-service.workspace = true
 helmsmith-operations-service.workspace = true
 helmsmith-plugin-host.workspace = true
@@ -35,8 +37,10 @@ helmsmith-plugins-service.workspace = true
 helmsmith-programs-service.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-repositories-service.workspace = true
+helmsmith-routines-service.workspace = true
 helmsmith-secrets-service.workspace = true
 helmsmith-sign-ins-service.workspace = true
+helmsmith-skill-packs-service.workspace = true
 helmsmith-terminals-service.workspace = true
 async-trait.workspace = true
 axum.workspace = true
@@ -66,7 +70,7 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [features]
-test-util = ["helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-feedback-service/test-util", "helmsmith-intents-service/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util"]
+test-util = ["helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-feedback-service/test-util", "helmsmith-intents-service/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util", "helmsmith-routines-service/test-util"]
 
 [dev-dependencies]
 # The crate's own test hooks, for every test target that needs them (see
@@ -111,6 +115,11 @@ rustls = { workspace = true, features = ["tls12"] }
 [[test]]
 name = "api"
 path = "tests/api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "live_api"
+path = "tests/live_api.rs"
 required-features = ["test-util"]
 
 [[test]]
@@ -166,6 +175,21 @@ required-features = ["test-util"]
 [[test]]
 name = "secrets_api"
 path = "tests/secrets_api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "artifacts_api"
+path = "tests/artifacts_api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "routines_api"
+path = "tests/routines_api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "routines_clock"
+path = "tests/routines_clock.rs"
 required-features = ["test-util"]
 
 [[test]]

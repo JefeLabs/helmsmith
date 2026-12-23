@@ -23,8 +23,8 @@ use gpui_kit::{
 use helmsmith_protocol::agent::{AgentPatch, Effort, TurnMode};
 
 use super::{
-    COMPOSER_EFFORT_ID, COMPOSER_ID, COMPOSER_INPUT_ID, COMPOSER_MODEL_ID, COMPOSER_MODE_ID,
-    COMPOSER_PROGRAM_ID, SEND_ID,
+    COMPOSER_CONTEXT, COMPOSER_EFFORT_ID, COMPOSER_ID, COMPOSER_INPUT_ID, COMPOSER_MODEL_ID,
+    COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
 };
 use crate::chat_vm::{mode_label, mode_meaning, Menu, SEND_LABEL};
 use crate::views::overlay::dropdown_menu;
@@ -106,6 +106,7 @@ pub(super) fn card(
 ) -> impl IntoElement {
     v_flex()
         .id(COMPOSER_ID)
+        .key_context(COMPOSER_CONTEXT)
         .test_support()
         .flex_none()
         .mx_4()

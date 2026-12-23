@@ -22,6 +22,9 @@ pub const NO_AGENT: &str = "Open an agent's chat to use its tools.";
 pub const UNAVAILABLE: &str = "Not available yet for an agent in a container or a sandbox.";
 /// A muted `Changed files`, for a repository without source control.
 pub const NO_SOURCE_CONTROL: &str = "This repository was added without source control.";
+/// A muted `Terminal`, for a flow run's step agent.
+pub const FLOW_STEP: &str =
+    "A flow run's step agent has no terminal: a commit made there would stop the run's publish.";
 /// A muted `Intent`.
 pub const NO_INTENT: &str = "This agent is not working on an intent.";
 /// An empty changes list.
@@ -44,11 +47,14 @@ pub struct ToolSubject<'a> {
     pub repo: Option<&'a Repo>,
     /// The app knows the intent the agent works on.
     pub intent_known: bool,
+    /// The agent works on a flow run's step: its intent, as far as the app knows it, has a
+    /// `FlowStep` origin.
+    pub flow_step: bool,
 }
 
 /// Whether `tool` is bright for `subject`, the active agent; with none, every tool is
 /// muted with [`NO_AGENT`]. When several reasons apply, the first in this order says
-/// why: a container or a sandbox, then no source control.
+/// why: a container or a sandbox, then no source control, or a flow run's step.
 pub fn tool_light(tool: AgentTool, subject: Option<&ToolSubject<'_>>) -> ToolLight {
     let Some(subject) = subject else {
         return ToolLight::Muted(NO_AGENT);
@@ -67,6 +73,9 @@ pub fn tool_light(tool: AgentTool, subject: Option<&ToolSubject<'_>>) -> ToolLig
             ToolLight::Muted(NO_SOURCE_CONTROL)
         }
         AgentTool::ChangedFiles => ToolLight::Bright,
+        AgentTool::Terminal if !subject.agent.terminal_applies() => ToolLight::Muted(UNAVAILABLE),
+        AgentTool::Terminal if subject.flow_step => ToolLight::Muted(FLOW_STEP),
+        AgentTool::Terminal => ToolLight::Bright,
     }
 }
 

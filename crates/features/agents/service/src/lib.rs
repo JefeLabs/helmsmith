@@ -157,6 +157,9 @@ pub(crate) struct Inner {
     pub(crate) key_sources: Mutex<KeySources>,
     /// The watch every turn and close is told to.
     pub(crate) turn_watch: std::sync::Mutex<Option<Arc<dyn turn_watch::TurnWatch>>>,
+    /// The skill packs a Claude Code turn is given ([`AgentService::set_skill_packs`]).
+    pub(crate) skill_packs:
+        std::sync::Mutex<Option<helmsmith_skill_packs_service::SkillPacksService>>,
     /// The stop of each running turn, by agent.
     pub(crate) turn_stops: std::sync::Mutex<HashMap<AgentId, turn_watch::TurnStop>>,
     /// How many step merges found their repository's git lock held.
@@ -600,6 +603,7 @@ impl AgentService {
                 ),
                 key_sources: Mutex::default(),
                 turn_watch: std::sync::Mutex::default(),
+                skill_packs: std::sync::Mutex::default(),
                 turn_stops: std::sync::Mutex::default(),
                 git_lock_waits: std::sync::atomic::AtomicUsize::new(0),
                 maskers: KeptMaskers::default(),
@@ -717,6 +721,23 @@ impl AgentService {
         }
     }
 
+    /// [`Self::agent_env`] for a use of `program` that is no turn (a file read's masker, a
+    /// sidekick), behind the gate a turn's start passes: a held program refuses it with
+    /// `ProgramHeld` before anything resolves. A message's use: a probing program lets it
+    /// through, and no claim is taken.
+    ///
+    /// # Errors
+    ///
+    /// `ProgramHeld`, then [`Self::agent_env`]'s.
+    pub async fn admitted_env(&self, program: AgentProgram) -> Result<AgentEnv, ServiceError> {
+        if let Some(programs) = self.programs() {
+            if let Err(held) = programs.admit(program, Use::Message) {
+                return Err(ServiceError::ProgramHeld(refusal_sentence(program, held)));
+            }
+        }
+        self.agent_env(program).await
+    }
+
     /// The masker `agent`'s file reads use: its latest turn's; with none, the environment
     /// resolved once, as a turn's start resolves it, and kept while the agent is open. A read
     /// that resolves while its agent closes keeps nothing.
@@ -729,16 +750,7 @@ impl AgentService {
         if let Some(kept) = self.inner.maskers.get(agent.id) {
             return Ok(kept);
         }
-        if let Some(programs) = self.programs() {
-            // A message's use: a probing program lets it through, and no claim is taken.
-            if let Err(held) = programs.admit(agent.program, Use::Message) {
-                return Err(ServiceError::ProgramHeld(refusal_sentence(
-                    agent.program,
-                    held,
-                )));
-            }
-        }
-        let env = self.agent_env(agent.program).await?;
+        let env = self.admitted_env(agent.program).await?;
         let kept = self
             .inner
             .maskers

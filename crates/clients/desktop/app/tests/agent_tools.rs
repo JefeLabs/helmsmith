@@ -74,6 +74,7 @@ use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentKind, IntentState, Phase};
 use helmsmith_protocol::palette::AgentColor;
+use helmsmith_protocol::terminal::TerminalKind;
 
 /// A repository under Git on `main`, or a plain folder.
 fn repo(git: bool) -> Repo {
@@ -120,7 +121,7 @@ struct World {
 }
 
 /// Each of the agent's tools' buttons, in the rail's order.
-fn buttons() -> [ElementId; 3] {
+fn buttons() -> [ElementId; 4] {
     AgentTool::ALL.map(|tool| RailEntry::Agent(tool).element_id())
 }
 
@@ -910,7 +911,7 @@ fn an_active_agent_brightens_its_tools_with_a_left_border_in_its_colour(cx: &mut
 fn a_tool_that_does_not_apply_is_muted_with_its_own_sentence(cx: &mut TestAppContext) {
     let w = World::open(cx);
     w.open_tab(cx, w.mars.id);
-    let [intent, files, changed] = buttons();
+    let [intent, files, changed, _] = buttons();
 
     assert!(w.enabled(cx, files.clone()), "Files is not drawn enabled");
     for (id, sentence) in [(changed, NO_SOURCE_CONTROL), (intent, NO_INTENT)] {
@@ -2951,4 +2952,64 @@ fn the_intent_panel_follows_the_shell_s_tabs(cx: &mut TestAppContext) {
     let tabs = w.services(cx).tabs;
     let told = w.intent_panel_told(cx, |cx| tabs.update(cx, |_, cx| cx.notify()));
     assert!(told > 0, "the Intent panel was not told");
+}
+
+#[gpui_kit::test]
+fn the_terminal_tool_opens_the_agent_s_terminal_tab_and_never_the_dock(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mercury.id);
+    let (active, open) = (w.rail_active(cx), w.dock_open(cx));
+    let terminal = RailEntry::Agent(AgentTool::Terminal).element_id();
+    assert!(w.enabled(cx, terminal.clone()), "Terminal is bright");
+    w.click(cx, terminal);
+    assert_eq!(w.tabs().text(cx), "[Mercury,Terminal · Mercury*]");
+    assert_eq!(
+        (w.rail_active(cx), w.dock_open(cx)),
+        (active, open),
+        "the dock is left as it is"
+    );
+    assert_eq!(w.active_agent(cx).as_deref(), Some("Mercury"));
+}
+
+#[gpui_kit::test]
+fn a_second_click_focuses_the_open_terminal(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mercury.id);
+    let terminal = RailEntry::Agent(AgentTool::Terminal).element_id();
+    w.click(cx, terminal.clone());
+    // The chat is active again; its agent's tools stay lit.
+    w.open_tab(cx, w.mercury.id);
+    assert_eq!(w.tabs().text(cx), "[Mercury*,Terminal · Mercury]");
+    w.click(cx, terminal);
+    assert_eq!(
+        w.tabs().text(cx),
+        "[Mercury,Terminal · Mercury*]",
+        "the open terminal is shown, not a second one"
+    );
+}
+
+#[gpui_kit::test]
+fn the_rail_opens_a_shell_beside_a_sidekick(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mercury.id);
+    let sidekick = Action::OpenTerminal {
+        agent: w.mercury.id,
+        slot: 0,
+        kind: TerminalKind::Sidekick,
+    };
+    w.dispatch(cx, sidekick);
+    let terminal = RailEntry::Agent(AgentTool::Terminal).element_id();
+    w.click(cx, terminal.clone());
+    assert_eq!(
+        w.tabs().text(cx),
+        "[Mercury,Sidekick · Mercury,Terminal 2 · Mercury*]",
+        "the rail opens a shell in the first free slot"
+    );
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, terminal);
+    assert_eq!(
+        w.tabs().text(cx),
+        "[Mercury,Sidekick · Mercury,Terminal 2 · Mercury*]",
+        "then shows that shell"
+    );
 }

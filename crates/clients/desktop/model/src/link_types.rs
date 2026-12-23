@@ -127,3 +127,31 @@ impl LinkFailure {
         }
     }
 }
+
+/// How a list of skill packs sent to a runtime that is not shown ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SideOutcome {
+    /// The daemon took it.
+    Sent,
+    /// No daemon runs there; none was started.
+    NotRunning,
+    /// No answer, an `ssh` failure, or the bound.
+    NotReached,
+    /// A daemon of another version or protocol, or one without skill packs.
+    Older,
+    /// The daemon refused the list, with its sentence (at most 200 characters).
+    Refused(String),
+}
+
+impl SideOutcome {
+    /// A fixed word for the log: never the daemon's sentence.
+    pub fn name(&self) -> &'static str {
+        match self {
+            SideOutcome::Sent => "sent",
+            SideOutcome::NotRunning => "not running",
+            SideOutcome::NotReached => "not reached",
+            SideOutcome::Older => "older",
+            SideOutcome::Refused(_) => "refused",
+        }
+    }
+}

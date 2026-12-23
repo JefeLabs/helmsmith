@@ -1651,6 +1651,7 @@ pub fn remote_failure_text(runtime: &str, destination: &str, error: &RemoteError
         RemoteError::Unusable => {
             format!("The Helmsmith daemon on {runtime} cannot be used by this app.")
         }
+        RemoteError::NotRunning => format!("The Helmsmith daemon on {runtime} is not running."),
         RemoteError::Older { running, needed } => format!(
             "{runtime} runs an older Helmsmith daemon ({}, protocol {}; this app needs {}, \
              protocol {}).",

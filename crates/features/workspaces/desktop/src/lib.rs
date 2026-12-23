@@ -33,6 +33,7 @@ pub mod shell_state {
     pub use helmsmith_desktop::shell_state::*;
     pub use helmsmith_intents_desktop::shell_state::intents;
     pub use helmsmith_sign_ins_desktop::shell_state::sign_ins;
+    pub use helmsmith_skill_packs_desktop::shell_state::skill_packs;
 
     pub use agents::WorkspaceAgentsState;
     pub use intents::IntentsState;

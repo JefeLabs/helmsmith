@@ -1,0 +1,27 @@
+[package]
+name = "helmsmith-skill-packs-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The skill packs feature's desktop part: the push of a Workspace's list,
+# the fetch question and the commands over the link. It names no higher
+# feature: only the shell, the desktop model and its own model.
+[dependencies]
+gpui-kit.workspace = true
+futures.workspace = true
+helmsmith-client.workspace = true
+helmsmith-desktop.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-protocol.workspace = true
+helmsmith-skill-packs-model.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[features]
+# The shell link's test support, for the tests of the feature's commands.
+test-support = ["helmsmith-desktop/test-support"]

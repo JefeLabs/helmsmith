@@ -18,6 +18,10 @@
 //!
 //! However the question closes, the kit gives the focus back to what had it
 //! when it opened.
+//!
+//! A question whose cancel button is an answer of its own ("Not now") is
+//! asked with [`ask_or_decline`]: a click on that button (or Space on it)
+//! declines, and Enter and Escape still only close the question.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -43,6 +47,8 @@ pub struct Question {
     pub(crate) confirm_id: &'static str,
     /// The confirm button's label.
     pub(crate) confirm: SharedString,
+    /// The cancel button's label: `Cancel` unless given.
+    pub(crate) cancel: SharedString,
     /// Enter never goes ahead with the confirm button: with the focus on it
     /// (a Tab from `Cancel`), Enter does nothing, not even closing the
     /// question, and only a click, or Space, goes ahead. A question that
@@ -73,8 +79,16 @@ impl Question {
             cancel_id,
             confirm_id,
             confirm: confirm.into(),
+            cancel: CANCEL_LABEL.into(),
             confirm_ignores_enter: false,
         }
+    }
+
+    /// The same question, its cancel button labelled `label`.
+    #[must_use]
+    pub fn with_cancel(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = label.into();
+        self
     }
 
     /// The same question, whose confirm button Enter never presses: for a
@@ -95,6 +109,38 @@ pub fn ask(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open(question, Rc::new(go_ahead), None, window, cx);
+}
+
+/// [`ask`], with `decline` run by the cancel button alone: a click on it, or
+/// Space once it has the focus. Enter and Escape close the question and run
+/// nothing, as a close by any other way does.
+pub fn ask_or_decline(
+    question: Question,
+    go_ahead: impl Fn(&mut Window, &mut App) + 'static,
+    decline: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open(
+        question,
+        Rc::new(go_ahead),
+        Some(Rc::new(decline)),
+        window,
+        cx,
+    );
+}
+
+/// What a question's button runs.
+type Answer = Rc<dyn Fn(&mut Window, &mut App)>;
+
+fn open(
+    question: Question,
+    go_ahead: Answer,
+    decline: Option<Answer>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Question {
         title_id,
         title,
@@ -103,9 +149,9 @@ pub fn ask(
         cancel_id,
         confirm_id,
         confirm,
+        cancel,
         confirm_ignores_enter,
     } = question;
-    let go_ahead = Rc::new(go_ahead);
     let cancel_focus = cx.focus_handle();
     // The builder runs again whenever the dialog layer rebuilds; focus only
     // on the first run, so a rebuild never steals the focus back.
@@ -116,6 +162,7 @@ pub fn ask(
             cancel_focus.focus(window, cx);
         }
         let go_ahead = go_ahead.clone();
+        let decline = decline.clone();
         let confirm_button = Button::new(confirm_id)
             .label(confirm.clone())
             .primary()
@@ -146,10 +193,15 @@ pub fn ask(
                 DialogFooter::new()
                     .child(
                         Button::new(cancel_id)
-                            .label(CANCEL_LABEL)
+                            .label(cancel.clone())
                             .outline()
                             .track_focus(&cancel_focus)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(move |_, window, cx| {
+                                if let Some(decline) = &decline {
+                                    decline(window, cx);
+                                }
+                                window.close_dialog(cx);
+                            }),
                     )
                     .child(confirm_button),
             )

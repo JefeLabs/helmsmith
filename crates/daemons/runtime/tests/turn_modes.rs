@@ -81,13 +81,23 @@ impl AgentEnvSource for Noted {
 }
 
 /// The service, with `claude` a wrapper that gives `fake-claude` its version, the hello
-/// transcript, an args file, a control folder and, when given, a line on stderr.
+/// transcript, an args file, a control folder and, when given, a line on stderr. Given
+/// `--plugin-dir`, the wrapper makes the empty data folder Claude Code makes for a pack.
 async fn fixture(stderr: Option<&str>) -> Mx {
     fixture_with(stderr, None).await
 }
 
 /// As [`fixture`], with `agent_env` as the agents' source.
 async fn fixture_with(stderr: Option<&str>, agent_env: Option<Arc<dyn AgentEnvSource>>) -> Mx {
+    fixture_at("2.1.332", stderr, agent_env).await
+}
+
+/// As [`fixture_with`], `fake-claude` saying it is `version`.
+async fn fixture_at(
+    version: &str,
+    stderr: Option<&str>,
+    agent_env: Option<Arc<dyn AgentEnvSource>>,
+) -> Mx {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
     let store = Store::open_in_memory()
         .await
@@ -109,10 +119,14 @@ async fn fixture_with(stderr: Option<&str>, agent_env: Option<Arc<dyn AgentEnvSo
         .map(|line| format!("export FAKE_CLAUDE_STDERR=\"{line}\"\n"))
         .unwrap_or_default();
     let wrapper = format!(
-        "export FAKE_CLAUDE_VERSION='2.1.332 (Claude Code)'\n\
+        "export FAKE_CLAUDE_VERSION='{version} (Claude Code)'\n\
          export FAKE_CLAUDE_FIXTURE='{}'\n\
          export FAKE_CLAUDE_ARGS_FILE='{}'\n\
          export FAKE_CLAUDE_CONTROL_DIR='{}'\n\
+         case \" $* \" in *\" --plugin-dir \"*)\n\
+           mkdir -p \"$CLAUDE_CONFIG_DIR/plugins/data/shop-pack-inline\" \
+           && : > \"$CLAUDE_CONFIG_DIR/plugins/made\";;\n\
+         esac\n\
          {stderr}exec '{}' \"$@\"",
         helmsmith_test_support::claude_fixture().display(),
         tmp.path().join("args").display(),
@@ -718,4 +732,127 @@ async fn an_agent_turn_without_a_sign_in_still_holds_claude_code() {
         panic!("a message to a held program was taken");
     };
     assert_eq!(refused.status_and_code().1, "program_held", "{refused}");
+}
+
+/// The agents' source giving each turn `CLAUDE_CONFIG_DIR`, a folder of the test's own.
+struct ConfigDir(PathBuf);
+
+#[async_trait]
+impl AgentEnvSource for ConfigDir {
+    async fn container_git(&self) -> Result<Option<GitCredential>, String> {
+        Ok(None)
+    }
+
+    async fn container_git_host(&self) -> Option<String> {
+        None
+    }
+
+    async fn agent_env(&self) -> Result<AgentEnv, String> {
+        Ok(AgentEnv::new(vec![(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            helmsmith_plugin_host::Secret::new(self.0.to_string_lossy().into_owned()),
+        )]))
+    }
+}
+
+/// A host Plan turn of Claude Code at 2.1.348 with one pack ready is pointed at the pack, runs
+/// with hooks off and no server of its own, and the empty data folder it made is gone once it
+/// ended; an Ask turn runs with hooks off and no pack.
+#[tokio::test]
+async fn plan_turns_get_the_packs_and_hooks_off() {
+    use helmsmith_protocol::skill_packs::{AddressRule, SkillPackChoice, SkillPackPin};
+    use helmsmith_runtime::skill_packs::{SkillPacksConfig, SkillPacksService, MAX_PACK_BYTES};
+    let config_dir = TempDir::new().unwrap_or_else(|e| panic!("no folder: {e}"));
+    let data = config_dir.path().join("plugins").join("data");
+    std::fs::create_dir_all(data.join("kept-inline"))
+        .unwrap_or_else(|e| panic!("no data folder: {e}"));
+    let source: Arc<dyn AgentEnvSource> = Arc::new(ConfigDir(config_dir.path().to_owned()));
+    let mx = fixture_at("2.1.348", None, Some(source)).await;
+    let paths = Paths {
+        home: mx.tmp.path().join("home"),
+    };
+    let config = || SkillPacksConfig {
+        store: mx.store.clone(),
+        paths: paths.clone(),
+        bus: mx.bus.clone(),
+        tasks: TaskScope::new(),
+        catalogue: Vec::new(),
+        rule: AddressRule::HttpsOnly,
+        fetch_within: Duration::from_secs(120),
+        max_bytes: MAX_PACK_BYTES,
+    };
+    let commit = "1".repeat(40);
+    let packs = SkillPacksService::open(config())
+        .await
+        .unwrap_or_else(|e| panic!("no skill packs: {e}"));
+    packs
+        .put(vec![SkillPackChoice {
+            pin: SkillPackPin {
+                pack: "shop-pack".to_owned(),
+                address: "https://git.example/shop/pack.git".to_owned(),
+                version: "1.0.0".to_owned(),
+                commit: commit.clone(),
+            },
+            on: true,
+        }])
+        .await
+        .unwrap_or_else(|e| panic!("the list was not kept: {e}"));
+    sqlx::query(
+        "UPDATE skill_packs SET answer = 'fetch', answered_commit = commit_id, \
+         fetched_commit = commit_id",
+    )
+    .execute(mx.store.writer())
+    .await
+    .unwrap_or_else(|e| panic!("not marked fetched: {e}"));
+    let folder = paths.skill_packs_dir().join("shop-pack").join(&commit);
+    // A manifest that declares no server, as the default packs' do: a Plan turn takes it.
+    std::fs::create_dir_all(folder.join(".claude-plugin"))
+        .unwrap_or_else(|e| panic!("no pack folder: {e}"));
+    std::fs::write(
+        folder.join(".claude-plugin/plugin.json"),
+        r#"{"name":"shop-pack"}"#,
+    )
+    .unwrap_or_else(|e| panic!("no manifest: {e}"));
+    let packs = SkillPacksService::open(config())
+        .await
+        .unwrap_or_else(|e| panic!("no skill packs: {e}"));
+    mx.svc.set_skill_packs(Some(packs));
+    let agent = mx.claude_agent().await;
+    let hooks_off = ["--settings", r#"{"disableAllHooks":true}"#];
+
+    assert_eq!(
+        mx.say(agent.id, "plan", TurnMode::Plan).await,
+        AgentState::Done
+    );
+    let args = mx.args();
+    let folder = folder.to_string_lossy().into_owned();
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--plugin-dir", folder.as_str()]),
+        "{args:?}"
+    );
+    assert!(args.windows(2).any(|pair| pair == hooks_off), "{args:?}");
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+    // The folder the turn made goes once the program is reaped; the one there before stays.
+    assert!(
+        config_dir.path().join("plugins").join("made").exists(),
+        "the stand-in never made the pack's data folder"
+    );
+    let made = data.join("shop-pack-inline");
+    tokio::time::timeout(WAIT, async {
+        while made.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the pack's empty data folder was left"));
+    assert!(data.join("kept-inline").is_dir());
+
+    assert_eq!(
+        mx.say(agent.id, "ask", TurnMode::Ask).await,
+        AgentState::Done
+    );
+    let args = mx.args();
+    assert!(args.windows(2).any(|pair| pair == hooks_off), "{args:?}");
+    assert!(!args.iter().any(|a| a == "--plugin-dir"), "{args:?}");
 }

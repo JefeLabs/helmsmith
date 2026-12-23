@@ -34,7 +34,7 @@
     "complexity",
     "scoring"
   ],
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "dependencies": {
     "@helmsmith/agent-auth": "workspace:*",
     "@helmsmith/cli-kit": "workspace:*",
@@ -68,7 +68,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JefeLabs/helmsmith.git",
-    "directory": "apps/taskmaster"
+    "url": "https://github.com/JefeLabs/helmsmith-releases"
   }
 }

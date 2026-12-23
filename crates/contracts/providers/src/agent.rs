@@ -48,6 +48,43 @@ pub struct TurnRequest {
     pub mode: TurnMode,
     /// The other folders and deny rules of an agent with a start copy; the default otherwise.
     pub copies: TurnCopies,
+    /// The skill packs a Claude Code turn is pointed at; none for any other.
+    pub packs: TurnPacks,
+}
+
+/// The skill packs of a turn: the folders the program is pointed at (one
+/// `--plugin-dir` each, in order), each pack's name in the same order, and
+/// for a container turn the host folders mounted read-only at those paths.
+/// `Debug` prints counts only.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TurnPacks {
+    pub plugin_dirs: Vec<PathBuf>,
+    pub names: Vec<String>,
+    pub mounts: Vec<PackMount>,
+}
+
+impl fmt::Debug for TurnPacks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TurnPacks")
+            .field("plugin_dirs", &self.plugin_dirs.len())
+            .field("names", &self.names.len())
+            .field("mounts", &self.mounts.len())
+            .finish()
+    }
+}
+
+/// A pack's folder on the host and where a container sees it. `Debug`
+/// prints neither path.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PackMount {
+    pub host: PathBuf,
+    pub inside: PathBuf,
+}
+
+impl fmt::Debug for PackMount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PackMount").finish_non_exhaustive()
+    }
 }
 
 /// What a turn is given beside its working folder. Empty for every agent with no start copy.
@@ -119,6 +156,9 @@ pub struct ContainerRun {
     pub in_flight: InFlight,
     /// What removes the turn's container when its guard does.
     pub remove: Remove,
+    /// The Claude Code the built image holds; `None` for an image of the
+    /// person's own, whose program's version is not known.
+    pub image_claude: Option<semver::Version>,
 }
 
 impl fmt::Debug for ContainerRun {

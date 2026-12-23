@@ -8,7 +8,7 @@
 //! restart. The log holds codes only: never a path.
 
 use futures::FutureExt as _;
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent, PanelState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
@@ -187,8 +187,9 @@ impl BasePanel for DocumentPanel {
         Self::NAME
     }
 
+    /// A tab zooms to fill the window; the strip draws the control.
     fn zoomable(&self, _: &App) -> bool {
-        false
+        true
     }
 
     /// Nothing it could be brought back from.
@@ -198,6 +199,11 @@ impl BasePanel for DocumentPanel {
 }
 
 impl Panel for DocumentPanel {
+    /// The strip draws the zoom control.
+    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
+        None
+    }
+
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(document_title(&self.document).into())
     }

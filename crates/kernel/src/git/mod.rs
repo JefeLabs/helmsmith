@@ -138,6 +138,7 @@ mod credential;
 mod exec;
 mod inspect;
 mod merge;
+mod pinned;
 mod repo;
 mod sandbox;
 mod worktree;
@@ -159,6 +160,8 @@ pub use exec::*;
 pub use inspect::*;
 #[allow(unused_imports)]
 pub use merge::*;
+#[allow(unused_imports)]
+pub use pinned::*;
 #[allow(unused_imports)]
 pub use repo::*;
 #[allow(unused_imports)]

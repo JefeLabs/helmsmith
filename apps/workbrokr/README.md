@@ -1,6 +1,6 @@
 # @helmsmith/workbrokr
 
-> The whole arc, from `work start` through tasks, `work pr`, `finish` and `retire`, with storybrokr and pritty's parts: [The life of a worktree](https://github.com/JefeLabs/helmsmith/blob/main/docs/work-lifecycle.md).
+> The whole arc, from `work start` through tasks, `work pr`, `finish` and `retire`, with storybrokr and pritty's parts: see [The life of a worktree](#the-life-of-a-worktree) below.
 
 `work` starts, runs, finishes, expires, retires and audits **area-based work**: one git worktree per area of the application, branches named `<type>/<area>`, every effort synced from the latest base branch before it begins, slots and ports handed out by one machine-wide registry, a scoped Storybook (via [`@helmsmith/storybrokr`](../storybrokr)) for frontend work and the project's own stack for full-stack work. It is a CLI, an MCP server and a skill over the same functions. The registry, lease, scope, git and runner logic lives in [`src/core`](src/core) inside this package.
 
@@ -203,3 +203,17 @@ The hooks under `.helmsmith/hooks` are tracked files that run on every committer
 An instance's state folder must be absolute and outside every folder of its stack, so nothing workbrokr writes for it lands in a repository; it holds the env file and the logs, written with your usual file permissions. A stack's secrets are names in the manifest and values in the caller's environment only: refused when missing, written to no file workbrokr writes, masked as `[secret]` in what it prints and in `refresh.log` (values of 8 bytes or more), and never masked in a service's own log. Every program of the stack, and anything running as you, can read them, so give test keys only.
 
 Run one version of `work` per machine: an older `work`'s reap does not know instances and can release a starting one's slot.
+
+## The life of a worktree
+
+One feature's arc through `work`, with storybrokr and pritty's parts:
+
+1. **Start the area.** `work start --area <area>` creates the area's worktree on a `<type>/<area>` branch, merged up to date with the base branch (never rebased), and leases a slot when the work is full-stack (frontend work takes none).
+2. **Tasks, in parallel.** `work start --task <task>` cuts a worktree per task, on `<type>/<area>--<task>`, from the area branch, each scoped to its part of the area so two tasks cannot write the same files. A frontend task with `--story` gets its own storybrokr Storybook.
+3. **Commit.** The repository's hooks refuse commits to protected branches, outside the task's scope, or to shared files another effort has locked.
+4. **Converge.** `work finish --task <task> --into-area` merges each task into the area branch and stops its Storybook.
+5. **Publish.** `work pr` pushes the area branch, then hands over to `pritty pr --no-push`, which opens or updates the pull request with the repository's conventions (its template, labels and reviewers).
+6. **Finish.** `work finish --area <area>` pushes what is new, stops the area's services, releases its leases and stops its Storybook; the worktree stays for review fixes. Review and merge happen on GitHub, by people: the tools never rebase and never merge a pull request.
+7. **Clean up.** After the merge, `work retire --area <area>` archives the effort, removes the worktree and deletes the merged branches. `work start` reaps expired leases first, and `work audit` reports anything forgotten.
+
+Everything between `work start` and `work retire` is recorded in one registry, so `work status` shows where an effort stands, after a crash too.

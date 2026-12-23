@@ -775,6 +775,7 @@ async fn a_forward_that_answers_nothing_is_given_up_at_the_health_limit() {
     let remote = forward_remote(&info);
     let limits = ConnectLimits {
         health: Duration::from_millis(300),
+        ..ConnectLimits::default()
     };
     let mut c = Connector::start_with(
         Arc::clone(&remote) as Arc<dyn Remote>,
@@ -878,6 +879,30 @@ async fn the_daemon_is_started_only_when_it_is_the_right_one_and_not_running() {
         remote.asked(),
         [Asked::Check, Asked::Start, Asked::Forward(info.port)]
     );
+}
+
+/// A connect told not to start a missing daemon answers that it is not
+/// running, and starts nothing; the forward is never asked for.
+#[tokio::test]
+async fn with_start_missing_off_a_stopped_daemon_is_not_started() {
+    let remote = ScriptedRemote::new(scripted_config(None, None));
+    remote.answer_checks(vec![Ok(check_report(
+        DaemonFound::Found(DaemonVersion::this_build()),
+        None,
+    ))]);
+    let limits = ConnectLimits {
+        start_missing: false,
+        ..ConnectLimits::default()
+    };
+    let mut c = Connector::start_with(
+        Arc::clone(&remote) as Arc<dyn Remote>,
+        DaemonVersion::this_build(),
+        limits,
+    )
+    .await
+    .unwrap();
+    assert_eq!(connect(&mut c).await.unwrap_err(), RemoteError::NotRunning);
+    assert_eq!(remote.asked(), [Asked::Check]);
 }
 
 /// What the start answers when no daemon started is the connect's answer:

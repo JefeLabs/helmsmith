@@ -34,7 +34,11 @@ use helmsmith_desktop_app::app::shell_state::{
     HostsEvent, ShellDispatcher, ShellServices, ShellState, WorkspaceAgentsEvent,
 };
 use helmsmith_protocol::agent::{Agent, Role};
+use helmsmith_protocol::artifacts::{
+    Artifact, ArtifactFile, ArtifactKind, ArtifactSource, MadeBy, Media, Stored,
+};
 use helmsmith_protocol::event::{Event, EventKind};
+use helmsmith_protocol::ids::ArtifactId;
 use helmsmith_protocol::intent::{Intent, IntentState, Phase};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::prompt_operation::CallState;
@@ -63,6 +67,31 @@ const LIMITS: &str = r#"{
 
 fn limits() -> LimitsStatus {
     serde_json::from_str(LIMITS).unwrap_or_else(|e| panic!("LIMITS is a status: {e}"))
+}
+
+/// An artifact, made up.
+fn artifact() -> Artifact {
+    Artifact {
+        id: ArtifactId::new(),
+        kind: ArtifactKind::Design,
+        group: None,
+        intent: None,
+        step: None,
+        criterion: None,
+        made_by: MadeBy { agent: None },
+        made_at: Utc::now(),
+        title: "Flow list".into(),
+        files: vec![ArtifactFile {
+            name: "design.md".into(),
+            media: Media::Markdown,
+            bytes: 12,
+            stored: Stored::Data,
+        }],
+        refused: Vec::new(),
+        supersedes: None,
+        body: None,
+        made_from: ArtifactSource::Route,
+    }
 }
 
 fn event(seq: u64, kind: EventKind) -> Action {
@@ -162,6 +191,8 @@ impl Seed {
             },
             EventKind::LimitsUpdated(limits()),
             EventKind::SecretsUpdated {},
+            EventKind::SkillPacksUpdated {},
+            EventKind::ArtifactAdded(artifact()),
             EventKind::ActionRunUpdated(proposed(2, "i-2")),
             EventKind::ProgramsUpdated {},
             EventKind::AlertRaised(alert(2, "m1")),
@@ -174,7 +205,38 @@ impl Seed {
             EventKind::FlowRunUpdated {
                 run: Box::new(flow_run()),
             },
+            EventKind::RoutinesChanged {},
+            EventKind::RoutineRunUpdated(Box::new(routine_run())),
         ]
+    }
+}
+
+/// A routine's due time that was recorded and not run.
+fn routine_run() -> helmsmith_protocol::routine::RoutineRun {
+    use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState, StartedBy};
+    RoutineRun {
+        id: helmsmith_protocol::ids::RoutineRunId::new(),
+        routine_id: helmsmith_protocol::ids::RoutineId::new(),
+        label: "Start of day".into(),
+        flow_type: helmsmith_protocol::intent::FlowTypeName::Solo,
+        started_by: StartedBy::Schedule,
+        automatic: true,
+        state: RunState::NotRun,
+        due_at: Some(Utc::now()),
+        started_at: None,
+        first_missed: None,
+        missed_count: 0,
+        intent_id: None,
+        flow_run_id: None,
+        flow_revision: None,
+        goal_id: None,
+        message_id: None,
+        record_count: 0,
+        left_out: 0,
+        reason_code: Some(RunReason::RunsNotBuilt),
+        reason: Some(RunReason::RunsNotBuilt.sentence().into()),
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
     }
 }
 
@@ -230,9 +292,13 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         // for every state that follows events.
         EventKind::FlowsChanged {} => &["facade", "flows"],
         EventKind::SecretsUpdated {}
+        | EventKind::SkillPacksUpdated {}
+        | EventKind::ArtifactAdded(_)
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
-        | EventKind::FlowRunUpdated { .. } => NONE,
+        | EventKind::FlowRunUpdated { .. }
+        | EventKind::RoutinesChanged {}
+        | EventKind::RoutineRunUpdated(_) => NONE,
     }
 }
 

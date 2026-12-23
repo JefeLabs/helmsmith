@@ -1529,7 +1529,7 @@ async fn an_untrusted_checkout_leaves_the_worktree_the_old_command_left() {
 
 /// A git program that is the one on `PATH` but says it is `version`
 /// and answers `hook …` with `hook_answer`, a shell command.
-fn fake_git(tmp: &Path, version: &str, hook_answer: &str) -> PathBuf {
+pub(super) fn fake_git(tmp: &Path, version: &str, hook_answer: &str) -> PathBuf {
     let path = tmp.join("fake-git");
     std::fs::write(
         &path,
@@ -1983,7 +1983,7 @@ fn clear(marks: &Path) {
 }
 
 /// An executable script at `path`.
-fn script(path: &Path, body: &str) {
+pub(super) fn script(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 }

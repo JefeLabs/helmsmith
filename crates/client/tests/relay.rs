@@ -21,7 +21,7 @@ use helmsmith_protocol::agent::{AddSourceControl, Agent};
 use helmsmith_protocol::daemon::{read_lockfile, DaemonInfo, DaemonToken, Fingerprint};
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
-use helmsmith_protocol::terminal::TerminalSize;
+use helmsmith_protocol::terminal::{TerminalKind, TerminalSize};
 use helmsmith_runtime_ssh::{connect_pinned, PinError, Relay, RelayLimits, Upstream};
 use helmsmith_test_support::stand_in_shell;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -389,9 +389,12 @@ async fn the_relay_carries_a_terminal() {
     let client = through(&relay, &info);
     let agent = new_agent(&client, &home, "plain").await;
     let size = TerminalSize { cols: 80, rows: 24 };
-    let terminal = within("a terminal", client.open_terminal(agent.id, size))
-        .await
-        .unwrap();
+    let terminal = within(
+        "a terminal",
+        client.open_terminal(agent.id, size, TerminalKind::Shell),
+    )
+    .await
+    .unwrap();
     let socket = within(
         "the terminal's socket",
         client.attach_terminal(agent.id, terminal.id, TERMINAL_SILENCE),

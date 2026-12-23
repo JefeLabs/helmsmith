@@ -31,6 +31,13 @@
 #   NPM_TOKEN — npm granular access token with read/write on the
 #   @helmsmith org packages and "bypass 2FA" (automation) enabled.
 #   Settings → Secrets and variables → Actions → New repository secret.
+#
+# No provenance: packages publish with NPM_TOKEN only, without npm's
+# provenance statement. npm attaches provenance only from a public
+# repository (it needs the job's OIDC token, `id-token: write`), and
+# this repository is going private, where a provenance publish would be
+# refused. Don't add `--provenance`, NPM_CONFIG_PROVENANCE or
+# `publishConfig.provenance` back while the repository is private.
 
 name: Weekly Publish
 
@@ -90,7 +97,9 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write # push the version-bump commit and release tags
-      id-token: write # lets npm attach provenance to published packages
+      # No `id-token: write`: npm provenance needs an OIDC token from a
+      # public repository, and this repository is meant to go private.
+      # Publishing authenticates with NPM_TOKEN alone.
 
     steps:
       - name: Checkout
@@ -135,9 +144,11 @@ jobs:
         # Consumes .changeset/*.md, bumps package versions, writes
         # changelogs. Committed here but pushed only AFTER a successful
         # publish — if publish fails, nothing lands on main and next
-        # Sunday's run starts clean.
+        # Sunday's run starts clean. The test reads find's output rather
+        # than piping into `grep -q`: under pipefail, grep exiting early
+        # can fail find with SIGPIPE and wrongly skip versioning.
         run: |
-          if find .changeset -name '*.md' ! -name 'README.md' | grep -q .; then
+          if [ -n "$(find .changeset -name '*.md' ! -name 'README.md' -print -quit)" ]; then
             pnpm changeset version
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

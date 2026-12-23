@@ -22,6 +22,7 @@ helmsmith-protocol.workspace = true
 helmsmith-runtime-ssh.workspace = true
 helmsmith-secrets-model.workspace = true
 helmsmith-sign-ins-desktop.workspace = true
+helmsmith-skill-packs-desktop.workspace = true
 helmsmith-sign-ins-model.workspace = true
 tracing.workspace = true
 

@@ -32,6 +32,9 @@ pub(super) async fn catalog(State(s): State<AppState>) -> Result<Json<Catalog>, 
                 "the catalog could not read the prompt-based operations"
             ),
         }
+        if let Some(live) = &s.live {
+            catalog.live_sources = live.declarations();
+        }
         Ok::<_, ApiError>(catalog)
     })
     .await

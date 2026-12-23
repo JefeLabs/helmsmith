@@ -395,7 +395,10 @@ fn read_manifest(path: &Path) -> Result<Manifest, String> {
     Manifest::parse(&text).map_err(|e| match e {
         // Carries at most a line number.
         ManifestError::Toml { .. } => e.to_string(),
-        ManifestError::UnsupportedContract(_) | ManifestError::EntryRequired(_) => {
+        // The reserved id is one of three fixed words.
+        ManifestError::UnsupportedContract(_)
+        | ManifestError::EntryRequired(_)
+        | ManifestError::ReservedId(_) => {
             format!("plugin.toml is not valid: {e}")
         }
         // The rest would quote text from the file, so each has a fixed
@@ -744,5 +747,40 @@ mod tests {
             );
         }
         assert_eq!(read_icon(&dir, "icons/inside.svg"), Ok(b"<svg/>".to_vec()));
+    }
+
+    #[test]
+    fn an_installed_plugin_with_a_reserved_id_is_rejected_with_its_sentence() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let installed = tmp.path().join("installed");
+        let dir = installed.join("helmsmith");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("plugin.toml"),
+            "id = \"helmsmith\"\nname = \"Plugin\"\nversion = \"0.1.0\"\ncontract = 1\nhost = \"wasm\"\nentry = \"p.wasm\"\n",
+        )
+        .unwrap();
+        fs::write(dir.join("p.wasm"), b"x").unwrap();
+        for (path, mode) in [
+            (dir.join("plugin.toml"), 0o644),
+            (dir.join("p.wasm"), 0o644),
+            (dir.clone(), 0o755),
+            (installed.clone(), 0o755),
+        ] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let (found, rejected) = discover(None, &installed);
+        assert!(
+            found
+                .iter()
+                .all(|d| d.manifest().id().as_ref() != "helmsmith"),
+            "{found:?}"
+        );
+        assert_eq!(rejected.len(), 1, "{rejected:?}");
+        assert_eq!(
+            rejected[0].reason,
+            "plugin.toml is not valid: the id \"helmsmith\" is kept for Helmsmith's own data"
+        );
     }
 }

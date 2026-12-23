@@ -103,7 +103,26 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// never written; a chat message's part typed by its kind in the schema; the
 /// chat frames.
 /// 29: GET /v1/agents/{id}/file and /diff, and their answers FileText and FileDiff.
-pub const PROTOCOL: u32 = 29;
+/// 30: the skill packs: GET and PUT /v1/skill-packs, POST
+/// /v1/skill-packs/fetch and /v1/skill-packs/tags, the event
+/// skill_packs_updated.
+/// 31: live data: the socket GET /v1/live, its frames (subscribe,
+/// unsubscribe, reset, batch, state) and codes, the error live_unavailable,
+/// and the catalog's live_sources.
+/// 32: a terminal's kind (OpenTerminalRequest.kind, Terminal.kind), a shell or a sidekick, and
+/// the error sidekick_unavailable.
+/// 33: the artifacts: GET and POST /v1/artifacts (a list of headers), GET
+/// /v1/artifacts/{id} and /v1/artifacts/{id}/files/{name}, the errors bad_manifest, too_large,
+/// artifact_not_found, file_not_found and artifacts_unavailable, the event
+/// artifact_added.
+/// 34: routines: GET and POST /v1/routines, PUT and DELETE /v1/routines/{id},
+/// POST /v1/routines/{id}/enabled and /v1/routines/{id}/seen, GET
+/// /v1/routines/{id}/runs, POST /v1/routines/runs-seen and
+/// /v1/routines/check-schedule (a RoutineErrorBody with its field); FlowType;
+/// an intent's origin routine; the errors bad_routine, bad_schedule,
+/// routine_not_found, run_not_found, routine_newer, routines_full and
+/// routines_unavailable; the events routines_changed and routine_run_updated.
+pub const PROTOCOL: u32 = 34;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -113,6 +132,7 @@ pub(crate) mod schema_helpers;
 pub mod action;
 pub mod agent;
 pub mod agent_files;
+pub mod artifacts;
 pub mod chat;
 pub mod daemon;
 pub mod env;
@@ -126,6 +146,7 @@ pub mod icon;
 pub mod ids;
 pub mod intent;
 pub mod limits;
+pub mod live;
 pub mod monitor;
 pub mod overrides;
 pub mod pages;
@@ -134,9 +155,11 @@ pub mod parts;
 pub mod plugin;
 pub mod program;
 pub mod prompt_operation;
+pub mod routine;
 pub mod sandbox;
 pub mod secrets;
 pub mod sign_ins;
+pub mod skill_packs;
 pub mod terminal;
 /// The one rule for the characters a plugin's text may not show
 /// ([`text::hidden`]) and the line such a text is shown as ([`text::line`]),

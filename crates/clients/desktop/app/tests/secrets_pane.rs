@@ -541,6 +541,7 @@ fn the_section_sits_between_agent_defaults_and_source_repositories_and_shows_eac
         [
             SettingsSection::Appearance,
             SettingsSection::AgentDefaults,
+            SettingsSection::SkillPacks,
             SettingsSection::SignIns,
             SettingsSection::Secrets,
             SettingsSection::Repositories,

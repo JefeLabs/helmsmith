@@ -2,7 +2,7 @@
 
 An **agent program** is the command-line program that runs an agent's turns: Claude Code, agy or Codex. A **runtime** runs agents, and its daemon decides which program runs each of them, where that program is found, and whether it may run. This guide says how, for the part that is built. Each program is also an **agent provider**, a built-in plugin that declares it (see [agent providers](plugins.md#agent-providers)); the daemon's own code that runs one program is its **adapter**.
 
-Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [in the app](#in-the-app), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [Claude Code alone runs in a sandbox](#claude-code-alone-runs-in-a-sandbox), [not built yet](#not-built-yet).
+Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [in the app](#in-the-app), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [Claude Code alone runs in a sandbox](#claude-code-alone-runs-in-a-sandbox), [skill packs](#skill-packs), [not built yet](#not-built-yet).
 
 ## What an agent's program is
 
@@ -142,6 +142,14 @@ agy runs an agent's turns in a worktree or a plain folder. The daemon gives it a
 - **A worktree or a plain folder, never a container or a sandbox.** An agent of agy works in a worktree or in its repository's folder, on the runtime's machine. agy does not run in a container or a sandbox yet, and New agent refuses one: `agy does not run in a container yet. Choose Claude Code, or a worktree.` (409 `container_program_unsupported`, [isolation](isolation.md)), and `LABEL does not run agy here yet. Choose Claude Code, or no sandbox.` (409 `sandbox_program_unsupported`, `LABEL` being Strands Box or Docker Sandboxes, [sandboxes](sandboxes.md#programs)).
 - **No polish pass under agy.** A pass runs under the runtime's default program, whatever the intent names ([an intent's program](#an-intents-program)), and none runs under agy: with agy as the default program, every pass fails with `polish pass N could not start: agy is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish.`, and nothing is started or counted. Why: a pass reads the repository's folder, and agy's pass is given settings that refuse writing a file, running a command, MCP and `execute_url`, but nothing yet shows that agy keeps its reads inside the folder, or that its network, browser and sub-agent tools are refused, so a pass could read a file outside the folder and send it out. An agy intent on a runtime whose default program is Claude Code is polished by Claude Code, as before.
 - **Installing it.** An Install through `POST /v1/plugins/agy/commands/agy/install` runs `mise use --global agy` (mise's name for it, which mise installs from `aqua:google-antigravity/antigravity-cli`: a native program that needs no Node.js). The oldest version that runs is `1.5.18` ([versions](#versions)). Every agy process is given `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so no run the daemon starts updates agy.
+
+## A sidekick
+
+A sidekick is a terminal in an agent's folder that runs a fresh, interactive session of Claude Code, whatever the agent's own program. It is not the agent: it shares only the folder's files, and it has no chat and no cards. In the app it is the second entry of a terminal's `+` menu, "Sidekick: Claude Code here". An agy or Codex sidekick is not built yet.
+
+- **Its program and sign-in are a turn's.** The daemon runs the Claude Code a turn of it would run, found once at the daemon's start (under `HELMSMITH_NO_PROGRAM_LOOKUP=1`, only where `--claude-bin` names it), with no argument, in the agent's folder. Its process gets the environment a turn of Claude Code gets ([each program's sign-in](#each-programs-sign-in)), made from a shell's: the variables Claude Code's sign-in resolves to, an inherited sign-in variable of Claude Code's left out when a sign-in is assigned, no other program's sign-in, and `MISE_NOT_FOUND_AUTO_INSTALL=false`. A shell beside it never gets the sign-in. A daemon that found no Claude Code, or whose Claude Code sign-in is held or cannot be resolved, refuses it with 409 `sidekick_unavailable` (`claude code is not ready on this runtime`), and the app says `Claude Code is not ready on this runtime.`
+- **Its output is not masked**, as a shell's is not: whatever the session prints reaches the tab as it is. The deny rules a turn's settings carry (decision 440) reach a sidekick's Claude Code later, through its settings file; until then a sidekick reads and runs what Claude Code itself allows.
+- **It is a terminal.** It counts against an agent's 4 terminals and the daemon's 16, it ends with its agent, and its end is the program's (`ended` with Claude Code's exit code). The daemon's log names its kind and its id, never a variable, a folder or what was typed.
 
 ## The status of each program
 
@@ -547,6 +555,10 @@ An agent in a container ([isolation](isolation.md)) runs the `claude` that is in
 ## Claude Code alone runs in a sandbox
 
 A sandbox runs Claude Code only. Its sign-in must be a variable: `ANTHROPIC_API_KEY`, or for Strands Box `CLAUDE_CODE_OAUTH_TOKEN`. See [sandboxes](sandboxes.md).
+
+## Skill packs
+
+Claude Code's turns can take skill packs: plugins pinned to a commit, which each runtime fetches into its daemon's home once the person says Fetch, and which are never installed into a sign-in. agy, Codex and a sandboxed Claude Code take no plugin, and are given their role's skills as text instead. See [skill packs](skill-packs.md).
 
 ## Not built yet
 

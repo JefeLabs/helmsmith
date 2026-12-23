@@ -1157,7 +1157,7 @@ fn open_chats(tabs: &[CenterTab]) -> Vec<AgentId> {
     tabs.iter()
         .filter_map(|tab| match tab {
             CenterTab::Chat(agent) => Some(*agent),
-            CenterTab::Document { .. } => None,
+            CenterTab::Document { .. } | CenterTab::Terminal { .. } => None,
         })
         .collect()
 }
@@ -1166,7 +1166,7 @@ fn open_chats(tabs: &[CenterTab]) -> Vec<AgentId> {
 fn shown_chat(active: Option<CenterTab>) -> Option<AgentId> {
     match active? {
         CenterTab::Chat(agent) => Some(agent),
-        CenterTab::Document { .. } => None,
+        CenterTab::Document { .. } | CenterTab::Terminal { .. } => None,
     }
 }
 

@@ -342,7 +342,7 @@ mod tests {
     use tokio::time::{sleep, Instant};
 
     use super::{serve_with, InputGate, Liveness};
-    use crate::{TerminalConfig, TerminalInput, TerminalLimits, TerminalService};
+    use crate::{Launch, TerminalConfig, TerminalInput, TerminalLimits, TerminalService};
 
     #[test]
     fn input_after_a_drop_is_dropped_until_the_queue_drains() {
@@ -376,10 +376,14 @@ mod tests {
             shell: shell_script(&dir.path().join("shell"), "sleep 300"),
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             limits: TerminalLimits::default(),
+            sidekick: None,
         });
         let agent = AgentId::new();
         let size = TerminalSize { cols: 80, rows: 24 };
-        let id = service.open(agent, dir.path(), size).unwrap().id;
+        let id = service
+            .open(agent, dir.path(), size, &Launch::Shell)
+            .unwrap()
+            .id;
         let liveness = Liveness {
             ping_every: Duration::from_millis(200),
             silence_limit: Duration::from_millis(600),

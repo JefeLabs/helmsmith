@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures::{Sink, SinkExt as _, Stream, StreamExt as _};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{
-    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalList, TerminalServerFrame,
-    TerminalSize, CLOSE_TAKEN_OVER, MAX_FRAME_BYTES,
+    OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalKind, TerminalList,
+    TerminalServerFrame, TerminalSize, CLOSE_TAKEN_OVER, MAX_FRAME_BYTES,
 };
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -75,6 +75,60 @@ impl TerminalInput {
     }
 }
 
+/// A frame a terminal's input sent, as a test reads it.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SentFrame {
+    /// Bytes for the shell.
+    Input(Vec<u8>),
+    /// A new size.
+    Resize(TerminalSize),
+}
+
+/// What a test's [`TerminalInput`] sent, in order.
+#[cfg(any(test, feature = "test-support"))]
+pub struct SentFrames(mpsc::Receiver<Message>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl SentFrames {
+    /// The next frame sent, if one is waiting.
+    pub fn try_next(&mut self) -> Option<SentFrame> {
+        loop {
+            match self.0.try_recv().ok()? {
+                Message::Binary(bytes) => return Some(SentFrame::Input(bytes.to_vec())),
+                Message::Text(text) => {
+                    if let Ok(TerminalClientFrame::Resize { cols, rows }) =
+                        serde_json::from_str(text.as_str())
+                    {
+                        return Some(SentFrame::Resize(TerminalSize { cols, rows }));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Every frame waiting, in order.
+    pub fn drain(&mut self) -> Vec<SentFrame> {
+        std::iter::from_fn(|| self.try_next()).collect()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TerminalInput {
+    /// An input with no socket: what it sends waits in the [`SentFrames`] for a test to read.
+    pub fn for_test() -> (Self, SentFrames) {
+        Self::for_test_with(4096)
+    }
+
+    /// [`Self::for_test`] whose frames wait in at most `capacity` places: a socket a test
+    /// can make hang by reading none.
+    pub fn for_test_with(capacity: usize) -> (Self, SentFrames) {
+        let (to, sent) = mpsc::channel(capacity);
+        (Self { to }, SentFrames(sent))
+    }
+}
+
 /// What a terminal's socket gives, its replay's length first. It ends after the terminal's
 /// end or a clean close; any other end of the socket is an error, then the end.
 pub struct TerminalOutput {
@@ -104,21 +158,22 @@ pub enum TerminalEvent {
 }
 
 impl Client {
-    /// Starts a terminal for the agent: `POST /v1/agents/{id}/terminals`.
+    /// Starts a terminal of `kind` for the agent: `POST /v1/agents/{id}/terminals`.
     ///
     /// # Errors
     ///
     /// The daemon's refusal (`terminal_unavailable`, `terminal_flow_step`,
     /// `terminal_folder_gone`, `terminal_limit`, `invalid_terminal_size`,
-    /// `terminal_not_started`, `terminals_unavailable`, and an agent's own) or the
-    /// transport's.
+    /// `terminal_not_started`, `terminals_unavailable`, `sidekick_unavailable`, and an
+    /// agent's own) or the transport's.
     pub async fn open_terminal(
         &self,
         agent: AgentId,
         size: TerminalSize,
+        kind: TerminalKind,
     ) -> Result<Terminal, ClientError> {
         let url = self.url(&format!("/v1/agents/{agent}/terminals"));
-        let body = OpenTerminalRequest { size };
+        let body = OpenTerminalRequest { size, kind };
         self.fetch_mutation(self.http.post(url).json(&body)).await
     }
 

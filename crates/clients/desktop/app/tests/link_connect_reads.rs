@@ -88,6 +88,9 @@ fn name(action: &Action) -> String {
         Action::SignInsUnknown => "sign-ins unknown",
         Action::ProgramsLoaded(_) => "programs",
         Action::ProgramsUnknown => "programs unknown",
+        Action::SkillPacksLoaded(_) => "skill packs",
+        Action::SkillPacksUnknown => "skill packs unknown",
+        Action::SkillPacksOlder => "skill packs older",
         Action::DaemonHostLoaded(_) => "host",
         Action::DataPathChanged(_) => "path",
         Action::ConnectionChanged(Connection::Connected) => "connected",
@@ -139,7 +142,7 @@ async fn until(rx: &mut Receiver<Action>, wanted: &str) {
 }
 
 /// The connect's order with every read answered.
-const ANSWERED: [&str; 12] = [
+const ANSWERED: [&str; 13] = [
     "snapshot",
     "intents",
     "defaults",
@@ -149,6 +152,7 @@ const ANSWERED: [&str; 12] = [
     "secrets",
     "sign-ins",
     "programs",
+    "skill packs",
     "host",
     "path",
     "connected",

@@ -85,7 +85,7 @@ pub fn document_ids(cx: &TestAppContext, shell: &TabsShell) -> Vec<DocumentId> {
             .iter()
             .filter_map(|tab| match tab {
                 CenterTab::Document { id, .. } => Some(*id),
-                CenterTab::Chat(_) => None,
+                CenterTab::Chat(_) | CenterTab::Terminal { .. } => None,
             })
             .collect()
     })

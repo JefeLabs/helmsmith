@@ -35,8 +35,10 @@ use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE, MOVED_TO};
 use helmsmith_protocol::env::read_guard;
 use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_protocol::skill_packs::{default_choices, AddressRule};
 use helmsmith_runtime::agents::rows::agents::{isolation_agents, sign_in_agents, AgentRows};
 use helmsmith_runtime::api::{https_router, router, AppState};
+use helmsmith_runtime::artifacts::{ArtifactsConfig, ArtifactsService, StorageLimits};
 use helmsmith_runtime::engine::lookup::{engine_dirs, EngineLookup, DOCKER, DOCKER_BIN_FLAG};
 use helmsmith_runtime::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOKUP};
 use helmsmith_runtime::events::{BusError, DeltaHub, EventBus};
@@ -46,6 +48,7 @@ use helmsmith_runtime::flows::runs::{FlowRuns, RunParts};
 use helmsmith_runtime::flows::steps::{FlowStepRunner, StepParts};
 use helmsmith_runtime::flows::{FlowsParts, FlowsService};
 use helmsmith_runtime::git;
+use helmsmith_runtime::intent_groups::RuntimeIntentGroups;
 use helmsmith_runtime::intents::rows::intents::repository_users;
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig};
 use helmsmith_runtime::lifecycle::{
@@ -53,6 +56,9 @@ use helmsmith_runtime::lifecycle::{
     remove_lockfile, write_lockfile, write_panic_line, IdleMonitor, LockError,
 };
 use helmsmith_runtime::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
+use helmsmith_runtime::live::own::own_sources;
+use helmsmith_runtime::live::{LiveService, Registry};
+use helmsmith_runtime::live_inputs::DaemonLiveInputs;
 use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
 use helmsmith_runtime::move_home;
 use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
@@ -69,6 +75,8 @@ use helmsmith_runtime::queue::Scheduler;
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repo_lock::RepoLocks;
 use helmsmith_runtime::repositories::rows::repos::repo_folders;
+use helmsmith_runtime::routines::tick::{ClockParts, NotBuiltYet};
+use helmsmith_runtime::routines::{RoutineError, RoutineService, RoutinesConfig, SystemTickClock};
 use helmsmith_runtime::sandbox::lookup::sandbox_dirs;
 use helmsmith_runtime::sandbox::machine::Machine;
 use helmsmith_runtime::sandbox::record_store::spawn_pruning;
@@ -78,6 +86,9 @@ use helmsmith_runtime::secrets::SecretsService;
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
 use helmsmith_runtime::sign_ins::sources::DaemonSources;
 use helmsmith_runtime::sign_ins::{SignInService, SignInServiceHandle};
+use helmsmith_runtime::skill_packs::{
+    SkillPacksConfig, SkillPacksError, SkillPacksService, MAX_PACK_BYTES,
+};
 use helmsmith_runtime::store::Store;
 use helmsmith_runtime::tasks::TaskScope;
 use helmsmith_runtime::terminals::{
@@ -415,6 +426,8 @@ fn terminal_config(flag: Option<&Path>) -> Result<TerminalConfig, ShellNotExecut
         shell,
         env: terminal_process_env(env),
         limits: TerminalLimits::default(),
+        // Found with the agent programs, in `run`.
+        sidekick: None,
     })
 }
 
@@ -472,7 +485,7 @@ fn polish_model_from(value: Option<String>) -> Option<String> {
 async fn run(
     paths: &Paths,
     opts: Options,
-    terminals: TerminalConfig,
+    mut terminals: TerminalConfig,
     https: Option<std::net::TcpListener>,
 ) -> Result<(), Box<dyn Error>> {
     // Registered before the lockfile exists, so a signal cannot leave it behind.
@@ -550,6 +563,9 @@ async fn run(
         tracing::info!("{line}");
     }
     let commands = guard_mise_lookup(commands, no_mise_install.as_deref());
+    // A sidekick runs the Claude Code a turn would, found once, here: under the program
+    // guard, only where --claude-bin names it.
+    terminals.sidekick = commands.find("claude");
     let mise = mise_installer(no_mise_install, std::env::var_os("HOME"));
     // Strands Box's and Docker Sandboxes' adapters: their plugins are honoured
     // and the programs status lists the tools. The daemon never installs,
@@ -635,6 +651,7 @@ async fn run(
     // given up on after its timeout, so it ends). With every limit off none
     // is waited for; the sampler takes the first at once.
     limits.sample_at_start().await;
+    let skill_packs = open_skill_packs(&store, paths, &bus, &tasks).await;
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),
@@ -651,6 +668,8 @@ async fn run(
         // The secrets service stays in `AppState` for its own routes.
         agent_env: Some(Arc::new(sign_ins.clone())),
     });
+    // Before anything can run a turn.
+    service.set_skill_packs(skill_packs.clone());
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),
@@ -665,6 +684,9 @@ async fn run(
     // failed, so the user can retry them. Must precede the scheduler.
     let recovered = intents.recover().await?;
     tracing::info!(count = recovered, "recovered intents left polishing");
+    // The artifacts sit below intents: the daemon answers an intent's group.
+    let artifacts = open_artifacts(&store, paths, &bus, &tasks).await;
+    let routines = open_routines(&store, &bus).await;
     // Calls of prompt-based operations the last daemon left starting are
     // settled by what was made; then the records folders of finished calls
     // go, and each call's goes when its agent is closed.
@@ -688,6 +710,18 @@ async fn run(
         &tasks,
         AutomaticRuns::new(operations, tasks.clone()),
     );
+    // Runs a routine's stopped daemon left starting are settled by the
+    // intents made, before the clock's first tick and the scheduler's first
+    // pass.
+    if let Some(routines) = &routines {
+        if let Err(e) = routines.settle_at_start().await {
+            let kind = match &e {
+                RoutineError::Store(e) => e.class(),
+                _ => "other",
+            };
+            tracing::warn!(kind, "the routines' runs could not be settled at the start");
+        }
+    }
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.
     let scheduler = Scheduler::spawn(
@@ -697,6 +731,17 @@ async fn run(
         store.clone(),
         bus.clone(),
     );
+    // Runs are not built yet: the clock records each due time as not run.
+    // It is not one of the daemon's tasks, so it never keeps it up.
+    let routine_clock = routines.as_ref().map(|routines| {
+        routines.start_clock(
+            ClockParts {
+                due_runs: Arc::new(NotBuiltYet),
+                starts: None,
+            },
+            tasks.child_token(),
+        )
+    });
     let sampler = limits.spawn_sampler();
     let ws_clients = Arc::new(AtomicUsize::new(0));
     let feedback = FeedbackService::new(
@@ -745,6 +790,20 @@ async fn run(
     )
     .await;
     let terminals = start_terminals(terminals, &store, &bus, &tasks)?;
+    // The live sources read CPU and memory through a probe of their own:
+    // a second reader of the limits monitor's would shorten the span of
+    // the mean that holds the queue.
+    let live = LiveService::new(
+        Registry::new(own_sources(
+            Arc::new(DaemonLiveInputs {
+                store: store.clone(),
+                limits: Some(limits.clone()),
+            }),
+            bus.clone(),
+            Arc::new(SysinfoProbe::new()),
+        )),
+        tasks.clone(),
+    );
     let state = AppState {
         service: service.clone(),
         intents,
@@ -761,12 +820,21 @@ async fn run(
         flows: Some(flows),
         flow_runs: Some(flow_runs),
         terminals: Some(terminals.clone()),
+        live: Some(live),
+        skill_packs,
+        artifacts: artifacts.clone(),
+        routines: routines.clone(),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),
         ws_clients: Arc::clone(&ws_clients),
         started_at: Instant::now(),
     };
+    // Once the state is made, the listener files what open agents left and
+    // each turn's end after it.
+    if let Some(artifacts) = &artifacts {
+        artifacts.follow();
+    }
     let info = DaemonInfo {
         pid: std::process::id(),
         port,
@@ -841,6 +909,9 @@ async fn run(
     }
     program_handle.shutdown().await;
     monitor_engine.shutdown().await;
+    if let Some(routine_clock) = routine_clock {
+        routine_clock.shutdown().await;
+    }
     // A check in flight is dropped and its process group killed; none is
     // waited for, and none outlives the store.
     sign_in_handle.shutdown().await;
@@ -883,6 +954,94 @@ async fn settle_a_moved_home(store: &Store, paths: &Paths, engine: &ContainerEng
         folders.kept = true;
     }
     folders
+}
+
+/// The artifacts, within the default limits. Where their folder or rows
+/// cannot be read, the daemon starts without them: their routes answer 503
+/// and nothing is filed. Only the failure's kind is logged, never a path.
+async fn open_artifacts(
+    store: &Store,
+    paths: &Paths,
+    bus: &EventBus,
+    tasks: &TaskScope,
+) -> Option<ArtifactsService> {
+    let config = ArtifactsConfig {
+        store: store.clone(),
+        paths: paths.clone(),
+        bus: bus.clone(),
+        tasks: tasks.clone(),
+        intents: Arc::new(RuntimeIntentGroups {
+            store: store.clone(),
+        }),
+        limits: StorageLimits::default(),
+    };
+    match ArtifactsService::open(config).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            tracing::warn!(
+                kind = e.class(),
+                "the artifacts could not be read; the daemon runs without them"
+            );
+            None
+        }
+    }
+}
+
+/// The routines, over the computer's clocks. Where their rows cannot be
+/// read, the daemon starts without them: their routes answer 503. Only the
+/// failure's kind is logged.
+async fn open_routines(store: &Store, bus: &EventBus) -> Option<RoutineService> {
+    let config = RoutinesConfig {
+        store: store.clone(),
+        bus: bus.clone(),
+        clock: Arc::new(SystemTickClock::new()),
+    };
+    match RoutineService::open(config).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            tracing::warn!(
+                kind = e.class(),
+                "the routines could not be read; the daemon runs without them"
+            );
+            None
+        }
+    }
+}
+
+/// The skill packs, with the default catalogue and https addresses only.
+/// Where the list cannot be read, the daemon starts without them: their
+/// routes answer 503 and no turn is given a pack. Only the failure's kind is
+/// logged.
+async fn open_skill_packs(
+    store: &Store,
+    paths: &Paths,
+    bus: &EventBus,
+    tasks: &TaskScope,
+) -> Option<SkillPacksService> {
+    let config = SkillPacksConfig {
+        store: store.clone(),
+        paths: paths.clone(),
+        bus: bus.clone(),
+        tasks: tasks.clone(),
+        catalogue: default_choices(),
+        rule: AddressRule::HttpsOnly,
+        fetch_within: git::FETCH_WITHIN,
+        max_bytes: MAX_PACK_BYTES,
+    };
+    match SkillPacksService::open(config).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            let kind = match &e {
+                SkillPacksError::Store(e) => e.class(),
+                _ => "other",
+            };
+            tracing::warn!(
+                kind,
+                "the skill packs could not be read; the daemon runs without them"
+            );
+            None
+        }
+    }
 }
 
 fn start_sign_ins(

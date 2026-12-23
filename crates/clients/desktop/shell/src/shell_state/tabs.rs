@@ -20,10 +20,12 @@ use helmsmith_protocol::agent::{Agent, ChatMessage};
 use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
 
 use crate::app_state::AppStateKey;
+use crate::desktop_model::center_tabs::{sidekick_title, terminal_title};
 use crate::model::{Action, CenterTab, DocumentId, Effect, ShellModel};
 use crate::tabs::{PlaceholderHost, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
 use crate::view_models::{tab_error_text, StatusMessage, OPEN_CHAT_FAILED};
@@ -72,6 +74,10 @@ pub struct TabsState {
     documents: HashMap<DocumentId, DocumentRef>,
     /// The number the next document tab is given.
     next_document: u64,
+    /// What each terminal tab runs, set as it opens; a tab not here is a shell.
+    terminal_kinds: HashMap<CenterTab, TerminalKind>,
+    /// The tab zoomed to fill the window: the active tab while a zoom is on. Never saved.
+    zoomed: Option<CenterTab>,
     /// Whether what the agents' state told changed the tabs since the
     /// dispatcher last asked.
     changed: bool,
@@ -108,8 +114,80 @@ impl TabsState {
             agents: None,
             documents: HashMap::new(),
             next_document: 1,
+            terminal_kinds: HashMap::new(),
+            zoomed: None,
             changed: false,
         }
+    }
+
+    /// The tab zoomed to fill the window, while a zoom is on; never a tab that is not open.
+    pub fn zoomed(&self) -> Option<CenterTab> {
+        self.zoomed.filter(|tab| self.tabs_list.contains(tab))
+    }
+
+    /// Zooms the active tab to fill the window, or ends the zoom on; nothing without an
+    /// active tab. The shell and the tabs' area follow.
+    pub fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
+        self.zoomed = match self.zoomed {
+            Some(_) => None,
+            None => self.active_tab,
+        };
+        tracing::debug!(zoomed = self.zoomed.is_some(), "tab zoom");
+        cx.notify();
+    }
+
+    /// Ends a zoom; whether one was on.
+    pub fn unzoom(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = self.zoomed.take().is_some();
+        if was {
+            tracing::debug!(zoomed = false, "tab zoom");
+            cx.notify();
+        }
+        was
+    }
+
+    /// What terminal tab `tab` runs: a shell unless it opened as a sidekick.
+    pub fn terminal_kind(&self, tab: CenterTab) -> TerminalKind {
+        self.terminal_kinds.get(&tab).copied().unwrap_or_default()
+    }
+
+    /// Terminal tab `tab`'s title, its agent's being `agent_title`: `Terminal 2 · Mercury`, or
+    /// for a sidekick `Sidekick · Mercury`.
+    pub fn terminal_title(&self, tab: CenterTab, agent_title: &str) -> String {
+        match (tab, self.terminal_kind(tab)) {
+            (CenterTab::Terminal { slot, .. }, TerminalKind::Shell) => {
+                terminal_title(agent_title, slot)
+            }
+            (_, _) => sidekick_title(agent_title, self.sidekick_rank(tab)),
+        }
+    }
+
+    /// Whether one of agent `agent`'s open tabs is a sidekick.
+    pub fn has_sidekick(&self, agent: AgentId) -> bool {
+        self.sidekicks_of(agent).next().is_some()
+    }
+
+    /// Sidekick tab `tab`'s rank among its agent's open sidekicks, by slot, from 1.
+    pub fn sidekick_rank(&self, tab: CenterTab) -> usize {
+        let CenterTab::Terminal { agent, slot } = tab else {
+            return 1;
+        };
+        1 + self
+            .sidekicks_of(agent)
+            .filter(|&other| other < slot)
+            .count()
+    }
+
+    /// The slots of agent `agent`'s open sidekick tabs.
+    fn sidekicks_of(&self, agent: AgentId) -> impl Iterator<Item = u8> + '_ {
+        self.tabs_list.iter().filter_map(move |&tab| match tab {
+            CenterTab::Terminal { agent: of, slot }
+                if of == agent && self.terminal_kind(tab) == TerminalKind::Sidekick =>
+            {
+                Some(slot)
+            }
+            _ => None,
+        })
     }
 
     /// The open tab the tab host knows by `id`.
@@ -183,6 +261,15 @@ impl TabsState {
     /// The agent selected in the list.
     pub fn selected(&self) -> Option<AgentId> {
         self.selected
+    }
+
+    /// The agent's open tabs, in the order they opened.
+    pub fn tabs_of(&self, agent: AgentId) -> Vec<CenterTab> {
+        self.tabs_list
+            .iter()
+            .copied()
+            .filter(|tab| tab.agent() == agent)
+            .collect()
     }
 
     /// The open tabs, in the order they opened.
@@ -331,20 +418,19 @@ impl TabsState {
             Action::OpenTab(agent) => {
                 let open = self.has_agent(agent, cx);
                 if open {
-                    let id = CenterTab::Chat(agent);
-                    self.opening = (!self.tabs_list.contains(&id)).then_some(PendingOpen {
-                        id,
-                        active: self.active_tab,
-                        selected: self.selected,
-                    });
-                    self.selected = Some(agent);
-                    if self.tabs_list.contains(&id) {
-                        effects.push(Effect::FocusCenterTab(id));
-                    } else {
-                        self.tabs_list.push(id);
-                        effects.push(Effect::OpenCenterTab(id));
+                    self.open_or_show(CenterTab::Chat(agent), &mut effects);
+                }
+                open
+            }
+            Action::OpenTerminal { agent, slot, kind } => {
+                let open = self.has_agent(agent, cx);
+                if open {
+                    let tab = CenterTab::Terminal { agent, slot };
+                    // An open tab is shown as it is: its kind is the one it opened with.
+                    if !self.tabs_list.contains(&tab) {
+                        self.terminal_kinds.insert(tab, kind);
                     }
-                    self.active_tab = Some(id);
+                    self.open_or_show(tab, &mut effects);
                 }
                 open
             }
@@ -360,20 +446,7 @@ impl TabsState {
                             number
                         }
                     };
-                    let id = CenterTab::Document { agent, id: number };
-                    self.opening = (!self.tabs_list.contains(&id)).then_some(PendingOpen {
-                        id,
-                        active: self.active_tab,
-                        selected: self.selected,
-                    });
-                    self.selected = Some(agent);
-                    if self.tabs_list.contains(&id) {
-                        effects.push(Effect::FocusCenterTab(id));
-                    } else {
-                        self.tabs_list.push(id);
-                        effects.push(Effect::OpenCenterTab(id));
-                    }
-                    self.active_tab = Some(id);
+                    self.open_or_show(CenterTab::Document { agent, id: number }, &mut effects);
                     self.compat_actions
                         .push(Action::DocumentOpened { agent, id: number });
                 }
@@ -395,6 +468,28 @@ impl TabsState {
         self.run_effects(cx);
         self.opening = None;
         changed
+    }
+
+    /// Opens tab `id` of an agent the tabs hold, or shows it when it is open, and makes it the
+    /// active tab and its agent the selected one. An open is noted, so a failed one is undone.
+    fn open_or_show(&mut self, id: CenterTab, effects: &mut Vec<Effect>) {
+        self.opening = (!self.tabs_list.contains(&id)).then_some(PendingOpen {
+            id,
+            active: self.active_tab,
+            selected: self.selected,
+        });
+        self.selected = Some(id.agent());
+        // A zoom follows the active tab.
+        if self.zoomed.is_some() {
+            self.zoomed = Some(id);
+        }
+        if self.tabs_list.contains(&id) {
+            effects.push(Effect::FocusCenterTab(id));
+        } else {
+            self.tabs_list.push(id);
+            effects.push(Effect::OpenCenterTab(id));
+        }
+        self.active_tab = Some(id);
     }
 
     /// The agents' state replaced the agents (a snapshot); `has` tells which
@@ -473,6 +568,14 @@ impl TabsState {
                 Effect::CloseCenterTab(CenterTab::Document { id, .. }) => Some(id),
                 _ => None,
             };
+            if let &Effect::CloseCenterTab(tab) = &effect {
+                // A closed terminal tab's kind is forgotten, and a zoom on a closed tab ends,
+                // however it closed: by the person, its agent leaving, or a failed open.
+                self.terminal_kinds.remove(&tab);
+                if self.zoomed == Some(tab) {
+                    self.zoomed = None;
+                }
+            }
             let handled = self
                 .tabs
                 .handle(effect, agent.as_ref(), conn, document.as_ref());

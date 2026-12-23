@@ -95,6 +95,24 @@ impl AgentService {
             .unwrap_or_else(PoisonError::into_inner) = watch;
     }
 
+    /// Sets the skill packs a Claude Code turn is given; `None` gives none.
+    /// The daemon sets it right after it makes the service, before any turn.
+    pub fn set_skill_packs(&self, packs: Option<helmsmith_skill_packs_service::SkillPacksService>) {
+        *self
+            .inner
+            .skill_packs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = packs;
+    }
+
+    pub(crate) fn skill_packs(&self) -> Option<helmsmith_skill_packs_service::SkillPacksService> {
+        self.inner
+            .skill_packs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub(crate) fn turn_watch(&self) -> Option<Arc<dyn TurnWatch>> {
         self.inner
             .turn_watch

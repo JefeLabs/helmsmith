@@ -10,7 +10,7 @@ use futures::StreamExt as _;
 use helmsmith_client::{Client, TerminalEvent, TerminalOutput, TerminalStreamError};
 use helmsmith_protocol::agent::{AddSourceControl, Agent};
 use helmsmith_protocol::daemon::{DaemonInfo, DaemonToken};
-use helmsmith_protocol::terminal::{Terminal, TerminalSize};
+use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use helmsmith_test_support::local_daemon;
 use tokio::net::TcpListener;
 use tokio::time::{timeout, timeout_at, Instant};
@@ -71,7 +71,7 @@ async fn printed(output: &mut TerminalOutput, marker: &str) -> String {
 
 async fn opened(client: &Client, agent: &Agent) -> Terminal {
     client
-        .open_terminal(agent.id, SIZE)
+        .open_terminal(agent.id, SIZE, TerminalKind::Shell)
         .await
         .unwrap_or_else(|e| panic!("no terminal: {e}"))
 }

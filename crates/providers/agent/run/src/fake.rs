@@ -204,6 +204,7 @@ mod tests {
             place: helmsmith_contracts::agent::TurnPlace::Host,
             mode: helmsmith_protocol::agent::TurnMode::Agent,
             copies: helmsmith_contracts::agent::TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
         }
     }
 

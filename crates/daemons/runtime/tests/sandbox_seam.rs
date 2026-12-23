@@ -64,6 +64,7 @@ impl Seam {
             place: TurnPlace::Sandboxed(Arc::clone(&self.run)),
             mode: helmsmith_protocol::agent::TurnMode::Agent,
             copies: TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
         }
     }
 }
