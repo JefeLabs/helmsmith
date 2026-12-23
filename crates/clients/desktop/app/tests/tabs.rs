@@ -951,3 +951,62 @@ fn a_document_s_content_reaches_its_page_only() {
         }]
     );
 }
+
+/// A page a feature opens is no tab: it boots with no port, token or agent, gets the theme,
+/// keeps its page over a new daemon, is told what it is sent, and closes alone.
+#[test]
+fn a_feature_s_page_is_kept_beside_the_tabs() {
+    use helmsmith_center_host::FeaturePage;
+    let mut m = manager();
+    let kind = m
+        .open_page(FeaturePage::Flow)
+        .unwrap_or_else(|e| panic!("the page opens: {e}"));
+    let other = m
+        .open_page(FeaturePage::Flow)
+        .unwrap_or_else(|e| panic!("a second page opens: {e}"));
+    assert_ne!(kind, other, "two pages of one thing have two keys");
+    let calls = calls(&m);
+    let (spec, boot) = opened(&calls[0]);
+    assert_eq!(spec.kind, kind);
+    assert_eq!(boot.page_url(), "helmsmith://app/flow.html");
+    assert_eq!((boot.daemon_port(), boot.token()), (None, None));
+    let Some(id) = m.page_id(&kind) else {
+        panic!("the page is open");
+    };
+    assert_eq!(m.tab_for(id), None, "no center tab");
+    assert!(m.open_tabs().is_empty());
+
+    let light = theme_state(Appearance::Light);
+    let before = calls.len();
+    m.set_theme(light.clone());
+    assert_eq!(calls_since(&m, before), [HostCall::PushTheme(light)]);
+
+    let mercury = agent("Mercury");
+    let before = calls_since(&m, 0).len();
+    let failed = m.on_connection(Some((NEW_PORT, &NEW_TOKEN.into())), &|_| {
+        Some(mercury.clone())
+    });
+    assert!(failed.is_empty());
+    assert_eq!(
+        calls_since(&m, before),
+        [],
+        "a new daemon leaves the pages be"
+    );
+
+    let event =
+        TabEvent::Flow(helmsmith_protocol::flow_page::FlowPageEvent::Ask { round: 1, ask: 2 });
+    m.send_to_page(&kind, &event);
+    m.close_page(&other);
+    m.close_page(&other);
+    m.send_to_page(&other, &event);
+    let other_id = TabId(id.0 + 1);
+    assert_eq!(
+        calls_since(&m, before),
+        [HostCall::PushEvent { id, event }, HostCall::Close(other_id)],
+        "told once, closed once, a closed page told nothing"
+    );
+    assert_eq!(m.open_pages(), [kind]);
+
+    m.shutdown();
+    assert!(m.open_pages().is_empty(), "forgotten at shutdown");
+}

@@ -14,7 +14,8 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Context, EventEmitter, WeakEntity};
 use helmsmith_center_host::{
-    validated_origin, CenterTabHost, DocumentContent, PixelRect, TabEvent, TabId,
+    validated_origin, CenterTabHost, DocumentContent, FeaturePage, PixelRect, TabEvent, TabId,
+    TabKind as HostTabKind,
 };
 use helmsmith_protocol::agent::{Agent, ChatMessage};
 use helmsmith_protocol::agent_files::DocumentRef;
@@ -387,6 +388,33 @@ impl TabsState {
 
     pub(crate) fn shut_down_tabs(&mut self) {
         self.tabs.shutdown();
+    }
+
+    /// Opens a page of `page` for a feature: no center tab, so it needs no agent and no
+    /// connection, and a press in it makes no tab active. Its key is minted here (a UUID), so
+    /// two pages of one thing, in two shells, are never one page. The feature draws it with
+    /// [`center_page`](crate::pages::center_page) and closes it with [`Self::close_page`].
+    ///
+    /// # Errors
+    ///
+    /// What the host refused with.
+    pub fn open_page(&mut self, page: FeaturePage) -> Result<HostTabKind, TabError> {
+        self.tabs.open_page(page)
+    }
+
+    /// Tells the page of `kind` `event`; nothing for a page that has gone.
+    pub fn send_to_page(&mut self, kind: &HostTabKind, event: &TabEvent) {
+        self.tabs.send_to_page(kind, event);
+    }
+
+    /// Closes the page of `kind`; nothing for a page that has gone.
+    pub fn close_page(&mut self, kind: &HostTabKind) {
+        self.tabs.close_page(kind);
+    }
+
+    /// The pages features opened, in the order they were opened.
+    pub fn open_pages(&self) -> Vec<HostTabKind> {
+        self.tabs.open_pages()
     }
 
     fn connection_info(&self, cx: &App) -> Option<(u16, DaemonToken)> {

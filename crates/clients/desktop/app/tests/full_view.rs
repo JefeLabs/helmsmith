@@ -1119,3 +1119,479 @@ fn it_does_not_come_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(root_view(cx, &again), None, "the app opens on the agents");
     assert!(!drawn(cx, window, ONE_BODY));
 }
+
+// Its page: a stand-in view that opens a feature page of its own when it is first made, as
+// the flows' view does, and draws it through the app's pages. The pages are `FakePages`, the
+// host a recording one.
+
+/// The paged stand-in's id, name and body.
+const PAGED: &str = "stand-in-paged";
+const PAGED_NAME: &str = "Pages";
+const PAGED_BODY: &str = "stand-in-paged-body";
+
+thread_local! {
+    /// What each paged stand-in's listener was told, by its page's key.
+    static HEARD: RefCell<Vec<(String, helmsmith_center_host::PageNews)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// The key of a feature page's kind.
+fn page_key(kind: &helmsmith_center_host::TabKind) -> String {
+    match kind {
+        helmsmith_center_host::TabKind::Feature { key, .. } => key.clone(),
+        _ => panic!("a feature's page"),
+    }
+}
+
+/// A stand-in view holding a page, or the sentence of its refusal.
+struct PagedStandIn {
+    page: Result<helmsmith_center_host::TabKind, String>,
+    focus: FocusHandle,
+}
+
+impl Render for PagedStandIn {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::IntoElement as _;
+        use helmsmith_desktop_app::app::pages::{center_page, PageView};
+        let body = match &self.page {
+            Ok(kind) => match center_page(kind, gpui_kit::black(), window, cx) {
+                PageView::Shown(page) => page,
+                PageView::Unavailable(text) => div().child(text).into_any_element(),
+            },
+            Err(text) => div().child(text.clone()).into_any_element(),
+        };
+        div()
+            .id(PAGED_BODY)
+            .test_support()
+            .track_focus(&self.focus)
+            .size_full()
+            .child(body)
+    }
+}
+
+/// Registers the paged stand-in: at its first opening it opens its page and listens to it.
+fn paged_view(registry: &mut Registry, services: &ShellServices) {
+    let tabs = services.tabs.clone();
+    registry.full_view(FullView {
+        id: PAGED,
+        name: PAGED_NAME,
+        icon: IconName::Workflow,
+        mark: None,
+        view: Box::new(move |_, cx| {
+            MADE.with(|made| made.borrow_mut().push(PAGED));
+            let page = tabs
+                .update(cx, |tabs, _| {
+                    tabs.open_page(helmsmith_center_host::FeaturePage::Flow)
+                })
+                .map_err(|e| e.to_string());
+            if let Ok(kind) = &page {
+                let key = page_key(kind);
+                let listener: helmsmith_desktop_app::app::pages::PageListener =
+                    Rc::new(move |news, _| {
+                        HEARD.with(|heard| heard.borrow_mut().push((key.clone(), news)));
+                    });
+                helmsmith_desktop_app::app::pages::listen_to_page(kind, listener, cx);
+            }
+            let view = cx.new(|cx| PagedStandIn {
+                page,
+                focus: cx.focus_handle(),
+            });
+            let focus = view.read(cx).focus.clone();
+            FullViewPane {
+                view: view.into(),
+                focus,
+            }
+        }),
+    });
+}
+
+fn with_paged() -> Features {
+    Features {
+        full_views: paged_view,
+        ..FEATURES
+    }
+}
+
+/// A shell with the paged stand-in, its pages on a recording host (on an engine, as under the
+/// app's root, when one is given), and `FakePages` as the app's pages.
+struct Paged {
+    shell: TabsShell,
+    host: Rc<RefCell<helmsmith_center_host::RecordingHost>>,
+    pages: common::pages::FakePages,
+}
+
+/// What `Paged` is opened with.
+#[derive(Default)]
+struct PagedWith<'a> {
+    connected: bool,
+    agents: &'a [&'a Agent],
+    /// The engine to open the shell's pages on, and its host; else a host of its own.
+    engine: Option<(
+        helmsmith_desktop_app::app::engine::Engine,
+        Rc<RefCell<helmsmith_center_host::RecordingHost>>,
+    )>,
+    pages: Option<common::pages::FakePages>,
+}
+
+impl Paged {
+    fn open(cx: &mut TestAppContext, with: PagedWith<'_>) -> Paged {
+        use helmsmith_desktop_app::app::shell::TabHostFactory;
+        let pages = with
+            .pages
+            .unwrap_or_else(|| common::pages::FakePages::installed(cx));
+        let engine = with.engine.as_ref().map(|(engine, _)| engine.clone());
+        let (tab_host, host): (TabHostFactory, _) = match with.engine {
+            Some((engine, host)) => (
+                Box::new(move |_| {
+                    Box::new(engine.shell_host()) as Box<dyn helmsmith_center_host::CenterTabHost>
+                }),
+                host,
+            ),
+            None => {
+                let shared = helmsmith_desktop_app::app::tabs::SharedHost::new(
+                    helmsmith_center_host::RecordingHost::default(),
+                );
+                let host = shared.handle();
+                (
+                    Box::new(move |_| {
+                        Box::new(shared) as Box<dyn helmsmith_center_host::CenterTabHost>
+                    }),
+                    host,
+                )
+            }
+        };
+        let options = ShellOptions {
+            connection_info: with.connected.then(common::ui::fake_connection),
+            agent_tool_commands: Some(Rc::new(common::agent_tools::FakeAgentTools::default())),
+            tab_host: Some(tab_host),
+            engine,
+            features: Some(with_paged()),
+            ..Default::default()
+        };
+        let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+        let state = shell.read_with(cx, |shell, _| shell.state().clone());
+        let shell = TabsShell {
+            window,
+            shell,
+            state,
+        };
+        if with.connected {
+            shell.dispatch(
+                cx,
+                Action::Snapshot {
+                    agents: with.agents.iter().map(|agent| (*agent).clone()).collect(),
+                    repos: Vec::new(),
+                    latest_seq: 1,
+                },
+            );
+            shell.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+        }
+        frame(cx, window);
+        Paged { shell, host, pages }
+    }
+
+    /// The pages drawn in a new frame.
+    fn drawn_pages(&self, cx: &mut TestAppContext) -> Vec<helmsmith_center_host::TabKind> {
+        self.pages.take_asked();
+        frame(cx, self.shell.window);
+        self.pages.take_asked()
+    }
+
+    fn calls(&self) -> Vec<helmsmith_center_host::HostCall> {
+        self.host.borrow().calls().to_vec()
+    }
+
+    /// The feature pages opened on the host: (the host's id, the kind, the boot).
+    fn opened(
+        &self,
+    ) -> Vec<(
+        helmsmith_center_host::TabId,
+        helmsmith_center_host::TabKind,
+        helmsmith_center_host::PageBoot,
+    )> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                helmsmith_center_host::HostCall::Open { spec, boot }
+                    if matches!(spec.kind, helmsmith_center_host::TabKind::Feature { .. }) =>
+                {
+                    Some((spec.id, spec.kind, boot))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The one feature page opened.
+    fn page(&self) -> (helmsmith_center_host::TabId, helmsmith_center_host::TabKind) {
+        match self.opened().as_slice() {
+            [(id, kind, _)] => (*id, kind.clone()),
+            other => panic!("one page opened, not {}", other.len()),
+        }
+    }
+
+    fn closed(&self, id: helmsmith_center_host::TabId) -> bool {
+        self.calls()
+            .iter()
+            .any(|call| *call == helmsmith_center_host::HostCall::Close(id))
+    }
+}
+
+#[gpui_kit::test]
+fn pages_under_it_are_hidden_and_come_back(cx: &mut TestAppContext) {
+    let [mercury, _, _] = planets();
+    let paged = Paged::open(
+        cx,
+        PagedWith {
+            connected: true,
+            agents: &[&mercury],
+            ..Default::default()
+        },
+    );
+    paged.shell.dispatch(
+        cx,
+        Action::OpenDocument {
+            agent: mercury.id,
+            document: common::documents::file("src/login.rs"),
+        },
+    );
+    let is_document = |kind: &helmsmith_center_host::TabKind| {
+        matches!(kind, helmsmith_center_host::TabKind::Document { .. })
+    };
+    assert!(
+        paged.drawn_pages(cx).iter().any(is_document),
+        "the document's page is drawn"
+    );
+
+    click(cx, paged.shell.window, button(PAGED));
+    let (_, page) = paged.page();
+    let asked = paged.drawn_pages(cx);
+    assert!(
+        !asked.iter().any(is_document),
+        "the document's page is not drawn under the view: {asked:?}"
+    );
+    assert!(asked.contains(&page), "the view's own page is");
+    assert!(drawn(
+        cx,
+        paged.shell.window,
+        common::pages::page_box(&page)
+    ));
+
+    click(cx, paged.shell.window, button(PAGED));
+    let asked = paged.drawn_pages(cx);
+    assert!(asked.iter().any(is_document), "the document's page is back");
+    assert!(!asked.contains(&page), "the view's page is not drawn");
+}
+
+#[gpui_kit::test]
+fn its_page_is_kept_while_it_is_closed(cx: &mut TestAppContext) {
+    let paged = Paged::open(cx, PagedWith::default());
+    click(cx, paged.shell.window, button(PAGED));
+    let (id, page) = paged.page();
+    click(cx, paged.shell.window, button(PAGED));
+    assert!(!paged.closed(id), "leaving closes no page");
+    assert!(!paged.drawn_pages(cx).contains(&page), "nor draws it");
+
+    click(cx, paged.shell.window, button(PAGED));
+    assert_eq!(
+        paged.page(),
+        (id, page.clone()),
+        "the same page, opened once"
+    );
+    assert!(paged.drawn_pages(cx).contains(&page));
+    assert_eq!(made(PAGED), 1, "the view is made once");
+}
+
+#[gpui_kit::test]
+fn its_page_opens_with_no_agent_and_no_connection(cx: &mut TestAppContext) {
+    let paged = Paged::open(cx, PagedWith::default());
+    click(cx, paged.shell.window, button(PAGED));
+    let opened = paged.opened();
+    let [(_, kind, boot)] = opened.as_slice() else {
+        panic!("one page opened, not {}", opened.len());
+    };
+    assert!(matches!(
+        kind,
+        helmsmith_center_host::TabKind::Feature {
+            page: helmsmith_center_host::FeaturePage::Flow,
+            ..
+        }
+    ));
+    assert_eq!(boot.page_url(), "helmsmith://app/flow.html");
+    assert_eq!(boot.daemon_port(), None, "no port");
+    assert!(boot.token().is_none(), "no token");
+    assert!(paged.pages.listened(kind), "its listener was given");
+    assert!(drawn(cx, paged.shell.window, common::pages::page_box(kind)));
+}
+
+#[gpui_kit::test]
+fn a_theme_change_reaches_its_page_with_no_agent_tab(cx: &mut TestAppContext) {
+    let paged = Paged::open(cx, PagedWith::default());
+    click(cx, paged.shell.window, button(PAGED));
+    let before = paged.calls().len();
+    paged.shell.state.update(cx, |state, cx| {
+        let settings = helmsmith_theme::state::AppearanceSettings {
+            theme: helmsmith_theme::state::ThemeChoice::Id("smith-light".into()),
+            ..state.appearance_settings().clone()
+        };
+        state.set_appearance(settings, cx);
+    });
+    frame(cx, paged.shell.window);
+    let pushed = paged.calls()[before..]
+        .iter()
+        .filter(|call| matches!(call, helmsmith_center_host::HostCall::PushTheme(state) if state.theme == "smith-light"))
+        .count();
+    assert_eq!(pushed, 1, "one push reaches the page");
+}
+
+#[gpui_kit::test]
+fn a_shell_that_goes_closes_its_page(cx: &mut TestAppContext) {
+    let shared = helmsmith_desktop_app::app::tabs::SharedHost::new(
+        helmsmith_center_host::RecordingHost::default(),
+    );
+    let handle = shared.handle();
+    let engine = helmsmith_desktop_app::app::engine::Engine::new(Box::new(shared));
+    let paged = Paged::open(
+        cx,
+        PagedWith {
+            engine: Some((engine.clone(), handle)),
+            ..Default::default()
+        },
+    );
+    click(cx, paged.shell.window, button(PAGED));
+    let (id, _) = paged.page();
+    assert!(!paged.closed(id));
+    let shell = paged.shell.shell.clone();
+    shell.update(cx, |shell, cx| shell.shut_down(None, cx));
+    assert!(paged.closed(id), "its page is closed with the shell's tabs");
+    assert!(
+        !engine.is_shut_down(),
+        "the engine stays up for the next shell"
+    );
+}
+
+#[gpui_kit::test]
+fn two_shells_same_flow_have_two_pages(cx: &mut TestAppContext) {
+    use helmsmith_center_host::{PageMessage, PageNews};
+    let shared = helmsmith_desktop_app::app::tabs::SharedHost::new(
+        helmsmith_center_host::RecordingHost::default(),
+    );
+    let handle = shared.handle();
+    let engine = helmsmith_desktop_app::app::engine::Engine::new(Box::new(shared));
+    let one = Paged::open(
+        cx,
+        PagedWith {
+            engine: Some((engine.clone(), handle.clone())),
+            ..Default::default()
+        },
+    );
+    let two = Paged::open(
+        cx,
+        PagedWith {
+            engine: Some((engine.clone(), handle)),
+            pages: Some(one.pages.clone()),
+            ..Default::default()
+        },
+    );
+    click(cx, one.shell.window, button(PAGED));
+    click(cx, two.shell.window, button(PAGED));
+    let opened = one.opened();
+    let [(first_id, first, _), (second_id, second, _)] = opened.as_slice() else {
+        panic!("two pages opened, not {}", opened.len());
+    };
+    assert_ne!(first_id, second_id, "two pages on the engine");
+    assert_ne!(page_key(first), page_key(second), "with two keys");
+
+    HEARD.with(|heard| heard.borrow_mut().clear());
+    cx.update(|cx| {
+        one.pages.say(first, PageNews::Said(PageMessage::Ready), cx);
+    });
+    let heard = HEARD.with(|heard| heard.borrow().clone());
+    assert_eq!(
+        heard,
+        [(page_key(first), PageNews::Said(PageMessage::Ready))],
+        "the first shell's listener alone is told"
+    );
+}
+
+#[gpui_kit::test]
+fn switching_the_runtime_ends_the_view_and_its_page(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
+    let home = dir.path().to_owned();
+    let (list, _, build_box) = studio_list();
+    std::fs::write(home.join(WORKSPACES_FILE), list.to_string())
+        .unwrap_or_else(|e| panic!("write the list: {e}"));
+    let pages = common::pages::FakePages::installed(cx);
+    let (tab_host, host, _) = common::root::recording_engine();
+    let (options, _) = offline_options_at(&home, |_| vec![]);
+    let mut options = options;
+    let shells: ShellFactory =
+        Box::new(move |workspace, runtime, folder| options(workspace, runtime, folder).into());
+    let root_options = AppRootOptions {
+        app_home: home.clone(),
+        tab_host: Some(tab_host),
+        shells,
+        list_read_only: false,
+        remote: no_remote(&home),
+    };
+    let opened = cx.update(|cx| {
+        gpui_kit::init(cx);
+        helmsmith_desktop_app::init(cx);
+        helmsmith_desktop_app::init_root(cx);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let window_options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(window_options, cx, |window, cx| {
+            cx.new(|cx| {
+                let mut root = AppRoot::new(root_options, with_paged(), window, cx);
+                root.lock_is(LockState::Held, cx);
+                root
+            })
+        })
+    });
+    let Ok((window, root)) = opened else {
+        panic!("the root's window did not open");
+    };
+    let Some(window) = window.downcast::<Root>() else {
+        panic!("the root's window has no Kit root");
+    };
+    frame(cx, window);
+    click(cx, window, button(PAGED));
+    assert_eq!(root_view(cx, &root), Some(PAGED));
+    let opened: Vec<_> = host
+        .borrow()
+        .calls()
+        .iter()
+        .filter_map(|call| match call {
+            helmsmith_center_host::HostCall::Open { spec, .. }
+                if matches!(spec.kind, helmsmith_center_host::TabKind::Feature { .. }) =>
+            {
+                Some((spec.id, spec.kind.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let [(id, kind)] = opened.as_slice() else {
+        panic!("one page opened, not {}", opened.len());
+    };
+    assert!(pages.take_asked().contains(kind));
+
+    cx.update_window(window.into(), |_, window, cx| {
+        root.update(cx, |root, cx| root.show_runtime(&build_box, window, cx))
+    })
+    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    frame(cx, window);
+    assert_eq!(root_view(cx, &root), None, "it opens on its agents");
+    let closed = host
+        .borrow()
+        .calls()
+        .iter()
+        .any(|call| *call == helmsmith_center_host::HostCall::Close(*id));
+    assert!(closed, "the page is closed with its shell");
+    assert!(!pages.take_asked().contains(kind), "and not drawn");
+}

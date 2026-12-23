@@ -27,11 +27,13 @@ pub use web::WebPages;
 mod web {
     use gpui_kit::{App, Hsla, Window};
     use helmsmith_center_host::TabKind;
-    use helmsmith_desktop::pages::{CenterPages, PageView, PAGES_UNAVAILABLE};
+    use helmsmith_desktop::pages::{CenterPages, PageListener, PageView, PAGES_UNAVAILABLE};
     use helmsmith_desktop::shell::{CloseActiveTab, NextTab, PreviousTab, Quit, ToggleAgentsPane};
     use helmsmith_web_host::host::{CenterContent, WebHost};
 
-    /// The app's pages: each document tab's page, from the web engine.
+    /// The app's pages: each document tab's page, and each page a feature opens, from the web
+    /// engine. A page is drawn with its element, which hands it the Edit menu's Undo and Redo,
+    /// so neither is reserved on its view.
     pub struct WebPages(pub WebHost);
 
     impl CenterPages for WebPages {
@@ -60,6 +62,10 @@ mod web {
                 Some(CenterContent::Failed(text)) => PageView::Unavailable(text.into()),
                 None => PageView::Unavailable(PAGES_UNAVAILABLE.into()),
             }
+        }
+
+        fn listen(&self, kind: &TabKind, listener: PageListener) {
+            self.0.listen(kind, listener);
         }
     }
 }
