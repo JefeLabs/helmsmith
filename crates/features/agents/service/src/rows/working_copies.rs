@@ -42,6 +42,9 @@ pub struct NewCopy {
     ///
     /// [`git::Checkout::FromSandbox`]: helmsmith_kernel::git::Checkout::FromSandbox
     pub from_sandbox: bool,
+    /// The commit its branch was cut from, when this making cut it: what a reviewer's changes
+    /// are counted from, which no agent can move.
+    pub start_commit: Option<String>,
 }
 
 /// A stored copy.
@@ -302,8 +305,8 @@ pub(crate) async fn insert_copies_in(
     for copy in copies {
         sqlx::query(
             "INSERT INTO working_copies (id, intent_id, work_session_id, repo_id, name, path, \
-             branch, base, ord, created_at, last_used_at, git_entry, from_sandbox) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             branch, base, ord, created_at, last_used_at, git_entry, from_sandbox, start_commit) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(copy.id.to_string())
         .bind(intent_id.as_deref())
@@ -322,6 +325,7 @@ pub(crate) async fn insert_copies_in(
         .bind(&at)
         .bind(copy.git_entry.as_deref())
         .bind(copy.from_sandbox)
+        .bind(copy.start_commit.as_deref())
         .execute(&mut *conn)
         .await?;
     }

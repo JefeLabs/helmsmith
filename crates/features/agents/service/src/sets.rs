@@ -2020,6 +2020,7 @@ pub(super) fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCop
         git_entry: copy.git_entry.clone(),
         ord: member.ord,
         from_sandbox: copy.from_sandbox,
+        start_commit: copy.made_at.clone(),
     })
 }
 

@@ -1410,6 +1410,116 @@ mod review_mark {
         );
     }
 
+    /// A reviewer's started agent on shop-web, its first turn over.
+    async fn reviewer(
+        fx: &SetFx,
+    ) -> (
+        helmsmith_protocol::agent::Repo,
+        helmsmith_protocol::agent::Agent,
+    ) {
+        let web = fx.repo("shop-web").await;
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let agent = fx.start(id).await;
+        turn_over(fx, agent.id).await;
+        (web, agent)
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_that_moves_its_base_branch_still_changed_files() {
+        let fx = SetFx::new().await;
+        let (_, agent) = reviewer(&fx).await;
+        let copy = agent.worktree_path.join("shop-web");
+        write_file(&copy.join("fix.txt"), b"a fix\n");
+        scratch_git(&copy, &["add", "fix.txt"]);
+        scratch_git(&copy, &["commit", "-q", "-m", "a fix"]);
+        // The base branch moved to the reviewer's own commit: counted from it, nothing
+        // would have changed.
+        scratch_git(&copy, &["update-ref", "refs/heads/main", "HEAD"]);
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_recorded_base_that_does_not_resolve_is_unread() {
+        let fx = SetFx::new().await;
+        let (_, agent) = reviewer(&fx).await;
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unchanged
+        );
+        sqlx::query("UPDATE working_copies SET start_commit = ? WHERE intent_id = ?")
+            .bind("0123456789abcdef0123456789abcdef01234567")
+            .bind(agent.intent_id.must().to_string())
+            .execute(fx.store.writer())
+            .await
+            .must();
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unread
+        );
+        // With none recorded, nothing is known either.
+        sqlx::query("UPDATE working_copies SET start_commit = NULL WHERE intent_id = ?")
+            .bind(agent.intent_id.must().to_string())
+            .execute(fx.store.writer())
+            .await
+            .must();
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unread
+        );
+    }
+
+    #[tokio::test]
+    async fn the_changes_read_says_when_it_counted_from_head() {
+        use crate::flow_runs::{app_with_runs, StartWorld};
+        use crate::flows_support::call;
+
+        crate::flows_support::isolate_git_config();
+        crate::common::sets::daemon_git();
+        let s = StartWorld::new().await;
+        let app = app_with_runs(&s).await;
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(
+            &s.fx,
+            &s.web,
+            IntentKind::Bug,
+            extras,
+            IntentState::Complete,
+        )
+        .await
+        .must();
+        let agent = s.fx.start(id).await;
+        turn_over(&s.fx, agent.id).await;
+        sqlx::query("UPDATE working_copies SET base = 'gone-branch' WHERE intent_id = ?")
+            .bind(id.to_string())
+            .execute(s.fx.store.writer())
+            .await
+            .must();
+        let (status, changes) = call(
+            &app,
+            axum::http::Method::GET,
+            &format!("/v1/agents/{}/changes", agent.id),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{changes}");
+        assert_eq!(
+            changes["copies"][0]["note"],
+            "Counted from its last commit: its base was not found in it."
+        );
+    }
+
     #[tokio::test]
     async fn copies_changed_says_unread_for_a_gone_copy() {
         let fx = SetFx::new().await;

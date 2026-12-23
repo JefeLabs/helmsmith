@@ -173,6 +173,9 @@ pub(crate) struct CopyToRead {
     /// opened where it is found (a repository registered through a link included).
     pub within: Option<PathBuf>,
     pub base: Option<String>,
+    /// The commit the copy's branch was cut from, as the daemon recorded it when it made the
+    /// copy; `None` when it did not cut it.
+    pub start_commit: Option<String>,
     pub git: bool,
     /// How the daemon's git treats the copy ([`ContentGit`]).
     pub content: ContentGit,
@@ -282,6 +285,7 @@ fn copies_to_read(
                 name: row.name,
                 repo_id: row.repo_id,
                 base: Some(row.base),
+                start_commit: row.start_commit,
                 git: true,
                 content,
             })
@@ -333,7 +337,12 @@ async fn copy_changes(
         let (from, segments) = copy.opened_as();
         let read = list_changes_in(from, &segments, base, read_max, &copy.content);
         match tokio::time::timeout(time, read).await {
-            Ok(Ok(listing)) => (listing, CopyState::Read),
+            Ok(Ok((listing, from_head))) => {
+                if from_head {
+                    note = Some(FROM_HEAD_SENTENCE.to_owned());
+                }
+                (listing, CopyState::Read)
+            }
             Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
                 (unread(&copy), CopyState::TimedOut)
             }
@@ -439,11 +448,14 @@ pub(crate) async fn list_changes_in(
     base: &str,
     read_max: u64,
     content: &ContentGit,
-) -> Result<ChangesListing, ServiceError> {
+) -> Result<(ChangesListing, bool), ServiceError> {
     // The folder is opened before git runs there: one that is gone, a file in its place, or
     // a link where a segment names it, is refused first.
     let folder = open_folder(root, segments).await?;
-    let start = git::start_of(&folder.path, base, content)
+    let git::Start {
+        commit: start,
+        from_head,
+    } = git::start_from(&folder.path, base, content)
         .await
         .map_err(git_refused)?;
     let mut changes: Vec<Change> = git::tracked_changes(&folder.path, &start, content)
@@ -475,13 +487,21 @@ pub(crate) async fn list_changes_in(
             Change::Repository(path) => added(path, None),
         });
     }
-    Ok(ChangesListing {
-        git: true,
-        base: Some(base.to_owned()),
-        files,
-        truncated,
-    })
+    Ok((
+        ChangesListing {
+            git: true,
+            base: Some(base.to_owned()),
+            files,
+            truncated,
+        },
+        from_head,
+    ))
 }
+
+/// Said of a copy whose changes are counted from its `HEAD`, since its base was not found in
+/// it or shares no commit with it.
+pub(crate) const FROM_HEAD_SENTENCE: &str =
+    "Counted from its last commit: its base was not found in it.";
 
 /// A change before the untracked files are read.
 enum Change {
@@ -1412,6 +1432,7 @@ mod tests {
             base: Some("main".into()),
             git: true,
             content: ContentGit::Trusted,
+            start_commit: None,
         };
 
         let read = git::with_git_program(
@@ -1471,14 +1492,25 @@ impl AgentService {
         if copies.is_empty() {
             return Ok(CopiesChanged::Unread);
         }
-        let changes = changes_of(id, copies).await?;
+        // Counted from the commit the daemon recorded when it cut each copy, never from a
+        // branch the agent can move; a copy with none recorded is not known.
+        let mut counted = Vec::with_capacity(copies.len());
+        for mut copy in copies {
+            let Some(start) = copy.start_commit.clone() else {
+                return Ok(CopiesChanged::Unread);
+            };
+            copy.base = Some(start);
+            counted.push(copy);
+        }
+        let changes = changes_of(id, counted).await?;
         if changes.copies.iter().any(|c| !c.files.is_empty()) {
             return Ok(CopiesChanged::Changed);
         }
-        let unread = changes
-            .copies
-            .iter()
-            .any(|c| !c.git || c.state != CopyState::Read);
+        // A recorded commit that does not resolve there, or shares no commit with `HEAD`,
+        // was counted from `HEAD`: not known.
+        let unread = changes.copies.iter().any(|c| {
+            !c.git || c.state != CopyState::Read || c.note.as_deref() == Some(FROM_HEAD_SENTENCE)
+        });
         Ok(if unread {
             CopiesChanged::Unread
         } else {

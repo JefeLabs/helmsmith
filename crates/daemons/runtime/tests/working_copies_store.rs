@@ -120,6 +120,7 @@ fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
         git_entry: None,
         ord,
         from_sandbox: false,
+        start_commit: None,
     }
 }
 

@@ -460,6 +460,7 @@ impl AgentService {
                 // Inside the sandbox: nothing is checked out on this computer, and the
                 // agent's own row marks the unit.
                 from_sandbox: false,
+                start_commit: None,
             })
             .collect();
         let removed: Vec<WorkingCopyId> = plan

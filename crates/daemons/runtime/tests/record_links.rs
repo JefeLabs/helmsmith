@@ -431,6 +431,7 @@ fn copy_in(unit: &Path, repo: &Repo, name: &str, ord: i64) -> NewCopy {
         git_entry: None,
         ord,
         from_sandbox: false,
+        start_commit: None,
     }
 }
 

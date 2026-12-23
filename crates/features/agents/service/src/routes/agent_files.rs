@@ -277,6 +277,7 @@ async fn own_copy(s: &AgentRoutes, agent: &Agent, repo: &Repo) -> Result<CopyToR
         base,
         git: !repo.is_plain(),
         content: ContentGit::Trusted,
+        start_commit: None,
     })
 }
 

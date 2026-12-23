@@ -764,18 +764,45 @@ async fn not_started_in(folder: &Path, e: GitError) -> GitError {
 /// guarded read cannot be guarded; `ConditionalSettings` as [`ignored_names`]; `Io` when it
 /// cannot be run.
 pub async fn start_of(folder: &Path, base: &str, content: &ContentGit) -> Result<String, GitError> {
+    Ok(start_from(folder, base, content).await?.commit)
+}
+
+/// Where [`start_of`] counts a copy's changes from, and whether that is its `HEAD` (or the
+/// empty tree) because `base` was not found there or shares no commit with `HEAD`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Start {
+    pub commit: String,
+    pub from_head: bool,
+}
+
+/// [`start_of`], saying whether it fell back from `base`.
+///
+/// # Errors
+///
+/// As [`start_of`].
+pub async fn start_from(
+    folder: &Path,
+    base: &str,
+    content: &ContentGit,
+) -> Result<Start, GitError> {
     let guard = content.guard(folder, folder).await?;
     let guard = guard.as_ref();
     // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
     if let Ok(base) = branch_or_commit(base) {
         let ran = read_only(folder, guard, &["merge-base", &base, "HEAD"]).await?;
         if ran.status.success() {
-            return Ok(ran.stdout_text());
+            return Ok(Start {
+                commit: ran.stdout_text(),
+                from_head: false,
+            });
         }
     }
     let head = read_only(folder, guard, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
     if head.status.success() {
-        return Ok(head.stdout_text());
+        return Ok(Start {
+            commit: head.stdout_text(),
+            from_head: true,
+        });
     }
     if !head_is_unborn(folder, guard).await? {
         return Err(GitError::Failed {
@@ -786,7 +813,10 @@ pub async fn start_of(folder: &Path, base: &str, content: &ContentGit) -> Result
     // hash names it.
     let ran = read_only(folder, guard, &["hash-object", "-t", "tree", "--stdin"]).await?;
     ran.ok()?;
-    Ok(ran.stdout_text())
+    Ok(Start {
+        commit: ran.stdout_text(),
+        from_head: true,
+    })
 }
 
 /// Whether `folder`'s `HEAD` names a branch with no commit yet: it names a branch
