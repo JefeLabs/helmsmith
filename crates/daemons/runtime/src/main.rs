@@ -75,7 +75,9 @@ use helmsmith_runtime::queue::Scheduler;
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repo_lock::RepoLocks;
 use helmsmith_runtime::repositories::rows::repos::repo_folders;
-use helmsmith_runtime::routines::tick::{ClockParts, NotBuiltYet};
+use helmsmith_runtime::routine_runs::RuntimeSoloRuns;
+use helmsmith_runtime::routines::run::{RoutineRuns, RunParts as RoutineRunParts};
+use helmsmith_runtime::routines::tick::ClockParts;
 use helmsmith_runtime::routines::{RoutineError, RoutineService, RoutinesConfig, SystemTickClock};
 use helmsmith_runtime::sandbox::lookup::sandbox_dirs;
 use helmsmith_runtime::sandbox::machine::Machine;
@@ -700,6 +702,40 @@ async fn run(
     );
     operations.recover(&tasks).await?;
     operations.start_housekeeping(&tasks).await;
+    // One gate for every automatic start: the routines' runs count in the
+    // operations' slot and day, and are wired, and what a stopped daemon
+    // left is settled, all before the monitors' first pass, so no alert of
+    // it is decided by operations alone or against stale rows.
+    let gate = AutomaticGate::new(operations);
+    if let Some(routines) = &routines {
+        routines.set_runs(RoutineRunParts {
+            gate: Arc::new(gate.clone()),
+            solo: Arc::new(RuntimeSoloRuns {
+                intents: intents.clone(),
+                agents: service.clone(),
+                store: store.clone(),
+            }),
+            tasks: tasks.clone(),
+        });
+        gate.set_other(Arc::new(routines.clone()));
+        // Runs a routine's stopped daemon left starting are settled by the
+        // intents made, then runs whose intent was made and never sent are
+        // resolved, before the clock's first tick and the scheduler's first
+        // pass.
+        if let Err(e) = routines.settle_at_start().await {
+            let kind = match &e {
+                RoutineError::Store(e) => e.class(),
+                _ => "other",
+            };
+            tracing::warn!(kind, "the routines' runs could not be settled at the start");
+        }
+        if let Err(RoutineError::Store(e)) = routines.settle_runs_at_start().await {
+            tracing::warn!(
+                kind = e.class(),
+                "the routines' unsent runs could not be settled at the start"
+            );
+        }
+    }
     // Only now: a call left starting is settled before an automatic run's
     // slot counts it, and an alert of the first pass already has its
     // operation checked.
@@ -708,20 +744,8 @@ async fn run(
         &bus,
         &plugins,
         &tasks,
-        AutomaticRuns::new(AutomaticGate::new(operations), tasks.clone()),
+        AutomaticRuns::new(gate.clone(), tasks.clone()),
     );
-    // Runs a routine's stopped daemon left starting are settled by the
-    // intents made, before the clock's first tick and the scheduler's first
-    // pass.
-    if let Some(routines) = &routines {
-        if let Err(e) = routines.settle_at_start().await {
-            let kind = match &e {
-                RoutineError::Store(e) => e.class(),
-                _ => "other",
-            };
-            tracing::warn!(kind, "the routines' runs could not be settled at the start");
-        }
-    }
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.
     let scheduler = Scheduler::spawn(
@@ -731,13 +755,13 @@ async fn run(
         store.clone(),
         bus.clone(),
     );
-    // Runs are not built yet: the clock records each due time as not run.
-    // It is not one of the daemon's tasks, so it never keeps it up.
+    // Each due time passes the shared gate under its lock. The clock is not
+    // one of the daemon's tasks.
     let routine_clock = routines.as_ref().map(|routines| {
         routines.start_clock(
             ClockParts {
-                due_runs: Arc::new(NotBuiltYet),
-                starts: None,
+                due_runs: Arc::new(RoutineRuns::new(routines.clone())),
+                starts: Some(gate.starts().mutex()),
             },
             tasks.child_token(),
         )

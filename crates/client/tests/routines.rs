@@ -17,7 +17,7 @@ use helmsmith_protocol::agent::AddSourceControl;
 use helmsmith_protocol::daemon::DaemonInfo;
 use helmsmith_protocol::intent::{CrewAs, FlowType};
 use helmsmith_protocol::routine::{
-    ChangedBy, MissedRuns, NewRoutine, RoutineSchedule, SaveRoutine, ScheduleCheckRequest,
+    ChangedBy, MissedRuns, NewRoutine, RoutineSchedule, RunState, SaveRoutine, ScheduleCheckRequest,
 };
 
 use common::{answered, daemon_bin, ensure_ready, fake_claude, no_agy_or_codex, TestHome};
@@ -161,4 +161,53 @@ async fn the_client_never_sends_an_unknown_flow_type() {
             "{refused:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn run_now_through_the_client() {
+    let home = TestHome::new();
+    fs::create_dir_all(home.path()).unwrap_or_else(|e| panic!("the home was not made: {e}"));
+    let client = ensure_ready(&home, daemon_bin(), &options(home.path())).await;
+    let scratch = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let docs = scratch.path().join("shop-docs");
+    fs::create_dir_all(&docs).unwrap_or_else(|e| panic!("shop-docs was not made: {e}"));
+    let log = || home.log();
+    let repo = client
+        .add_repo(&docs, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    let mut routine = triage();
+    routine.repository = Some(repo.id);
+    let made = client
+        .create_routine(&by_app(routine))
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    let preview = client
+        .run_routine(made.id, true)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    assert!(preview.run.is_none());
+    let shown = preview.preview.unwrap_or_else(|| panic!("a preview"));
+    assert_eq!(
+        (shown.message.as_str(), shown.repository),
+        ("Triage new issues", repo.id)
+    );
+    let ran = client
+        .run_routine(made.id, false)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    assert!(ran.preview.is_none());
+    let run = ran.run.unwrap_or_else(|| panic!("a run"));
+    assert!(
+        matches!(run.state, RunState::Started | RunState::Failed),
+        "{:?}: {:?}",
+        run.state,
+        run.reason
+    );
+    let refused = client
+        .cancel_routine_run(made.id, run.id)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a working run was cancelled"));
+    assert!(answered(&refused, 409, "run_not_held"), "{refused:?}");
 }

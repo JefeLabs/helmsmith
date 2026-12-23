@@ -198,6 +198,16 @@ path = "tests/routine_intents.rs"
 required-features = ["test-util"]
 
 [[test]]
+name = "routines_runs"
+path = "tests/routines_runs.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "routines_gate"
+path = "tests/routines_gate.rs"
+required-features = ["test-util"]
+
+[[test]]
 name = "plugin_actions"
 path = "tests/plugin_actions.rs"
 required-features = ["test-util"]
