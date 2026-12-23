@@ -39,8 +39,7 @@ pub mod texts {
     pub const TOO_LARGE: &str =
         "This flow is too large for the editor, so the last edits are not kept.";
     pub const CANNOT_SHOW: &str = "This flow's file cannot be drawn.";
-    pub const STOPPED: &str =
-        "The editor stopped working. Your edits are kept: close the tab and open the flow again.";
+    pub const STOPPED: &str = "This flow's editor stopped. Open it again to go on.";
     pub const READ_FAILED: &str = "Could not read this flow.";
     pub const NOT_SAVED_YET: &str = "Not saved yet";
     pub const RUNTIME_ONLY: &str = "This runtime only";
@@ -109,6 +108,8 @@ pub enum Input {
     Close,
     /// The flow as the person has it, for Duplicate and Export.
     Copy,
+    /// The view was left: the field being typed in is taken, and nothing is refused.
+    Rest,
 }
 
 /// The variant alone.
@@ -134,6 +135,7 @@ impl std::fmt::Debug for Input {
             Input::DismissTyped => "DismissTyped",
             Input::Close => "Close",
             Input::Copy => "Copy",
+            Input::Rest => "Rest",
         };
         f.write_str(name)
     }
@@ -192,6 +194,8 @@ pub enum BannerAction {
     Replace,
     Cancel,
     TryAgain,
+    /// The page stopped for good: the flow is shown anew, with a new page.
+    OpenAgain,
 }
 
 impl BannerAction {
@@ -199,14 +203,15 @@ impl BannerAction {
     /// TakeSaved and TryAgain (ReadAgain) the one they name; Replace
     /// ConfirmReplace; Cancel CancelReplace. DiscardAndClose is Discard,
     /// and Close the tab's own close, which for a deleted flow with no
-    /// edits asks the page nothing.
+    /// edits asks the page nothing. OpenAgain is a Close, which asks a page
+    /// that is gone nothing; the view then shows the same flow anew.
     pub fn input(self) -> Input {
         match self {
             BannerAction::KeepEditing => Input::KeepEditing,
             BannerAction::Discard | BannerAction::DiscardAndClose => Input::Discard,
             BannerAction::KeepMine => Input::KeepMine,
             BannerAction::TakeSaved => Input::TakeSaved,
-            BannerAction::Close => Input::Close,
+            BannerAction::Close | BannerAction::OpenAgain => Input::Close,
             BannerAction::Replace => Input::ConfirmReplace,
             BannerAction::Cancel => Input::CancelReplace,
             BannerAction::TryAgain => Input::ReadAgain,
@@ -262,6 +267,8 @@ enum Purpose {
     Save,
     Close,
     Copy,
+    /// The view was left: the answer is an edit, and nothing else follows.
+    Rest,
 }
 
 /// A banner the editor holds.
@@ -333,6 +340,8 @@ pub struct FlowEditor {
     read_after_save: bool,
     last_request: Option<SaveFlowRequest>,
     resave: Resave,
+    /// A Close waits for the save that runs, or whose ask waits.
+    close_waiting: bool,
 }
 
 /// Numbers and flags alone: never the flow, its id or its text.
@@ -392,6 +401,7 @@ impl FlowEditor {
             read_after_save: false,
             last_request: None,
             resave: Resave::Idle,
+            close_waiting: false,
         }
     }
 
@@ -422,6 +432,7 @@ impl FlowEditor {
             Input::DismissTyped => self.dismiss_typed(now),
             Input::Close => self.close(),
             Input::Copy => self.copy(),
+            Input::Rest => self.rest(),
         }
     }
 
@@ -535,7 +546,9 @@ impl FlowEditor {
             Some(Notice::ReadFailed) => {
                 banner(texts::READ_FAILED.to_owned(), vec![BannerAction::TryAgain])
             }
-            None if self.page_gone => banner(texts::STOPPED.to_owned(), Vec::new()),
+            None if self.page_gone => {
+                banner(texts::STOPPED.to_owned(), vec![BannerAction::OpenAgain])
+            }
             None => None,
         }
     }
@@ -673,7 +686,8 @@ impl FlowEditor {
                 match self.answering(ask) {
                     Some(Purpose::Close) => vec![Effect::CloseTab],
                     Some(Purpose::Copy) => vec![self.hand_over()],
-                    Some(Purpose::Save) | None => Vec::new(),
+                    Some(Purpose::Save) => self.no_save(),
+                    Some(Purpose::Rest) | None => Vec::new(),
                 }
             }
         }
@@ -752,7 +766,11 @@ impl FlowEditor {
     }
 
     fn answered(&mut self, purpose: Purpose, unapplied: bool) -> Vec<Effect> {
+        if purpose == Purpose::Rest {
+            return Vec::new();
+        }
         if unapplied {
+            self.close_waiting = false;
             self.problem = Some(texts::UNAPPLIED.to_owned());
             if purpose == Purpose::Close {
                 self.close_refused = true;
@@ -761,9 +779,19 @@ impl FlowEditor {
         }
         match purpose {
             Purpose::Save if self.can_save() => self.send_save(false),
-            Purpose::Save => Vec::new(),
+            Purpose::Save => self.no_save(),
             Purpose::Close => vec![Effect::CloseTab],
             Purpose::Copy => vec![self.hand_over()],
+            Purpose::Rest => Vec::new(),
+        }
+    }
+
+    /// A save's ask answered with nothing to save: a Close that waited is made.
+    fn no_save(&mut self) -> Vec<Effect> {
+        if std::mem::take(&mut self.close_waiting) {
+            vec![Effect::CloseTab]
+        } else {
+            Vec::new()
         }
     }
 
@@ -793,9 +821,10 @@ impl FlowEditor {
             Some(Purpose::Close) => vec![Effect::CloseTab],
             Some(Purpose::Save | Purpose::Copy) => {
                 self.problem = Some(texts::SILENT.to_owned());
+                self.close_waiting = false;
                 Vec::new()
             }
-            None => Vec::new(),
+            Some(Purpose::Rest) | None => Vec::new(),
         }
     }
 
@@ -810,6 +839,11 @@ impl FlowEditor {
             }),
             Effect::WaitFor { ask: self.asks },
         ]
+    }
+
+    /// Whether an ask waits that is not a Rest's: a Rest's gives way to any other.
+    fn ask_waits(&self) -> bool {
+        matches!(self.waiting, Some((_, purpose)) if purpose != Purpose::Rest)
     }
 
     /// Whether the page can be asked: it listens and is not gone.
@@ -954,11 +988,16 @@ impl FlowEditor {
         if resave {
             self.resave = Resave::Done;
         }
-        match answer {
+        let out = match answer {
             Ok(record) => self.read_record(record, resave, now),
             Err(refusal) if refusal.is(FLOW_NOT_FOUND) => self.read_missing(),
             Err(_) => Vec::new(),
+        };
+        // A save sent once more after `flow_changed` keeps a waiting Close; none drops it.
+        if resave && !self.saving {
+            self.close_waiting = false;
         }
+        out
     }
 
     /// The flow read again while it is shown.
@@ -1066,7 +1105,7 @@ impl FlowEditor {
     /// only edit may be text in a field, applied when the page is asked.
     /// Its answer sends the save if there is then something to save.
     fn save(&mut self) -> Vec<Effect> {
-        if !self.save_open() || self.waiting.is_some() {
+        if !self.save_open() || self.ask_waits() {
             return Vec::new();
         }
         self.resave = Resave::Idle;
@@ -1126,7 +1165,11 @@ impl FlowEditor {
                 self.problem = None;
                 self.notice = None;
                 self.resave = Resave::Idle;
-                vec![self.draft_effect(now)]
+                let mut out = vec![self.draft_effect(now)];
+                if std::mem::take(&mut self.close_waiting) {
+                    out.push(Effect::CloseTab);
+                }
+                out
             }
             Err(refusal) => self.refused(refusal),
         };
@@ -1141,6 +1184,7 @@ impl FlowEditor {
             self.resave = Resave::Pending;
             return self.start_read();
         }
+        self.close_waiting = false;
         if refusal.is(FLOW_REPLACE_NEEDED) {
             self.notice = Some(Notice::Replace(refusal.message));
             return Vec::new();
@@ -1249,11 +1293,29 @@ impl FlowEditor {
             // A deleted flow with no edits: nothing to ask, nothing to keep.
             return vec![Effect::KeepDraft(None), Effect::CloseTab];
         }
+        // A save that runs, or whose ask waits, goes on; the Close waits for it. A second
+        // Close goes at once.
+        if self.saving || matches!(self.waiting, Some((_, Purpose::Save))) {
+            if std::mem::replace(&mut self.close_waiting, true) {
+                self.close_waiting = false;
+                return vec![Effect::CloseTab];
+            }
+            return Vec::new();
+        }
         let second = matches!(self.waiting, Some((_, Purpose::Close)));
         if !self.opened || self.close_refused || second || !self.page_answers() {
             return vec![Effect::CloseTab];
         }
         self.ask(Purpose::Close)
+    }
+
+    /// The view was left: with the page listening, a flow opened and no ask waiting, the
+    /// page is asked for the field being typed in. Its answer is an edit, and nothing else.
+    fn rest(&mut self) -> Vec<Effect> {
+        if !self.opened || !self.page_answers() || self.waiting.is_some() {
+            return Vec::new();
+        }
+        self.ask(Purpose::Rest)
     }
 
     fn copy(&mut self) -> Vec<Effect> {

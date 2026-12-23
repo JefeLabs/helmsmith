@@ -1360,3 +1360,155 @@ fn typed_text_on_a_flow_that_moved_is_kept_on_the_new_base() {
     assert!(vm.banner.is_none() && !vm.unsaved);
     assert_eq!(vm.typed.as_deref(), Some("half"));
 }
+
+// ------------------------------------------------ leaving the view, and closes
+
+fn is_ask(out: &[Effect]) -> bool {
+    matches!(
+        out,
+        [
+            Effect::ToPage(FlowPageEvent::Ask { .. }),
+            Effect::WaitFor { .. }
+        ]
+    )
+}
+
+#[test]
+fn leaving_takes_the_field_being_typed_in_and_refuses_nothing() {
+    let mut e = open(record("r1", A()));
+    let asked = e.apply(Input::Rest);
+    assert!(is_ask(&asked), "{asked:?}");
+    // The page applies the field: its flow is an edit, and text not valid says nothing.
+    let out = e.answer_ask(B(), true);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(e.last_draft().flow, B());
+    assert_eq!(e.vm().problem, None, "no sentence");
+    let close = e.apply(Input::Close);
+    assert!(is_ask(&close), "the next Close is not affected: {close:?}");
+
+    // Silence says nothing.
+    let mut s = open(record("r1", A()));
+    s.apply(Input::Rest);
+    let ask = s.ask.unwrap_or_else(|| panic!("an ask"));
+    assert_eq!(s.apply(Input::PageSilent { ask }), vec![]);
+    assert_eq!(s.vm().problem, None);
+
+    // With no page listening, nothing is asked.
+    let mut g = open(record("r1", A()));
+    g.apply(Input::PageEnded { for_good: false });
+    assert_eq!(g.apply(Input::Rest), vec![]);
+}
+
+#[test]
+fn a_rest_never_replaces_a_waiting_save() {
+    let mut e = open(record("r1", A()));
+    e.edit(B());
+    assert!(is_ask(&e.apply(Input::Save)));
+    assert_eq!(e.apply(Input::Rest), vec![], "the save's ask waits on");
+    let out = e.answer_ask(B(), false);
+    assert_eq!(saves(&out), [request(B(), "r1")]);
+}
+
+#[test]
+fn a_save_right_after_coming_back_is_not_lost() {
+    let mut e = open(record("r1", A()));
+    assert!(is_ask(&e.apply(Input::Rest)));
+    let rest = e.ask.unwrap_or_else(|| panic!("an ask"));
+    // Back in the view, Save at once: it asks in the Rest's place.
+    let asked = e.apply(Input::Save);
+    assert!(is_ask(&asked), "{asked:?}");
+    let save = e.ask.unwrap_or_else(|| panic!("an ask"));
+    assert_ne!(rest, save);
+    // The Rest's late answer is still an edit.
+    let round = e.round();
+    let late = e.apply(Input::PageSaid(FlowPageMessage::Flow {
+        round,
+        flow: B(),
+        ask: Some(rest),
+        unapplied: false,
+    }));
+    assert!(saves(&late).is_empty(), "{late:?}");
+    assert_eq!(e.last_draft().flow, B());
+    let out = e.answer_ask(B(), false);
+    assert_eq!(saves(&out), [request(B(), "r1")]);
+}
+
+#[test]
+fn a_close_waits_for_the_save_that_runs() {
+    // A save in flight.
+    let mut e = open(record("r1", A()));
+    e.edit(B());
+    e.save();
+    assert_eq!(e.apply(Input::Close), vec![], "it waits");
+    let out = e.apply(Input::Saved(Ok(record("r2", B()))));
+    assert_eq!(out.last(), Some(&Effect::CloseTab), "{out:?}");
+
+    // A save's ask waiting.
+    let mut f = open(record("r1", A()));
+    f.edit(B());
+    assert!(is_ask(&f.apply(Input::Save)));
+    assert_eq!(f.apply(Input::Close), vec![]);
+    let sent = f.answer_ask(B(), false);
+    assert_eq!(saves(&sent), [request(B(), "r1")]);
+    assert!(!sent.contains(&Effect::CloseTab));
+    let out = f.apply(Input::Saved(Ok(record("r2", B()))));
+    assert_eq!(out.last(), Some(&Effect::CloseTab));
+
+    // A second Close goes at once.
+    let mut g = open(record("r1", A()));
+    g.edit(B());
+    g.save();
+    assert_eq!(g.apply(Input::Close), vec![]);
+    assert_eq!(g.apply(Input::Close), vec![Effect::CloseTab]);
+}
+
+#[test]
+fn a_refused_save_drops_the_waiting_close() {
+    let mut e = open(record("r1", A()));
+    e.edit(B());
+    e.save();
+    e.apply(Input::Close);
+    let out = e.apply(Input::Saved(Err(refusal(
+        "invalid_flow",
+        "The flow is not valid.",
+    ))));
+    assert!(!out.contains(&Effect::CloseTab), "{out:?}");
+    assert_eq!(e.vm().problem.as_deref(), Some("The flow is not valid."));
+    assert!(is_ask(&e.apply(Input::Close)), "the next Close asks anew");
+
+    // A flow_changed that is sent once more keeps the Close waiting.
+    let mut f = open(record("r1", A()));
+    f.edit(B());
+    f.save();
+    f.apply(Input::Close);
+    let out = f.apply(Input::Saved(Err(refusal(FLOW_CHANGED, "It moved."))));
+    assert_eq!(out, vec![Effect::Read { read: 2 }]);
+    let read = f.apply(Input::Read {
+        read: 2,
+        answer: Ok(record("r2", A())),
+    });
+    assert_eq!(saves(&read), [request(B(), "r2")]);
+    let out = f.apply(Input::Saved(Ok(record("r3", B()))));
+    assert_eq!(out.last(), Some(&Effect::CloseTab));
+}
+
+#[test]
+fn a_page_that_ended_for_good_offers_to_open_again() {
+    let mut e = open(record("r1", A()));
+    e.edit(B());
+    e.apply(Input::PageEnded { for_good: true });
+    let banner = e.vm().banner.unwrap_or_else(|| panic!("a banner"));
+    assert_eq!(banner.text, texts::STOPPED);
+    assert_eq!(
+        texts::STOPPED,
+        "This flow's editor stopped. Open it again to go on."
+    );
+    assert_eq!(banner.actions, vec![BannerAction::OpenAgain]);
+    assert_eq!(BannerAction::OpenAgain.input(), Input::Close);
+    assert_eq!(
+        e.apply(Input::Close),
+        vec![Effect::CloseTab],
+        "asks nothing"
+    );
+    assert_eq!(e.last_draft().flow, B(), "the edits stay in the draft");
+}

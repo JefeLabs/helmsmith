@@ -83,6 +83,7 @@ fn banner_action_name(action: BannerAction) -> &'static str {
         BannerAction::Replace => "replace",
         BannerAction::Cancel => "cancel",
         BannerAction::TryAgain => "try-again",
+        BannerAction::OpenAgain => "open-again",
     }
 }
 
@@ -98,6 +99,7 @@ pub fn banner_action_label(action: BannerAction) -> &'static str {
         BannerAction::Replace => "Replace it",
         BannerAction::Cancel => "Cancel",
         BannerAction::TryAgain => TRY_AGAIN,
+        BannerAction::OpenAgain => "Open again",
     }
 }
 

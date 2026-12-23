@@ -33,10 +33,9 @@ pub type PageListener = Rc<dyn Fn(PageNews, &mut App)>;
 /// What a document tab says once its page has stopped twice, or could not be built.
 pub const FAILED_TEXT: &str = "This document stopped working. Close the tab and open it again.";
 
-/// What a flow's tab says once its page has stopped twice, or could not be built: every edit is
-/// in the app already.
-pub const FLOW_FAILED_TEXT: &str =
-    "The editor stopped working. Your edits are kept: close the tab and open the flow again.";
+/// What a flow's page says once it has stopped twice, or could not be built: every edit is in
+/// the app already, and the view offers to open it again.
+pub const FLOW_FAILED_TEXT: &str = "This flow's editor stopped. Open it again to go on.";
 
 /// What a tab of `kind` says in place of its page.
 pub fn failed_text(kind: &TabKind) -> &'static str {
