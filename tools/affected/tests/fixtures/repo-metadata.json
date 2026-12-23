@@ -4612,6 +4612,22 @@
           "path": "/path/to/repo/crates/clients/desktop/model"
         },
         {
+          "name": "helmsmith-intents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/model"
+        },
+        {
+          "name": "helmsmith-operations-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/operations/model"
+        },
+        {
           "name": "helmsmith-protocol",
           "rename": null,
           "kind": null,
@@ -4626,10 +4642,20 @@
       "manifest_path": "/path/to/repo/crates/features/routines/desktop/Cargo.toml",
       "features": {
         "test-support": [
-          "helmsmith-desktop/test-support"
+          "helmsmith-desktop/test-support",
+          "helmsmith-agents-desktop/test-support",
+          "helmsmith-intents-desktop/test-support"
         ]
       },
       "dependencies": [
+        {
+          "name": "helmsmith-agents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/agents/desktop"
+        },
         {
           "name": "helmsmith-client",
           "rename": null,
@@ -4653,6 +4679,38 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/clients/desktop/model"
+        },
+        {
+          "name": "helmsmith-intents-desktop",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/desktop"
+        },
+        {
+          "name": "helmsmith-intents-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/intents/model"
+        },
+        {
+          "name": "helmsmith-operations-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/operations/model"
+        },
+        {
+          "name": "helmsmith-programs-model",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/programs/model"
         },
         {
           "name": "helmsmith-protocol",
