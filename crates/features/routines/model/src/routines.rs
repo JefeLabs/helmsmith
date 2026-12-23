@@ -23,7 +23,7 @@ use helmsmith_desktop_model::shell_model::{FeatureAction, FeatureId};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::FlowTypeName;
-use helmsmith_protocol::routine::{Routine, RoutineRun, RoutineRunsPage, Routines};
+use helmsmith_protocol::routine::{Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines};
 
 /// The routines' feature, as its actions name it.
 pub const FEATURE: FeatureId = FeatureId("routines");
@@ -55,6 +55,11 @@ pub enum RoutinesAction {
     RunChanged(Box<RoutineRun>),
     /// Runs-seen was sent with this `read_at`.
     SeenSent(DateTime<Utc>),
+    /// A work read of `routine`: its answer, or `None` when it failed.
+    WorkRead {
+        routine: RoutineId,
+        work: Option<RoutineWork>,
+    },
 }
 
 impl From<RoutinesAction> for FeatureAction {
@@ -103,6 +108,10 @@ pub struct RoutinesModel {
     last_loaded: u64,
     /// Why the last read failed, while it is the last.
     failure: Option<String>,
+    /// Each routine's last work read.
+    work: HashMap<RoutineId, RoutineWork>,
+    /// How many runs of each routine changed since the model was made.
+    run_changes: HashMap<RoutineId, u64>,
 }
 
 impl fmt::Debug for RoutinesModel {
@@ -182,6 +191,16 @@ impl RoutinesModel {
         self.last_begun > self.last_loaded
     }
 
+    /// Routine `id`'s last work read, if any answered.
+    pub fn work(&self, id: RoutineId) -> Option<&RoutineWork> {
+        self.work.get(&id)
+    }
+
+    /// How many of routine `id`'s runs changed so far: a work read's trigger.
+    pub fn run_changes(&self, id: RoutineId) -> u64 {
+        self.run_changes.get(&id).copied().unwrap_or(0)
+    }
+
     /// Applies `action`; whether anything held changed.
     pub fn apply(&mut self, action: RoutinesAction) -> bool {
         match action {
@@ -202,6 +221,10 @@ impl RoutinesModel {
                 older,
             } => self.load_runs(routine, page, older),
             RoutinesAction::RunChanged(run) => self.run_updated(*run),
+            RoutinesAction::WorkRead { routine, work } => match work {
+                Some(work) => self.work.insert(routine, work.clone()).as_ref() != Some(&work),
+                None => false,
+            },
             RoutinesAction::SeenSent(at) => {
                 let newer = self.seen_sent.is_none_or(|sent| at > sent);
                 if newer {
@@ -348,6 +371,7 @@ impl RoutinesModel {
     fn run_updated(&mut self, run: RoutineRun) -> bool {
         // Held for the next read whatever else holds it: that is a change.
         let mut changed = self.touched.insert(run.id, run.clone()).as_ref() != Some(&run);
+        *self.run_changes.entry(run.routine_id).or_default() += 1;
         if let Some(held) = self.runs.get_mut(&run.routine_id) {
             match held.runs.iter_mut().find(|h| h.id == run.id) {
                 Some(row) => {

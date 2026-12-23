@@ -10,11 +10,12 @@ use futures::channel::oneshot;
 use futures::future::{FutureExt as _, LocalBoxFuture};
 use helmsmith_client::ClientError;
 use helmsmith_desktop_app::app::link::{LinkError, RoutineCommands};
-use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::ids::{AgentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::FlowTypeName;
 use helmsmith_protocol::routine::{
-    ChangedBy, NewRoutine, Routine, RoutineRun, RoutineRunsPage, Routines, RunPreview, RunState,
-    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, StartedBy,
+    ChangedBy, NewRoutine, Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunPreview,
+    RunState, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, StartedBy,
 };
 
 /// The time `text` (RFC 3339) names.
@@ -100,6 +101,8 @@ pub enum RoutineCommand {
     Preview(RoutineId),
     Run(RoutineId),
     Cancel(RoutineId, RoutineRunId),
+    Work(RoutineId),
+    RunAgent(AgentId),
 }
 
 type Q<T> = RefCell<VecDeque<Result<T, LinkError>>>;
@@ -120,6 +123,10 @@ struct Inner {
     preview: Q<RunPreview>,
     run: Q<RoutineRun>,
     cancel: Q<RoutineRun>,
+    /// What `routine_work` answers when nothing is queued for it.
+    work_now: RefCell<Option<RoutineWork>>,
+    work: Q<RoutineWork>,
+    agents: Q<Agent>,
     held: Cell<bool>,
     pending: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
@@ -200,6 +207,19 @@ impl FakeRoutines {
 
     pub fn answer_cancel(&self, answer: Result<RoutineRun, LinkError>) {
         self.inner.cancel.borrow_mut().push_back(answer);
+    }
+
+    /// What `routine_work` answers from now on, when nothing is queued.
+    pub fn set_work(&self, work: RoutineWork) {
+        *self.inner.work_now.borrow_mut() = Some(work);
+    }
+
+    pub fn answer_work(&self, answer: Result<RoutineWork, LinkError>) {
+        self.inner.work.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_agent(&self, answer: Result<Agent, LinkError>) {
+        self.inner.agents.borrow_mut().push_back(answer);
     }
 
     /// From now on a command waits until [`release`](Self::release).
@@ -354,6 +374,28 @@ impl RoutineCommands for FakeRoutines {
     ) -> LocalBoxFuture<'static, Result<RoutineRun, LinkError>> {
         self.reply(RoutineCommand::Cancel(id, run), |i| {
             pop(&i.cancel).unwrap_or_else(unanswered)
+        })
+    }
+
+    fn routine_work(
+        &self,
+        id: RoutineId,
+    ) -> LocalBoxFuture<'static, Result<RoutineWork, LinkError>> {
+        self.reply(RoutineCommand::Work(id), |i| {
+            pop(&i.work).unwrap_or_else(|| {
+                Ok(i.work_now.borrow().clone().unwrap_or(RoutineWork {
+                    waiting: Vec::new(),
+                    unread: Vec::new(),
+                    looked_at: 0,
+                    more: false,
+                }))
+            })
+        })
+    }
+
+    fn run_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        self.reply(RoutineCommand::RunAgent(id), |i| {
+            pop(&i.agents).unwrap_or_else(unanswered)
         })
     }
 }

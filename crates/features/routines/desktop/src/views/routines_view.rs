@@ -45,6 +45,7 @@ use crate::views::answered;
 use crate::views::question::{ask, Question};
 use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
 use crate::views::routine_row::{routine_row, RowActions};
+use crate::views::routine_work::{work_part, work_rows, WorkActions, WorkWatch};
 use crate::views::run_history::{history, HistoryActions};
 use crate::views::run_preview::{PreviewEvent, RunPreviewView};
 use helmsmith_agents_desktop::shell_state::agents::AgentsOf;
@@ -173,6 +174,8 @@ pub struct RoutinesView {
     form: Option<KeptForm>,
     /// Run now's preview, while it is open.
     preview: Option<(Entity<RunPreviewView>, Subscription)>,
+    /// The selected routine's work read.
+    work: Entity<WorkWatch>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -191,7 +194,9 @@ impl Focusable for RoutinesView {
 
 impl RoutinesView {
     pub fn new(services: ShellServices, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let work = cx.new(|cx| WorkWatch::new(services.clone(), cx));
         let subscriptions = vec![
+            cx.observe(&work, |_, _, cx| cx.notify()),
             cx.observe(&services.routines(), |this, _, cx| {
                 this.keep_selection(cx);
                 cx.notify();
@@ -225,6 +230,7 @@ impl RoutinesView {
             dropped: false,
             form: None,
             preview: None,
+            work,
             _subscriptions: subscriptions,
         };
         view.keep_selection(cx);
@@ -290,6 +296,8 @@ impl RoutinesView {
 
     /// Selecting a routine reads its History's first page.
     fn keep_history(&mut self, cx: &mut Context<Self>) {
+        let selected = self.selected;
+        self.work.update(cx, |work, cx| work.select(selected, cx));
         if self.selected != self.history_of {
             self.history_of = self.selected;
             if let Some(id) = self.selected {
@@ -437,12 +445,17 @@ impl RoutinesView {
             Some(IntentSeen { state, open_agent })
         };
         let connection = self.services.connection.read(cx);
-        let rows = run_rows(
+        let mut rows = run_rows(
             &held.runs,
             &seen,
             connection.now().to_utc(),
             &*connection.zone(),
         );
+        if let Some(work) = model.work(id) {
+            for row in &mut rows {
+                row.work_waiting = work.waiting.iter().any(|run| run.run == row.id);
+            }
+        }
         (rows, held.more)
     }
 
@@ -1050,12 +1063,71 @@ impl RoutinesView {
                                 }),
                         ),
                 )
-                .child({
-                    let (rows, more) = self.history_rows(id, cx);
-                    let actions = self.history_actions(cx);
-                    history(&rows, more, &self.cancel_said, &actions, cx)
-                })
+                .children(self.work_part(id, cx))
+                .child(self.history_part(id, cx))
             })
+    }
+}
+
+impl RoutinesView {
+    /// The selected routine's History.
+    fn history_part(&self, id: RoutineId, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let (rows, more) = self.history_rows(id, cx);
+        let actions = self.history_actions(cx);
+        history(&rows, more, &self.cancel_said, &actions, cx)
+    }
+
+    /// The selected routine's work line and its counted runs.
+    fn work_part(&self, id: RoutineId, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let work = self.services.routines().read(cx).model().work(id)?.clone();
+        let this_computer = self
+            .services
+            .meta
+            .read(cx)
+            .shown_runtime()
+            .is_none_or(|runtime| {
+                runtime.place == helmsmith_desktop_model::workspaces::Place::ThisComputer
+            });
+        let runtime = self.runtime_name(cx);
+        let rows = {
+            let agents = self.services.agents();
+            let agents = agents.read(cx);
+            let action = |run: &helmsmith_protocol::routine::WorkRun| {
+                helmsmith_routines_model::work_vm::work_run_action(
+                    run,
+                    agents.has_agent(run.agent),
+                    this_computer,
+                    &runtime,
+                )
+            };
+            let connection = self.services.connection.read(cx);
+            work_rows(
+                &work,
+                &action,
+                connection.now().to_utc(),
+                &*connection.zone(),
+            )
+        };
+        let watch = self.work.clone();
+        let list_open = watch.read(cx).list_open();
+        let history = self.history_actions(cx);
+        let actions = WorkActions {
+            toggle: {
+                let watch = watch.downgrade();
+                Rc::new(move |_, cx| {
+                    let _ = watch.update(cx, |watch, cx| watch.toggle_list(cx));
+                })
+            },
+            chat: history.chat,
+            intent: history.intent,
+            show: {
+                let watch = watch.downgrade();
+                Rc::new(move |agent, _, cx| {
+                    let _ = watch.update(cx, |watch, cx| watch.show_worktree(agent, cx));
+                })
+            },
+        };
+        work_part(&work, &rows, list_open, &actions, cx)
     }
 }
 

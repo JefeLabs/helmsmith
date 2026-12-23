@@ -141,11 +141,33 @@ pub trait SoloRuns: Send + Sync + 'static {
     async fn place_of(&self, routine: &StoredRoutine) -> Result<Isolation, StoreError>;
 }
 
+/// What an agent's copies hold that is not pushed or merged, as a work read
+/// sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkSeen {
+    Waiting,
+    Clean,
+    Unread,
+    /// A plain folder's: its work is in the person's own folder, not counted.
+    LeftOut,
+}
+
+/// What a routine's work read asks of each run's agent.
+#[async_trait]
+pub trait WorkReads: Send + Sync + 'static {
+    /// What the agent's copies hold that is not pushed or merged, open or
+    /// closed. `LeftOut` for a plain folder; `Clean` for a container agent
+    /// that delivered.
+    async fn work_of(&self, agent: AgentId) -> WorkSeen;
+}
+
 /// What a routine's runs are wired with.
 #[derive(Clone)]
 pub struct RunParts {
     pub gate: Arc<dyn RunGate>,
     pub solo: Arc<dyn SoloRuns>,
+    /// The work read's port.
+    pub work: Arc<dyn WorkReads>,
     /// Where each run's carrier goes on, off every lock.
     pub tasks: TaskScope,
 }

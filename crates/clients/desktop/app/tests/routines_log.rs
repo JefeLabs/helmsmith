@@ -44,6 +44,13 @@ const NEVER: [&str; 7] = [
     "private-reason",
 ];
 
+/// Shows no folder: a closed run's worktree is shown through it.
+struct NoFolders;
+
+impl helmsmith_routines_desktop::folder_show::FolderShow for NoFolders {
+    fn show(&self, _: &std::path::Path, _: &mut gpui_kit::App) {}
+}
+
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
 
@@ -133,6 +140,7 @@ fn private_with(cx: &mut TestAppContext, prepare: impl FnOnce(&Routine, &FakeRou
     prepare(&made, &fake);
     let mut options = ShellOptions {
         routine_commands: Some(Rc::new(fake.clone())),
+        folder_show: Some(Rc::new(NoFolders)),
         command_timeout: Some(Duration::from_secs(5)),
         ..Default::default()
     };
@@ -249,5 +257,46 @@ fn the_log_holds_no_text_of_history(cx: &mut TestAppContext) {
             helmsmith_desktop_app::app::views::run_history::history_cancel_id(run),
         );
     }
+    assert_clean(&captured);
+}
+
+#[gpui_kit::test]
+fn the_log_holds_no_worktree_path(cx: &mut TestAppContext) {
+    use common::routines::RoutineCommand;
+    use helmsmith_desktop_app::app::views::routine_work::{work_show_id, WORK_LINE_ID};
+    use helmsmith_protocol::routine::{RoutineWork, RunState, WorkRun};
+    let captured = capture();
+    let mut closed = common::ui::agent("Mercury");
+    closed.worktree_path = "/src/private-path/worktrees/mercury".into();
+    let mut counted = None;
+    let opened = private_with(cx, |made, fake| {
+        let mut started = common::routines::run(made.id, RunState::Started, "2027-01-10T08:50:00Z");
+        started.intent_id = Some(helmsmith_protocol::ids::IntentId::new());
+        let run = WorkRun {
+            run: started.id,
+            created_at: started.created_at,
+            intent: started.intent_id.unwrap_or_default(),
+            agent: closed.id,
+            agent_open: false,
+        };
+        counted = Some(run.run);
+        fake.set_work(RoutineWork {
+            waiting: vec![run],
+            unread: Vec::new(),
+            looked_at: 1,
+            more: false,
+        });
+        fake.answer_agent(Ok(closed.clone()));
+    });
+    let run = counted.unwrap_or_else(|| panic!("a counted run"));
+    click(cx, opened.window, WORK_LINE_ID);
+    click(cx, opened.window, work_show_id(run));
+    assert_eq!(
+        opened
+            .fake
+            .count(|c| *c == RoutineCommand::RunAgent(closed.id)),
+        1,
+        "the worktree was shown"
+    );
     assert_clean(&captured);
 }

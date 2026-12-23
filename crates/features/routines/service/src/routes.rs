@@ -20,9 +20,9 @@ use helmsmith_kernel::http::{
 use helmsmith_kernel::tasks::{DetachedError, TaskScope};
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
-    EnabledRequest, Routine, RoutineErrorBody, RoutineField, RoutineRun, RoutineRunsPage, Routines,
-    RunNowAnswer, RunNowRequest, RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest,
-    MAX_ROUTINES,
+    EnabledRequest, Routine, RoutineErrorBody, RoutineField, RoutineRun, RoutineRunsPage,
+    RoutineWork, Routines, RunNowAnswer, RunNowRequest, RunsSeenRequest, SaveRoutine,
+    ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES,
 };
 use serde::de::DeserializeOwned;
 
@@ -72,6 +72,7 @@ pub fn routes(state: RoutineRoutes) -> Router {
         .route("/v1/routines/{id}/enabled", post(set_enabled))
         .route("/v1/routines/{id}/seen", post(routine_seen))
         .route("/v1/routines/{id}/runs", get(routine_runs))
+        .route("/v1/routines/{id}/work", get(routine_work))
         .route("/v1/routines/{id}/run", post(run_routine))
         .route("/v1/routines/{id}/runs/{run}/cancel", post(cancel_run))
         .with_state(state)
@@ -302,6 +303,17 @@ async fn routine_runs(
         }
     }
     Ok(Json(routines.runs(id, before, limit.unwrap_or(0)).await?))
+}
+
+/// `GET /v1/routines/{id}/work`: which of its runs have work not yet pushed
+/// or merged; ids, times and counts only.
+async fn routine_work(
+    State(s): State<RoutineRoutes>,
+    ApiPath(id): ApiPath<String>,
+) -> Result<Json<RoutineWork>, Refusal> {
+    let routines = service(&s)?;
+    let id = routine_id(&id)?;
+    Ok(Json(routines.work(id).await?))
 }
 
 /// `POST /v1/routines/runs-seen`: History was opened.

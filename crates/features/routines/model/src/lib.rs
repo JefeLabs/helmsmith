@@ -10,3 +10,4 @@ pub mod preview_vm;
 pub mod routines;
 pub mod schedule_form;
 pub mod schedule_words;
+pub mod work_vm;

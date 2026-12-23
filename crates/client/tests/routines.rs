@@ -378,3 +378,20 @@ async fn the_list_carries_read_at_and_preset() {
         })
     );
 }
+
+#[tokio::test]
+async fn routine_work_through_the_client() {
+    let home = TestHome::new();
+    fs::create_dir_all(home.path()).unwrap_or_else(|e| panic!("the home was not made: {e}"));
+    let client = ensure_ready(&home, daemon_bin(), &options(home.path())).await;
+    let made = client
+        .create_routine(&by_app(triage()))
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", home.log()));
+    let work = client
+        .routine_work(made.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", home.log()));
+    assert!(work.waiting.is_empty() && work.unread.is_empty());
+    assert_eq!((work.looked_at, work.more), (0, false));
+}

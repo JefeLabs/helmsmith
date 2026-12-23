@@ -9,6 +9,7 @@
 use helmsmith_desktop::{model, registry};
 
 pub mod app_zone;
+pub mod folder_show;
 use helmsmith_routines_model::routines;
 
 /// The feature's views, beside the shell's (`helmsmith_desktop::views`).
@@ -17,6 +18,7 @@ pub mod views {
 
     pub mod routine_form;
     pub mod routine_row;
+    pub mod routine_work;
     pub mod routines_view;
     pub mod routines_watch;
     pub mod run_history;

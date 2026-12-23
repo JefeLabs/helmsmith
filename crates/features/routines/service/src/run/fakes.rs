@@ -670,3 +670,50 @@ impl SoloRuns for FakeSolo {
         Ok(Isolation::Worktree)
     }
 }
+
+/// A work read's port that answers each agent as the test sets it (`Clean`
+/// by default), never answers for the agents it holds back, and counts its
+/// calls.
+#[derive(Default)]
+pub struct FakeWork {
+    seen: Mutex<HashMap<AgentId, super::ports::WorkSeen>>,
+    held: Mutex<HashSet<AgentId>>,
+    calls: AtomicUsize,
+}
+
+impl FakeWork {
+    pub fn new() -> Arc<FakeWork> {
+        Arc::new(FakeWork::default())
+    }
+
+    /// What `agent`'s copies hold.
+    pub fn set(&self, agent: AgentId, seen: super::ports::WorkSeen) {
+        lock(&self.seen).insert(agent, seen);
+    }
+
+    /// `agent` is never answered.
+    pub fn hold(&self, agent: AgentId) {
+        lock(&self.held).insert(agent);
+    }
+
+    /// How many agents were read.
+    pub fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl super::ports::WorkReads for FakeWork {
+    async fn work_of(&self, agent: AgentId) -> super::ports::WorkSeen {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if lock(&self.held).contains(&agent) {
+            futures::future::pending::<()>().await;
+        }
+        // Each read yields once, so two callers can meet on the same read.
+        tokio::task::yield_now().await;
+        lock(&self.seen)
+            .get(&agent)
+            .copied()
+            .unwrap_or(super::ports::WorkSeen::Clean)
+    }
+}

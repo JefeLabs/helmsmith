@@ -555,6 +555,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/routines/{id}/work"
+    },
+    {
+      "method": "GET",
       "path": "/v1/secrets"
     },
     {
@@ -37898,6 +37902,87 @@
       "title": "RoutineSchedule",
       "type": "object"
     },
+    "RoutineWork": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "WorkRun": {
+          "description": "One run a work read counted, with what the app needs to open it.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "agent_open": {
+              "description": "Its agent is not closed.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "intent": {
+              "$ref": "#/$defs/IntentId"
+            },
+            "run": {
+              "$ref": "#/$defs/RoutineRunId"
+            }
+          },
+          "required": [
+            "run",
+            "created_at",
+            "intent",
+            "agent",
+            "agent_open"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/routines/{id}/work`: which of a routine's runs have work not yet\npushed or merged in their copies. Ids, times and counts only: never a\npath, a branch or a file name.",
+      "properties": {
+        "looked_at": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "more": {
+          "description": "More runs were left past [`WORK_RUNS_MAX`]: the counts are \"at least\".",
+          "type": "boolean"
+        },
+        "unread": {
+          "description": "Runs a copy of which could not be read, or not by the read's deadline.",
+          "items": {
+            "$ref": "#/$defs/WorkRun"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/WorkRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "waiting",
+        "unread",
+        "looked_at",
+        "more"
+      ],
+      "title": "RoutineWork",
+      "type": "object"
+    },
     "Routines": {
       "$defs": {
         "AgentProgram": {
@@ -45203,6 +45288,52 @@
         }
       ],
       "title": "WarningCode"
+    },
+    "WorkRun": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One run a work read counted, with what the app needs to open it.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "agent_open": {
+          "description": "Its agent is not closed.",
+          "type": "boolean"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "intent": {
+          "$ref": "#/$defs/IntentId"
+        },
+        "run": {
+          "$ref": "#/$defs/RoutineRunId"
+        }
+      },
+      "required": [
+        "run",
+        "created_at",
+        "intent",
+        "agent",
+        "agent_open"
+      ],
+      "title": "WorkRun",
+      "type": "object"
     }
   }
 }

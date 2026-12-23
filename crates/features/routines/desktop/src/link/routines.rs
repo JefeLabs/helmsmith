@@ -14,10 +14,11 @@ use std::rc::Rc;
 use chrono::{DateTime, Utc};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
+use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::ids::{AgentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
-    Routine, RoutineRun, RoutineRunsPage, Routines, RunPreview, SaveRoutine, ScheduleCheck,
-    ScheduleCheckRequest,
+    Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunPreview, SaveRoutine,
+    ScheduleCheck, ScheduleCheckRequest,
 };
 
 use super::{CommandSource, DaemonLink, LinkError};
@@ -77,6 +78,13 @@ pub trait RoutineCommands {
         id: RoutineId,
         run: RoutineRunId,
     ) -> LocalBoxFuture<'static, Result<RoutineRun, LinkError>>;
+    /// Which of routine `id`'s runs have work not yet pushed or merged.
+    fn routine_work(
+        &self,
+        id: RoutineId,
+    ) -> LocalBoxFuture<'static, Result<RoutineWork, LinkError>>;
+    /// A run's agent, open or closed: where its worktree is.
+    fn run_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
 }
 
 /// The shell's access to [`RoutineCommands`]: what a connection, or the test
@@ -210,6 +218,21 @@ impl RoutineCommands for DaemonLink {
     ) -> LocalBoxFuture<'static, Result<RoutineRun, LinkError>> {
         self.runner()
             .run(move |c, _| async move { Ok(c.cancel_routine_run(id, run).await?) })
+            .boxed_local()
+    }
+
+    fn routine_work(
+        &self,
+        id: RoutineId,
+    ) -> LocalBoxFuture<'static, Result<RoutineWork, LinkError>> {
+        self.runner()
+            .run(move |c, _| async move { Ok(c.routine_work(id).await?) })
+            .boxed_local()
+    }
+
+    fn run_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        self.runner()
+            .run(move |c, _| async move { Ok(c.get_agent(id).await?) })
             .boxed_local()
     }
 }

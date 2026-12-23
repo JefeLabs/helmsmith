@@ -151,6 +151,10 @@ pub fn with_platform(given: &mut crate::app::shell_state::Given) {
     crate::app::feedback::state::with_platform(given);
     given.set(Rc::new(helmsmith_routines_desktop::app_zone::SystemZone)
         as Rc<dyn helmsmith_routines_desktop::app_zone::AppZone>);
+    given.set(
+        Rc::new(helmsmith_routines_desktop::folder_show::SystemFolderShow)
+            as Rc<dyn helmsmith_routines_desktop::folder_show::FolderShow>,
+    );
 }
 
 /// The full views, each a button on the left between the Workspace card and

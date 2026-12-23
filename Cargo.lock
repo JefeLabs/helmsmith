@@ -5682,6 +5682,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "futures",
  "helmsmith-agents-service",
  "helmsmith-intents-service",
  "helmsmith-kernel",

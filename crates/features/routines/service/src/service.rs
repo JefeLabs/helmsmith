@@ -54,6 +54,8 @@ struct Inner {
     /// What the runs are wired with, set once; until then due times are
     /// recorded and not run.
     runs: OnceLock<RunParts>,
+    /// The work read out for each routine.
+    work_reads: crate::run::work::WorkReadsOut,
 }
 
 fn log_store_failure(e: &StoreError, what: &'static str) {
@@ -72,6 +74,7 @@ impl RoutineService {
                 config,
                 keep_alive: AtomicUsize::new(0),
                 runs: OnceLock::new(),
+                work_reads: Default::default(),
             }),
         };
         let count = service.count_keeping_up().await?;
@@ -87,6 +90,11 @@ impl RoutineService {
     /// What the runs are wired with; `None` until they are.
     pub fn run_parts(&self) -> Option<&RunParts> {
         self.inner.runs.get()
+    }
+
+    /// The work reads out, by routine.
+    pub(crate) fn work_reads_out(&self) -> &crate::run::work::WorkReadsOut {
+        &self.inner.work_reads
     }
 
     pub(crate) fn store(&self) -> &Store {
