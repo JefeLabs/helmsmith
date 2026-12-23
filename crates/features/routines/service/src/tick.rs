@@ -178,9 +178,25 @@ pub trait DueRuns: Send + Sync + 'static {
 
     /// After the commit, with the rows inserted.
     async fn committed(&self, _runs: &[RoutineRun]) {}
+
+    /// First on every tick that is not a wake: the held runs' bounds and the
+    /// queued runs' bounds. It publishes its own rows and counts again: none
+    /// reaches the tick's report.
+    async fn before_turns(&self, _now: DateTime<Utc>) {}
+
+    /// Then, still before the routines' turns: at most one release, its rows
+    /// published and counted as `before_turns`' are.
+    async fn release(&self, _now: DateTime<Utc>, _mono: std::time::Duration) {}
+
+    /// When the clock may next have a release to make (monotonic time), while
+    /// a held row is left; none otherwise.
+    fn next_release(&self) -> Option<std::time::Duration> {
+        None
+    }
 }
 
-/// Runs are not built yet: every due time is recorded, not run.
+/// No runs: every due time is recorded, not run (a service given no run
+/// parts, and the clock's own tests).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NotBuiltYet;
 
@@ -255,6 +271,10 @@ impl RoutineClock {
             TickKind::AfterWake => RunReason::Asleep,
             TickKind::Normal => RunReason::Late,
         };
+        // Held runs before fresh due times: a release comes before this
+        // tick's due times, which then see it in the slot.
+        self.parts.due_runs.before_turns(now).await;
+        self.parts.due_runs.release(now, mono).await;
         let mut routines = match self.service.store().routines().await {
             Ok(routines) => routines,
             Err(e) => {
@@ -288,10 +308,9 @@ impl RoutineClock {
         report
     }
 
-    /// After a tick's commits: `committed`, a log line and an event for each
-    /// row, one `routines_changed`, and the count again.
+    /// After a tick's commits: a log line and an event for each row, one
+    /// `routines_changed`, the count again, then `committed`.
     async fn announce(&self, written: &[RoutineRun]) {
-        self.parts.due_runs.committed(written).await;
         for run in written {
             tracing::info!(
                 routine = %run.routine_id,
@@ -310,6 +329,9 @@ impl RoutineClock {
             self.service.bus().publish(EventKind::RoutinesChanged {});
         }
         self.service.recount().await;
+        // After the rows are published: a run's `starting` event always comes
+        // before its carrier's `started`.
+        self.parts.due_runs.committed(written).await;
     }
 
     /// One routine's turn: its plan, its decisions, then one transaction.
@@ -435,8 +457,9 @@ impl RoutineClock {
 
     /// How long the loop sleeps after a tick of `kind`: while a wake
     /// settles, `WAKE_TICK`; otherwise until the earliest due routine that
-    /// is not failing, between `TICK_MIN` and `TICK_MAX`.
-    async fn sleep_after(&self, kind: TickKind) -> std::time::Duration {
+    /// is not failing or the next release, between `TICK_MIN` and
+    /// `TICK_MAX`.
+    pub(crate) async fn sleep_after(&self, kind: TickKind) -> std::time::Duration {
         if kind == TickKind::Wake {
             return WAKE_TICK;
         }
@@ -444,7 +467,7 @@ impl RoutineClock {
             return TICK_MAX;
         };
         let now = self.service.now();
-        routines
+        let due = routines
             .iter()
             .filter(|r| r.is_kept_by_the_clock() && !self.failing.contains(&r.id))
             .filter_map(|r| r.next_due_at)
@@ -454,7 +477,42 @@ impl RoutineClock {
                     .to_std()
                     .unwrap_or_default()
                     .clamp(TICK_MIN, TICK_MAX)
-            })
+            });
+        // Only a release still to come shortens the sleep: one already due
+        // (a row held for hours by a limit) never makes the clock spin.
+        let mono = self.service.clock().monotonic();
+        match self.parts.due_runs.next_release() {
+            Some(at) if at > mono => due.min((at - mono).max(TICK_MIN)),
+            _ => due,
+        }
+    }
+}
+
+/// Returns when the limits or the programs change while a held row is
+/// left: a held run may start now. Never returns with no updates to hear.
+async fn held_may_start(
+    updates: &mut Option<tokio::sync::broadcast::Receiver<helmsmith_protocol::event::Event>>,
+    service: &RoutineService,
+) {
+    let Some(updates) = updates.as_mut() else {
+        return std::future::pending().await;
+    };
+    loop {
+        match updates.recv().await {
+            Ok(event) => {
+                let wakes = matches!(
+                    event.kind,
+                    EventKind::LimitsUpdated(_) | EventKind::ProgramsUpdated {}
+                );
+                if wakes && service.store().held_count().await.unwrap_or(0) > 0 {
+                    return;
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return std::future::pending().await;
+            }
+        }
     }
 }
 
@@ -567,13 +625,18 @@ impl Drop for RoutineClockHandle {
 
 impl RoutineService {
     /// Starts the routine clock's loop: it ticks at once, then after each
-    /// tick sleeps until the earliest due time (between 250 ms and 30 s),
-    /// or 5 s while a wake settles, until `cancel`. It is not one of the
-    /// daemon's tasks, so it never keeps the daemon from idling out.
+    /// tick sleeps until the earliest due time or release (between 250 ms
+    /// and 30 s), or 5 s while a wake settles, until `cancel`. A change of
+    /// the limits or the programs ends the sleep at once while a held row is
+    /// left. It is not one of the daemon's tasks: what keeps the daemon up
+    /// for the routines is [`RoutineService::keeping_up`], never work in
+    /// flight.
     pub fn start_clock(&self, parts: ClockParts, cancel: CancellationToken) -> RoutineClockHandle {
         let mut clock = RoutineClock::new(self.clone(), parts);
         let (sender, ticks) = tokio::sync::watch::channel((0u64, TickKind::First));
         let stop = cancel.clone();
+        let mut updates = self.bus().subscribe(None).ok().map(|s| s.live);
+        let service = self.clone();
         let task = tokio::spawn(async move {
             let mut count = 0u64;
             loop {
@@ -586,6 +649,7 @@ impl RoutineService {
                 tokio::select! {
                     () = stop.cancelled() => break,
                     () = tokio::time::sleep(sleep) => {}
+                    () = held_may_start(&mut updates, &service) => {}
                 }
             }
         });
@@ -705,7 +769,7 @@ impl RoutineService {
 /// The newest intent whose origin names the routine's run `?`. An origin
 /// that is not JSON names none: the `CASE`, which SQLite does not reorder,
 /// keeps `json_extract` from reading it.
-const NEWEST_INTENT_NAMING_RUN: &str = "SELECT i.id FROM intents i      WHERE i.origin_json IS NOT NULL AND CASE WHEN json_valid(i.origin_json) THEN      json_extract(i.origin_json, '$.routine.run_id') = ? ELSE 0 END      ORDER BY i.created_at DESC, i.id DESC LIMIT 1";
+pub(crate) const NEWEST_INTENT_NAMING_RUN: &str = "SELECT i.id FROM intents i      WHERE i.origin_json IS NOT NULL AND CASE WHEN json_valid(i.origin_json) THEN      json_extract(i.origin_json, '$.routine.run_id') = ? ELSE 0 END      ORDER BY i.created_at DESC, i.id DESC LIMIT 1";
 
 /// Every run in `state`, read inside a transaction.
 async fn all_in_state_in(

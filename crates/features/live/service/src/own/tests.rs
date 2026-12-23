@@ -632,7 +632,7 @@ fn every_kind_poisoned() -> Vec<EventKind> {
         "routine_id": "8a2c4e6f-0b1d-4c3e-a5f7-9b1d3f5a7c96",
         "label": POISON, "automatic": true,
         "records": [{"plugin_id": "github", "resource": "pulls", "id": POISON}],
-        "record_count": 1
+        "record_count": 1, "model": POISON
     }});
     let intent: Intent = of(intent);
     let mut queued = intent.clone();

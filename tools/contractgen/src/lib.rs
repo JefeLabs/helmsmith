@@ -84,8 +84,9 @@ use helmsmith_protocol::prompt_operation::{
 use helmsmith_protocol::routine::{
     ChangedBy, ClockTime, DayOfWeek, DueTime, EnabledRequest, MissedRuns, NewRoutine, Routine,
     RoutineErrorBody, RoutineField, RoutineProblem, RoutineRun, RoutineRunsPage, RoutineSchedule,
-    Routines, RunReason, RunState, RunsSeenRequest, SaveRoutine, ScheduleCheck,
-    ScheduleCheckRequest, SchedulePreset, ScheduleWarning, StartedBy, WarningCode,
+    Routines, RunNowAnswer, RunNowRequest, RunPreview, RunReason, RunState, RunsSeenRequest,
+    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, SchedulePreset, ScheduleWarning, StartedBy,
+    WarningCode,
 };
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
@@ -453,6 +454,9 @@ macro_rules! wire_types {
             RoutineSchedule,
             Routines,
             RunFilter,
+            RunNowAnswer,
+            RunNowRequest,
+            RunPreview,
             RunPullRequest,
             RunPullRequestAnswer,
             RunReason,
@@ -1096,6 +1100,7 @@ fn build_wire_golden(schema_hash: &str) -> Result<String, String> {
         instance_id: "instance-golden".to_owned(),
         latest_seq: 13,
         running_agents: 1,
+        busy: Some(0),
         ws_clients: 0,
         git: Some(true),
         host: Some(HostInfo {

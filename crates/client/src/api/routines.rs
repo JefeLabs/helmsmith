@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
-    EnabledRequest, Routine, RoutineRunsPage, Routines, RunsSeenRequest, SaveRoutine,
-    ScheduleCheck, ScheduleCheckRequest,
+    EnabledRequest, Routine, RoutineRun, RoutineRunsPage, Routines, RunNowAnswer, RunNowRequest,
+    RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest,
 };
 
 use super::Client;
@@ -147,5 +147,43 @@ impl Client {
     ) -> Result<ScheduleCheck, ClientError> {
         let url = self.segments_url(ROUTINES, &["check-schedule"], &[])?;
         self.fetch_mutation(self.http.post(url).json(req)).await
+    }
+
+    /// Runs a routine now, for a person, or with `preview`, says what a run
+    /// would be given and starts nothing.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `routine_not_found`, 409
+    /// `routine_newer`, `routine_working` or `routine_cap` (with the field
+    /// `runs_a_day` for the routine's own cap), 422 `bad_routine`, 503
+    /// `routines_unavailable`, or the client's own.
+    pub async fn run_routine(
+        &self,
+        id: RoutineId,
+        preview: bool,
+    ) -> Result<RunNowAnswer, ClientError> {
+        let url = self.segments_url(ROUTINES, &[&id.to_string(), "run"], &[])?;
+        self.fetch_mutation(self.http.post(url).json(&RunNowRequest { preview }))
+            .await
+    }
+
+    /// Cancels a run waiting to start: held, or with its intent queued.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `routine_not_found` or
+    /// `run_not_found`, 409 `run_not_held`, 503 `routines_unavailable`, or
+    /// the client's own.
+    pub async fn cancel_routine_run(
+        &self,
+        id: RoutineId,
+        run: RoutineRunId,
+    ) -> Result<RoutineRun, ClientError> {
+        let url = self.segments_url(
+            ROUTINES,
+            &[&id.to_string(), "runs", &run.to_string(), "cancel"],
+            &[],
+        )?;
+        self.fetch_mutation(self.http.post(url).json(&serde_json::json!({})))
+            .await
     }
 }

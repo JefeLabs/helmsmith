@@ -1497,6 +1497,22 @@ async fn every_clone_of_a_store_gives_the_same_lock_of_the_operations() {
     assert!(other.operation_writes().try_lock().is_ok());
 }
 
+#[tokio::test]
+async fn the_store_shares_one_automatic_starts_lock() {
+    let store = Store::open_in_memory().await.unwrap();
+    let held = store.automatic_starts();
+    let clone = store.clone();
+    assert!(Arc::ptr_eq(&held, &clone.automatic_starts()));
+    let _starting = held.lock().await;
+    assert!(clone.automatic_starts().try_lock().is_err());
+    assert!(
+        store.operation_writes().try_lock().is_ok(),
+        "a lock of its own"
+    );
+    let other = Store::open_in_memory().await.unwrap();
+    assert!(other.automatic_starts().try_lock().is_ok());
+}
+
 /// The repositories' rows, read beside the agents and intents that hold
 /// them.
 mod repos {

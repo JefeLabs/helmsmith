@@ -25,6 +25,7 @@ pub mod documents;
 pub mod feedback;
 pub mod feedback_submit;
 pub mod hosts;
+pub mod impostor;
 pub mod intents;
 pub mod monitors;
 pub mod operations;

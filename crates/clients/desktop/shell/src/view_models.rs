@@ -17,15 +17,18 @@ use helmsmith_theme::state::{OptionAsMeta, SidePaneText, ThemeChoice};
 use helmsmith_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
 
 pub use crate::desktop_model::banners::{
-    connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle, StateKind, SPLIT_BAND,
+    connection_banner, restart_banner, restart_failed_banner, still_mismatched_banner,
+    BannerAction, BannerSeverity, BannerVm, DotFill, DotStyle, StateKind, SPLIT_BAND,
 };
 pub use crate::desktop_model::choices::{
     create_wait_placed, CONTAINER_COMMAND_TIMEOUT, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
 pub use crate::desktop_model::words::{
-    agent_initial, repo_error_text, repo_title, version_mismatch_text, DAEMON_UNREACHABLE_TEXT,
-    FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, NOT_INSTALLED_HINT,
-    OLDER_HINT, REPO_ADD_FAILED_TEXT,
+    agent_initial, repo_error_text, repo_title, restart_question, version_mismatch_text,
+    DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NEED_REPO_TEXT,
+    NEWER_DAEMON_BANNER, NOT_CONNECTED_TEXT, NOT_INSTALLED_HINT, NOT_NOW_LABEL,
+    OLDER_DAEMON_BANNER, OLDER_HINT, OTHER_BUILD_BANNER, REPO_ADD_FAILED_TEXT,
+    RESTART_FAILED_BANNER, RESTART_LABEL_NOW, RETRY_LABEL, STILL_MISMATCHED_BANNER,
 };
 
 use crate::desktop_model::link_types::{LinkError, LinkFailure};

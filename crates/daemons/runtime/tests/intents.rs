@@ -3044,6 +3044,57 @@ async fn pass_two_sees_same_repo_candidates_and_skip_marker() {
     assert_eq!(r.content.depends_on[0].status, ItemStatus::Pending);
 }
 
+// A routine's intent is hidden and sent only by its routine: Polish never
+// offers it as a dependency, and one proposed all the same is dropped.
+#[tokio::test]
+async fn pass_two_never_offers_a_routine_s_intent_as_a_dependency() {
+    let f = real_fx().await;
+    let r1 = f.repo("r1").await;
+    let made = f
+        .seeder()
+        .create(CreateIntentRequest {
+            kind: None,
+            repo_id: Some(r1.id),
+            seed: SeedInput::Text("a routine's run".into()),
+            more_repo_ids: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let mut routine = f.store.get_intent(made.id).await.unwrap().unwrap();
+    routine.phase = Phase::Review;
+    routine.state = IntentState::Complete;
+    routine.content.title = "Start of day".into();
+    routine.origin = Some(helmsmith_protocol::intent::IntentOrigin::Routine(
+        helmsmith_protocol::intent::RoutineRunOrigin {
+            run_id: helmsmith_protocol::ids::RoutineRunId::new(),
+            routine_id: helmsmith_protocol::ids::RoutineId::new(),
+            label: "Start of day".into(),
+            automatic: true,
+            records: vec![],
+            record_count: 0,
+            model: None,
+            effort: None,
+        },
+    ));
+    f.store.save_intent(&routine).await.unwrap();
+
+    f.h.script(vec![pass1("Target", 1)]);
+    let t = f.text_intent(&r1).await;
+    let q = f.wait_phase(t.id, Phase::Questions).await;
+    f.h.script(vec![pass2(&[routine.id])]);
+    f.svc
+        .answer(t.id, q.content.questions[0].id, AnswerInput::Skip)
+        .await
+        .unwrap();
+    let r = f.wait_phase(t.id, Phase::Review).await;
+    let prompt = f.h.calls()[1].prompt.clone();
+    assert!(
+        !prompt.contains(&routine.id.to_string()),
+        "a routine's intent is no candidate"
+    );
+    assert!(r.content.depends_on.is_empty());
+}
+
 // The id pass 2 proposes is the model's text, and a model that read a
 // stranger's ticket writes what that ticket asks: it is logged on one line,
 // cut, so a line break in it cannot start a log line of its own.
