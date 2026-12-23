@@ -1,6 +1,7 @@
-//! The Routines button and the list of the shown runtime's routines: where
-//! the button sits, the header, the list's reading, empty and failed lines,
-//! the switch, the button's mark, a newer routine, and the keyboard.
+//! The Routines button and the cards of the shown runtime's routines: where
+//! the button sits, the heading, the reading, empty and failed lines, a
+//! routine's page and its Pause, the button's mark, a newer routine, the
+//! form's place among the cards and pages, and the keyboard.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -12,31 +13,40 @@ use std::time::Duration;
 
 use common::page::current_shell;
 use common::root::{offline_shells, open_root};
-use common::routines::{at, routine, spec, studio_with_laptop, FakeRoutines, RoutineCommand};
+use common::routines::{
+    at, new_routine, open_routine, routine, routines_at, spec, studio_with_laptop, FakeRoutines,
+    RoutineCommand, ROUTINES,
+};
 use common::steps::{click, disabled, drawn, frame, label_of, with_window};
 use common::ui::{open_shell_options, show_runtime};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Bounds, ElementId, Pixels, TestAppContext, WindowHandle};
+use gpui_kit::{Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::app_root::AppRootOptions;
 use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::shell::{NextItem, PreviousItem, Shell};
 use helmsmith_desktop_app::app::views::agents::LEFT_PANE_CONTENT_ID;
-use helmsmith_desktop_app::app::views::routine_row::{row_next_id, row_switch_id};
+use helmsmith_desktop_app::app::views::full_view_frame::ids::{
+    add_card_id, card_id, crumb_id, explainer_id, heading_id, notes_id, switcher_id, try_again_id,
+};
+use helmsmith_desktop_app::app::views::routine_form::FORM_ID;
 use helmsmith_desktop_app::app::views::routines_view::{
-    DETAIL_DELETE_ID, DETAIL_EDIT_ID, DETAIL_LABEL_ID, DETAIL_PAUSE_ID, DETAIL_RUN_NOW_ID,
-    HEADER_TITLE_ID, LIST_ID, LIST_STATUS_ID, NEW_ROUTINE_ID, TRY_AGAIN_ID,
+    RoutinesView, DETAIL_DELETE_ID, DETAIL_EDIT_ID, DETAIL_LABEL_ID, DETAIL_PAUSE_ID,
+    DETAIL_RUN_NOW_ID, ROUTINES_VIEW, ROUTINES_VIEW_ID,
 };
 use helmsmith_desktop_app::app::views::routines_watch::REREAD_GAP;
 use helmsmith_desktop_app::app::views::workspaces::CARD_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::routine::{ClockTime, Routine, SchedulePreset};
-use helmsmith_routines_model::list_vm::{EMPTY_TEXT, READING_TEXT, READ_FAILED_TEXT};
+use helmsmith_routines_model::card_vm::ROUTINES_EXPLAINER;
+use helmsmith_routines_model::list_vm::{READING_TEXT, READ_FAILED_TEXT};
 
 const BUTTON: &str = "full-view-routines";
 const MARK: &str = "full-view-routines-mark";
 
 struct Opened {
     window: WindowHandle<Root>,
+    shell: Entity<Shell>,
     fake: FakeRoutines,
 }
 
@@ -55,7 +65,11 @@ fn open(cx: &mut TestAppContext, fake: FakeRoutines) -> Opened {
     let (list, studio, laptop, _) = studio_with_laptop();
     show_runtime(cx, &state, &list, &studio, &laptop);
     frame(cx, window);
-    Opened { window, fake }
+    Opened {
+        window,
+        shell,
+        fake,
+    }
 }
 
 /// Opens the view by its button.
@@ -84,6 +98,34 @@ fn focused(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<El
 fn press(cx: &mut TestAppContext, window: WindowHandle<Root>, key: &str) {
     with_window(cx, window, |window, cx| window.press(key, cx));
     frame(cx, window);
+}
+
+fn view(cx: &mut TestAppContext, opened: &Opened) -> Entity<RoutinesView> {
+    let made = opened
+        .shell
+        .read_with(cx, |shell, _| shell.full_view_made(ROUTINES_VIEW));
+    made.and_then(|view| view.downcast::<RoutinesView>().ok())
+        .unwrap_or_else(|| panic!("the Routines view was made"))
+}
+
+/// The texts drawn inside `id`.
+fn texts(cx: &mut TestAppContext, window: WindowHandle<Root>, id: ElementId) -> Vec<String> {
+    with_window(cx, window, |window, _| {
+        gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .filter(|text| text.path().contains(&id))
+            .map(|text| text.text().to_owned())
+            .collect()
+    })
+}
+
+/// The page's title, as the header's switcher names it.
+fn page_title(cx: &mut TestAppContext, opened: &Opened) -> Option<String> {
+    label_of(cx, opened.window, switcher_id(ROUTINES)).and_then(|label| {
+        label
+            .strip_suffix(", choose another routine")
+            .map(str::to_owned)
+    })
 }
 
 /// Weekdays at 8:50 in UTC, due next on Jan 11.
@@ -134,16 +176,21 @@ fn the_routines_button_sits_between_the_card_and_the_agents(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn the_button_opens_the_shown_runtime_s_routines(cx: &mut TestAppContext) {
+    let start = weekdays("Start of day");
     let opened = open(
         cx,
-        FakeRoutines::listing(vec![weekdays("Start of day")], "2027-01-10T09:00:00Z"),
+        FakeRoutines::listing(vec![start.clone()], "2027-01-10T09:00:00Z"),
     );
     open_view(cx, &opened);
     assert_eq!(
-        label_of(cx, opened.window, HEADER_TITLE_ID).as_deref(),
+        label_of(cx, opened.window, heading_id(ROUTINES)).as_deref(),
         Some("Routines on Laptop")
     );
-    assert!(drawn(cx, opened.window, NEW_ROUTINE_ID));
+    assert!(drawn(cx, opened.window, add_card_id(ROUTINES)));
+    assert_eq!(
+        label_of(cx, opened.window, card_id(ROUTINES, &start.id.to_string())).as_deref(),
+        Some("Start of day")
+    );
     let first = opened
         .fake
         .sent()
@@ -154,15 +201,35 @@ fn the_button_opens_the_shown_runtime_s_routines(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_view_opens_on_its_cards_and_selects_nothing(cx: &mut TestAppContext) {
+    let opened = open(
+        cx,
+        FakeRoutines::listing(
+            vec![weekdays("Triage"), weekdays("Nightly deps")],
+            "2027-01-10T09:00:00Z",
+        ),
+    );
+    open_view(cx, &opened);
+    assert_eq!(routines_at(cx, &opened.shell), (true, false), "the cards");
+    assert_eq!(
+        view(cx, &opened).read_with(cx, |view, _| view.selected()),
+        None
+    );
+    assert!(!drawn(cx, opened.window, DETAIL_LABEL_ID));
+    assert_eq!(
+        opened.fake.count(|c| matches!(c, RoutineCommand::Runs(..))),
+        0,
+        "no routine's History is read"
+    );
+}
+
+#[gpui_kit::test]
 fn before_the_first_answer_it_says_reading(cx: &mut TestAppContext) {
     let fake = FakeRoutines::listing(vec![], "2027-01-10T09:00:00Z");
     fake.hold_answers();
     let opened = open(cx, fake);
     open_view(cx, &opened);
-    assert_eq!(
-        label_of(cx, opened.window, LIST_STATUS_ID).as_deref(),
-        Some(READING_TEXT)
-    );
+    assert_eq!(texts(cx, opened.window, notes_id(ROUTINES)), [READING_TEXT]);
 }
 
 #[gpui_kit::test]
@@ -170,14 +237,16 @@ fn with_no_routines_it_says_so(cx: &mut TestAppContext) {
     let opened = open(cx, FakeRoutines::listing(vec![], "2027-01-10T09:00:00Z"));
     open_view(cx, &opened);
     assert_eq!(
-        label_of(cx, opened.window, LIST_STATUS_ID).as_deref(),
-        Some(EMPTY_TEXT)
+        texts(cx, opened.window, explainer_id(ROUTINES)),
+        [ROUTINES_EXPLAINER]
     );
+    assert!(drawn(cx, opened.window, add_card_id(ROUTINES)));
 }
 
 #[gpui_kit::test]
 fn a_failed_read_offers_try_again(cx: &mut TestAppContext) {
-    let fake = FakeRoutines::listing(vec![weekdays("Start of day")], "2027-01-10T09:00:00Z");
+    let start = weekdays("Start of day");
+    let fake = FakeRoutines::listing(vec![start.clone()], "2027-01-10T09:00:00Z");
     fake.answer_list(Err(common::routines::api_error(
         503,
         "routines_unavailable",
@@ -186,22 +255,22 @@ fn a_failed_read_offers_try_again(cx: &mut TestAppContext) {
     let opened = open(cx, fake);
     open_view(cx, &opened);
     assert_eq!(
-        label_of(cx, opened.window, LIST_STATUS_ID).as_deref(),
-        Some(READ_FAILED_TEXT)
+        texts(cx, opened.window, notes_id(ROUTINES)),
+        [READ_FAILED_TEXT]
     );
     cx.executor().advance_clock(REREAD_GAP);
-    click(cx, opened.window, TRY_AGAIN_ID);
+    click(cx, opened.window, try_again_id(ROUTINES));
     cx.executor().advance_clock(REREAD_GAP);
     frame(cx, opened.window);
     assert_eq!(opened.fake.count(|c| *c == RoutineCommand::Routines), 2);
     assert!(
-        !drawn(cx, opened.window, LIST_STATUS_ID),
+        drawn(cx, opened.window, card_id(ROUTINES, &start.id.to_string())),
         "the routines are listed"
     );
 }
 
 #[gpui_kit::test]
-fn the_switch_sends_enabled_and_shows_the_answer(cx: &mut TestAppContext) {
+fn pause_is_off_until_its_answer_and_the_card_says_paused(cx: &mut TestAppContext) {
     let start = weekdays("Start of day");
     let id = start.id;
     let opened = open(
@@ -209,12 +278,13 @@ fn the_switch_sends_enabled_and_shows_the_answer(cx: &mut TestAppContext) {
         FakeRoutines::listing(vec![start.clone()], "2027-01-10T09:00:00Z"),
     );
     open_view(cx, &opened);
+    open_routine(cx, opened.window, id);
     opened.fake.hold_answers();
     let mut paused = start.clone();
     paused.enabled = false;
     paused.next_due_at = None;
     opened.fake.answer_routine(Ok(paused));
-    click(cx, opened.window, row_switch_id(id));
+    click(cx, opened.window, DETAIL_PAUSE_ID);
     assert_eq!(
         opened
             .fake
@@ -222,15 +292,15 @@ fn the_switch_sends_enabled_and_shows_the_answer(cx: &mut TestAppContext) {
         1
     );
     assert!(
-        disabled(cx, opened.window, row_switch_id(id)),
+        disabled(cx, opened.window, DETAIL_PAUSE_ID),
         "off until the answer"
     );
     opened.fake.release();
     frame(cx, opened.window);
-    assert!(!disabled(cx, opened.window, row_switch_id(id)));
-    assert_eq!(
-        label_of(cx, opened.window, row_next_id(id)).as_deref(),
-        Some("Paused")
+    assert!(!disabled(cx, opened.window, DETAIL_PAUSE_ID));
+    click(cx, opened.window, crumb_id(ROUTINES));
+    assert!(
+        texts(cx, opened.window, card_id(ROUTINES, &id.to_string())).contains(&"Paused".to_owned())
     );
 }
 
@@ -259,6 +329,7 @@ fn a_newer_routine_can_be_paused_not_edited(cx: &mut TestAppContext) {
         FakeRoutines::listing(vec![newer.clone()], "2027-01-10T09:00:00Z"),
     );
     open_view(cx, &opened);
+    open_routine(cx, opened.window, id);
     assert!(
         disabled(cx, opened.window, DETAIL_RUN_NOW_ID),
         "Run now is off"
@@ -272,7 +343,7 @@ fn a_newer_routine_can_be_paused_not_edited(cx: &mut TestAppContext) {
     let mut paused = newer;
     paused.enabled = false;
     opened.fake.answer_routine(Ok(paused));
-    click(cx, opened.window, row_switch_id(id));
+    click(cx, opened.window, DETAIL_PAUSE_ID);
     assert_eq!(
         opened
             .fake
@@ -282,48 +353,18 @@ fn a_newer_routine_can_be_paused_not_edited(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn arrows_move_the_selection_and_the_detail_follows(cx: &mut TestAppContext) {
+fn tab_goes_from_the_page_through_run_now_pause_edit_and_delete(cx: &mut TestAppContext) {
+    let start = weekdays("Start of day");
     let opened = open(
         cx,
-        FakeRoutines::listing(
-            vec![
-                weekdays("Triage"),
-                weekdays("Nightly deps"),
-                weekdays("Start of day"),
-            ],
-            "2027-01-10T09:00:00Z",
-        ),
+        FakeRoutines::listing(vec![start.clone()], "2027-01-10T09:00:00Z"),
     );
     open_view(cx, &opened);
+    open_routine(cx, opened.window, start.id);
     assert!(
-        focused(cx, opened.window, LIST_ID),
-        "the button gives the list the keyboard"
+        focused(cx, opened.window, ROUTINES_VIEW_ID),
+        "a card gives the page the keyboard"
     );
-    assert_eq!(
-        label_of(cx, opened.window, DETAIL_LABEL_ID).as_deref(),
-        Some("Nightly deps")
-    );
-    press(cx, opened.window, "down");
-    press(cx, opened.window, "down");
-    assert_eq!(
-        label_of(cx, opened.window, DETAIL_LABEL_ID).as_deref(),
-        Some("Triage")
-    );
-    press(cx, opened.window, "up");
-    assert_eq!(
-        label_of(cx, opened.window, DETAIL_LABEL_ID).as_deref(),
-        Some("Start of day")
-    );
-}
-
-#[gpui_kit::test]
-fn tab_goes_through_new_routine_the_list_and_the_detail_in_order(cx: &mut TestAppContext) {
-    let opened = open(
-        cx,
-        FakeRoutines::listing(vec![weekdays("Start of day")], "2027-01-10T09:00:00Z"),
-    );
-    open_view(cx, &opened);
-    assert!(focused(cx, opened.window, LIST_ID));
     let order = [
         DETAIL_RUN_NOW_ID,
         DETAIL_PAUSE_ID,
@@ -342,47 +383,175 @@ fn tab_goes_through_new_routine_the_list_and_the_detail_in_order(cx: &mut TestAp
         );
     }
     press(cx, opened.window, "shift-tab");
-    assert!(focused(cx, opened.window, LIST_ID), "back to the list");
-    press(cx, opened.window, "shift-tab");
     assert!(
-        focused(cx, opened.window, NEW_ROUTINE_ID),
-        "then New routine"
-    );
-    press(cx, opened.window, "tab");
-    assert!(
-        focused(cx, opened.window, LIST_ID),
-        "New routine, then the list"
+        focused(cx, opened.window, ROUTINES_VIEW_ID),
+        "back to the page"
     );
 }
 
 #[gpui_kit::test]
-fn enter_does_nothing_where_run_now_is_off(cx: &mut TestAppContext) {
-    let mut newer = weekdays("Nightly deps");
-    newer.newer = true;
+fn opening_another_routine_hides_a_shown_form_as_escape_does(cx: &mut TestAppContext) {
+    let (triage, start) = (weekdays("Triage"), weekdays("Start of day"));
     let opened = open(
         cx,
-        FakeRoutines::listing(vec![newer], "2027-01-10T09:00:00Z"),
+        FakeRoutines::listing(vec![triage.clone(), start.clone()], "2027-01-10T09:00:00Z"),
     );
     open_view(cx, &opened);
-    press(cx, opened.window, "enter");
-    assert_eq!(
-        opened
-            .fake
-            .count(|c| matches!(c, RoutineCommand::Preview(_))),
-        0
+    open_routine(cx, opened.window, start.id);
+    click(cx, opened.window, DETAIL_EDIT_ID);
+    assert!(drawn(cx, opened.window, FORM_ID), "the form shows");
+    click(cx, opened.window, switcher_id(ROUTINES));
+    click(
+        cx,
+        opened.window,
+        helmsmith_desktop_app::app::views::full_view_frame::ids::switcher_item_id(
+            ROUTINES,
+            &triage.id.to_string(),
+        ),
     );
+    assert!(!drawn(cx, opened.window, FORM_ID), "the form is hidden");
+    assert_eq!(page_title(cx, &opened).as_deref(), Some("Triage"));
+    open_routine_again(cx, &opened, start.id);
+    click(cx, opened.window, DETAIL_EDIT_ID);
+    assert!(
+        drawn(cx, opened.window, FORM_ID),
+        "Edit shows the kept form"
+    );
+}
 
-    let ordinary = weekdays("Start of day");
-    let id = ordinary.id;
+/// Back to the cards, then routine `id`'s card.
+fn open_routine_again(
+    cx: &mut TestAppContext,
+    opened: &Opened,
+    id: helmsmith_protocol::ids::RoutineId,
+) {
+    click(cx, opened.window, crumb_id(ROUTINES));
+    open_routine(cx, opened.window, id);
+}
+
+#[gpui_kit::test]
+fn the_add_card_opens_the_form_and_escape_returns_to_the_cards(cx: &mut TestAppContext) {
+    let start = weekdays("Start of day");
     let opened = open(
         cx,
-        FakeRoutines::listing(vec![ordinary], "2027-01-10T09:00:00Z"),
+        FakeRoutines::listing(vec![start.clone()], "2027-01-10T09:00:00Z"),
     );
     open_view(cx, &opened);
-    press(cx, opened.window, "enter");
+    open_routine(cx, opened.window, start.id);
+    new_routine(cx, opened.window);
+    assert!(drawn(cx, opened.window, FORM_ID), "the form shows");
+    assert_eq!(page_title(cx, &opened).as_deref(), Some("New routine"));
+    press(cx, opened.window, "escape");
     assert_eq!(
-        opened.fake.count(|c| *c == RoutineCommand::Preview(id)),
-        1,
-        "where Run now is on, Enter is its press"
+        routines_at(cx, &opened.shell),
+        (true, false),
+        "the cards, not the routine's page"
+    );
+    assert!(
+        focused(
+            cx,
+            opened.window,
+            helmsmith_desktop_app::app::views::full_view_frame::ids::cards_id(ROUTINES)
+        ),
+        "the grid has the keyboard"
+    );
+}
+
+#[gpui_kit::test]
+fn cmd_brackets_in_the_form_do_nothing(cx: &mut TestAppContext) {
+    let (triage, start) = (weekdays("Triage"), weekdays("Start of day"));
+    let opened = open(
+        cx,
+        FakeRoutines::listing(vec![triage, start.clone()], "2027-01-10T09:00:00Z"),
+    );
+    open_view(cx, &opened);
+    open_routine(cx, opened.window, start.id);
+    click(cx, opened.window, DETAIL_EDIT_ID);
+    let form = view(cx, &opened)
+        .read_with(cx, |view, _| view.form().cloned())
+        .unwrap_or_else(|| panic!("the form shows"));
+    let fields = with_window(cx, opened.window, |_, cx| {
+        let form = form.read(cx);
+        (form.label_focus(cx), form.prompt_focus(cx))
+    });
+    for field in [fields.0, fields.1] {
+        with_window(cx, opened.window, |window, cx| field.focus(window, cx));
+        frame(cx, opened.window);
+        press(cx, opened.window, "cmd-]");
+        // As the View menu's item does: the action itself, on the focus path.
+        with_window(cx, opened.window, |window, cx| {
+            window.dispatch_action(Box::new(NextItem), cx);
+            window.dispatch_action(Box::new(PreviousItem), cx);
+        });
+        frame(cx, opened.window);
+        assert!(drawn(cx, opened.window, FORM_ID), "the form still shows");
+        assert_eq!(
+            view(cx, &opened).read_with(cx, |view, _| view.selected()),
+            Some(start.id),
+            "and the routine stays"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn cmd_brackets_step_through_the_routines_by_label(cx: &mut TestAppContext) {
+    let (triage, nightly, start) = (
+        weekdays("Triage"),
+        weekdays("Nightly deps"),
+        weekdays("Start of day"),
+    );
+    let opened = open(
+        cx,
+        FakeRoutines::listing(vec![triage, nightly.clone(), start], "2027-01-10T09:00:00Z"),
+    );
+    open_view(cx, &opened);
+    open_routine(cx, opened.window, nightly.id);
+    let mut titles = Vec::new();
+    for _ in 0..3 {
+        press(cx, opened.window, "cmd-]");
+        titles.push(page_title(cx, &opened).unwrap_or_default());
+    }
+    assert_eq!(titles, ["Start of day", "Triage", "Nightly deps"]);
+    press(cx, opened.window, "cmd-[");
+    assert_eq!(page_title(cx, &opened).as_deref(), Some("Triage"));
+    assert_eq!(
+        label_of(cx, opened.window, DETAIL_LABEL_ID).as_deref(),
+        Some("Triage")
+    );
+}
+
+#[gpui_kit::test]
+fn a_routine_deleted_elsewhere_returns_to_the_cards(cx: &mut TestAppContext) {
+    let (triage, start) = (weekdays("Triage"), weekdays("Start of day"));
+    let opened = open(
+        cx,
+        FakeRoutines::listing(vec![triage.clone(), start.clone()], "2027-01-10T09:00:00Z"),
+    );
+    open_view(cx, &opened);
+    open_routine(cx, opened.window, start.id);
+    assert_eq!(routines_at(cx, &opened.shell), (true, true));
+    let state = opened.shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        state.dispatch(
+            Action::feature(
+                helmsmith_desktop_app::app::routines::RoutinesAction::Removed(start.id),
+            ),
+            cx,
+        );
+    });
+    frame(cx, opened.window);
+    assert_eq!(routines_at(cx, &opened.shell), (true, false), "the cards");
+    assert!(!drawn(
+        cx,
+        opened.window,
+        card_id(ROUTINES, &start.id.to_string())
+    ));
+    assert!(
+        focused(
+            cx,
+            opened.window,
+            helmsmith_desktop_app::app::views::full_view_frame::ids::cards_id(ROUTINES)
+        ),
+        "the grid has the keyboard"
     );
 }

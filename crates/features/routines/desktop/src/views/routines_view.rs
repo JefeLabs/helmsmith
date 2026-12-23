@@ -1,13 +1,13 @@
 //! The Routines view: the full view the left pane's Routines button opens
-//! over everything right of it. A header names the shown runtime and offers
-//! New routine; under it, the list of the runtime's routines (360 px,
-//! scrolling) beside the selected routine's detail.
+//! over everything right of it. It opens on a card per routine of the shown
+//! runtime ([`super::routine_items`]), under a heading that names the
+//! runtime; a card opens the routine's page: its detail, its form or Run
+//! now's preview, under the not-connected line.
 //!
-//! The keyboard: the button gives it to the list. Up and Down move the
-//! selection and the detail follows; Enter is the selected row's Run now
-//! (nothing where Run now is off). Tab goes New routine, the list, then the
-//! detail's buttons in the order drawn. Escape does nothing here: the view
-//! is left only by the shell's ways.
+//! The keyboard: a card gives it to the page, which Tab goes through in the
+//! order drawn. In the form, ⌘[ and ⌘] do nothing, so a step to another
+//! routine never hides it. Escape does nothing on the detail: the view is
+//! left only by the shell's ways.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -18,25 +18,24 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window,
+    div, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window,
 };
 use helmsmith_desktop_model::words::NOT_CONNECTED_TEXT;
 use helmsmith_desktop_model::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 use helmsmith_protocol::ids::RoutineId;
+use helmsmith_routines_model::card_vm::ROUTINES_EXPLAINER;
 use helmsmith_routines_model::list_vm::shown_label;
 use helmsmith_routines_model::list_vm::{
-    header_text, mark, rows, RoutineRowVm, DELETE_LABEL, EDIT_LABEL, EMPTY_TEXT, NEW_ROUTINE_LABEL,
-    PAUSE_LABEL, READING_TEXT, READ_FAILED_TEXT, RESUME_LABEL, ROUTINES_NAME, RUN_NOW_LABEL,
-    TRY_AGAIN_LABEL,
+    mark, rows, RoutineRowVm, DELETE_LABEL, EDIT_LABEL, NEW_ROUTINE_LABEL, PAUSE_LABEL,
+    RESUME_LABEL, ROUTINES_NAME, RUN_NOW_LABEL,
 };
 use helmsmith_routines_model::schedule_words::schedule_text;
 
 use crate::link::routines::RoutineCommandsOf;
 use crate::model::{Action, Connection};
-use crate::registry::{FullView, FullViewPane, ViewMark};
+use crate::registry::{CardsCopy, FullView, FullViewCards, FullViewPane, ViewMark};
 use crate::routines::RoutinesAction;
 use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::ConnectionEvent;
@@ -44,7 +43,6 @@ use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::answered;
 use crate::views::question::{ask, Question};
 use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
-use crate::views::routine_row::{routine_row, RowActions};
 use crate::views::routine_work::{work_part, work_rows, WorkActions, WorkWatch};
 use crate::views::run_history::{history, HistoryActions};
 use crate::views::run_preview::{PreviewEvent, RunPreviewView};
@@ -55,30 +53,10 @@ use helmsmith_routines_model::form_vm::{delete_title, DELETE_CONFIRM_LABEL, DELE
 use helmsmith_routines_model::history_vm::{run_rows, IntentSeen, RunRowVm};
 use helmsmith_routines_model::preview_vm::PREVIEW_SILENT_TEXT;
 
-gpui_kit::actions!(
-    helmsmith_routines,
-    [
-        /// Select the routine above the selected one.
-        SelectPreviousRoutine,
-        /// Select the routine below the selected one.
-        SelectNextRoutine,
-        /// The selected routine's Run now.
-        RunSelectedRoutine,
-    ]
-);
-
 /// The full view's id.
 pub const ROUTINES_VIEW: &str = "routines";
-/// Key context of the list.
-pub const LIST_CONTEXT: &str = "RoutinesList";
 /// Element ids of the view's parts.
 pub const ROUTINES_VIEW_ID: &str = "routines-view";
-pub const HEADER_ID: &str = "routines-header";
-pub const HEADER_TITLE_ID: &str = "routines-header-title";
-pub const NEW_ROUTINE_ID: &str = "routines-new";
-pub const LIST_ID: &str = "routines-list";
-pub const LIST_STATUS_ID: &str = "routines-status";
-pub const TRY_AGAIN_ID: &str = "routines-try-again";
 pub const NOT_CONNECTED_ID: &str = "routines-not-connected";
 pub const DETAIL_ID: &str = "routine-detail";
 pub const DETAIL_LABEL_ID: &str = "routine-detail-label";
@@ -92,16 +70,8 @@ pub const DELETE_TITLE_ID: &str = "routine-delete-title";
 pub const DELETE_TEXT_ID: &str = "routine-delete-text";
 pub const DELETE_CANCEL_ID: &str = "routine-delete-cancel";
 pub const DELETE_CONFIRM_ID: &str = "routine-delete-confirm";
-/// The list's width.
-const LIST_WIDTH: f32 = 360.;
-
-/// The list's keys.
+/// The form's and the preview's keys.
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("up", SelectPreviousRoutine, Some(LIST_CONTEXT)),
-        KeyBinding::new("down", SelectNextRoutine, Some(LIST_CONTEXT)),
-        KeyBinding::new("enter", RunSelectedRoutine, Some(LIST_CONTEXT)),
-    ]);
     crate::views::routine_form::init(cx);
     crate::views::run_preview::init(cx);
 }
@@ -122,8 +92,8 @@ struct KeptForm {
     _events: Subscription,
 }
 
-/// The Routines full view, as the app registers it: its button's mark is
-/// the runs that need the person, in the warning token.
+/// The Routines full view, as the app registers it, opening on its cards:
+/// its button's mark is the runs that need the person, in the warning token.
 pub fn full_view(services: &ShellServices) -> FullView {
     let routines = services.routines().downgrade();
     let made = services.clone();
@@ -141,11 +111,19 @@ pub fn full_view(services: &ShellServices) -> FullView {
         })),
         view: Box::new(move |window, cx| {
             let view = cx.new(|cx| RoutinesView::new(made.clone(), window, cx));
-            let focus = view.read(cx).list_focus.clone();
+            let focus = view.read(cx).page_focus.clone();
+            let items = crate::views::routine_items::RoutineItems::new(view.clone());
             FullViewPane {
                 view: view.into(),
                 focus,
-                cards: None,
+                cards: Some(FullViewCards {
+                    copy: CardsCopy {
+                        noun: "routine",
+                        add_label: NEW_ROUTINE_LABEL,
+                        explainer: ROUTINES_EXPLAINER,
+                    },
+                    items: Rc::new(items),
+                }),
             }
         }),
     }
@@ -154,16 +132,13 @@ pub fn full_view(services: &ShellServices) -> FullView {
 /// The Routines view.
 pub struct RoutinesView {
     services: ShellServices,
-    list_focus: FocusHandle,
-    new_focus: FocusHandle,
-    run_now: HashMap<RoutineId, FocusHandle>,
+    /// The page's own focus, which a card gives the keyboard.
+    page_focus: FocusHandle,
     detail_run_now: FocusHandle,
     detail_pause: FocusHandle,
     detail_edit: FocusHandle,
     detail_delete: FocusHandle,
     selected: Option<RoutineId>,
-    /// The first row was selected once the list was known.
-    first_selected: bool,
     /// Routines whose pause or resume waits for its answer.
     toggling: HashSet<RoutineId>,
     /// The routine whose History was read last.
@@ -180,16 +155,9 @@ pub struct RoutinesView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Which Run now opened a preview: the keyboard goes back to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunFrom {
-    Row,
-    Detail,
-}
-
 impl Focusable for RoutinesView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.list_focus.clone()
+        self.page_focus.clone()
     }
 }
 
@@ -216,15 +184,12 @@ impl RoutinesView {
         ];
         let mut view = Self {
             services,
-            list_focus: cx.focus_handle().tab_stop(true),
-            new_focus: cx.focus_handle(),
-            run_now: HashMap::new(),
+            page_focus: cx.focus_handle().tab_stop(true),
             detail_run_now: cx.focus_handle(),
             detail_pause: cx.focus_handle(),
             detail_edit: cx.focus_handle(),
             detail_delete: cx.focus_handle(),
             selected: None,
-            first_selected: false,
             toggling: HashSet::new(),
             history_of: None,
             cancel_said: HashMap::new(),
@@ -238,17 +203,9 @@ impl RoutinesView {
         view
     }
 
-    /// The focus of the list, which the Routines button gives the keyboard.
-    pub fn list_focus(&self) -> &FocusHandle {
-        &self.list_focus
-    }
-
-    /// The focus of routine `id`'s row's Run now.
-    pub fn run_now_focus(&self, id: RoutineId) -> FocusHandle {
-        self.run_now
-            .get(&id)
-            .cloned()
-            .unwrap_or_else(|| self.list_focus.clone())
+    /// The page's focus, which a card gives the keyboard.
+    pub fn page_focus(&self) -> &FocusHandle {
+        &self.page_focus
     }
 
     /// The selected routine.
@@ -271,26 +228,14 @@ impl RoutinesView {
         )
     }
 
-    /// The first opening selects the first row, once the list is known; a
-    /// selected routine that went selects none.
+    /// A selected routine that went selects none: the page then shows
+    /// nothing, and the view goes back to its cards. Nothing is selected by
+    /// itself.
     fn keep_selection(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<RoutineId> = self.rows(cx).iter().map(|row| row.id).collect();
         if let Some(id) = self.selected {
-            if !ids.contains(&id) {
+            if !self.rows(cx).iter().any(|row| row.id == id) {
                 self.selected = None;
             }
-        }
-        if !self.first_selected && !ids.is_empty() {
-            self.first_selected = true;
-            if self.selected.is_none() {
-                self.selected = ids.first().copied();
-            }
-        }
-        self.run_now.retain(|id, _| ids.contains(id));
-        for id in ids {
-            self.run_now
-                .entry(id)
-                .or_insert_with(|| cx.focus_handle().tab_stop(false));
         }
         self.keep_history(cx);
     }
@@ -501,59 +446,10 @@ impl RoutinesView {
         }
     }
 
-    fn move_selection(&mut self, down: bool, cx: &mut Context<Self>) {
-        let ids: Vec<RoutineId> = self.rows(cx).iter().map(|row| row.id).collect();
-        let Some(last) = ids.len().checked_sub(1) else {
-            return;
-        };
-        let at = self
-            .selected
-            .and_then(|id| ids.iter().position(|row| *row == id));
-        let next = match (at, down) {
-            (Some(ix), true) => (ix + 1).min(last),
-            (Some(ix), false) => ix.saturating_sub(1),
-            (None, true) => 0,
-            (None, false) => last,
-        };
-        self.select(ids[next], cx);
-    }
-
-    fn on_previous(&mut self, _: &SelectPreviousRoutine, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_selection(false, cx);
-    }
-
-    fn on_next(&mut self, _: &SelectNextRoutine, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_selection(true, cx);
-    }
-
-    fn on_run_selected(
-        &mut self,
-        _: &RunSelectedRoutine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(id) = self.selected else {
-            return;
-        };
-        let can = self
-            .rows(cx)
-            .iter()
-            .any(|row| row.id == id && row.can_run_now);
-        if can {
-            self.run_now(id, RunFrom::Row, window, cx);
-        }
-    }
-
     /// Run now: the preview opens in place of the detail and takes the
     /// keyboard; it asks the daemon what a run would be. Nothing runs until
     /// its own `Run now`.
-    pub fn run_now(
-        &mut self,
-        id: RoutineId,
-        from: RunFrom,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn run_now(&mut self, id: RoutineId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(label) = self
             .services
             .routines()
@@ -572,11 +468,7 @@ impl RoutinesView {
             move |this, _, event: &PreviewEvent, window, cx| match event {
                 PreviewEvent::Closed => {
                     this.preview = None;
-                    let focus = match from {
-                        RunFrom::Row => this.run_now_focus(id),
-                        RunFrom::Detail => this.detail_run_now.clone(),
-                    };
-                    focus.focus(window, cx);
+                    this.detail_run_now.focus(window, cx);
                     cx.notify();
                 }
             },
@@ -721,7 +613,8 @@ impl RoutinesView {
             FormEvent::Saved(id) => {
                 self.form = None;
                 self.selected = Some(id);
-                self.list_focus.focus(window, cx);
+                self.keep_history(cx);
+                self.page_focus.focus(window, cx);
             }
             FormEvent::Cancelled => {
                 self.form = None;
@@ -739,9 +632,8 @@ impl RoutinesView {
 
     fn focus_opener(&self, opener: Option<Opener>, window: &mut Window, cx: &mut App) {
         match opener {
-            Some(Opener::New) => self.new_focus.focus(window, cx),
             Some(Opener::Edit(_)) => self.detail_edit.focus(window, cx),
-            None => self.list_focus.focus(window, cx),
+            Some(Opener::New) | None => self.page_focus.focus(window, cx),
         }
     }
 
@@ -847,128 +739,6 @@ impl RoutinesView {
             .map_or_else(|| THIS_COMPUTER.to_owned(), runtime_shown_name)
     }
 
-    fn header(&self, connected: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = header_text(&self.runtime_name(cx));
-        h_flex()
-            .id(HEADER_ID)
-            .test_support()
-            .w_full()
-            .px_4()
-            .py_2()
-            .gap_2()
-            .items_center()
-            .border_b_1()
-            .border_color(self.paint(cx).border)
-            .child(
-                div()
-                    .id(HEADER_TITLE_ID)
-                    .test_support()
-                    .flex_1()
-                    .role(Role::Heading)
-                    .aria_label(title.clone())
-                    .text_base()
-                    .child(Label::new(title)),
-            )
-            .child(
-                Button::new(NEW_ROUTINE_ID)
-                    .small()
-                    .label(NEW_ROUTINE_LABEL)
-                    .track_focus(&self.new_focus)
-                    .disabled(!connected)
-                    .on_click({
-                        let weak = cx.entity().downgrade();
-                        move |_, window, cx| {
-                            let _ =
-                                weak.update(cx, |this, cx| this.open_form(Opener::New, window, cx));
-                        }
-                    }),
-            )
-    }
-
-    /// What stands in the list's place while it holds no row.
-    fn status(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
-        let model = self.services.routines().read(cx).model();
-        let (text, retry) = match (model.routines(), model.failure()) {
-            (Some([]), _) => (EMPTY_TEXT, false),
-            (Some(_), _) => return None,
-            (None, Some(_)) => (READ_FAILED_TEXT, true),
-            (None, None) => (READING_TEXT, false),
-        };
-        let weak = cx.entity().downgrade();
-        Some(
-            v_flex()
-                .id(LIST_STATUS_ID)
-                .test_support()
-                .p_4()
-                .gap_2()
-                .aria_label(text)
-                .child(Label::new(text).text_color(self.paint(cx).muted_foreground))
-                .when(retry, |this| {
-                    this.child(
-                        Button::new(TRY_AGAIN_ID)
-                            .small()
-                            .label(TRY_AGAIN_LABEL)
-                            .on_click(move |_, _, cx| {
-                                let _ = weak.update(cx, |this, cx| this.try_again(cx));
-                            }),
-                    )
-                })
-                .into_any_element(),
-        )
-    }
-
-    fn list(&self, rows: &[RoutineRowVm], cx: &mut Context<Self>) -> impl IntoElement {
-        let weak = cx.entity().downgrade();
-        let actions = RowActions {
-            select: {
-                let weak = weak.clone();
-                Rc::new(move |id, _, cx| {
-                    let _ = weak.update(cx, |this, cx| this.select(id, cx));
-                })
-            },
-            run_now: {
-                let weak = weak.clone();
-                Rc::new(move |id, window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.select(id, cx);
-                        this.run_now(id, RunFrom::Row, window, cx);
-                    });
-                })
-            },
-            set_enabled: Rc::new(move |id, enabled, _, cx| {
-                let _ = weak.update(cx, |this, cx| this.set_enabled(id, enabled, cx));
-            }),
-        };
-        let status = self.status(cx);
-        v_flex()
-            .id(LIST_ID)
-            .role(Role::ListBox)
-            .test_support()
-            .aria_label(ROUTINES_NAME)
-            .key_context(LIST_CONTEXT)
-            .track_focus(&self.list_focus)
-            .on_action(cx.listener(Self::on_previous))
-            .on_action(cx.listener(Self::on_next))
-            .on_action(cx.listener(Self::on_run_selected))
-            .flex_none()
-            .w(px(LIST_WIDTH))
-            .h_full()
-            .overflow_y_scroll()
-            .border_r_1()
-            .border_color(self.paint(cx).border)
-            .children(status)
-            .children(rows.iter().map(|row| {
-                routine_row(
-                    row,
-                    self.selected == Some(row.id),
-                    self.toggling.contains(&row.id),
-                    self.run_now_focus(row.id),
-                    &actions,
-                    self.paint(cx),
-                )
-            }))
-    }
-
     fn detail(&self, row: Option<&RoutineRowVm>, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.entity().downgrade();
         let schedule = row.and_then(|row| {
@@ -1019,7 +789,7 @@ impl RoutinesView {
                                 .disabled(!row.can_run_now)
                                 .on_click(move |_, window, cx| {
                                     let _ = run.update(cx, |this, cx| {
-                                        this.run_now(id, RunFrom::Detail, window, cx);
+                                        this.run_now(id, window, cx);
                                     });
                                 }),
                         )
@@ -1169,10 +939,14 @@ impl RoutinesView {
             .map(|routine| shown_label(&routine.spec.label))
     }
 
-    /// A card, the switcher or a step opened routine `id`: a shown form is
-    /// hidden as Escape hides it, an open preview is closed as Cancel closes
-    /// it, and `id` is selected.
+    /// A card, the switcher or a step opened routine `id`. Another routine
+    /// than the one shown hides a shown form as Escape hides it, closes an
+    /// open preview as Cancel closes it, and is selected; the one shown
+    /// keeps its page as it is.
     pub(crate) fn open_routine(&mut self, id: RoutineId, cx: &mut Context<Self>) {
+        if self.selected == Some(id) {
+            return;
+        }
         if let Some(kept) = self.form.as_mut() {
             kept.shown = false;
         }
@@ -1207,10 +981,10 @@ impl Render for RoutinesView {
         v_flex()
             .id(ROUTINES_VIEW_ID)
             .test_support()
+            .track_focus(&self.page_focus)
             .size_full()
             .bg(self.paint(cx).background)
             .text_color(self.paint(cx).foreground)
-            .child(self.header(connected, cx))
             .when(!connected, |this| {
                 this.child(
                     div()
@@ -1224,28 +998,14 @@ impl Render for RoutinesView {
                         .child(Label::new(NOT_CONNECTED_TEXT)),
                 )
             })
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.list(&rows, cx))
-                    .map(
-                        |this| match (self.preview().cloned(), self.form().cloned()) {
-                            (Some(preview), _) => {
-                                this.child(div().flex_1().min_w_0().h_full().child(preview))
-                            }
-                            (None, Some(form)) => {
-                                this.child(div().flex_1().min_w_0().h_full().child(form))
-                            }
-                            (None, None) => this.child(self.detail(selected.as_ref(), cx)),
-                        },
-                    ),
-            )
+            .child(h_flex().flex_1().min_h_0().w_full().map(|this| {
+                match (self.preview().cloned(), self.form().cloned()) {
+                    (Some(preview), _) => {
+                        this.child(div().flex_1().min_w_0().h_full().child(preview))
+                    }
+                    (None, Some(form)) => this.child(div().flex_1().min_w_0().h_full().child(form)),
+                    (None, None) => this.child(self.detail(selected.as_ref(), cx)),
+                }
+            }))
     }
-}
-
-/// The element id of a routine's row.
-pub fn routine_row_id(id: RoutineId) -> ElementId {
-    ElementId::Name(SharedString::from(format!("routine-row-{id}")))
 }

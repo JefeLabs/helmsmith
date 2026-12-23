@@ -19,7 +19,6 @@ pub mod views {
     pub mod mention_menu;
     pub mod routine_form;
     pub mod routine_items;
-    pub mod routine_row;
     pub mod routine_work;
     pub mod routines_paint;
     pub mod routines_view;

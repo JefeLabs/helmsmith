@@ -13,7 +13,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::routines::{
-    api_error, at, routine, spec, studio_with_laptop, FakeRoutines, RoutineCommand,
+    api_error, at, new_routine, open_first, routine, spec, studio_with_laptop, FakeRoutines,
+    RoutineCommand,
 };
 use common::steps::{click, disabled, drawn, frame, label_of, name_of, with_window};
 use common::ui::{open_shell_options, show_runtime};
@@ -24,7 +25,7 @@ use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::views::routine_form::{problem_id, RoutineForm, SAVE_ID};
 use helmsmith_desktop_app::app::views::routines_view::{
-    RoutinesView, DETAIL_EDIT_ID, NEW_ROUTINE_ID, ROUTINES_VIEW,
+    RoutinesView, DETAIL_EDIT_ID, ROUTINES_VIEW,
 };
 use helmsmith_desktop_app::app::views::schedule_fields::{
     due_id, warning_id, CHECK_FAILED_ID, CUSTOM_ID, WHEN_ID, ZONE_FALLBACK_ID,
@@ -37,7 +38,6 @@ use helmsmith_protocol::routine::{
 use helmsmith_routines_desktop::app_zone::AppZone;
 use helmsmith_routines_model::schedule_form::{CHECK_FAILED_TEXT, ZONE_FALLBACK_TEXT};
 
-const BUTTON: &str = "full-view-routines";
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_millis(300);
 /// When's choices, by their place.
@@ -76,7 +76,7 @@ fn open_in(cx: &mut TestAppContext, routines: Vec<Routine>, zone: Option<&'stati
     let (list, studio, laptop, _) = studio_with_laptop();
     show_runtime(cx, &state, &list, &studio, &laptop);
     frame(cx, window);
-    click(cx, window, BUTTON);
+    open_first(cx, window, &shell);
     Opened {
         window,
         shell,
@@ -137,7 +137,7 @@ fn fine(next: usize) -> ScheduleCheck {
 
 /// New routine, Custom chosen, the keyboard in its lines' box.
 fn custom(cx: &mut TestAppContext, opened: &Opened) {
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    new_routine(cx, opened.window);
     choose(cx, opened.window, WHEN_ID, CUSTOM);
     click(cx, opened.window, CUSTOM_ID);
 }
@@ -150,7 +150,7 @@ fn key(cx: &mut TestAppContext, window: WindowHandle<Root>, text: &str) {
 #[gpui_kit::test]
 fn the_zone_defaults_to_this_computer_s(cx: &mut TestAppContext) {
     let opened = open(cx, vec![]);
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    new_routine(cx, opened.window);
     choose(cx, opened.window, WHEN_ID, EVERY_DAY);
     let form = form(cx, &opened);
     assert_eq!(
@@ -163,7 +163,7 @@ fn the_zone_defaults_to_this_computer_s(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_unreadable_zone_falls_back_to_utc_and_says_so(cx: &mut TestAppContext) {
     let opened = open_in(cx, vec![], None);
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    new_routine(cx, opened.window);
     choose(cx, opened.window, WHEN_ID, EVERY_DAY);
     let form = form(cx, &opened);
     assert_eq!(form.read_with(cx, |form, cx| form.zone_text(cx)), "UTC");

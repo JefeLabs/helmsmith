@@ -15,7 +15,8 @@ use std::time::Duration;
 use common::intents::intent;
 use common::monitors::event;
 use common::routines::{
-    api_error, at, listing, routine, run, studio_with_laptop, FakeRoutines, RoutineCommand,
+    api_error, at, listing, open_first, routine, run, studio_with_laptop, FakeRoutines,
+    RoutineCommand,
 };
 use common::steps::{click, drawn, frame, label_of};
 use common::ui::{agent, open_shell_options, show_runtime};
@@ -35,7 +36,6 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::intent::{IntentState, Phase};
 use helmsmith_protocol::routine::{Routine, RoutineRun, RoutineRunsPage, RunReason, RunState};
 
-const BUTTON: &str = "full-view-routines";
 const MARK: &str = "full-view-routines-mark";
 
 struct Opened {
@@ -82,7 +82,7 @@ fn shell(
 
 fn opened(cx: &mut TestAppContext, routines: Vec<Routine>, first: Vec<RoutineRun>) -> Opened {
     let opened = shell(cx, routines, "2027-01-10T09:00:00Z", first);
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     opened
 }
 
@@ -160,7 +160,7 @@ fn show_older_reads_the_next_page(cx: &mut TestAppContext) {
         runs: vec![older.clone()],
         more: false,
     }));
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     assert!(
         !drawn(cx, opened.window, SHOW_OLDER_ID),
         "no more after a last page"
@@ -208,7 +208,7 @@ fn paged_shell(
     let (window, shell) = open_shell_options(cx, options, (1200., 1400.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
-    click(cx, window, BUTTON);
+    open_first(cx, window, &shell);
     Opened {
         window,
         shell,
@@ -393,7 +393,7 @@ fn opening_the_view_marks_runs_seen_and_the_mark_clears(cx: &mut TestAppContext)
         seen_sent(&opened).is_empty(),
         "nothing before the view opens"
     );
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     assert_eq!(seen_sent(&opened), [at("2027-01-10T09:00:00Z")]);
     let mut cleared = start;
     cleared.runs_need_you = 0;
@@ -406,7 +406,7 @@ fn runs_seen_uses_the_daemon_s_times(cx: &mut TestAppContext) {
     let mut start = routine("Start of day");
     start.runs_need_you = 1;
     let opened = shell(cx, vec![start], "2028-03-01T12:00:00Z", Vec::new());
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     assert_eq!(
         seen_sent(&opened),
         [at("2028-03-01T12:00:00Z")],
@@ -434,7 +434,7 @@ fn runs_seen_sends_the_newest_read_at_and_the_mark_follows(cx: &mut TestAppConte
         Vec::new(),
     );
     assert!(drawn(cx, opened.window, MARK));
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     assert_eq!(seen_sent(&opened), [at("2027-01-11T20:05:00Z")]);
     a.runs_need_you = 0;
     changed(cx, &opened, vec![b, a], "2027-01-11T20:05:10Z", 2);
@@ -448,7 +448,7 @@ fn runs_seen_sends_the_newest_read_at_and_the_mark_follows(cx: &mut TestAppConte
 fn a_count_raised_after_the_look_shows_again(cx: &mut TestAppContext) {
     let start = routine("Start of day");
     let opened = shell(cx, vec![start.clone()], "2027-01-10T09:00:00Z", Vec::new());
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     let mut later = start;
     later.runs_need_you = 1;
     changed(cx, &opened, vec![later], "2027-01-10T09:10:00Z", 2);
@@ -462,7 +462,7 @@ fn a_count_raised_after_the_look_shows_again(cx: &mut TestAppContext) {
 fn runs_seen_is_sent_on_open_and_leave_only(cx: &mut TestAppContext) {
     let start = routine("Start of day");
     let opened = shell(cx, vec![start.clone()], "2027-01-10T09:00:00Z", Vec::new());
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     for (seq, read_at) in [
         (2, "2027-01-10T09:01:00Z"),
         (3, "2027-01-10T09:02:00Z"),
@@ -480,7 +480,7 @@ fn runs_seen_is_sent_on_open_and_leave_only(cx: &mut TestAppContext) {
         1,
         "no send while the view is open"
     );
-    click(cx, opened.window, BUTTON);
+    open_first(cx, opened.window, &opened.shell);
     assert_eq!(
         seen_sent(&opened),
         [at("2027-01-10T09:00:00Z"), at("2027-01-10T09:03:00Z")],
