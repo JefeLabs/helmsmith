@@ -12,14 +12,17 @@ mod cards;
 mod header;
 pub mod ids;
 mod slim_list;
+mod switcher;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::ElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::Focusable as _;
 use gpui_kit::{
-    div, AnyElement, AnyView, App, Bounds, Context, FocusHandle, InteractiveElement as _,
+    div, AnyElement, AnyView, App, Bounds, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyBinding, ParentElement as _, Pixels, Render, Styled as _, Subscription,
     TestSupportExt as _, Window,
 };
@@ -125,6 +128,11 @@ pub struct FullViewFrame {
     grid_focus: FocusHandle,
     list_focus: FocusHandle,
     switcher_focus: FocusHandle,
+    /// The switcher's search, and whether its list is open over the page,
+    /// with its selection among the matching items.
+    search: Entity<InputState>,
+    switcher_open: bool,
+    switcher_at: usize,
     /// The grid's cursor: 0 is the add card, then the items in order.
     cursor: usize,
     /// The slim list's selection, by its place in the order; none follows
@@ -166,6 +174,8 @@ impl FullViewFrame {
             });
         });
         let mut watching = cards.items.watch(changed, cx);
+        let (search, switcher_watch) = switcher::search(cards.copy.noun, window, cx);
+        watching.extend(switcher_watch);
         watching.push(
             cx.observe_in(&services.chrome, window, |frame, _, window, cx| {
                 frame.follow(window, cx);
@@ -182,6 +192,9 @@ impl FullViewFrame {
             grid_focus: cx.focus_handle().tab_stop(true),
             list_focus: cx.focus_handle().tab_stop(true),
             switcher_focus: cx.focus_handle().tab_stop(true),
+            search,
+            switcher_open: false,
+            switcher_at: 0,
             cursor: 0,
             list_cursor: None,
             width: Rc::new(Cell::new(None)),
@@ -213,6 +226,11 @@ impl FullViewFrame {
     /// The focus of the header's switcher button, on a page.
     pub fn switcher_focus(&self) -> FocusHandle {
         self.switcher_focus.clone()
+    }
+
+    /// The focus of the switcher's search, while its list is open.
+    pub fn search_focus(&self, cx: &App) -> FocusHandle {
+        self.search.focus_handle(cx)
     }
 
     /// Wide or narrow, as last measured.
@@ -261,6 +279,9 @@ impl FullViewFrame {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now(cx);
         let before = std::mem::replace(&mut self.seen, now);
+        if now != Some(FullViewAt::Page) {
+            self.switcher_open = false;
+        }
         match (before, now) {
             (None, Some(_)) => self.cursor = self.opening_cursor(cx),
             (Some(FullViewAt::Cards), Some(FullViewAt::Page)) => {
@@ -296,11 +317,13 @@ impl FullViewFrame {
             || self.cards_focus(cx).contains_focused(window, cx)
     }
 
-    /// Opens the item `id`, as its card's press does.
-    fn open_item(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the item `id`, as its card's press does, and says what the
+    /// feature answered.
+    fn open_item(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> OpenAnswer {
         let items = self.items.clone();
         let answer = items.open(id, window, cx);
         self.answered(answer, window, cx);
+        answer
     }
 
     /// The add card's press.
@@ -334,6 +357,7 @@ impl FullViewFrame {
     /// Back to the cards, the shown item's card under the cursor and the
     /// keyboard on the grid.
     fn back_to_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher_open = false;
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.show_full_view_cards(cx));
@@ -486,6 +510,9 @@ impl Render for FullViewFrame {
             FullViewAt::Cards => cards::cards(self, native.as_deref(), window, cx),
             FullViewAt::Page => self.page_body(native.as_deref(), cx),
         };
+        let switcher = (at == FullViewAt::Page)
+            .then(|| self.switcher_list(native.as_deref(), cx))
+            .flatten();
         div()
             .id(ids::frame_id(self.view))
             .test_support()
@@ -502,6 +529,7 @@ impl Render for FullViewFrame {
             .text_color(foreground)
             .child(header)
             .child(body)
+            .children(switcher)
             // Last, an absolute child over the whole frame.
             .on_prepaint(self.measure())
     }

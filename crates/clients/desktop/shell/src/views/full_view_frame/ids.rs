@@ -80,6 +80,12 @@ pub fn switcher_list_id(view: &str) -> ElementId {
     part_id(view, "switcher-list")
 }
 
+/// `full-view-{view}-switcher-backdrop`: the press-catcher behind the
+/// switcher's open list.
+pub fn switcher_backdrop_id(view: &str) -> ElementId {
+    part_id(view, "switcher-backdrop")
+}
+
 /// `full-view-{view}-switcher-search`: the switcher's search field.
 pub fn switcher_search_id(view: &str) -> ElementId {
     part_id(view, "switcher-search")

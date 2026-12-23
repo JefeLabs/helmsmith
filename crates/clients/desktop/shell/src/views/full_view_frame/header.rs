@@ -117,7 +117,10 @@ fn where_it_is(
         .ghost()
         .small()
         .label(title.clone())
-        .accessibility_label(switcher_label(&title, frame.copy.noun));
+        .accessibility_label(switcher_label(&title, frame.copy.noun))
+        .on_click(cx.listener(|frame: &mut FullViewFrame, _, window, cx| {
+            frame.toggle_switcher(window, cx);
+        }));
     h_flex()
         .gap_1()
         .items_center()
