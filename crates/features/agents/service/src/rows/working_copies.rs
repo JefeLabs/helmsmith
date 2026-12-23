@@ -78,6 +78,9 @@ pub struct CopyRow {
     pub start_commit: Option<String>,
     /// The hash of the local settings the daemon copied into it; `None` when it copied none.
     pub settings_hash: Option<String>,
+    /// A reviewer's or checker's copy as the daemon recorded it right after its checkout
+    /// ([`helmsmith_kernel::git::record_baseline`]); `None` when none was recorded.
+    pub review_baseline: Option<Vec<u8>>,
 }
 
 /// What `working_copies.kept_json` holds: the last refusal of a copy's
@@ -92,7 +95,8 @@ struct Kept {
 macro_rules! copy_columns {
     () => {
         "id, intent_id, work_session_id, repo_id, name, path, branch, base, ord, created_at, \
-         last_used_at, git_entry, removed_at, kept_json, start_commit, settings_hash"
+         last_used_at, git_entry, removed_at, kept_json, start_commit, settings_hash, \
+         review_baseline"
     };
 }
 
@@ -263,6 +267,7 @@ fn copy_from_row(r: &SqliteRow) -> Result<CopyRow, StoreError> {
             .map(|kept| kept.sentence),
         start_commit: r.try_get("start_commit")?,
         settings_hash: r.try_get("settings_hash")?,
+        review_baseline: r.try_get("review_baseline")?,
     })
 }
 
@@ -365,6 +370,17 @@ pub trait WorkingCopyRows {
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
     async fn live_copies(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError>;
+
+    /// Keeps `baseline` as copy `id`'s review baseline (none: forgets it).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn set_review_baseline(
+        &self,
+        id: WorkingCopyId,
+        baseline: Option<&[u8]>,
+    ) -> Result<(), StoreError>;
 
     /// Every copy `unit` has had, the removed ones included, in the order of
     /// [`Self::live_copies`].
@@ -573,6 +589,19 @@ impl WorkingCopyRows for Store {
         let mut tx = self.begin_write().await?;
         insert_copies_in(&mut tx, unit, copies, at).await?;
         tx.commit().await?;
+        Ok(())
+    }
+
+    async fn set_review_baseline(
+        &self,
+        id: WorkingCopyId,
+        baseline: Option<&[u8]>,
+    ) -> Result<(), StoreError> {
+        sqlx::query("UPDATE working_copies SET review_baseline = ? WHERE id = ?")
+            .bind(baseline)
+            .bind(id.to_string())
+            .execute(self.writer())
+            .await?;
         Ok(())
     }
 

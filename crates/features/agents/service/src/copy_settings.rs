@@ -91,20 +91,6 @@ pub fn settings_hash(hash: &[u8; 32]) -> String {
         })
 }
 
-/// Whether the local settings file in `copy` is still the one the daemon copied there, whose
-/// recorded hash is `recorded` ([`settings_hash`]): a regular file reached through no link
-/// (nor a linked `.claude`), of at most [`SETTINGS_FILE_MAX`] bytes, with that hash. A file
-/// that is gone, replaced by anything else, or unreadable is not.
-pub async fn settings_copy_is_intact(copy: &Path, recorded: &str) -> bool {
-    let copy = copy.to_owned();
-    let read = off_thread(
-        move || read_settings(&copy, LOCAL_NAME),
-        "source_unreadable",
-    )
-    .await;
-    matches!(read, Ok(Some(text)) if settings_hash(&sha256(&text)) == recorded)
-}
-
 /// `work` run on a thread that may block; `lost` when that thread did not finish.
 async fn off_thread<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, &'static str> + Send + 'static,

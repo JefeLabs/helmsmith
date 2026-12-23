@@ -36,32 +36,50 @@ pub enum ReviewChange {
     NotChecked,
 }
 
-/// The most bytes of a commit's tree listing read.
-const TREE_LISTING_MAX: u64 = 64 * 1024 * 1024;
+/// The copy in `folder` (its folder, opened by the caller with no link followed) as it is
+/// now, recorded right after the daemon checked it out and before its agent's first turn:
+/// each file's path, mode, hash (SHA-256 as git hashes a blob) and size, in a tree listing's
+/// form (`<mode> blob <hash> <size>\t<path>\0`). The walk is the review's own, within the
+/// same bounds and `time`; `None` when it cannot be recorded whole (past its time or depth,
+/// out of descriptors, a folder that cannot be read, anything but a file, a link or a
+/// folder, or past [`BASELINE_MAX`]). The copy's own `.git` file is left out.
+pub async fn record_baseline(folder: Arc<OwnedFd>, time: Duration) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + time;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _stop_on_drop = CancelOnDrop(Arc::clone(&cancel));
+    let empty = HashMap::new();
+    tokio::task::spawn_blocking(move || {
+        Walk::new(&empty, &[], true, (deadline, &cancel)).record(folder.as_fd())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The most bytes a recorded baseline holds.
+pub const BASELINE_MAX: usize = 64 * 1024 * 1024;
 
 /// What the copy in `folder` (its folder, opened by the caller with no link followed) did since
-/// `base`, the full commit id the daemon recorded when it cut the copy, as `record` (the
-/// daemon's record of the copy: its repository's registered folder, its entry and its folder)
-/// gives the copy's git folders. `content` says whether git is run guarded
-/// ([`ContentGit`]). `daemon_files` are paths from the copy's top that the daemon itself
-/// writes there, left out while no tracked file has their name. The walk stops at the first
-/// difference, or at `time`'s end.
+/// the daemon recorded `baseline` of it ([`record_baseline`]), right after its checkout. `base`
+/// is the full commit id it was cut from, and `record` (the daemon's record of the copy: its
+/// repository's registered folder, its entry and its folder) gives its git folders. `content`
+/// says whether git is run guarded ([`ContentGit`]). The walk stops at the first difference,
+/// or at `time`'s end.
 ///
 /// - `HEAD`, read through the recorded git folder, must still be `base`: a commit or a reset
-///   is a change, whatever the files say.
-/// - The tree is `git ls-tree -r -l -z --full-tree <base>`, run with `GIT_DIR`, `GIT_COMMON_DIR`
-///   and `GIT_WORK_TREE` from the record. A gitlink in it is [`ReviewChange::NotChecked`].
-/// - Each file of the folder, its name as raw bytes, links never followed, is hashed as git
-///   hashes a blob (SHA-1 or SHA-256, as the commit's id is long), with its mode (the
-///   owner's execute bit) or, for a link, its target. The copy's own `.git` at its top is
-///   left out while it is the file naming the recorded entry; any other `.git` is a path like
-///   any other. Anything that is not a file, a link or a folder is a change, never opened.
-///   An empty folder is nothing, as git sees it. A file of another size than its blob is a
-///   change with nothing read; a folder no tracked path is in is only searched for a file.
+///   is a change, whatever the files say. That is all git is asked.
+/// - The copy is then compared, file by file, with `baseline`: no git looks at the work tree,
+///   and what git's checkout wrote (line endings, a smudge filter) is what was recorded. Each
+///   file of the folder, its name as raw bytes, links never followed, is hashed with its mode
+///   (the owner's execute bit) or, for a link, its target. The copy's own `.git` at its top is
+///   left out while it is a file; any other `.git` is a path like any other. Anything that is
+///   not a file, a link or a folder is a change, never opened. An empty folder is nothing.
+///   A file of another size than recorded is a change with nothing read; a folder no
+///   recorded path is in is only searched for a file.
 /// - The walk is iterative and bounded: at most [`MAX_DEPTH`] folders deep (one descriptor
 ///   open per level), checking `time`'s end and a flag set when this future is dropped at
-///   every entry and every chunk it hashes. Past any of them it is
-///   [`ReviewChange::NotChecked`].
+///   every entry and every chunk it hashes. Past any of them, out of descriptors, or with a
+///   baseline that does not read, it is [`ReviewChange::NotChecked`].
 ///
 /// # Errors
 ///
@@ -72,7 +90,7 @@ pub async fn review_changes(
     record: &CopyRecord,
     base: &str,
     (folder, time): (Arc<OwnedFd>, Duration),
-    daemon_files: &[&str],
+    baseline: &[u8],
 ) -> Result<ReviewChange, GitError> {
     if !is_commit_id(base) {
         return Err(GitError::UnsafeArgument);
@@ -111,32 +129,15 @@ pub async fn review_changes(
     if !head.status.success() || head.stdout_text() != base {
         return Ok(ReviewChange::Changed);
     }
-    let listed = run(
-        git(&["ls-tree", "-r", "-l", "-z", "--full-tree", base]),
-        local_timeout(),
-        None,
-        TREE_LISTING_MAX,
-    )
-    .await?;
-    listed.ok()?;
-    if listed.stdout.len() as u64 >= TREE_LISTING_MAX {
-        return Ok(ReviewChange::NotChecked);
-    }
-    let Some(tree) = tree_of(&listed.stdout) else {
+    let Some(tree) = tree_of(baseline) else {
         return Ok(ReviewChange::NotChecked);
     };
-    let exempt: Vec<Vec<u8>> = daemon_files
-        .iter()
-        .map(|file| file.as_bytes().to_vec())
-        .filter(|file| !tree.contains_key(file))
-        .collect();
-    let long = base.len() == 64;
     // A future dropped (the caller's time is up) stops the walk too: its thread checks the
     // flag as it goes.
     let cancel = Arc::new(AtomicBool::new(false));
     let _stop_on_drop = CancelOnDrop(Arc::clone(&cancel));
     tokio::task::spawn_blocking(move || {
-        Walk::new(&tree, &exempt, long, (deadline, &cancel)).compare(folder.as_fd())
+        Walk::new(&tree, &[], true, (deadline, &cancel)).compare(folder.as_fd())
     })
     .await
     .map_err(|_| GitError::Failed { status: None })
@@ -341,6 +342,92 @@ impl<'a> Walk<'a> {
             }
         }
         Seen::Same
+    }
+
+    /// Every file from `root` down, listed as [`record_baseline`] keeps it; `None` when it
+    /// cannot be listed whole.
+    fn record(&self, root: BorrowedFd<'_>) -> Option<Vec<u8>> {
+        let top = reopen(root).ok()?;
+        let names = self.names_in(top.as_fd()).ok()?;
+        let mut stack = vec![Level {
+            dir: top,
+            prefix: Vec::new(),
+            names,
+            at: 0,
+        }];
+        let mut listing = Vec::new();
+        while let Some(level) = stack.last_mut() {
+            if self.stopped() || listing.len() > BASELINE_MAX {
+                return None;
+            }
+            let Some(name) = level.names.get(level.at).cloned() else {
+                stack.pop();
+                continue;
+            };
+            level.at += 1;
+            let depth = stack.len();
+            let level = stack.last()?;
+            let stat = rustix::fs::statat(
+                &level.dir,
+                OsStr::from_bytes(&name),
+                AtFlags::SYMLINK_NOFOLLOW,
+            )
+            .ok()?;
+            let kind = FileType::from_raw_mode(stat.st_mode);
+            if level.prefix.is_empty() && name == b".git" {
+                if kind == FileType::RegularFile {
+                    continue;
+                }
+                return None;
+            }
+            let mut path = level.prefix.clone();
+            path.extend_from_slice(&name);
+            let (mode, id, size): (&[u8], Vec<u8>, u64) = match kind {
+                FileType::Directory => {
+                    if depth >= MAX_DEPTH {
+                        return None;
+                    }
+                    let sub = open_folder_at(level.dir.as_fd(), &name).ok()?;
+                    let names = self.names_in(sub.as_fd()).ok()?;
+                    path.push(b'/');
+                    stack.push(Level {
+                        dir: sub,
+                        prefix: path,
+                        names,
+                        at: 0,
+                    });
+                    continue;
+                }
+                FileType::Symlink => {
+                    let target =
+                        rustix::fs::readlinkat(&level.dir, OsStr::from_bytes(&name), Vec::new())
+                            .ok()?;
+                    let target = target.as_bytes();
+                    (b"120000", blob_id(self.long, target), target.len() as u64)
+                }
+                FileType::RegularFile => {
+                    let size = u64::try_from(stat.st_size).ok()?;
+                    let mode: &[u8] = if stat.st_mode & 0o100 != 0 {
+                        b"100755"
+                    } else {
+                        b"100644"
+                    };
+                    (
+                        mode,
+                        file_blob_id(self, level.dir.as_fd(), &name, size).ok()??,
+                        size,
+                    )
+                }
+                _ => return None,
+            };
+            listing.extend_from_slice(mode);
+            listing.extend_from_slice(b" blob ");
+            listing.extend_from_slice(&id);
+            listing.extend_from_slice(format!(" {size}\t").as_bytes());
+            listing.extend_from_slice(&path);
+            listing.push(0);
+        }
+        Some(listing)
     }
 
     /// Whether the folder `dir`, `depth` levels down, holds anything but folders, at any
@@ -821,6 +908,43 @@ mod tests {
         }
         wide_child(tmp.path(), "48");
         wide_child(tmp.path(), "tight");
+    }
+
+    #[test]
+    fn a_recorded_folder_is_unchanged_until_it_changes() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+        std::fs::write(tmp.path().join(".git"), b"gitdir: elsewhere\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(tmp.path().join("src/empty")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(tmp.path().join("src/app.txt"), b"one\r\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::os::unix::fs::symlink("src/app.txt", tmp.path().join("link"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let open = || {
+            rustix::fs::open(
+                tmp.path(),
+                OFlags::RDONLY | OFlags::DIRECTORY,
+                Mode::empty(),
+            )
+            .unwrap_or_else(|e| panic!("the folder: {e}"))
+        };
+        let later = Instant::now() + Duration::from_secs(60);
+        let none = AtomicBool::new(false);
+        let empty = HashMap::new();
+        let baseline = Walk::new(&empty, &[], true, (later, &none))
+            .record(open().as_fd())
+            .unwrap_or_else(|| panic!("recorded"));
+        let compared = || {
+            let tree = tree_of(&baseline).unwrap_or_default();
+            Walk::new(&tree, &[], true, (later, &none)).compare(open().as_fd())
+        };
+        assert_eq!(compared(), ReviewChange::Unchanged);
+        std::fs::write(tmp.path().join("src/app.txt"), b"one\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(compared(), ReviewChange::Changed);
+        // Past its time, nothing is recorded.
+        assert!(Walk::new(&empty, &[], true, (Instant::now(), &none))
+            .record(open().as_fd())
+            .is_none());
     }
 
     #[test]

@@ -156,6 +156,7 @@ fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
         kept: None,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     }
 }
 

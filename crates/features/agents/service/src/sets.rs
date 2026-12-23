@@ -27,6 +27,7 @@ use crate::working_copies::{
 use helmsmith_isolation_service::sandbox::grant_folder;
 use helmsmith_kernel::git::{CopyRecord, HostGit};
 use helmsmith_kernel::paths::UnitKey;
+use helmsmith_protocol::skill_packs::{RoleName, WorkRole};
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::RepoRows;
 use helmsmith_repositories_service::RepositoryError;
@@ -438,6 +439,18 @@ impl AgentService {
                 let _ = self.remove_unit_references(&plan, &held).await;
             }
             self.take_back_set(&plan, &held, &made).await;
+        }
+        // A reviewer's or checker's copies as they are before its first turn: what its
+        // check compares with.
+        if let Ok(agent) = &created {
+            let reviews = opts
+                .role
+                .as_ref()
+                .and_then(RoleName::work_role)
+                .is_some_and(|role| matches!(role, WorkRole::Reviewer | WorkRole::Checker));
+            if reviews {
+                self.record_review_baselines(agent).await;
+            }
         }
         created
     }

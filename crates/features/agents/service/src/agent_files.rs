@@ -176,13 +176,13 @@ pub(crate) struct CopyToRead {
     /// The commit the copy's branch was cut from, as the daemon recorded it when it made the
     /// copy; `None` when it did not cut it.
     pub start_commit: Option<String>,
-    /// The hash of the local settings the daemon copied into the copy; `None` when it copied
-    /// none ([`crate::copy_settings::settings_hash`]).
-    pub settings_hash: Option<String>,
     /// The daemon's record of the copy (its repository's registered folder, its entry and its
     /// folder), from which a reviewer's check finds its git folders in either mode; `None`
     /// for a copy no row describes.
     pub record: Option<CopyRecord>,
+    /// The copy as recorded right after its checkout, for a reviewer's or checker's agent
+    /// ([`git::record_baseline`]); `None` when none was recorded.
+    pub baseline: Option<Vec<u8>>,
     pub git: bool,
     /// How the daemon's git treats the copy ([`ContentGit`]).
     pub content: ContentGit,
@@ -292,8 +292,8 @@ fn copies_to_read(
                 repo_id: row.repo_id,
                 base: Some(row.base),
                 start_commit: row.start_commit,
-                settings_hash: row.settings_hash,
                 record: Some(record),
+                baseline: row.review_baseline,
                 git: true,
                 content,
             })
@@ -1207,6 +1207,7 @@ mod tests {
             removed_at: None,
             kept: None,
             start_commit: None,
+            review_baseline: None,
             settings_hash: None,
         }
     }
@@ -1442,8 +1443,8 @@ mod tests {
             git: true,
             content: ContentGit::Trusted,
             start_commit: None,
-            settings_hash: None,
             record: None,
+            baseline: None,
         };
 
         let read = git::with_git_program(
@@ -1461,37 +1462,28 @@ mod tests {
     }
 }
 
-/// What `copy` did since the commit recorded when it was cut ([`git::review_changes`]: no git
-/// looks at its work tree), within `time`, its folder opened from the agent's by name and
-/// never through a link, its git folders found from the daemon's record of it. The
-/// daemon's own settings copy is not the reviewer's: it is left out only when the daemon
-/// recorded copying it and it is still that file
-/// ([`crate::copy_settings::settings_copy_is_intact`]); one that is not is a change. `None`
-/// when it cannot be checked: no commit or record kept, no source control, a folder not
+/// What `copy` did since the daemon recorded it right after its checkout
+/// ([`git::review_changes`]: no git looks at its work tree), within `time`, its folder opened
+/// from the agent's by name and never through a link, its git folders found from the daemon's
+/// record of it. The daemon's own settings copy was in the copy when it was recorded, so a
+/// settings file changed, linked or added since is a change like any other. `None` when it
+/// cannot be checked: no commit, record or baseline kept, no source control, a folder not
 /// there, git failing or past its time (logged by class).
 async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewChange> {
     let start = copy.start_commit.as_deref()?;
     let record = copy.record.as_ref()?;
+    let baseline = copy.baseline.as_deref()?;
     if !copy.git {
         return None;
     }
     let (from, segments) = copy.opened_as();
     let folder = open_folder(from, &segments).await.ok()?;
-    let daemon_files: &[&str] = match copy.settings_hash.as_deref() {
-        None => &[],
-        Some(recorded) => {
-            if !crate::copy_settings::settings_copy_is_intact(&folder.path, recorded).await {
-                return Some(git::ReviewChange::Changed);
-            }
-            &[crate::copy_settings::LOCAL_SETTINGS]
-        }
-    };
     let checked = git::review_changes(
         &copy.content,
         record,
         start,
         (Arc::clone(&folder.handle), time),
-        daemon_files,
+        baseline,
     );
     match tokio::time::timeout(time, checked).await {
         Ok(Ok(change)) => Some(change),
@@ -1503,6 +1495,49 @@ async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewCha
             None
         }
         Err(_) => None,
+    }
+}
+
+impl AgentService {
+    /// Records each live copy of reviewer or checker `agent`'s unit as it is now, right after
+    /// its making and before its first turn ([`git::record_baseline`]): what its check
+    /// compares with. A copy that cannot be recorded keeps none, and its check reads
+    /// unread; the store's failure is logged by its class.
+    pub(crate) async fn record_review_baselines(&self, agent: &Agent) {
+        let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
+            return;
+        };
+        let rows = match self.inner.store.live_copies(unit).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(agent_id = %agent.id, class = e.class(), "a reviewer's copies could not be read to record them");
+                return;
+            }
+        };
+        let time = git::local_timeout().min(COPY_READ_TIME);
+        for row in rows.iter().filter(|row| row.path.is_some()) {
+            self.record_review_baseline(agent, row, time).await;
+        }
+    }
+
+    /// Copy `row` of `agent`'s unit recorded and kept, as [`Self::record_review_baselines`]
+    /// says.
+    async fn record_review_baseline(&self, agent: &Agent, row: &CopyRow, time: Duration) {
+        let baseline = match open_folder(&agent.worktree_path, &[row.name.as_str()]).await {
+            Ok(folder) => git::record_baseline(Arc::clone(&folder.handle), time).await,
+            Err(_) => None,
+        };
+        if baseline.is_none() {
+            tracing::warn!(agent_id = %agent.id, "a reviewer's copy could not be recorded; its check will read unread");
+        }
+        let kept = self
+            .inner
+            .store
+            .set_review_baseline(row.id, baseline.as_deref())
+            .await;
+        if let Err(e) = kept {
+            tracing::warn!(agent_id = %agent.id, class = e.class(), "a reviewer's copy's record could not be kept");
+        }
     }
 }
 

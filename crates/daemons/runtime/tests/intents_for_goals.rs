@@ -1668,7 +1668,7 @@ mod review_mark {
     }
 
     #[tokio::test]
-    async fn a_base_holding_a_gitlink_is_unread() {
+    async fn a_base_holding_a_gitlink_is_read_as_it_was_checked_out() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;
         // A commit holding a gitlink (a nested repository's commit), never checked out.
@@ -1691,9 +1691,19 @@ mod review_mark {
             .must();
         let agent = fx.start(id).await;
         turn_over(&fx, agent.id).await;
+        // Its folder was checked out empty, and is recorded so: nothing changed yet.
         assert_eq!(
             fx.agents.copies_changed(agent.id).await.must(),
-            CopiesChanged::Unread
+            CopiesChanged::Unchanged
+        );
+        // A file in it, as a checkout of the nested repository would bring, is a change.
+        write_file(
+            &agent.worktree_path.join("shop-web/vendor/lib/lib.rs"),
+            b"// nested\n",
+        );
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
         );
     }
 
@@ -1729,14 +1739,35 @@ mod review_mark {
     }
 
     #[tokio::test]
-    #[ignore = "an untouched checkout git converts (eol=crlf, a smudge filter) reads Changed: asked in questions.md, Q11"]
     async fn a_checkout_that_converts_line_endings_is_not_a_change() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;
-        // git writes `app.txt` with CRLF in the copy: its bytes are not the blob's.
-        let (agent, _copy) =
+        // git writes `app.txt` with CRLF in the copy: its bytes are not the blob's. The
+        // helper's "nothing changed yet" is the test.
+        let (agent, copy) =
             reviewer_of(&fx, &web, &[(".gitattributes", "*.txt text eol=crlf\n")]).await;
-        let _ = agent;
+        write_file(&copy.join("app.txt"), b"two\r\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_checkout_through_a_smudge_filter_is_not_a_change() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        // The repository's own filter writes every `.txt` in capitals at checkout.
+        scratch_git(&web.path, &["config", "filter.up.smudge", "tr a-z A-Z"]);
+        scratch_git(&web.path, &["config", "filter.up.clean", "cat"]);
+        let (agent, copy) =
+            reviewer_of(&fx, &web, &[(".gitattributes", "*.txt filter=up\n")]).await;
+        assert_eq!(std::fs::read(copy.join("app.txt")).must(), b"ONE\n");
+        write_file(&copy.join("app.txt"), b"TWO\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
+        );
     }
 
     #[tokio::test]
@@ -2028,10 +2059,7 @@ mod review_mark {
     #[tokio::test]
     async fn copies_changed_says_unread_for_a_gone_copy() {
         let fx = SetFx::new().await;
-        let web = fx.repo("shop-web").await;
-        let id = intent_of(&fx, &web, IntentKind::Bug, IntentState::Complete).await;
-        let agent = fx.start(id).await;
-        turn_over(&fx, agent.id).await;
+        let (_, agent) = reviewer(&fx).await;
         assert_eq!(
             fx.agents.copies_changed(agent.id).await.must(),
             CopiesChanged::Unchanged
