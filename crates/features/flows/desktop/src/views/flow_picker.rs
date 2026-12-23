@@ -160,6 +160,8 @@ pub(crate) fn picker_rows(flows: &FlowsState) -> Vec<FlowRow> {
                 can_open: true,
                 can_delete: false,
                 can_open_pull_request: false,
+                steps: Vec::new(),
+                step_count: 0,
             })
             .collect(),
     }

@@ -730,3 +730,22 @@ async fn remove_tmp_folder(folder: &Path) {
         tracing::warn!("a flows' leftover folder could not be removed: {e}");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_listed_steps_are_the_first_ids_and_every_step_is_counted() {
+        let nodes: Vec<Value> = (1..=8).map(|n| json!({"id": format!("s{n}")})).collect();
+        let (steps, count) = listed_steps(&json!({"nodes": nodes}));
+        assert_eq!((steps.len(), steps[5].as_str(), count), (6, "s6", 8));
+        let nameless = json!({"nodes": [{"id": "a"}, {"kind": "gate"}, {"id": 7}, {"id": "b"}]});
+        assert_eq!(
+            listed_steps(&nameless),
+            (vec!["a".to_owned(), "b".to_owned()], 4)
+        );
+        assert_eq!(listed_steps(&json!({})), (Vec::new(), 0));
+    }
+}
