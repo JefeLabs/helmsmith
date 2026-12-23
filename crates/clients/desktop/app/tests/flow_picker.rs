@@ -366,3 +366,25 @@ fn with_no_flows_the_starts_are_offered(cx: &mut TestAppContext) {
         "the start chosen"
     );
 }
+
+#[gpui_kit::test]
+fn a_second_act_never_drops_the_first(cx: &mut TestAppContext) {
+    let view = on_a(cx);
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_FETCH_ID);
+    assert_eq!(view.fake.waiting(), 1, "the fetch waits");
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_DELETE_ID);
+    view.fake
+        .queue(FlowReply::refused(409, "flow_changed", "It moved."));
+    click(cx, view.window(), FLOW_SHEET_OK_ID);
+    let sentence = "This runtime's META has no remote to fetch from.";
+    view.fake
+        .answer(FlowReply::refused(409, "no_remote", sentence));
+    frame(cx, view.window());
+    assert_eq!(
+        view.texts_in(cx, FLOW_NOTICE_ID),
+        [sentence],
+        "the fetch's answer is taken"
+    );
+}

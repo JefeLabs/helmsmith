@@ -95,10 +95,18 @@ pub struct Picker {
     /// A refusal of Delete, Fetch or the pull request, in the daemon's words.
     pub(crate) notice: Option<String>,
     pub(crate) fetching: bool,
-    pub(crate) task: Option<Task<()>>,
+    /// The acts that run (Fetch, Delete, Duplicate, Import, Export, the pull request), each
+    /// kept until it ends: one never drops another.
+    pub(crate) tasks: Vec<Task<()>>,
 }
 
 impl Picker {
+    /// Keeps `task` running, beside the others still running.
+    pub(crate) fn track(&mut self, task: Task<()>) {
+        self.tasks.retain(|task| !task.is_ready());
+        self.tasks.push(task);
+    }
+
     pub(crate) fn new(cx: &mut App) -> Self {
         Self {
             open: false,
@@ -108,7 +116,7 @@ impl Picker {
             button: cx.focus_handle(),
             notice: None,
             fetching: false,
-            task: None,
+            tasks: Vec::new(),
         }
     }
 }
@@ -246,7 +254,7 @@ impl FlowPanel {
         picker.fetching = true;
         picker.more_open = false;
         picker.notice = None;
-        picker.task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.picker_mut().fetching = false;
@@ -259,7 +267,8 @@ impl FlowPanel {
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.picker_mut().track(task);
         cx.notify();
     }
 
@@ -298,7 +307,7 @@ impl FlowPanel {
             return;
         };
         self.picker_mut().notice = None;
-        self.picker_mut().task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match answer {
@@ -318,7 +327,8 @@ impl FlowPanel {
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.picker_mut().track(task);
     }
 
     /// Keeps `flow` as a draft never saved of `id`, with `layout`, and shows it.
@@ -389,13 +399,14 @@ impl FlowPanel {
                 let Some(copy) = self.flow_on_screen(&of, cx) else {
                     return;
                 };
-                self.picker_mut().task = Some(cx.spawn(async move |this, cx| {
+                let task = cx.spawn(async move |this, cx| {
                     if let Some((flow, layout)) = copy.await {
                         let _ = this.update(cx, |this, cx| {
                             this.make_draft(&id, copy_of(&id, &flow), Some(layout), cx);
                         });
                     }
-                }));
+                });
+                self.picker_mut().track(task);
             }
             SheetKind::Delete { id, .. } => self.delete(id.clone(), cx),
         }

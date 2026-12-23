@@ -254,3 +254,25 @@ fn with_no_dialogs_given_no_dialog_opens(cx: &mut TestAppContext) {
     assert!(!cx.did_prompt_for_paths(), "no open dialog");
     assert!(!cx.did_prompt_for_new_path(), "no save dialog");
 }
+
+#[gpui_kit::test]
+fn importing_the_flow_shown_shows_both(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+    let file = dir.path().join("one.json");
+    write(&file, &B());
+    let (given, _) = dialogs(Some(file), None);
+    let view = opened_with(cx, dir.path(), Some(given), vec![summary(RS, "r1")], A());
+    let (first, kind) = view.page();
+    view.fake.queue(FlowReply::Record(record(A(), "r1")));
+    import(cx, &view);
+    if let Some(ask) = view.last_ask(first) {
+        view.answer(cx, &kind, 1, ask, A(), false);
+    }
+    assert_ne!(view.page().0, first, "shown anew");
+    view.ready(cx);
+    assert!(
+        view.texts_in(cx, "flow-banner")
+            .contains(&texts::CONFLICT.to_owned()),
+        "the file's version beside the saved one"
+    );
+}

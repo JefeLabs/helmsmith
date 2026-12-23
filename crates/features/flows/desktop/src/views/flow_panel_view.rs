@@ -135,13 +135,18 @@ impl FlowPanel {
     }
 
     /// The description field follows the flow while it does not have the keyboard.
-    fn sync_description(&self, vm: &EditorVm, window: &mut Window, cx: &mut Context<Self>) {
+    /// The description field follows the flow: while it does not have the keyboard, and
+    /// whenever the flow's description moves away from what was last put in or typed in it
+    /// (Discard edits, a new version), also while it has.
+    fn sync_description(&mut self, vm: &EditorVm, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.description().clone();
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        if !focused && input.read(cx).value().as_ref() != vm.description {
+        let moved = *self.description_synced() != vm.description;
+        if (moved || !focused) && input.read(cx).value().as_ref() != vm.description {
             let text = vm.description.clone();
             input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
+        vm.description.clone_into(self.description_synced());
     }
 
     fn header(&self, vm: &EditorVm, paint: Paint, cx: &mut Context<Self>) -> impl IntoElement {

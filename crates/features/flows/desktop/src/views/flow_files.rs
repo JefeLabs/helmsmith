@@ -143,7 +143,7 @@ impl FlowPanel {
                 .await;
             let _ = this.update(cx, |this, cx| this.imported(read, cx));
         });
-        self.picker_mut().task = Some(task);
+        self.picker_mut().track(task);
         cx.notify();
     }
 
@@ -178,7 +178,12 @@ impl FlowPanel {
         tracing::debug!(lines = lines.len(), "a flow file was imported");
         self.picker_mut().notice = (!lines.is_empty()).then(|| lines.join(" "));
         if let Some(id) = first {
-            self.show_other(id, cx);
+            if self.shown_id() == Some(id.as_str()) {
+                // The flow shown has a new draft: it is shown anew, which reads the draft.
+                self.reshow(id, cx);
+            } else {
+                self.show_other(id, cx);
+            }
         }
         cx.notify();
     }
@@ -213,7 +218,7 @@ impl FlowPanel {
                 tracing::warn!("an exported flow could not be written");
             }
         });
-        self.picker_mut().task = Some(task);
+        self.picker_mut().track(task);
     }
 
     /// Open pull request of flow `id`: a public repository is asked about first.
@@ -262,7 +267,7 @@ impl FlowPanel {
                 cx.notify();
             });
         });
-        self.picker_mut().task = Some(task);
+        self.picker_mut().track(task);
         cx.notify();
     }
 

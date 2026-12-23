@@ -9,6 +9,7 @@ mod common;
 use common::flow_view::*;
 use common::flows::{list, summary, FlowCall, FlowReply};
 use common::steps::{click, drawn, frame, with_window};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use helmsmith_center_host::{HostCall, PageMessage, PageNews};
 use helmsmith_flows_desktop::views::flow_panel::{
@@ -606,4 +607,52 @@ fn a_page_that_reloads_gets_the_edits_back(cx: &mut TestAppContext) {
     view.ready(cx);
     assert_eq!(view.last_open(), (2, B()), "opened anew with the edit");
     assert_eq!(view.pages_opened().len(), 1, "on the same page");
+}
+
+#[gpui_kit::test]
+fn the_description_is_edited_in_the_header(cx: &mut TestAppContext) {
+    use helmsmith_flows_desktop::views::flow_panel::FLOW_DESCRIPTION_ID;
+    let view = on_a(cx);
+    common::steps::type_into(cx, view.window(), FLOW_DESCRIPTION_ID, "Hello");
+    let described = |cx: &mut TestAppContext| {
+        view.draft(cx, RS).and_then(|d| {
+            d.flow
+                .get("description")
+                .and_then(|v| v.as_str().map(str::to_owned))
+        })
+    };
+    assert_eq!(described(cx).as_deref(), Some("Hello"));
+    // Discard edits while the field has the keyboard: the field follows.
+    click(cx, view.window(), FLOW_DISCARD_ID);
+    with_window(cx, view.window(), |window, cx| window.input("x", cx));
+    frame(cx, view.window());
+    assert_eq!(
+        described(cx).as_deref(),
+        Some("x"),
+        "the old text is gone from the field"
+    );
+}
+
+#[gpui_kit::test]
+fn notices_go_with_the_flow_shown(cx: &mut TestAppContext) {
+    use helmsmith_flows_desktop::views::flow_picker::{
+        FLOW_DELETE_ID, FLOW_MORE_ID, FLOW_NOTICE_ID, FLOW_SHEET_OK_ID,
+    };
+    let view = on_two(cx);
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_DELETE_ID);
+    view.fake
+        .queue(FlowReply::refused(409, "flow_changed", "It moved."));
+    click(cx, view.window(), FLOW_SHEET_OK_ID);
+    assert_eq!(view.texts_in(cx, FLOW_NOTICE_ID), ["It moved."]);
+    let (id, kind) = view.page();
+    view.fake.queue(FlowReply::Record(record(A(), "r1")));
+    view.show(cx, RS);
+    if let Some(ask) = view.last_ask(id) {
+        view.answer(cx, &kind, 1, ask, version(IR, &["start"]), false);
+    }
+    assert!(
+        view.texts_in(cx, FLOW_NOTICE_ID).is_empty(),
+        "said of the flow that went"
+    );
 }

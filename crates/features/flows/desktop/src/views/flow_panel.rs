@@ -222,6 +222,9 @@ pub struct FlowPanel {
     picker: super::flow_picker::Picker,
     /// The pull request's question or answer.
     pull_request: Option<super::flow_files::PullRequest>,
+    /// The description last put in the field or typed in it: the field follows the flow when
+    /// the flow's description moves away from it, also while it has the keyboard.
+    description_synced: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -270,6 +273,7 @@ impl FlowPanel {
             changes,
             picker: super::flow_picker::Picker::new(cx),
             pull_request: None,
+            description_synced: String::new(),
             _subscriptions: subscriptions,
         };
         panel.choose(cx);
@@ -414,6 +418,13 @@ impl FlowPanel {
         self.apply(Input::Close, cx);
     }
 
+    /// Shows the flow shown anew, with a new page and a new editor, once its editor allows a
+    /// close.
+    pub(crate) fn reshow(&mut self, id: String, cx: &mut Context<Self>) {
+        self.asked = Some(id);
+        self.apply(Input::Close, cx);
+    }
+
     /// Drops flow `id` at once, without asking, and shows the next; nothing for another flow.
     pub fn close_flow(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.shown_id() != Some(id) {
@@ -446,8 +457,9 @@ impl FlowPanel {
             .shown_vm(cx)
             .is_some_and(|vm| vm.description == text || !vm.can_edit);
         if !same {
-            self.apply(Input::SetDescription(text), cx);
+            self.apply(Input::SetDescription(text.clone()), cx);
         }
+        self.description_synced = text;
     }
 
     // ------------------------------------------------------------ showing
@@ -465,6 +477,9 @@ impl FlowPanel {
             listen_to_page(kind, self.listener(number, cx), cx);
         }
         tracing::debug!(shown = number, "a flow is shown");
+        // What was said of the flow shown before goes with it.
+        self.picker.notice = None;
+        self.pull_request = None;
         self.shown = Some(Shown {
             number,
             editor: FlowEditor::new(id.clone()),
@@ -759,6 +774,10 @@ impl FlowPanel {
 
     pub(crate) fn focus(&self) -> &FocusHandle {
         &self.focus
+    }
+
+    pub(crate) fn description_synced(&mut self) -> &mut String {
+        &mut self.description_synced
     }
 
     pub(crate) fn description(&self) -> &Entity<InputState> {
