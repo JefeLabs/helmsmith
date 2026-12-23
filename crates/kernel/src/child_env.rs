@@ -560,13 +560,17 @@ fn start_time_of(pid: u32) -> Option<String> {
         let after = stat.get(stat.rfind(')')? + 1..)?;
         return after.split_whitespace().nth(19).map(str::to_owned);
     }
-    let out = std::process::Command::new("/bin/ps")
-        .args(["-o", "lstart=", "-p", &pid.to_string()])
+    let mut ps = std::process::Command::new("/bin/ps");
+    ps.args(["-o", "lstart=", "-p", &pid.to_string()])
         .env_clear()
         .env("LC_ALL", "C")
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    // Through the fence, as every program the daemon starts.
+    let out = crate::process::spawn_std(&mut ps)
+        .ok()?
+        .wait_with_output()
         .ok()?;
     let started = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     (out.status.success() && !started.is_empty()).then_some(started)
