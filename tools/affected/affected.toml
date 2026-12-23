@@ -49,6 +49,8 @@ extra-edges = [
     # The tests that start the built daemon (`daemon_bin()`).
     ["helmsmith-runtime", "helmsmith-desktop-app"],
     ["helmsmith-runtime", "helmsmith-client"],
+    # Its own tests alone use it until the runtime depends on it.
+    ["helmsmith-routines-service", "helmsmith-routines-service"],
 
     # desktop track
     ["helmsmith-desktop-app", "helmsmith-desktop-app"],
