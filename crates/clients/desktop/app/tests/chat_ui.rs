@@ -805,6 +805,17 @@ fn a_send_during_the_swap_ends_its_wait(cx: &mut TestAppContext) {
         h.live(cx, earth.id).is_none(),
         "a new turn ends the wait at once"
     );
+    // Before any task runs: the send itself ended the swap, so the old reply
+    // is drawn as its own row (a kept swap would draw it as the live reply),
+    // whichever order the scheduler then picks.
+    assert!(
+        drawn(cx, h.window, message_row_id(2)),
+        "the send ended the swap: the old reply is drawn as itself"
+    );
+    assert!(
+        !cx.read(|cx| parsed(&row, cx)),
+        "checked before the old parse landed"
+    );
 
     // The old reply's parse lands after the new turn began, before or after
     // its first text (which comes first is the test scheduler's choice, by
