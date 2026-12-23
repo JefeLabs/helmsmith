@@ -15,8 +15,9 @@ use futures::StreamExt;
 use helmsmith_agent_run::run::{self, RunParser, RunShape};
 use helmsmith_agent_run::structured::parse_cli_result;
 use helmsmith_contracts::agent::{
-    names_of, Harness, HarnessError, HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest,
-    StructuredResult, TurnPlace, TurnRequest, STDERR_TAIL,
+    names_of, CliLaunch, CliLog, CliLogRequest, CliRequest, CliSession, Harness, HarnessError,
+    HarnessEvent, ProgramBinding, ProgramRun, StructuredRequest, StructuredResult, TurnCopies,
+    TurnPacks, TurnPlace, TurnRequest, STDERR_TAIL,
 };
 use helmsmith_contracts::agent::{ContainerRun, PackMount};
 use helmsmith_contracts::isolation::container::{self, turn_args, ContainerNames};
@@ -24,7 +25,8 @@ use helmsmith_contracts::isolation::guard::{guarded, ContainerGuard};
 use helmsmith_contracts::isolation::SandboxRun;
 use helmsmith_contracts::secret::agent_env::AgentEnv;
 use helmsmith_kernel::child_env::{
-    colliding_name, container_env, set_agent_env_from, set_engine_env_with, set_sandbox_env,
+    agent_process_env, colliding_name, container_env, set_agent_env_from, set_engine_env_with,
+    set_sandbox_env,
 };
 use helmsmith_kernel::process;
 use helmsmith_protocol::agent::{is_model_name, AgentProgram, Effort, TurnMode};
@@ -219,6 +221,22 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
 /// folders, in order, right before `--append-system-prompt`, when
 /// `plugin_dir` (the program is known to take it).
 fn build_args_with(req: &TurnRequest, plugin_dir: bool) -> Vec<String> {
+    let mut args = turn_head(req.mode);
+    args.extend(line_tail(&LineTail {
+        resume: req.resume_session_id.as_deref(),
+        model: &req.model,
+        effort: req.effort,
+        copies: &req.copies,
+        packs: &req.packs,
+        plugin_dir,
+        mode: req.mode,
+        system_prompt_append: req.system_prompt_append.as_deref(),
+    }));
+    args
+}
+
+/// The head of a turn's line: `-p`, the stream's options, and the mode's permissions.
+fn turn_head(mode: TurnMode) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--output-format",
@@ -229,45 +247,86 @@ fn build_args_with(req: &TurnRequest, plugin_dir: bool) -> Vec<String> {
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
-    let permissions: &[&str] = match req.mode {
+    let permissions: &[&str] = match mode {
         TurnMode::Agent => &["--dangerously-skip-permissions"],
         TurnMode::Plan => &PLAN_LINE,
         TurnMode::Ask => &ASK_LINE,
     };
     args.extend(permissions.iter().map(|s| (*s).to_owned()));
-    if let Some(id) = &req.resume_session_id {
-        args.extend(["--resume".into(), id.clone()]);
+    args
+}
+
+/// What a turn's line and a CLI's share after their heads.
+struct LineTail<'a> {
+    resume: Option<&'a str>,
+    model: &'a Option<String>,
+    effort: Option<Effort>,
+    copies: &'a TurnCopies,
+    packs: &'a TurnPacks,
+    plugin_dir: bool,
+    mode: TurnMode,
+    system_prompt_append: Option<&'a str>,
+}
+
+/// The session, the model and the effort, the other folders and their settings file, the
+/// packs, and the appended prompt, in that order.
+fn line_tail(tail: &LineTail<'_>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(id) = tail.resume {
+        args.extend(["--resume".into(), id.to_owned()]);
     }
-    args.extend(model_and_effort(&req.model, req.effort));
-    for folder in &req.copies.add_dirs {
+    args.extend(model_and_effort(tail.model, tail.effort));
+    for folder in &tail.copies.add_dirs {
         args.extend([
             "--add-dir".to_owned(),
             folder.to_string_lossy().into_owned(),
         ]);
     }
-    match &req.copies.settings_file {
+    match &tail.copies.settings_file {
         Some(file) => {
             args.extend(["--settings".to_owned(), file.to_string_lossy().into_owned()]);
         }
         // An Ask or a Plan turn runs no hook: a pack's hooks are code, and
         // those turns promise to change nothing. With a file, the file says
         // so ([`write_turn_settings`]): the line holds one `--settings`.
-        None if req.mode != TurnMode::Agent => {
+        None if tail.mode != TurnMode::Agent => {
             args.extend(["--settings".to_owned(), HOOKS_OFF_SETTINGS.to_owned()]);
         }
         None => {}
     }
-    if plugin_dir {
-        for folder in &req.packs.plugin_dirs {
+    if tail.plugin_dir {
+        for folder in &tail.packs.plugin_dirs {
             args.extend([
                 "--plugin-dir".to_owned(),
                 folder.to_string_lossy().into_owned(),
             ]);
         }
     }
-    if let Some(s) = &req.system_prompt_append {
-        args.extend(["--append-system-prompt".into(), s.clone()]);
+    if let Some(s) = tail.system_prompt_append {
+        args.extend(["--append-system-prompt".into(), s.to_owned()]);
     }
+    args
+}
+
+/// The interactive line of an agent's CLI: a turn's without its head (no `-p`, no stream,
+/// and none of a mode's permissions: Claude Code asks, as it does for a person), so the
+/// person's settings, hooks and MCP servers are kept. `--resume` for the agent's session, or
+/// `--session-id` for a new one named up front, then what a turn has after its head.
+fn cli_line(req: &CliRequest, plugin_dir: bool) -> Vec<String> {
+    let (resume, mut args) = match &req.session {
+        CliSession::Resume(id) => (Some(id.as_str()), Vec::new()),
+        CliSession::New(id) => (None, vec!["--session-id".to_owned(), id.clone()]),
+    };
+    args.extend(line_tail(&LineTail {
+        resume,
+        model: &req.model,
+        effort: req.effort,
+        copies: &req.copies,
+        packs: &req.packs,
+        plugin_dir,
+        mode: TurnMode::Agent,
+        system_prompt_append: req.system_prompt_append.as_deref(),
+    }));
     args
 }
 
@@ -346,16 +405,75 @@ fn turn_line(req: &TurnRequest, options: TurnOptions) -> Vec<String> {
 /// empty) joined with `.claude`, else `None`. Read from the command's own
 /// variables: the command clears its environment and sets each one.
 fn config_folder_of(cmd: &Command) -> Option<PathBuf> {
+    let vars: Vec<_> = cmd.as_std().get_envs().collect();
+    config_folder_in(&vars)
+}
+
+/// [`config_folder_of`] over a list of variables: a value `None` is one unset.
+fn config_folder_in(vars: &[(&OsStr, Option<&OsStr>)]) -> Option<PathBuf> {
     let set = |name: &str| {
-        cmd.as_std()
-            .get_envs()
+        vars.iter()
             .find(|(key, _)| *key == OsStr::new(name))
-            .and_then(|(_, value)| value)
+            .and_then(|(_, value)| *value)
             .filter(|value| !value.is_empty())
     };
     set("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| set("HOME").map(|home| Path::new(home).join(".claude")))
+}
+
+impl ClaudeCodeHarness {
+    /// What a terminal runs for an agent's CLI: this harness's program with [`cli_line`]
+    /// (its packs when the program takes `--plugin-dir`), and a turn's environment made over
+    /// the terminal's (`req.snapshot`): the agent's sign-in, the binding's fixed variables.
+    /// No `-p`'s options: neither the thinking's display nor the to-do tools.
+    ///
+    /// # Errors
+    ///
+    /// None yet: the line and the environment are made, not checked.
+    pub fn cli_launch(&self, req: CliRequest) -> Result<CliLaunch, HarnessError> {
+        let plugin_dir = self
+            .turn_options(&TurnPlace::Host, TurnMode::Agent)
+            .plugin_dir;
+        let args = cli_line(&req, plugin_dir)
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let env = agent_process_env(
+            req.snapshot,
+            &req.env,
+            AgentProgram::ClaudeCode,
+            &self.rules,
+            &self.fixed_env,
+        );
+        let vars: Vec<_> = env
+            .iter()
+            .map(|(name, value)| (name.as_os_str(), Some(value.as_os_str())))
+            .collect();
+        let config_dir = config_folder_in(&vars);
+        let keep = req
+            .copies
+            .keep
+            .map(|file| file as Arc<dyn std::any::Any + Send + Sync>);
+        Ok(CliLaunch {
+            file: self.bin.clone(),
+            args,
+            env,
+            config_dir,
+            keep,
+        })
+    }
+}
+
+/// What an interactive session's log holds since a CLI's open, read without a harness: a
+/// held or missing program does not keep an import waiting. Until the log's shape is
+/// recorded, it reads nothing: no entry, the session it was given, and no usage.
+pub fn cli_log(req: &CliLogRequest) -> CliLog {
+    CliLog {
+        entries: Vec::new(),
+        ended_on: req.session.clone(),
+        usage: helmsmith_protocol::limits::TurnUsage::default(),
+    }
 }
 
 /// The reader of `req`'s turn, whose command is `cmd`: it knows the turn's
@@ -782,6 +900,14 @@ impl Harness for ClaudeCodeHarness {
             message.push_str(&format!("{STDERR_TAIL}{tail}"));
         }
         Err(HarnessError::Failed(message))
+    }
+
+    async fn cli_launch(&self, req: CliRequest) -> Result<CliLaunch, HarnessError> {
+        ClaudeCodeHarness::cli_launch(self, req)
+    }
+
+    async fn cli_log(&self, req: CliLogRequest) -> Result<CliLog, HarnessError> {
+        Ok(cli_log(&req))
     }
 }
 
@@ -1294,6 +1420,166 @@ mod tests {
         .map(|(k, v)| (OsStr::new(k), Some(OsStr::new(v))))
         .collect();
         assert_eq!(envs, want);
+    }
+
+    /// A CLI request with every field set, its values made up.
+    fn cli_request() -> CliRequest {
+        CliRequest {
+            program: AgentProgram::ClaudeCode,
+            cwd: PathBuf::from("/path/to/a"),
+            session: CliSession::Resume("s-1".into()),
+            model: Some("opus".into()),
+            effort: Some(Effort::High),
+            system_prompt_append: Some("terse".into()),
+            env: AgentEnv::default(),
+            snapshot: Vec::new(),
+            copies: TurnCopies {
+                add_dirs: vec![PathBuf::from("/path/to/b")],
+                deny: vec!["Read(./.env)".into()],
+                settings_file: Some(PathBuf::from("/path/to/s.json")),
+                links_from_set: true,
+                keep: None,
+            },
+            packs: helmsmith_contracts::agent::TurnPacks {
+                plugin_dirs: vec![PathBuf::from("/path/to/p")],
+                names: vec!["p".into()],
+                mounts: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_cli_line_is_a_turn_s_without_its_head() {
+        assert_eq!(
+            cli_line(&cli_request(), true),
+            [
+                "--resume",
+                "s-1",
+                "--model",
+                "opus",
+                "--effort",
+                "high",
+                "--add-dir",
+                "/path/to/b",
+                "--settings",
+                "/path/to/s.json",
+                "--plugin-dir",
+                "/path/to/p",
+                "--append-system-prompt",
+                "terse"
+            ]
+        );
+        // A new session is named up front.
+        let new = CliRequest {
+            session: CliSession::New("0b6c-new".into()),
+            ..cli_request()
+        };
+        assert_eq!(cli_line(&new, false)[..2], ["--session-id", "0b6c-new"]);
+    }
+
+    #[test]
+    fn a_cli_line_never_holds_a_turn_s_options() {
+        let line = cli_line(&cli_request(), true);
+        for option in [
+            "-p",
+            "--output-format",
+            "--verbose",
+            "--include-partial-messages",
+            "--dangerously-skip-permissions",
+            "--permission-mode",
+            "--permission-prompts",
+            "--tools",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "--thinking-display",
+        ] {
+            assert!(!line.iter().any(|arg| arg == option), "{option}");
+        }
+    }
+
+    #[test]
+    fn a_cli_line_leaves_out_a_model_that_is_not_a_model_name() {
+        let req = CliRequest {
+            model: Some("opus; rm -rf".into()),
+            ..cli_request()
+        };
+        let line = cli_line(&req, false);
+        assert!(!line.iter().any(|arg| arg == "--model"), "{line:?}");
+        assert!(line.iter().any(|arg| arg == "--effort"));
+    }
+
+    #[test]
+    fn a_cli_launch_has_the_turn_s_environment() {
+        let mut harness = ClaudeCodeHarness::new(PathBuf::from("/path/to/claude"));
+        harness.rules = Arc::new(
+            SignInRules::new(vec![
+                ProgramSignIn::from_rule(AgentProgram::ClaudeCode, &CLAUDE_CODE_SIGN_IN),
+                ProgramSignIn {
+                    program: AgentProgram::Agy,
+                    variables: vec!["GEMINI_API_KEY".into()],
+                    folder: None,
+                },
+            ])
+            .unwrap(),
+        );
+        harness.fixed_env = vec![("CLAUDE_FIXED".into(), "fixed".into())];
+        let assigned = CliRequest {
+            env: given(&[
+                ("CLAUDE_CONFIG_DIR", "/path/to/scratch/config"),
+                ("GEMINI_API_KEY", "other-5ecret"),
+            ]),
+            snapshot: os(&[
+                ("PATH", "/usr/bin:/bin"),
+                ("HOME", "/path/to/scratch/home"),
+                ("CLAUDE_CONFIG_DIR", "/path/to/inherited"),
+            ]),
+            ..cli_request()
+        };
+        let launch = harness.cli_launch(assigned).unwrap();
+        assert_eq!(launch.file, PathBuf::from("/path/to/claude"));
+        let env: std::collections::HashMap<_, _> = launch.env.iter().cloned().collect();
+        let val = |name: &str| env.get(&OsString::from(name)).cloned();
+        assert_eq!(
+            val("CLAUDE_CONFIG_DIR"),
+            Some("/path/to/scratch/config".into())
+        );
+        assert_eq!(val("CLAUDE_FIXED"), Some("fixed".into()));
+        assert_eq!(val("GEMINI_API_KEY"), None, "another program's sign-in");
+        assert_eq!(
+            launch.config_dir,
+            Some(PathBuf::from("/path/to/scratch/config"))
+        );
+        // With no configuration folder set, the scratch home's.
+        let home_only = CliRequest {
+            snapshot: os(&[("HOME", "/path/to/scratch/home")]),
+            ..cli_request()
+        };
+        let launch = ClaudeCodeHarness::new(PathBuf::from("claude"))
+            .cli_launch(home_only)
+            .unwrap();
+        assert_eq!(
+            launch.config_dir,
+            Some(PathBuf::from("/path/to/scratch/home/.claude"))
+        );
+        assert!(launch.args.iter().all(|arg| arg != "-p"));
+    }
+
+    #[test]
+    fn a_cli_request_s_debug_prints_no_value() {
+        let req = CliRequest {
+            cwd: PathBuf::from("/path/to/secret"),
+            system_prompt_append: Some("sk-test-0123456789".into()),
+            env: given(&[("CLAUDE_CODE_OAUTH_TOKEN", "sk-test-0123456789")]),
+            snapshot: os(&[("HOME", "/path/to/secret")]),
+            ..cli_request()
+        };
+        let launch = ClaudeCodeHarness::new(PathBuf::from("/path/to/secret"))
+            .cli_launch(req.clone())
+            .unwrap();
+        for printed in [format!("{req:?}"), format!("{launch:?}")] {
+            assert!(!printed.contains("sk-test-0123456789"), "{printed}");
+            assert!(!printed.contains("/path/to/secret"), "{printed}");
+        }
     }
 
     fn claude_rules() -> SignInRules {

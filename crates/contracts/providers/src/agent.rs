@@ -4,6 +4,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -483,6 +484,184 @@ pub struct StructuredResult {
     pub usage: Option<TurnUsage>,
 }
 
+/// Which session a CLI opens: the agent's own, resumed, or a new one under the id the
+/// daemon made for it. `Debug` prints an id's first 8 characters.
+#[derive(Clone, PartialEq, Eq)]
+pub enum CliSession {
+    Resume(String),
+    New(String),
+}
+
+impl fmt::Debug for CliSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let short = |id: &str| id.chars().take(8).collect::<String>();
+        match self {
+            Self::Resume(id) => write!(f, "Resume({})", short(id)),
+            Self::New(id) => write!(f, "New({})", short(id)),
+        }
+    }
+}
+
+/// What an agent's CLI is opened with: everything a turn's process is given, but no prompt
+/// and no mode. `Debug` prints kinds and counts, never a path, a prompt or a value.
+#[derive(Clone)]
+pub struct CliRequest {
+    pub program: AgentProgram,
+    pub cwd: PathBuf,
+    pub session: CliSession,
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub system_prompt_append: Option<String>,
+    /// As [`TurnRequest::env`].
+    pub env: AgentEnv,
+    /// The terminal's own environment, which the program's is made over.
+    pub snapshot: Vec<(OsString, OsString)>,
+    pub copies: TurnCopies,
+    pub packs: TurnPacks,
+}
+
+impl fmt::Debug for CliRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CliRequest")
+            .field("program", &self.program)
+            .field("session", &self.session)
+            .field("model", &self.model.is_some())
+            .field("effort", &self.effort)
+            .field("system_prompt_append", &self.system_prompt_append.is_some())
+            .field("env", &self.env)
+            .field("snapshot", &self.snapshot.len())
+            .field("copies", &self.copies)
+            .field("packs", &self.packs)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a terminal runs for an agent's CLI. `Debug` prints counts only.
+#[derive(Clone)]
+pub struct CliLaunch {
+    pub file: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+    /// The program's configuration folder, where its sessions' logs are.
+    pub config_dir: Option<PathBuf>,
+    /// Held until the program has been reaped (the settings file its line names).
+    pub keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+impl fmt::Debug for CliLaunch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CliLaunch")
+            .field("arguments", &self.args.len())
+            .field("variables", &self.env.len())
+            .field("config_dir", &self.config_dir.is_some())
+            .field("keep", &self.keep.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What reading a CLI's log is given: the agent's own session, where its log is, and how far
+/// an earlier import came. `Debug` prints no path.
+#[derive(Clone)]
+pub struct CliLogRequest {
+    pub program: AgentProgram,
+    pub config_dir: Option<PathBuf>,
+    pub folder: PathBuf,
+    pub session: String,
+    /// The session's log was there before the open (a resumed session).
+    pub existed: bool,
+    pub opened_at: chrono::DateTime<chrono::Utc>,
+    pub after: Option<CliProgress>,
+}
+
+impl fmt::Debug for CliLogRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CliLogRequest")
+            .field("program", &self.program)
+            .field("session", &self.session.chars().take(8).collect::<String>())
+            .field("existed", &self.existed)
+            .field("after", &self.after)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a CLI's log holds since its open, as neutral entries; the session it ended on; and
+/// the usage of every assistant message written since the open, each once.
+#[derive(Clone, Default)]
+pub struct CliLog {
+    pub entries: Vec<CliEntry>,
+    pub ended_on: String,
+    pub usage: TurnUsage,
+}
+
+impl fmt::Debug for CliLog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CliLog")
+            .field("entries", &self.entries.len())
+            .field(
+                "ended_on",
+                &self.ended_on.chars().take(8).collect::<String>(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+/// One entry of a CLI's log. `Debug` prints its kind only.
+#[derive(Clone)]
+pub struct CliEntry {
+    /// Its id in the log, unique within its session.
+    pub id: String,
+    pub session: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub kind: CliEntryKind,
+}
+
+impl fmt::Debug for CliEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CliEntry")
+            .field("kind", &self.kind.word())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What one entry of a CLI's log is.
+#[derive(Clone)]
+pub enum CliEntryKind {
+    /// What the person typed.
+    Prompt {
+        text: String,
+    },
+    /// What the program did, as a turn's stream would say it.
+    Events(Vec<HarnessEvent>),
+    Rewound,
+    Compacted,
+    Cleared,
+    Moved,
+    Cut,
+}
+
+impl CliEntryKind {
+    /// Its kind, for a log.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Prompt { .. } => "prompt",
+            Self::Events(_) => "events",
+            Self::Rewound => "rewound",
+            Self::Compacted => "compacted",
+            Self::Cleared => "cleared",
+            Self::Moved => "moved",
+            Self::Cut => "cut",
+        }
+    }
+}
+
+/// The refusal of CLI by a harness whose program has none.
+fn no_cli(program: AgentProgram) -> HarnessError {
+    HarnessError::ProgramUnavailable {
+        program,
+        sentence: helmsmith_protocol::cli::NOT_CLAUDE_CODE.to_owned(),
+    }
+}
+
 #[async_trait]
 pub trait Harness: Send + Sync {
     async fn run_turn(
@@ -495,6 +674,16 @@ pub trait Harness: Send + Sync {
         &self,
         req: StructuredRequest,
     ) -> Result<StructuredResult, HarnessError>;
+
+    /// What a terminal runs for an agent's CLI; refused by a program with none.
+    async fn cli_launch(&self, req: CliRequest) -> Result<CliLaunch, HarnessError> {
+        Err(no_cli(req.program))
+    }
+
+    /// What a CLI's log holds since its open; refused by a program with none.
+    async fn cli_log(&self, req: CliLogRequest) -> Result<CliLog, HarnessError> {
+        Err(no_cli(req.program))
+    }
 }
 
 /// The names of fixed variables, for a `Debug` that never prints a value.
