@@ -3,19 +3,28 @@
 //! program with the runtime's defaults for it, the program named as the
 //! agents pane names it while it is held or cannot run. It has no ×: the tab
 //! has its own close.
+//!
+//! Its actions sit at its right end: the Sidekick button, which opens a
+//! sidekick as the `+` menu of a terminal tab does. The room is the actions',
+//! so a later one sits beside it.
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::{h_flex, Disableable as _, Sizable as _};
 use gpui_kit::{
-    div, px, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _,
+    div, px, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::agent::Agent;
 
-use super::{Paint, CHAT_DETAIL_ID, CHAT_HEADER_ID, CHAT_RING_ID, CHAT_TITLE_ID};
+use super::{
+    Paint, CHAT_ACTIONS_ID, CHAT_DETAIL_ID, CHAT_HEADER_ID, CHAT_RING_ID, CHAT_SIDEKICK_ID,
+    CHAT_TITLE_ID, SIDEKICK,
+};
 use crate::view_models::DotStyle;
 use crate::views::status_dot::status_dot;
 use crate::workspaces::RuntimeShape;
+use helmsmith_desktop_model::center_tabs::NEW_SIDEKICK;
 
 /// The ring's size, and the status dot's inside it, in px.
 const RING: f32 = 16.;
@@ -24,13 +33,17 @@ const DOT: f32 = 8.;
 /// The header for `agent`; `detail` is its program, with why while it is
 /// held or cannot run, and defaults ([`crate::chat_vm::header_detail`]), and
 /// `dot` its status dot ([`crate::agent_rows_vm::agent_dot`]), drawn in
-/// `shape` and painted in `paint.dot`.
+/// `shape` and painted in `paint.dot`. `sidekick` is the slot a sidekick
+/// opens in, or why none does ([`super::sidekick_slot`]): the button is off
+/// then, its tooltip the reason; `on_sidekick` is its press.
 pub(super) fn header(
     agent: &Agent,
     detail: &str,
     dot: DotStyle,
     shape: RuntimeShape,
     paint: &Paint,
+    sidekick: Result<u8, &'static str>,
+    on_sidekick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     h_flex()
         .id(CHAT_HEADER_ID)
@@ -65,8 +78,27 @@ pub(super) fn header(
         .child(
             Label::new(detail.to_owned())
                 .id(CHAT_DETAIL_ID)
+                .flex_1()
                 .min_w_0()
+                .truncate()
                 .text_xs()
                 .text_color(paint.muted_foreground),
+        )
+        .child(
+            h_flex()
+                .id(CHAT_ACTIONS_ID)
+                .test_support()
+                .flex_none()
+                .gap_1()
+                .items_center()
+                .child(
+                    Button::new(CHAT_SIDEKICK_ID)
+                        .label(SIDEKICK)
+                        .ghost()
+                        .xsmall()
+                        .disabled(sidekick.is_err())
+                        .tooltip(sidekick.err().unwrap_or(NEW_SIDEKICK))
+                        .on_click(on_sidekick),
+                ),
         )
 }

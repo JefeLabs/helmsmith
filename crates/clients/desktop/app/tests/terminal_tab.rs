@@ -13,25 +13,32 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use common::intents::intent;
 use common::steps::{frame, with_window};
 use common::tab_groups::{open_tabs_shell_with, TabsShell};
 use common::terminals::{AttachAnswer, FakeTerminals};
 use common::ui::{agent, fake_connection, open_shell_options};
+use gpui_kit::base::Placement;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size, AppContext as _, Entity, Focusable as _, TestAppContext};
 use helmsmith_client::{ClientError, SentFrame, TerminalEvent};
+use helmsmith_desktop_app::app::agent_tools_vm::UNAVAILABLE;
 use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::link::LinkError;
 use helmsmith_desktop_app::app::model::{Action, CenterTab, Connection};
 use helmsmith_desktop_app::app::terminals::view::{
-    terminal_cells_id, terminal_grid_id, TerminalState, FLOW_STEP, NEW_SHELL_ID, NEW_SIDEKICK_ID,
-    NEW_TERMINAL_ID, REPLACED, SIDEKICK_GONE, SIDEKICK_NOT_READY, SIDEKICK_STARTING,
-    TERMINAL_BAR_ID, TERMINAL_PADDING,
+    terminal_cells_id, terminal_grid_id, TerminalState, AT_MOST_FOUR, FLOW_STEP, NEW_SHELL_ID,
+    NEW_SIDEKICK, NEW_SIDEKICK_ID, NEW_TERMINAL_ID, REPLACED, SIDEKICK_GONE, SIDEKICK_NOT_READY,
+    SIDEKICK_STARTING, TERMINAL_BAR_ID, TERMINAL_PADDING,
 };
 use helmsmith_desktop_app::app::terminals::{PipeError, TerminalPanel, TerminalView};
+use helmsmith_desktop_app::app::views::chat::{
+    CHAT_ACTIONS_ID, CHAT_HEADER_ID, CHAT_SIDEKICK_ID, SIDEKICK,
+};
 use helmsmith_desktop_app::ShellOptions;
-use helmsmith_protocol::agent::Agent;
-use helmsmith_protocol::ids::TerminalId;
+use helmsmith_protocol::agent::{Agent, Isolation};
+use helmsmith_protocol::ids::{FlowRunId, TerminalId};
+use helmsmith_protocol::intent::{FlowStepOrigin, Intent, IntentOrigin, IntentState, Phase};
 use helmsmith_protocol::terminal::TerminalKind;
 
 /// How long the shell waits after a change before it writes the layout.
@@ -53,9 +60,15 @@ fn options(fake: &Rc<FakeTerminals>) -> ShellOptions {
 
 impl Scene {
     fn open(cx: &mut TestAppContext) -> Scene {
-        let mercury = agent("Mercury");
+        Self::open_with(cx, agent("Mercury"), &[])
+    }
+
+    /// A shell holding `mercury` and `others`, connected, its terminal commands the fake.
+    fn open_with(cx: &mut TestAppContext, mercury: Agent, others: &[&Agent]) -> Scene {
         let fake = Rc::new(FakeTerminals::default());
-        let shell = open_tabs_shell_with(cx, options(&fake), (1200., 800.), &[&mercury], &[]);
+        let mut agents = vec![&mercury];
+        agents.extend_from_slice(others);
+        let shell = open_tabs_shell_with(cx, options(&fake), (1200., 800.), &agents, &[]);
         Scene {
             shell,
             mercury,
@@ -163,6 +176,44 @@ impl Scene {
             panic!("the shell's window: {e}");
         }
         frame(cx, self.shell.window);
+    }
+
+    /// Opens (or shows) `agent`'s chat tab.
+    fn open_chat(&self, cx: &mut TestAppContext, agent: &Agent) {
+        self.shell.dispatch(cx, Action::OpenTab(agent.id));
+    }
+
+    /// Presses the shown chat's Sidekick button.
+    fn press_sidekick(&self, cx: &mut TestAppContext) {
+        common::steps::click(cx, self.shell.window, CHAT_SIDEKICK_ID);
+    }
+
+    /// Whether the shown chat's Sidekick button is drawn disabled.
+    fn sidekick_disabled(&self, cx: &mut TestAppContext) -> bool {
+        common::steps::disabled(cx, self.shell.window, CHAT_SIDEKICK_ID)
+    }
+
+    /// The shown chat's Sidekick button's text and its tooltip, which is also its accessible
+    /// description (a managed tooltip paints no text the harness records); `None` when it is
+    /// not drawn.
+    fn sidekick_button(&self, cx: &mut TestAppContext) -> Option<(String, String)> {
+        with_window(cx, self.shell.window, |window, _| {
+            let found = window.try_find(CHAT_SIDEKICK_ID)?;
+            let text = found.label().unwrap_or_default().to_owned();
+            let tooltip = found.description().unwrap_or_default().to_owned();
+            Some((text, tooltip))
+        })
+    }
+
+    /// The shell's active tab, and the kind its tabs keep for it.
+    fn active(&self, cx: &TestAppContext) -> (Option<CenterTab>, TerminalKind) {
+        cx.read(|cx| {
+            let state = self.shell.state.read(cx);
+            let tabs = state.services().tabs.read(cx);
+            let active = tabs.active_tab();
+            let kind = active.map_or(TerminalKind::Shell, |tab| tabs.terminal_kind(tab));
+            (active, kind)
+        })
     }
 
     /// The bar's text as the last frame drew it.
@@ -927,4 +978,224 @@ fn a_restored_gone_sidekick_waits_for_enter(cx: &mut TestAppContext) {
     assert!(scene.fake.opens().is_empty(), "no session starts unasked");
     scene.press(cx, 0, "enter");
     assert_eq!(scene.fake.open_kinds(), [TerminalKind::Sidekick]);
+}
+
+#[gpui_kit::test]
+fn the_chat_s_sidekick_button_opens_a_sidekick_for_its_agent(cx: &mut TestAppContext) {
+    let venus = agent("Venus");
+    let scene = Scene::open_with(cx, agent("Mercury"), &[&venus]);
+    scene.open_chat(cx, &scene.mercury);
+    scene.open_chat(cx, &venus);
+    assert_eq!(
+        scene.sidekick_button(cx),
+        Some((SIDEKICK.to_owned(), NEW_SIDEKICK.to_owned())),
+        "the button says what the menu's entry says"
+    );
+    scene.press_sidekick(cx);
+    let venus_sidekick = CenterTab::Terminal {
+        agent: venus.id,
+        slot: 0,
+    };
+    assert_eq!(
+        scene.active(cx),
+        (Some(venus_sidekick), TerminalKind::Sidekick)
+    );
+    let opened: Vec<_> = scene.fake.opens().iter().map(|(agent, _)| *agent).collect();
+    assert_eq!(opened, [venus.id], "the shown chat's agent, not Mercury");
+    assert_eq!(scene.fake.open_kinds(), [TerminalKind::Sidekick]);
+    // A second press opens a second sidekick in the next free slot.
+    scene.open_chat(cx, &venus);
+    scene.press_sidekick(cx);
+    assert_eq!(
+        scene.active(cx).0,
+        Some(CenterTab::Terminal {
+            agent: venus.id,
+            slot: 1,
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn pressing_sidekick_puts_the_keyboard_in_the_new_terminal(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_chat(cx, &scene.mercury);
+    // The person is in the chat's box, as the `+` menu's person is in a terminal's grid.
+    let id = scene.mercury.id;
+    let chat = cx
+        .read(|cx| common::panes::chat(scene.shell.shell.read(cx).center_panel().read(cx), id, cx));
+    let chat = chat.unwrap_or_else(|| panic!("Mercury's chat is open"));
+    let typing = cx.update_window(scene.shell.window.into(), |_, window, cx| {
+        window.activate_window();
+        chat.read(cx)
+            .composer()
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    if let Err(e) = typing {
+        panic!("the shell's window: {e}");
+    }
+    frame(cx, scene.shell.window);
+    scene.press_sidekick(cx);
+    let view = scene.view(cx, 0);
+    let focused = cx.update_window(scene.shell.window.into(), |_, window, cx| {
+        view.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert_eq!(
+        focused.ok(),
+        Some(true),
+        "the sidekick's grid takes the keys"
+    );
+}
+
+#[gpui_kit::test]
+fn the_button_and_the_menu_open_the_same_sidekick(cx: &mut TestAppContext) {
+    // Slots 0 and 2 open: each way lands its sidekick in slot 1, the lowest free.
+    fn by_the_menu(scene: &Scene, cx: &mut TestAppContext) {
+        scene.shell.dispatch(cx, scene.opens(0));
+        scene.choose_new(cx, NEW_SIDEKICK_ID);
+    }
+    fn by_the_button(scene: &Scene, cx: &mut TestAppContext) {
+        scene.open_chat(cx, &scene.mercury);
+        scene.press_sidekick(cx);
+    }
+    for route in [by_the_menu, by_the_button] {
+        let scene = Scene::open(cx);
+        scene.open_terminal(cx);
+        scene.shell.dispatch(cx, scene.opens(2));
+        route(&scene, cx);
+        assert_eq!(
+            scene.active(cx),
+            (Some(scene.tab(1)), TerminalKind::Sidekick)
+        );
+        use TerminalKind::{Shell, Sidekick};
+        assert_eq!(scene.fake.open_kinds(), [Shell, Shell, Sidekick]);
+    }
+}
+
+#[gpui_kit::test]
+fn the_chat_s_sidekick_button_is_off_at_four_terminals(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    for slot in 0..4 {
+        scene.shell.dispatch(cx, scene.opens(slot));
+    }
+    scene.open_chat(cx, &scene.mercury);
+    assert!(scene.sidekick_disabled(cx));
+    assert_eq!(
+        scene.sidekick_button(cx),
+        Some((SIDEKICK.to_owned(), AT_MOST_FOUR.to_owned())),
+        "the reason the menu's + gives"
+    );
+    scene.press_sidekick(cx);
+    assert_eq!(scene.fake.opens().len(), 4, "nothing more opens");
+}
+
+#[gpui_kit::test]
+fn the_chat_s_sidekick_button_comes_back_when_a_terminal_closes(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    for slot in 0..4 {
+        scene.shell.dispatch(cx, scene.opens(slot));
+    }
+    scene.open_chat(cx, &scene.mercury);
+    assert!(scene.sidekick_disabled(cx));
+    scene.shell.dispatch(cx, Action::CloseTab(scene.tab(2)));
+    scene.open_chat(cx, &scene.mercury);
+    assert!(!scene.sidekick_disabled(cx));
+    scene.press_sidekick(cx);
+    assert_eq!(
+        scene.active(cx),
+        (Some(scene.tab(2)), TerminalKind::Sidekick)
+    );
+}
+
+#[gpui_kit::test]
+fn the_button_follows_a_terminal_closed_in_another_group(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    for slot in 0..4 {
+        scene.shell.dispatch(cx, scene.opens(slot));
+    }
+    scene.open_chat(cx, &scene.mercury);
+    scene.shell.split(cx, &scene.mercury, 0, Placement::Right);
+    assert!(scene.sidekick_disabled(cx));
+    // The chat stays shown in its own group while the terminal closes in the other.
+    scene.shell.dispatch(cx, Action::CloseTab(scene.tab(2)));
+    assert!(!scene.sidekick_disabled(cx));
+}
+
+#[gpui_kit::test]
+fn a_closed_agent_s_chat_has_no_sidekick_button(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_chat(cx, &scene.mercury);
+    assert!(scene.sidekick_button(cx).is_some());
+    scene.shell.dispatch(
+        cx,
+        Action::Event(helmsmith_protocol::event::Event {
+            seq: 2,
+            at: chrono::Utc::now(),
+            kind: helmsmith_protocol::event::EventKind::AgentClosed {
+                agent_id: scene.mercury.id,
+            },
+        }),
+    );
+    // Its tabs close with it, the chat among them: there is no button to press.
+    assert_eq!(scene.shell.text(cx), "");
+    assert_eq!(scene.sidekick_button(cx), None);
+    assert!(scene.fake.opens().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_chat_s_sidekick_button_is_off_for_an_agent_with_no_terminal(cx: &mut TestAppContext) {
+    let boxed = Agent {
+        isolation: Isolation::Container,
+        ..agent("Mercury")
+    };
+    let scene = Scene::open_with(cx, boxed, &[]);
+    scene.open_chat(cx, &scene.mercury);
+    assert!(scene.sidekick_disabled(cx));
+    assert_eq!(
+        scene.sidekick_button(cx),
+        Some((SIDEKICK.to_owned(), UNAVAILABLE.to_owned())),
+        "the reason the rail's Terminal gives"
+    );
+    scene.press_sidekick(cx);
+    assert!(scene.fake.opens().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_chat_s_sidekick_button_is_off_for_a_flow_run_s_step_agent(cx: &mut TestAppContext) {
+    let step = Intent {
+        origin: Some(IntentOrigin::FlowStep(FlowStepOrigin {
+            run_id: FlowRunId::new(),
+            node_id: "build".into(),
+        })),
+        ..intent("a-step", IntentState::Sent, Phase::Review)
+    };
+    let stepping = Agent {
+        intent_id: Some(step.id),
+        ..agent("Mercury")
+    };
+    let scene = Scene::open_with(cx, stepping, &[]);
+    scene.open_chat(cx, &scene.mercury);
+    assert!(!scene.sidekick_disabled(cx), "its intent is not known yet");
+    // The intents come later: the chat follows them with no other change.
+    scene.shell.dispatch(cx, Action::IntentsLoaded(vec![step]));
+    assert!(scene.sidekick_disabled(cx));
+    assert_eq!(
+        scene.sidekick_button(cx),
+        Some((SIDEKICK.to_owned(), FLOW_STEP.to_owned())),
+        "the reason the rail's Terminal gives"
+    );
+}
+
+#[gpui_kit::test]
+fn the_chat_header_keeps_its_actions_at_its_right_end(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_chat(cx, &scene.mercury);
+    let header = scene.shell.bounds(cx, CHAT_HEADER_ID);
+    let actions = scene.shell.bounds(cx, CHAT_ACTIONS_ID);
+    let button = scene.shell.bounds(cx, CHAT_SIDEKICK_ID);
+    assert!(
+        actions.right() <= header.right() && actions.right() > header.right() - gpui_kit::px(40.)
+    );
+    assert!(button.left() >= actions.left() && button.right() <= actions.right());
 }

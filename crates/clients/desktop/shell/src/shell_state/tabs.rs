@@ -20,7 +20,7 @@ use helmsmith_protocol::agent::{Agent, ChatMessage};
 use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::daemon::DaemonToken;
 use helmsmith_protocol::ids::AgentId;
-use helmsmith_protocol::terminal::TerminalKind;
+use helmsmith_protocol::terminal::{TerminalKind, MAX_TERMINALS_PER_AGENT};
 use helmsmith_theme::state::ThemeState;
 use raw_window_handle::HasWindowHandle;
 
@@ -160,6 +160,19 @@ impl TabsState {
             }
             (_, _) => sidekick_title(agent_title, self.sidekick_rank(tab)),
         }
+    }
+
+    /// The lowest terminal slot of agent `agent`'s with no open tab, below the most an agent
+    /// has; `None` at that most. What a new terminal opens in, by the `+` menu or the chat's
+    /// Sidekick button.
+    pub fn next_terminal_slot(&self, agent: AgentId) -> Option<u8> {
+        (0..MAX_TERMINALS_PER_AGENT)
+            .filter_map(|slot| u8::try_from(slot).ok())
+            .find(|&slot| {
+                !self
+                    .tabs_list
+                    .contains(&CenterTab::Terminal { agent, slot })
+            })
     }
 
     /// Whether one of agent `agent`'s open tabs is a sidekick.
