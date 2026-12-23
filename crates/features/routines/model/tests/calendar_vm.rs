@@ -215,6 +215,10 @@ fn a_week_s_title_and_day_headings() {
     assert_eq!(week_title(d("2027-03-29")), "Mar 29 – Apr 4, 2027");
     assert_eq!(week_title(d("2026-12-28")), "Dec 28, 2026 – Jan 3, 2027");
     assert_eq!(day_heading(d("2027-01-11")), "Mon 11");
+    use helmsmith_routines_model::calendar_vm::minute_text;
+    assert_eq!(minute_text(530), "8:50 AM");
+    assert_eq!(minute_text(0), "12:00 AM");
+    assert_eq!(minute_text(870), "2:30 PM");
 }
 
 // The week's layout.

@@ -282,6 +282,15 @@ impl CalendarModel {
         moved
     }
 
+    /// Selects `day` and its block `block` (a click); the grid follows the
+    /// day.
+    pub fn select_block(&mut self, day: NaiveDate, block: usize) -> bool {
+        let moved = self.move_day((day - self.selected).num_days());
+        let changed = moved || block != self.block;
+        self.block = block;
+        changed
+    }
+
     /// Shows `day`'s week, with `day` selected.
     pub fn open_week(&mut self, day: NaiveDate) -> bool {
         self.show(|model| {

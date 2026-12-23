@@ -182,3 +182,46 @@ pub fn midnights(first: &str, count: usize) -> Vec<DateTime<Utc>> {
         .map(|i| start + chrono::TimeDelta::days(i64::try_from(i).unwrap_or(0)))
         .collect()
 }
+
+/// The week of Monday 2027-01-11 in −05:00, with nothing in it.
+pub fn the_week() -> helmsmith_protocol::routine::ScheduleSpan {
+    super::routines::empty_span(&midnights("2027-01-11", 8))
+}
+
+/// `routine`'s due times at local times in −05:00 (`2027-01-13 09:00`).
+pub fn due_at(routine: &Routine, at: &[&str]) -> helmsmith_protocol::routine::RoutineDue {
+    helmsmith_protocol::routine::RoutineDue {
+        routine: routine.id,
+        label: routine.spec.label.clone(),
+        at: at.iter().map(|text| local(text)).collect(),
+    }
+}
+
+/// A local time in −05:00 (`2027-01-13 09:00`) as an instant.
+pub fn local(text: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(&format!("{}:00-05:00", text.replace(' ', "T")))
+        .unwrap_or_else(|e| panic!("{text}: {e}"))
+        .with_timezone(&Utc)
+}
+
+impl Calendar {
+    /// The element `id`'s place in the window, as drawn.
+    pub fn bounds(
+        &self,
+        cx: &mut TestAppContext,
+        id: impl Into<ElementId>,
+    ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+        let id = id.into();
+        with_window(cx, self.window, |window, _| window.find(id).bounds())
+    }
+
+    /// Whether `id` is drawn selected.
+    pub fn selected(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) -> bool {
+        let id = id.into();
+        with_window(cx, self.window, |window, _| {
+            window
+                .try_find(id)
+                .is_some_and(|e| e.selected() == Some(true))
+        })
+    }
+}

@@ -196,6 +196,12 @@ fn blocks_are_moved_through_in_the_day() {
     assert_eq!(model.selected_block(), 1);
     assert!(model.move_day(1));
     assert_eq!(model.selected_block(), 0);
+    assert!(model.select_block(d("2027-01-12"), 2));
+    assert_eq!(
+        (model.selected_day(), model.selected_block()),
+        (d("2027-01-12"), 2)
+    );
+    assert!(!model.select_block(d("2027-01-12"), 2));
 }
 
 #[test]

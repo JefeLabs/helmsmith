@@ -50,7 +50,7 @@ use crate::views::question::{ask, Question};
 use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
 use crate::views::routine_row::{routine_row, RowActions};
 use crate::views::routine_work::{work_part, work_rows, WorkActions, WorkWatch};
-use crate::views::routines_calendar::RoutinesCalendar;
+use crate::views::routines_calendar::{CalendarEvent, RoutinesCalendar};
 use crate::views::run_history::{history, HistoryActions};
 use crate::views::run_preview::{PreviewEvent, RunPreviewView};
 use helmsmith_agents_desktop::shell_state::agents::AgentsOf;
@@ -120,6 +120,7 @@ pub fn init(cx: &mut App) {
     ]);
     crate::views::routine_form::init(cx);
     crate::views::run_preview::init(cx);
+    crate::views::routines_calendar::init(cx);
 }
 
 /// What opened a form: New routine, or a routine's Edit.
@@ -195,8 +196,9 @@ pub struct RoutinesView {
     mode: ViewMode,
     mode_list_focus: FocusHandle,
     mode_calendar_focus: FocusHandle,
-    /// Made at the first press of Calendar, then kept.
+    /// Made at the first press of Calendar, then kept, with its events.
     calendar: Option<Entity<RoutinesCalendar>>,
+    calendar_events: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -256,6 +258,7 @@ impl RoutinesView {
             mode_list_focus: cx.focus_handle(),
             mode_calendar_focus: cx.focus_handle(),
             calendar: None,
+            calendar_events: None,
             _subscriptions: subscriptions,
         };
         view.keep_selection(cx);
@@ -290,12 +293,28 @@ impl RoutinesView {
         self.calendar.as_ref()
     }
 
+    /// A block of the calendar opened routine `id`: the list shows it
+    /// selected, its History read, and has the keyboard.
+    fn open_from_calendar(&mut self, id: RoutineId, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::debug!(routine = %id, "routine opened from the calendar");
+        self.set_mode(ViewMode::List, window, cx);
+        self.select(id, cx);
+    }
+
     /// Shows `mode`; the body focus goes with it.
     fn set_mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
         if mode == ViewMode::Calendar && self.calendar.is_none() {
             let services = self.services.clone();
             let body = self.list_focus.clone();
-            self.calendar = Some(cx.new(|cx| RoutinesCalendar::new(services, body, cx)));
+            let calendar = cx.new(|cx| RoutinesCalendar::new(services, body, cx));
+            self.calendar_events = Some(cx.subscribe_in(
+                &calendar,
+                window,
+                |this, _, event: &CalendarEvent, window, cx| match *event {
+                    CalendarEvent::OpenRoutine(id) => this.open_from_calendar(id, window, cx),
+                },
+            ));
+            self.calendar = Some(calendar);
         }
         self.mode = mode;
         tracing::debug!(?mode, "routines view mode");

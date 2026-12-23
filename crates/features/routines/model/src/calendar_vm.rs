@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Timelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Timelike, Utc};
 use helmsmith_desktop_model::times::LocalZone;
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::prompt_operation::{AUTOMATIC_AT_ONCE, AUTOMATIC_RUNS_A_DAY};
@@ -79,6 +79,15 @@ pub fn outcome_filled(outcome: RunOutcome) -> bool {
 /// A time on the calendar: `8:50 AM`.
 pub fn time_text(at: DateTime<Utc>, zone: &dyn LocalZone) -> String {
     zone.local(at).format("%-I:%M %p").to_string()
+}
+
+/// A wall-clock minute (hour × 60 + minute) as a time: `8:50 AM`.
+pub fn minute_text(minute: u16) -> String {
+    let (hour, minute) = (u32::from(minute / 60 % 24), u32::from(minute % 60));
+    NaiveTime::from_hms_opt(hour, minute, 0)
+        .unwrap_or(NaiveTime::MIN)
+        .format("%-I:%M %p")
+        .to_string()
 }
 
 /// A block's name and tooltip: `{label}, {time}{who}: {word}`, then

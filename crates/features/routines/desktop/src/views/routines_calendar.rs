@@ -9,19 +9,29 @@
 //! read; a range change reads at once, and the read out for the old range
 //! is dropped.
 //!
+//! The week is built once per answer, routines change, minute, connection
+//! and first weekday, and drawn by [`crate::views::calendar_week`].
+//!
+//! The keyboard, on the grid: Left and Right move the selected day (past the
+//! week's edge, the week moves); Up and Down move through the selected
+//! day's blocks, or an open list's rows; Enter opens a block's routine, or a
+//! band's or More's list; Escape closes an open list and does nothing else.
+//!
 //! The log holds a read's number, its days and its counts: never a label,
 //! a reason or a daemon's sentence.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use chrono::{NaiveDate, Weekday};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, TestSupportExt as _, Window,
+    div, point, px, App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyBinding, ParentElement as _, Render, Role, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::ids::RoutineId;
 use helmsmith_protocol::routine::ScheduleSpan;
@@ -32,6 +42,9 @@ use helmsmith_routines_model::calendar_vm::{
     week_title, CALENDAR_FAILED_TEXT, CALENDAR_READING_TEXT, NEXT_WEEK_LABEL, PREVIOUS_WEEK_LABEL,
     TODAY_LABEL,
 };
+use helmsmith_routines_model::calendar_vm::{
+    week_vm, BlockKind, CalendarInput, WeekVm, HOUR_HEIGHT,
+};
 use helmsmith_routines_model::list_vm::TRY_AGAIN_LABEL;
 
 use crate::link::routines::RoutineCommandsOf;
@@ -40,6 +53,7 @@ use crate::model::Connection;
 use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::views::answered;
+use crate::views::calendar_week::{body, headings, minute_px, WeekActions, WeekPaint, WeekState};
 use crate::views::routines_view::ROUTINES_VIEW;
 use helmsmith_desktop::view_models::{command_error_text, DAEMON_SILENT_TEXT};
 
@@ -56,6 +70,46 @@ pub const TODAY_ID: &str = "calendar-today";
 pub const NEXT_ID: &str = "calendar-next";
 pub const STATUS_ID: &str = "calendar-status";
 pub const TRY_AGAIN_ID: &str = "calendar-try-again";
+
+gpui_kit::actions!(
+    helmsmith_routines,
+    [
+        /// The day before the selected one.
+        CalendarLeft,
+        /// The day after the selected one.
+        CalendarRight,
+        /// The block, or the list's row, above.
+        CalendarUp,
+        /// The block, or the list's row, below.
+        CalendarDown,
+        /// Opens the selected block's routine, or its list.
+        CalendarOpen,
+        /// Closes an open list.
+        CalendarClose,
+    ]
+);
+
+/// The grid's keys.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("left", CalendarLeft, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("right", CalendarRight, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("up", CalendarUp, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("down", CalendarDown, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("enter", CalendarOpen, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("escape", CalendarClose, Some(CALENDAR_CONTEXT)),
+    ]);
+}
+
+/// What the week was built from: a new one is built when any changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WeekKey {
+    answer: u64,
+    routines: u64,
+    minute: i64,
+    connected: bool,
+    first: Weekday,
+}
 
 /// What the calendar asks of the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +137,15 @@ pub struct RoutinesCalendar {
     tick: Option<Task<()>>,
     /// The routines' changes seen.
     changes_seen: u64,
+    /// The week built last, and what it was built from.
+    week: Option<(WeekKey, Rc<WeekVm>)>,
+    week_builds: u64,
+    /// The band's or More's key whose list is open, and its selected row.
+    list_open: Option<String>,
+    list_row: usize,
+    scroll: ScrollHandle,
+    /// The week whose grid was scrolled to the now line, or to 8:00 AM.
+    scrolled_for: Option<NaiveDate>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -132,8 +195,25 @@ impl RoutinesCalendar {
             wait: None,
             tick: None,
             changes_seen,
+            week: None,
+            week_builds: 0,
+            list_open: None,
+            list_row: 0,
+            scroll: ScrollHandle::new(),
+            scrolled_for: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The band's or More's key whose list is open.
+    pub fn list_open(&self) -> Option<&str> {
+        self.list_open.as_deref()
+    }
+
+    /// How many times the week was built.
+    #[doc(hidden)]
+    pub fn week_builds(&self) -> u64 {
+        self.week_builds
     }
 
     /// The calendar's model: its range, selection and reads.
@@ -287,7 +367,9 @@ impl RoutinesCalendar {
         self.read = None;
         let answer = kept_answer(number, answer);
         let at = self.at(cx);
-        if !self.model.take_answer(number, answer, at) {
+        if self.model.take_answer(number, answer, at) {
+            self.list_open = None;
+        } else {
             tracing::debug!(number, "an older calendar read's answer is dropped");
         }
         cx.notify();
@@ -300,6 +382,7 @@ impl RoutinesCalendar {
         if !changed {
             return;
         }
+        self.list_open = None;
         self.read = None;
         cx.notify();
         self.arm(cx);
@@ -444,8 +527,24 @@ fn log_span(number: u64, span: &ScheduleSpan) {
 }
 
 impl Render for RoutinesCalendar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status(cx);
+        let week = self.week(cx);
+        if let Some(week) = &week {
+            self.scroll_first_show(week);
+        }
+        let paint = WeekPaint::of(&self.services, cx);
+        let grid = week.as_ref().map(|week| {
+            let state = WeekState {
+                selected_day: self.model.selected_day(),
+                selected_block: self.model.selected_block(),
+                list_open: self.list_open.as_deref(),
+                list_row: self.list_row,
+                greyed: !self.connected(cx),
+            };
+            body(week, &state, &paint, &self.week_actions(cx))
+        });
+        let _ = window;
         v_flex()
             .id(CALENDAR_ID)
             .test_support()
@@ -453,6 +552,7 @@ impl Render for RoutinesCalendar {
             .min_w_0()
             .h_full()
             .child(self.toolbar(cx))
+            .children(week.as_ref().map(|week| headings(week, &paint)))
             .child(
                 v_flex()
                     .id(GRID_ID)
@@ -460,10 +560,207 @@ impl Render for RoutinesCalendar {
                     .role(Role::Grid)
                     .key_context(CALENDAR_CONTEXT)
                     .track_focus(&self.body)
+                    .track_scroll(&self.scroll)
+                    .on_action(cx.listener(Self::on_left))
+                    .on_action(cx.listener(Self::on_right))
+                    .on_action(cx.listener(Self::on_up))
+                    .on_action(cx.listener(Self::on_down))
+                    .on_action(cx.listener(Self::on_open))
+                    .on_action(cx.listener(Self::on_close))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(status),
+                    .children(status)
+                    .children(grid),
             )
+    }
+}
+
+/// The week: built, kept, and moved through.
+impl RoutinesCalendar {
+    /// The week shown, built when what it is built from changed.
+    fn week(&mut self, cx: &mut Context<Self>) -> Option<Rc<WeekVm>> {
+        let Some(CalendarAnswer::Week(span)) = self.model.answer() else {
+            return None;
+        };
+        let connection = self.services.connection.read(cx);
+        let now = connection.now().to_utc();
+        let routines = self.services.routines().read(cx).model();
+        let key = WeekKey {
+            answer: self.model.answer_number(),
+            routines: routines.changes(),
+            minute: now.timestamp() / 60,
+            connected: connection.connection() == Connection::Connected,
+            first: self.model.first_weekday(),
+        };
+        if let Some((built, week)) = &self.week {
+            if *built == key {
+                return Some(week.clone());
+            }
+        }
+        let zone = connection.zone();
+        let week = Rc::new(week_vm(
+            &CalendarInput {
+                span,
+                routines: routines.routines().unwrap_or_default(),
+                now,
+                zone: &*zone,
+            },
+            self.model.shown().0,
+        ));
+        self.week_builds += 1;
+        self.week = Some((key, week.clone()));
+        Some(week)
+    }
+
+    /// At a week's first show, the grid is scrolled so the now line is in
+    /// view, else so 8:00 AM is at the top.
+    fn scroll_first_show(&mut self, week: &WeekVm) {
+        let first = self.model.shown().0;
+        if self.scrolled_for == Some(first) {
+            return;
+        }
+        self.scrolled_for = Some(first);
+        let y = match week.now {
+            Some(now) => (minute_px(now.minute) - 2. * HOUR_HEIGHT).max(0.),
+            None => 8. * HOUR_HEIGHT,
+        };
+        self.scroll.set_offset(point(px(0.), px(-y)));
+    }
+
+    /// Scrolls the grid so the selected block is in view.
+    fn scroll_to_selected(&self) {
+        let Some(block) = self.selected_block_vm() else {
+            return;
+        };
+        let (top, bottom) = (minute_px(block.top), minute_px(block.end));
+        let shown = -f32::from(self.scroll.offset().y);
+        let height = f32::from(self.scroll.bounds().size.height);
+        if top < shown {
+            self.scroll.set_offset(point(px(0.), px(-top)));
+        } else if height > 0. && bottom > shown + height {
+            self.scroll
+                .set_offset(point(px(0.), px(-(bottom - height).max(0.))));
+        }
+    }
+
+    fn selected_day_vm(&self) -> Option<&helmsmith_routines_model::calendar_vm::DayVm> {
+        let day = self.model.selected_day();
+        self.week.as_ref()?.1.days.iter().find(|vm| vm.date == day)
+    }
+
+    fn selected_block_vm(&self) -> Option<&helmsmith_routines_model::calendar_vm::BlockVm> {
+        self.selected_day_vm()?
+            .blocks
+            .get(self.model.selected_block())
+    }
+
+    fn week_actions(&self, cx: &mut Context<Self>) -> WeekActions {
+        let weak = cx.entity().downgrade();
+        let rows = weak.clone();
+        WeekActions {
+            block: Rc::new(move |day, index, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.body.focus(window, cx);
+                    let shown = this.model.shown();
+                    let changed = this.model.select_block(day, index);
+                    this.changed_range(this.model.shown() != shown, cx);
+                    if changed {
+                        this.list_open = None;
+                    }
+                    this.open_selected(cx);
+                });
+            }),
+            row: Rc::new(move |index, window, cx| {
+                let _ = rows.update(cx, |this, cx| {
+                    this.body.focus(window, cx);
+                    this.list_row = index;
+                    this.open_selected(cx);
+                });
+            }),
+        }
+    }
+
+    /// Enter: a list's row or a single block opens its routine; a band or
+    /// a More opens its list, or closes it when it is open.
+    fn open_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(block) = self.selected_block_vm().cloned() else {
+            return;
+        };
+        if self.list_open.as_deref() == Some(block.key.as_str()) {
+            if let Some(item) = block.opens.get(self.list_row) {
+                let routine = item.routine;
+                self.list_open = None;
+                cx.emit(CalendarEvent::OpenRoutine(routine));
+            }
+            cx.notify();
+            return;
+        }
+        match (block.kind, block.routine) {
+            (BlockKind::One(_), Some(routine)) => cx.emit(CalendarEvent::OpenRoutine(routine)),
+            _ => {
+                self.list_open = Some(block.key);
+                self.list_row = 0;
+            }
+        }
+        cx.notify();
+    }
+
+    fn move_day(&mut self, by: i64, cx: &mut Context<Self>) {
+        let shown = self.model.shown();
+        if self.model.move_day(by) {
+            self.list_open = None;
+            self.changed_range(self.model.shown() != shown, cx);
+            cx.notify();
+        }
+    }
+
+    fn move_down(&mut self, down: bool, cx: &mut Context<Self>) {
+        if let Some(open) = self.list_open.clone() {
+            let rows = self
+                .selected_day_vm()
+                .and_then(|day| day.blocks.iter().find(|block| block.key == open))
+                .map_or(0, |block| block.opens.len());
+            self.list_row = if down {
+                (self.list_row + 1).min(rows.saturating_sub(1))
+            } else {
+                self.list_row.saturating_sub(1)
+            };
+            cx.notify();
+            return;
+        }
+        let blocks = self.selected_day_vm().map_or(0, |day| day.blocks.len());
+        if self.model.move_block(down, blocks) {
+            self.scroll_to_selected();
+            cx.notify();
+        }
+    }
+
+    fn on_left(&mut self, _: &CalendarLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_day(-1, cx);
+    }
+
+    fn on_right(&mut self, _: &CalendarRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_day(1, cx);
+    }
+
+    fn on_up(&mut self, _: &CalendarUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_down(false, cx);
+    }
+
+    fn on_down(&mut self, _: &CalendarDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_down(true, cx);
+    }
+
+    fn on_open(&mut self, _: &CalendarOpen, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_selected(cx);
+    }
+
+    /// Escape closes an open list, and the band stays selected; with none
+    /// open it does nothing: the view is left only by the shell's ways.
+    fn on_close(&mut self, _: &CalendarClose, _: &mut Window, cx: &mut Context<Self>) {
+        if self.list_open.take().is_some() {
+            cx.notify();
+        }
     }
 }
