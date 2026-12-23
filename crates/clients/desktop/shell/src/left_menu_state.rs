@@ -1,6 +1,6 @@
 //! The left menu's state, with no window: the person's choice (open or
-//! icons only, whether they hid it, and which of its tabs shows: the agents
-//! or the configurations), and a full view's own hiding of the menu,
+//! icons only, whether they hid it, and which list it shows: the agents or
+//! the Workspace's configurations), and a full view's own hiding of the menu,
 //! which is never kept. Each of the person's acts says whether their choice
 //! changed, so only a change is written for the Workspace.
 
@@ -8,9 +8,10 @@ use helmsmith_protocol::agent::AgentState;
 
 use crate::view_models::LeftPaneMode;
 
-/// The left menu's two tabs under the Workspace card.
+/// The left menu's two lists under the Workspace card, which its header's
+/// Configs toggle swaps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum MenuTab {
+pub enum MenuList {
     /// The agents list and New agent.
     #[default]
     Agents,
@@ -18,56 +19,83 @@ pub enum MenuTab {
     Configs,
 }
 
-impl MenuTab {
+impl MenuList {
     /// The kept spelling.
     pub fn as_str(self) -> &'static str {
         match self {
-            MenuTab::Agents => "agents",
-            MenuTab::Configs => "configs",
+            MenuList::Agents => "agents",
+            MenuList::Configs => "configs",
         }
     }
 
-    /// Reads [`MenuTab::as_str`]'s spelling; `None` for anything else.
+    /// Reads [`MenuList::as_str`]'s spelling; `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         match text {
-            "agents" => Some(MenuTab::Agents),
-            "configs" => Some(MenuTab::Configs),
+            "agents" => Some(MenuList::Agents),
+            "configs" => Some(MenuList::Configs),
             _ => None,
         }
     }
 
-    /// The tab's words.
+    /// The list's title.
     pub fn label(self) -> &'static str {
         match self {
-            MenuTab::Agents => "Agents",
-            MenuTab::Configs => "Configs",
+            MenuList::Agents => "Agents",
+            MenuList::Configs => "Configs",
         }
     }
 
-    /// The other tab.
+    /// The other list.
     pub fn other(self) -> Self {
         match self {
-            MenuTab::Agents => MenuTab::Configs,
-            MenuTab::Configs => MenuTab::Agents,
+            MenuList::Agents => MenuList::Configs,
+            MenuList::Configs => MenuList::Agents,
         }
     }
 }
 
-/// How many agents wait on the person: those done with their turn (waiting
-/// for the next message) or waiting for input.
+/// The order of the Configs list, by full view id: the registered views
+/// are shown in this order, and any other after them as registered.
+pub const CONFIGS_ORDER: [&str; 10] = [
+    "repositories",
+    "runtimes",
+    "integrations",
+    "skills",
+    "flows",
+    "routines",
+    "alerts",
+    "views",
+    "boards",
+    "settings",
+];
+
+/// `items` in [`CONFIGS_ORDER`] by `id`; those it does not name keep their
+/// order after the others.
+pub fn in_configs_order<T>(mut items: Vec<T>, id: impl Fn(&T) -> &str) -> Vec<T> {
+    items.sort_by_key(|item| {
+        let id = id(item);
+        CONFIGS_ORDER
+            .iter()
+            .position(|known| *known == id)
+            .unwrap_or(CONFIGS_ORDER.len())
+    });
+    items
+}
+
+/// How many agents wait on the person: those waiting for input.
 pub fn waiting_on_you(states: impl IntoIterator<Item = AgentState>) -> usize {
     states
         .into_iter()
-        .filter(|state| matches!(state, AgentState::Done | AgentState::Waiting))
+        .filter(|state| *state == AgentState::Waiting)
         .count()
 }
 
-/// The Agents tab's accessible name: its words, then how many agents wait
+/// The Agents title's accessible name: its words, then how many agents wait
 /// on the person when any do.
-pub fn agents_tab_label(waiting: usize) -> String {
+pub fn agents_title_label(waiting: usize) -> String {
     match waiting {
-        0 => MenuTab::Agents.label().to_owned(),
-        n => format!("{}, {n} waiting on you", MenuTab::Agents.label()),
+        0 => MenuList::Agents.label().to_owned(),
+        n => format!("{}, {n} waiting on you", MenuList::Agents.label()),
     }
 }
 
@@ -84,23 +112,23 @@ pub struct LeftMenu {
     mode: LeftPaneMode,
     hidden: bool,
     hidden_by_view: bool,
-    tab: MenuTab,
+    list: MenuList,
 }
 
 impl LeftMenu {
-    /// The person's choice: `mode`, and hidden or not, on the Agents tab.
+    /// The person's choice: `mode`, and hidden or not, showing the agents.
     pub fn new(mode: LeftPaneMode, hidden: bool) -> Self {
         Self {
             mode,
             hidden,
             hidden_by_view: false,
-            tab: MenuTab::Agents,
+            list: MenuList::Agents,
         }
     }
 
-    /// This menu on `tab`.
-    pub fn with_tab(self, tab: MenuTab) -> Self {
-        Self { tab, ..self }
+    /// This menu showing `list`.
+    pub fn with_list(self, list: MenuList) -> Self {
+        Self { list, ..self }
     }
 
     /// Open or icons only, as the person chose.
@@ -118,9 +146,9 @@ impl LeftMenu {
         self.hidden || self.hidden_by_view
     }
 
-    /// The tab that shows under the Workspace card.
-    pub fn tab(&self) -> MenuTab {
-        self.tab
+    /// The list that shows under the Workspace card.
+    pub fn list(&self) -> MenuList {
+        self.list
     }
 
     /// The edge button: open, then icons only, then hidden; from hidden,
@@ -176,12 +204,9 @@ impl LeftMenu {
         self.hidden_by_view = hides;
     }
 
-    /// Shows `tab`.
-    pub fn set_tab(&mut self, tab: MenuTab) -> Kept {
-        if self.tab == tab {
-            return Kept::Unchanged;
-        }
-        self.tab = tab;
+    /// The Configs toggle: the other list.
+    pub fn toggle_list(&mut self) -> Kept {
+        self.list = self.list.other();
         Kept::Changed
     }
 
@@ -291,30 +316,58 @@ mod tests {
     }
 
     #[test]
-    fn the_agents_tab_shows_first_and_a_change_is_kept() {
+    fn the_agents_show_first_and_the_toggle_swaps_the_list() {
         let mut menu = open();
-        assert_eq!(menu.tab(), MenuTab::Agents);
-        assert_eq!(menu.set_tab(MenuTab::Configs), Kept::Changed);
-        assert_eq!(menu.tab(), MenuTab::Configs);
-        assert_eq!(menu.set_tab(MenuTab::Configs), Kept::Unchanged);
-        assert_eq!(MenuTab::parse("configs"), Some(MenuTab::Configs));
+        assert_eq!(menu.list(), MenuList::Agents);
+        assert_eq!(menu.toggle_list(), Kept::Changed);
+        assert_eq!(menu.list(), MenuList::Configs);
+        assert_eq!(menu.toggle_list(), Kept::Changed);
+        assert_eq!(menu.list(), MenuList::Agents);
+        assert_eq!(MenuList::parse("configs"), Some(MenuList::Configs));
         assert_eq!(
-            MenuTab::parse(MenuTab::Agents.as_str()),
-            Some(MenuTab::Agents)
+            MenuList::parse(MenuList::Agents.as_str()),
+            Some(MenuList::Agents)
         );
-        assert_eq!(MenuTab::parse("views"), None);
-        assert_eq!(open().with_tab(MenuTab::Configs).tab(), MenuTab::Configs);
+        assert_eq!(MenuList::parse("views"), None);
+        assert_eq!(
+            open().with_list(MenuList::Configs).list(),
+            MenuList::Configs
+        );
     }
 
     #[test]
-    fn agents_done_or_waiting_wait_on_you() {
+    fn only_agents_waiting_for_input_wait_on_you() {
         use helmsmith_protocol::agent::AgentState::*;
         assert_eq!(
-            waiting_on_you([Idle, Working, Quiet, Dead, Stopped, Blocked]),
+            waiting_on_you([Idle, Working, Quiet, Done, Dead, Stopped, Blocked]),
             0
         );
-        assert_eq!(waiting_on_you([Done, Working, Waiting, Done]), 3);
-        assert_eq!(agents_tab_label(0), "Agents");
-        assert_eq!(agents_tab_label(2), "Agents, 2 waiting on you");
+        assert_eq!(waiting_on_you([Waiting, Working, Done, Waiting]), 2);
+        assert_eq!(agents_title_label(0), "Agents");
+        assert_eq!(agents_title_label(2), "Agents, 2 waiting on you");
+    }
+
+    #[test]
+    fn the_configs_list_follows_one_order() {
+        assert_eq!(
+            CONFIGS_ORDER,
+            [
+                "repositories",
+                "runtimes",
+                "integrations",
+                "skills",
+                "flows",
+                "routines",
+                "alerts",
+                "views",
+                "boards",
+                "settings"
+            ]
+        );
+        let registered = vec!["routines", "lists", "flows", "skills", "boards"];
+        assert_eq!(
+            in_configs_order(registered, |id| id),
+            ["skills", "flows", "routines", "boards", "lists"]
+        );
     }
 }

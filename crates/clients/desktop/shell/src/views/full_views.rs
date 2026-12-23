@@ -188,7 +188,7 @@ fn compact_button(
 
 /// A mark: a pill with its count, or a dot with none; over the corner when
 /// `over`, else in line.
-fn mark_element(id: &'static str, mark: &ViewMark, color: Hsla, over: bool) -> AnyElement {
+pub fn mark_element(id: &'static str, mark: &ViewMark, color: Hsla, over: bool) -> AnyElement {
     let base = div()
         .id(full_view_mark_id(id))
         .test_support()

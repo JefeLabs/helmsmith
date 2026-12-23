@@ -41,7 +41,7 @@ use helmsmith_desktop_app::app::views::banner::{
     BANNER_ID, BANNER_NOT_NOW_ID, BANNER_RESTART_ID, BANNER_RETRY_ID,
 };
 use helmsmith_desktop_app::app::views::center::CENTER_PANEL_ID;
-use helmsmith_desktop_app::app::views::left_menu::LEFT_MENU_TAB_CONFIGS_ID;
+use helmsmith_desktop_app::app::views::left_menu::LEFT_MENU_CONFIGS_TOGGLE_ID;
 use helmsmith_desktop_app::app::views::rail::{RailEntry, RAIL_ID};
 use helmsmith_desktop_app::app::workspaces::{RuntimeId, WorkspaceId, WORKSPACES_FILE};
 use helmsmith_desktop_app::{ShellOptions, FEATURES};
@@ -1136,8 +1136,8 @@ fn open_root(
         panic!("the root's window has no Kit root");
     };
     frame(cx, window);
-    // Under the Workspace card the full views are on the Configs tab.
-    click(cx, window, LEFT_MENU_TAB_CONFIGS_ID);
+    // Under the Workspace card the full views are the Configs list.
+    click(cx, window, LEFT_MENU_CONFIGS_TOGGLE_ID);
     (window, root)
 }
 
@@ -1625,7 +1625,7 @@ fn switching_the_runtime_ends_the_view_and_its_page(cx: &mut TestAppContext) {
         panic!("the root's window has no Kit root");
     };
     frame(cx, window);
-    click(cx, window, LEFT_MENU_TAB_CONFIGS_ID);
+    click(cx, window, LEFT_MENU_CONFIGS_TOGGLE_ID);
     click(cx, window, button(PAGED));
     assert_eq!(root_view(cx, &root), Some(PAGED));
     let opened: Vec<_> = host

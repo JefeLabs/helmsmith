@@ -36,7 +36,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::left_menu_state::MenuTab;
+use crate::left_menu_state::MenuList;
 use crate::view_models::{LeftPaneMode, SettingsSection};
 use crate::views::rail::RailEntry;
 use crate::workspaces::{RuntimeId, WorkspaceId};
@@ -100,8 +100,8 @@ pub struct AppState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_order: Option<Vec<AgentId>>,
     /// The left menu as the person left it in this Workspace: open or icons
-    /// only, hidden or not, and its tab. `None`: never changed here, so the
-    /// layout file's mode, shown, on the Agents tab.
+    /// only, hidden or not, and its list. `None`: never changed here, so the
+    /// layout file's mode, shown, with the agents.
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "left_menu_value"
@@ -114,12 +114,12 @@ pub struct AppState {
 }
 
 /// The left menu a Workspace keeps (`left_menu` in the file):
-/// `{"mode": "expanded" | "compact", "hidden": bool, "tab": "agents" | "configs"}`.
+/// `{"mode": "expanded" | "compact", "hidden": bool, "list": "agents" | "configs"}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedLeftMenu {
     pub mode: LeftPaneMode,
     pub hidden: bool,
-    pub tab: MenuTab,
+    pub list: MenuList,
 }
 
 impl SavedLeftMenu {
@@ -128,13 +128,13 @@ impl SavedLeftMenu {
         serde_json::json!({
             "mode": self.mode.as_str(),
             "hidden": self.hidden,
-            "tab": self.tab.as_str(),
+            "list": self.list.as_str(),
         })
     }
 
     /// Reads the file's value: an object with a mode this version knows;
-    /// `hidden` is false when absent or not a boolean, and `tab` the Agents
-    /// tab when absent or not one this version knows.
+    /// `hidden` is false when absent or not a boolean, and `list` the agents
+    /// when absent or not one this version knows.
     fn read(value: &Value) -> Option<Self> {
         let mode = value.get("mode")?.as_str().and_then(LeftPaneMode::parse)?;
         Some(Self {
@@ -143,10 +143,10 @@ impl SavedLeftMenu {
                 .get("hidden")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            tab: value
-                .get("tab")
+            list: value
+                .get("list")
                 .and_then(Value::as_str)
-                .and_then(MenuTab::parse)
+                .and_then(MenuList::parse)
                 .unwrap_or_default(),
         })
     }

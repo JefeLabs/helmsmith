@@ -68,8 +68,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyElement, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent,
     Empty, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem,
-    MouseButton, OsAction, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
+    MouseButton, OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
+    TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::{CenterTabHost, TabId};
 use helmsmith_protocol::terminal::{TerminalKind, MAX_TERMINALS_PER_AGENT};
@@ -88,7 +88,7 @@ use crate::layout_store::{
     SavedWindow, DEFAULT_RIGHT_DOCK_SIZE, LAYOUT_FILE_NAME, LAYOUT_VERSION, MIN_BOTTOM_PANE_HEIGHT,
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
-use crate::left_menu_state::{waiting_on_you, MenuTab};
+use crate::left_menu_state::in_configs_order;
 use crate::link::{DaemonLink, LinkConfig};
 use crate::model::{Action, CenterTab, ShellModel};
 use crate::notifier::Notifier;
@@ -98,11 +98,11 @@ use crate::registry::{
     Registry, ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
 };
 use crate::settings::AppSettingsStore;
-use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, RightView,
     ShellDispatcher, ShellServices, ShellState, SkillPacksChosen, SkillPacksElsewhere, TabsEvent,
 };
+use crate::shell_state::{Given, LeftMenuConfigs};
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
 use crate::update::{NoUpdater, Updater};
@@ -113,9 +113,7 @@ use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::full_view_frame::{FrameParts, FullViewFrame};
 pub use crate::views::full_view_frame::{NextItem, PreviousItem};
 use crate::views::full_views::{full_view_buttons, FullViewButton, OnFullView};
-use crate::views::left_menu::{
-    left_menu_foot, left_menu_handle, left_menu_tabs, ChooseTab, MenuAction,
-};
+use crate::views::left_menu::{left_menu_foot, left_menu_handle, MenuAction};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -130,10 +128,6 @@ gpui_kit::actions!(
         ToggleAgentsPane,
         /// Hide the left menu, or show it again as it was.
         ToggleLeftMenu,
-        /// Show the left menu's Agents tab.
-        ShowAgentsTab,
-        /// Show the left menu's Configs tab: the full views.
-        ShowConfigsTab,
         /// Show the Settings view in the right dock (opening the dock, or
         /// switching it from the pane it shows), or close the dock when
         /// Settings is on screen.
@@ -272,11 +266,6 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-\\"
     };
-    let [agents_tab_key, configs_tab_key] = if cfg!(target_os = "macos") {
-        ["cmd-1", "cmd-2"]
-    } else {
-        ["ctrl-1", "ctrl-2"]
-    };
     let close_tab_key = if cfg!(target_os = "macos") {
         "cmd-w"
     } else {
@@ -297,8 +286,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(quit_key, Quit, None),
         KeyBinding::new(toggle_agents_key, ToggleAgentsPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_menu_key, ToggleLeftMenu, Some(KEY_CONTEXT)),
-        KeyBinding::new(agents_tab_key, ShowAgentsTab, Some(KEY_CONTEXT)),
-        KeyBinding::new(configs_tab_key, ShowConfigsTab, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_settings_key, ToggleSettingsPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_feedback_key, ToggleFeedbackPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_intents_key, ToggleIntentsPane, None),
@@ -611,8 +598,6 @@ pub struct Shell {
     /// Tracked by the left menu, never a tab stop: whether the keyboard is
     /// somewhere in it.
     left_focus: FocusHandle,
-    /// The left menu's "Agents | Configs" switch, one keyboard stop.
-    tabs_focus: FocusHandle,
     focus_before_right: Option<WeakFocusHandle>,
     focus_before_bottom: Option<WeakFocusHandle>,
     /// The full views made so far, by their ids: each is made at its first
@@ -1118,7 +1103,6 @@ impl Shell {
             pending_save: None,
             focus,
             left_focus: cx.focus_handle(),
-            tabs_focus: cx.focus_handle().tab_stop(true),
             focus_before_right: None,
             focus_before_bottom: None,
             full_panes: Vec::new(),
@@ -1210,6 +1194,11 @@ impl Shell {
     /// Draws `card` at the top of the left pane, above the agents, in both modes.
     pub fn set_workspace_card(&mut self, card: AnyView, cx: &mut Context<Self>) {
         self.workspace_card = Some(card);
+        // Under a card, the full views are the agents pane's Configs list.
+        let configs = Rc::new(ShellConfigs(cx.weak_entity()));
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.set_left_menu_configs(configs, cx));
         cx.notify();
     }
 
@@ -1507,9 +1496,11 @@ impl Shell {
     }
 
     /// The full views' buttons, as the left pane draws them now.
+    /// In the Configs order.
     fn full_view_buttons(&self, cx: &App) -> Vec<FullViewButton> {
         let open = self.full_view(cx);
-        self.registry
+        let buttons = self
+            .registry
             .full_views()
             .iter()
             .map(|view| FullViewButton {
@@ -1519,7 +1510,8 @@ impl Shell {
                 mark: view.mark.as_ref().and_then(|mark| mark(cx)),
                 open: open == Some(view.id),
             })
-            .collect()
+            .collect();
+        in_configs_order(buttons, |button| button.id)
     }
 
     pub fn dock(&self) -> &Entity<DockArea> {
@@ -2113,10 +2105,9 @@ impl Shell {
         }
     }
 
-    /// The left menu's body: the Workspace card; under it the "Agents |
-    /// Configs" switch and the chosen tab's list (with no card, as in a
-    /// shell without a Workspace, the full views' buttons over the agents);
-    /// then the foot.
+    /// The left menu's body: the Workspace card, then the agents pane, whose header's toggle swaps its list for the
+    /// Configs (with no card, as in a shell without a Workspace, the full
+    /// views' buttons over the agents); then the foot.
     fn left_menu_body(
         &self,
         full_buttons: Option<AnyElement>,
@@ -2124,61 +2115,22 @@ impl Shell {
         native: Option<&NativeTheme>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tabbed = self.workspace_card.is_some();
-        let tab = self.services.chrome.read(cx).left_menu_tab();
-        let tabs = tabbed.then(|| {
-            let waiting = waiting_on_you(
-                self.state
-                    .read(cx)
-                    .model()
-                    .agents()
-                    .iter()
-                    .map(|agent| agent.state),
-            );
-            let chrome = self.services.chrome.downgrade();
-            let focus = self.tabs_focus.clone();
-            let choose: ChooseTab = Rc::new(move |tab, window, cx| {
-                let _ = chrome.update(cx, |chrome, cx| chrome.set_left_menu_tab(tab, cx));
-                focus.focus(window, cx);
-            });
-            left_menu_tabs((tab, waiting, mode), native, &self.tabs_focus, choose, cx)
-        });
-        let configs = tabbed && tab == MenuTab::Configs;
-        let (full_buttons, full_buttons_flat) = if tabbed {
-            (full_buttons, None)
-        } else {
-            (None, full_buttons)
-        };
-        let list = div().flex_1().min_h_0().w_full().map(|list| {
-            if configs {
-                list.id("left-menu-configs")
-                    .overflow_y_scroll()
-                    .children(full_buttons)
-                    .into_any_element()
-            } else {
-                list.children(self.left_pane.clone()).into_any_element()
-            }
-        });
+        // With a Workspace card, the full views are the agents pane's
+        // Configs list; without one, their buttons sit over the agents.
+        let carded = self.workspace_card.is_some();
+        let full_buttons = (!carded).then_some(full_buttons).flatten();
         v_flex()
             .size_full()
             .children(self.workspace_card.clone())
-            .children(tabs)
-            .when(!tabbed, |this| this.children(full_buttons_flat))
-            .child(list)
+            .children(full_buttons)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .children(self.left_pane.clone()),
+            )
             .child(self.left_menu_foot(mode, native, cx))
-    }
-
-    /// ⌘1 and ⌘2: the left menu's Agents and Configs tabs.
-    fn on_show_agents_tab(&mut self, _: &ShowAgentsTab, _: &mut Window, cx: &mut Context<Self>) {
-        self.services.chrome.update(cx, |chrome, cx| {
-            chrome.set_left_menu_tab(MenuTab::Agents, cx)
-        });
-    }
-
-    fn on_show_configs_tab(&mut self, _: &ShowConfigsTab, _: &mut Window, cx: &mut Context<Self>) {
-        self.services.chrome.update(cx, |chrome, cx| {
-            chrome.set_left_menu_tab(MenuTab::Configs, cx)
-        });
     }
 
     /// The left menu's foot, with its edge button.
@@ -2890,8 +2842,6 @@ impl Render for Shell {
             .when(!annotating, |this| {
                 this.on_action(cx.listener(Self::on_toggle_agents))
                     .on_action(cx.listener(Self::on_toggle_left_menu))
-                    .on_action(cx.listener(Self::on_show_agents_tab))
-                    .on_action(cx.listener(Self::on_show_configs_tab))
                     .on_action(cx.listener(Self::on_toggle_settings))
                     .on_action(cx.listener(Self::on_toggle_feedback))
                     .on_action(cx.listener(Self::on_toggle_intents))
@@ -2926,5 +2876,25 @@ impl Render for Shell {
             .when_some(self.overlay(), |this, overlay| {
                 this.child(div().absolute().inset_0().occlude().child(overlay))
             })
+    }
+}
+
+/// The left menu's Configs list as the shell gives it to the agents pane:
+/// the full views' buttons, and a press that opens (or closes) a view as its
+/// button does.
+struct ShellConfigs(WeakEntity<Shell>);
+
+impl LeftMenuConfigs for ShellConfigs {
+    fn buttons(&self, cx: &App) -> Vec<FullViewButton> {
+        self.0
+            .upgrade()
+            .map(|shell| shell.read(cx).full_view_buttons(cx))
+            .unwrap_or_default()
+    }
+
+    fn press(&self, id: &'static str, window: &mut Window, cx: &mut App) {
+        let _ = self
+            .0
+            .update(cx, |shell, cx| shell.press_full_view(id, window, cx));
     }
 }

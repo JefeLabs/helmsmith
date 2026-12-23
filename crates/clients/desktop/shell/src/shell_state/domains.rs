@@ -29,7 +29,7 @@ use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{
     BottomPaneLayout, LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH,
 };
-use crate::left_menu_state::{Kept, LeftMenu, MenuTab};
+use crate::left_menu_state::{Kept, LeftMenu, MenuList};
 use crate::link::{CommandSource, DaemonLink, LinkFailure};
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
@@ -45,6 +45,7 @@ use crate::view_models::{
     StatusMessage,
 };
 use crate::views::command_slot::ShellCommandHost;
+use crate::views::full_views::FullViewButton;
 use crate::views::rail::RailEntry;
 use crate::workspace_vm::{
     runtime_shape, runtime_spoken, shown_name_or_id, THIS_COMPUTER_IN_SENTENCE,
@@ -1096,6 +1097,7 @@ pub struct ChromeState {
     /// The left menu's state; `left_pane`'s mode and hidden flag are drawn
     /// from it.
     left_menu: LeftMenu,
+    left_menu_configs: Option<Rc<dyn LeftMenuConfigs>>,
     right_dock_open: bool,
     right_tool: Option<String>,
     right_record: bool,
@@ -1127,6 +1129,16 @@ pub trait RecordSelection {
     fn selected(&self, cx: &App) -> bool;
 }
 
+/// What the left menu's Configs list shows (the full views' buttons, in
+/// their order) and what a press on one does: the shell's, given to the
+/// agents pane, which draws the list in its own rows.
+pub trait LeftMenuConfigs {
+    /// The buttons, in the Configs order.
+    fn buttons(&self, cx: &App) -> Vec<FullViewButton>;
+    /// A press on the button of the full view `id`.
+    fn press(&self, id: &'static str, window: &mut Window, cx: &mut App);
+}
+
 /// What the right dock reads of the feature whose tools and records it
 /// shows: none until that feature gives them.
 pub trait RightDockReads {
@@ -1151,7 +1163,7 @@ impl ChromeState {
         let kept = app_state.borrow().state.left_menu;
         let left_menu = kept.map_or_else(
             || LeftMenu::new(left_pane.mode, false),
-            |kept| LeftMenu::new(kept.mode, kept.hidden).with_tab(kept.tab),
+            |kept| LeftMenu::new(kept.mode, kept.hidden).with_list(kept.list),
         );
         let left_pane = LeftPaneLayout {
             mode: left_menu.mode(),
@@ -1161,6 +1173,7 @@ impl ChromeState {
         Self {
             left_pane,
             left_menu,
+            left_menu_configs: None,
             right_dock_open: true,
             right_tool: None,
             right_record: false,
@@ -1364,16 +1377,33 @@ impl ChromeState {
         self.left_menu_changed(Kept::Unchanged, cx);
     }
 
-    /// The left menu's tab under the Workspace card.
-    pub fn left_menu_tab(&self) -> MenuTab {
-        self.left_menu.tab()
+    /// The left menu's list under the Workspace card: the agents or the
+    /// Configs.
+    pub fn left_menu_list(&self) -> MenuList {
+        self.left_menu.list()
     }
 
-    /// Shows the left menu's `tab`, kept for the Workspace.
-    pub fn set_left_menu_tab(&mut self, tab: MenuTab, cx: &mut Context<Self>) {
-        let kept = self.left_menu.set_tab(tab);
-        tracing::debug!(?tab, "left menu tab");
+    /// The Configs toggle: the other list, kept for the Workspace.
+    pub fn toggle_left_menu_list(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.toggle_list();
+        tracing::debug!(list = ?self.left_menu.list(), "left menu list");
         self.left_menu_changed(kept, cx);
+    }
+
+    /// What the Configs list shows and opens, once the shell gives it (a
+    /// shell with a Workspace card): with none, no toggle is drawn.
+    pub fn left_menu_configs(&self) -> Option<Rc<dyn LeftMenuConfigs>> {
+        self.left_menu_configs.clone()
+    }
+
+    /// Takes `configs` as what the Configs list shows and opens.
+    pub fn set_left_menu_configs(
+        &mut self,
+        configs: Rc<dyn LeftMenuConfigs>,
+        cx: &mut Context<Self>,
+    ) {
+        self.left_menu_configs = Some(configs);
+        cx.notify();
     }
 
     /// Draws the menu as its state now says, tells the facade and the
@@ -1387,7 +1417,7 @@ impl ChromeState {
                     state.left_menu = Some(SavedLeftMenu {
                         mode: menu.mode(),
                         hidden: menu.hidden(),
-                        tab: menu.tab(),
+                        list: menu.list(),
                     });
                 });
         }
