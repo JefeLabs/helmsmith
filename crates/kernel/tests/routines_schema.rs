@@ -1,5 +1,5 @@
 //! The routines' tables: every column with its `NOT NULL` and default, the
-//! five indexes, and the unique index that keeps one automatic row per
+//! six indexes, and the unique index that keeps one automatic row per
 //! routine, due time and starter.
 
 use helmsmith_kernel::store::Store;
@@ -111,8 +111,18 @@ async fn assert_the_indexes(store: &Store) {
             "routine_runs_due",
             "routine_runs_intent",
             "routine_runs_live",
+            "routine_runs_missed",
             "routine_runs_routine",
         ]
+    );
+    let missed = indexes
+        .iter()
+        .find(|(n, _)| n == "routine_runs_missed")
+        .map(|(_, sql)| sql.as_str())
+        .unwrap_or_default();
+    assert!(
+        missed.contains("(routine_id, due_at, first_missed) WHERE state = 'missed'"),
+        "{missed}"
     );
     let unique: Vec<(String, i64)> =
         sqlx::query_as("SELECT name, \"unique\" FROM pragma_index_list('routine_runs')")
