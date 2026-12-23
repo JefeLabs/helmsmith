@@ -12,7 +12,7 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Context, ElementId, Entity, Focusable as _, Hsla,
@@ -522,7 +522,7 @@ impl RoutineForm {
             line(
                 problem_id(field),
                 problem.message.clone(),
-                cx.theme().danger,
+                self.paint(cx).danger,
             )
         })
     }
@@ -539,13 +539,17 @@ impl RoutineForm {
                         .gap_0p5()
                         .child(Label::new(NEXT_RUNS_LABEL).text_xs().text_color(muted))
                         .children(check.next.iter().enumerate().map(|(ix, due)| {
-                            line(due_id(ix), due_text(due), cx.theme().foreground)
+                            line(due_id(ix), due_text(due), self.paint(cx).foreground)
                         }))
                         .into_any_element(),
                 );
             }
             parts.extend(check.warnings.iter().enumerate().map(|(ix, warning)| {
-                line(warning_id(ix), warning.message.clone(), cx.theme().warning)
+                line(
+                    warning_id(ix),
+                    warning.message.clone(),
+                    self.paint(cx).warning,
+                )
             }));
         }
         if self.schedule.failed {

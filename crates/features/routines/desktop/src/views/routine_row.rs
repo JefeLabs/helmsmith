@@ -3,12 +3,13 @@
 //! run's state, the runs that need the person, the marks, Run now, and for a
 //! scheduled routine a switch. Greyed while not connected.
 
+use crate::views::routines_paint::RoutinesPaint;
 use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -69,11 +70,10 @@ pub fn routine_row(
     toggling: bool,
     run_now_focus: FocusHandle,
     actions: &RowActions,
-    cx: &App,
+    paint: RoutinesPaint,
 ) -> impl IntoElement {
     let id = row.id;
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
+    let muted = paint.muted_foreground;
     let (select, run_now, set_enabled) = (
         actions.select.clone(),
         actions.run_now.clone(),
@@ -101,11 +101,11 @@ pub fn routine_row(
         .py_2()
         .gap_2()
         .items_start()
-        .when(selected, |this| this.bg(theme.accent))
+        .when(selected, |this| this.bg(paint.accent))
         .when(row.greyed, |this| this.opacity(0.6))
         .on_click(move |_, window, cx| select(id, window, cx))
         .child(div().pt_1().child(dot))
-        .child(row_lines(row, cx))
+        .child(row_lines(row, paint))
         .child(
             v_flex()
                 .gap_1()
@@ -134,10 +134,9 @@ pub fn routine_row(
 
 /// A row's lines: the label, the schedule and flow type, the next time, the
 /// last run, the runs that need the person, and the marks.
-fn row_lines(row: &RoutineRowVm, cx: &App) -> impl IntoElement {
+fn row_lines(row: &RoutineRowVm, paint: RoutinesPaint) -> impl IntoElement {
     let id = row.id;
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
+    let muted = paint.muted_foreground;
     let marks: Vec<&'static str> = [
         row.newer.then_some(NEWER_TEXT),
         row.changed_outside.then_some(CHANGED_OUTSIDE_TEXT),
@@ -178,7 +177,7 @@ fn row_lines(row: &RoutineRowVm, cx: &App) -> impl IntoElement {
                 .id(row_needs_you_id(id))
                 .test_support()
                 .text_xs()
-                .text_color(theme.warning)
+                .text_color(paint.warning)
                 .aria_label(words.clone())
                 .child(Label::new(words))
         }))

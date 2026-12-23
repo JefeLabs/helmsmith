@@ -3,12 +3,13 @@
 //! and `Open intent` where they apply; `Show older` while the daemon has
 //! older runs.
 
+use crate::views::routines_paint::RoutinesPaint;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -86,9 +87,9 @@ pub fn history(
     more: bool,
     said: &HashMap<RoutineRunId, String>,
     actions: &HistoryActions,
-    cx: &App,
+    paint: RoutinesPaint,
 ) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
+    let muted = paint.muted_foreground;
     v_flex()
         .id(HISTORY_ID)
         .test_support()
@@ -100,7 +101,7 @@ pub fn history(
         })
         .children(
             rows.iter()
-                .map(|row| run_row(row, said.get(&row.id), actions, cx)),
+                .map(|row| run_row(row, said.get(&row.id), actions, paint)),
         )
         .when(more, |this| {
             let older = actions.older.clone();
@@ -119,9 +120,9 @@ fn run_row(
     row: &RunRowVm,
     said: Option<&String>,
     actions: &HistoryActions,
-    cx: &App,
+    paint: RoutinesPaint,
 ) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
+    let muted = paint.muted_foreground;
     let id = row.id;
     let buttons = h_flex()
         .gap_1()
@@ -158,7 +159,7 @@ fn run_row(
         .gap_0p5()
         .py_1()
         .border_b_1()
-        .border_color(cx.theme().border)
+        .border_color(paint.border)
         .child(
             h_flex()
                 .gap_2()
@@ -173,7 +174,7 @@ fn run_row(
                             .test_support()
                             .aria_label(WORK_WAITING_MARK)
                             .aria_description(WORK_TIP_TEXT)
-                            .text_color(cx.theme().warning)
+                            .text_color(paint.warning)
                             .child(Label::new(WORK_WAITING_MARK)),
                     )
                 }),
@@ -181,9 +182,9 @@ fn run_row(
         .child(line(
             history_sentence_id(id),
             row.sentence.clone(),
-            cx.theme().foreground,
+            paint.foreground,
         ))
-        .children(said.map(|said| line(history_said_id(id), said.clone(), cx.theme().danger)))
+        .children(said.map(|said| line(history_said_id(id), said.clone(), paint.danger)))
         .child(buttons)
         .into_any_element()
 }

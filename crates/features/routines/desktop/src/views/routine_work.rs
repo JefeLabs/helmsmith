@@ -13,13 +13,14 @@
 //! The log holds the routine's and agents' ids and the counts: never a
 //! worktree's path.
 
+use crate::views::routines_paint::RoutinesPaint;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement,
@@ -407,7 +408,7 @@ pub fn work_part(
     rows: &[WorkRowVm],
     list_open: bool,
     actions: &WorkActions,
-    cx: &App,
+    paint: RoutinesPaint,
 ) -> Option<AnyElement> {
     let text = work_line(work)?;
     let toggle = actions.toggle.clone();
@@ -423,7 +424,7 @@ pub fn work_part(
                     .aria_description(WORK_TIP_TEXT)
                     .cursor_pointer()
                     .text_sm()
-                    .text_color(cx.theme().warning)
+                    .text_color(paint.warning)
                     .child(Label::new(text))
                     .on_click(move |_, window, cx| toggle(window, cx)),
             )
@@ -433,14 +434,14 @@ pub fn work_part(
                         .id(WORK_RUNS_ID)
                         .test_support()
                         .gap_1()
-                        .children(rows.iter().map(|row| work_row(row, actions, cx))),
+                        .children(rows.iter().map(|row| work_row(row, actions, paint))),
                 )
             })
             .into_any_element(),
     )
 }
 
-fn work_row(row: &WorkRowVm, actions: &WorkActions, cx: &App) -> AnyElement {
+fn work_row(row: &WorkRowVm, actions: &WorkActions, paint: RoutinesPaint) -> AnyElement {
     let id = row.run;
     let intent_id = row.intent;
     let intent = actions.intent.clone();
@@ -450,7 +451,7 @@ fn work_row(row: &WorkRowVm, actions: &WorkActions, cx: &App) -> AnyElement {
         .gap_2()
         .items_center()
         .text_xs()
-        .child(Label::new(row.when.clone()).text_color(cx.theme().muted_foreground));
+        .child(Label::new(row.when.clone()).text_color(paint.muted_foreground));
     let row_line = match &row.action {
         WorkAction::OpenChat(agent) => {
             let (agent, chat) = (*agent, actions.chat.clone());
@@ -475,7 +476,7 @@ fn work_row(row: &WorkRowVm, actions: &WorkActions, cx: &App) -> AnyElement {
                 .id(work_where_id(id))
                 .test_support()
                 .aria_label(text.clone())
-                .text_color(cx.theme().muted_foreground)
+                .text_color(paint.muted_foreground)
                 .child(Label::new(text.clone())),
         ),
     };

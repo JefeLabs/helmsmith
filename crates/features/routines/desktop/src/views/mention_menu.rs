@@ -4,10 +4,11 @@
 //!
 //! Nothing of the prompt reaches the log.
 
+use crate::views::routines_paint::RoutinesPaint;
 use std::rc::Rc;
 
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{v_flex, ActiveTheme as _};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -85,8 +86,8 @@ pub type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// The menu: each item by its name, the selected one marked, a greyed one
 /// with its reason, which cannot be picked.
-pub fn mention_menu(shown: &MentionShown, on_pick: &OnPick, cx: &App) -> AnyElement {
-    let theme = cx.theme();
+pub fn mention_menu(shown: &MentionShown, on_pick: &OnPick, paint: RoutinesPaint) -> AnyElement {
+    let theme = paint;
     v_flex()
         .id(MENTION_MENU_ID)
         .test_support()

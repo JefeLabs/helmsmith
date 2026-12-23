@@ -15,7 +15,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
@@ -857,7 +857,7 @@ impl RoutinesView {
             .gap_2()
             .items_center()
             .border_b_1()
-            .border_color(cx.theme().border)
+            .border_color(self.paint(cx).border)
             .child(
                 div()
                     .id(HEADER_TITLE_ID)
@@ -901,7 +901,7 @@ impl RoutinesView {
                 .p_4()
                 .gap_2()
                 .aria_label(text)
-                .child(Label::new(text).text_color(cx.theme().muted_foreground))
+                .child(Label::new(text).text_color(self.paint(cx).muted_foreground))
                 .when(retry, |this| {
                     this.child(
                         Button::new(TRY_AGAIN_ID)
@@ -954,7 +954,7 @@ impl RoutinesView {
             .h_full()
             .overflow_y_scroll()
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(self.paint(cx).border)
             .children(status)
             .children(rows.iter().map(|row| {
                 routine_row(
@@ -963,7 +963,7 @@ impl RoutinesView {
                     self.toggling.contains(&row.id),
                     self.run_now_focus(row.id),
                     &actions,
-                    cx,
+                    self.paint(cx),
                 )
             }))
     }
@@ -1004,7 +1004,7 @@ impl RoutinesView {
                         .id(DETAIL_SCHEDULE_ID)
                         .test_support()
                         .aria_label(schedule.clone())
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(self.paint(cx).muted_foreground)
                         .child(Label::new(schedule))
                 }))
                 .child(
@@ -1074,7 +1074,7 @@ impl RoutinesView {
     fn history_part(&self, id: RoutineId, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let (rows, more) = self.history_rows(id, cx);
         let actions = self.history_actions(cx);
-        history(&rows, more, &self.cancel_said, &actions, cx)
+        history(&rows, more, &self.cancel_said, &actions, self.paint(cx))
     }
 
     /// The selected routine's work line and its counted runs.
@@ -1127,7 +1127,14 @@ impl RoutinesView {
                 })
             },
         };
-        work_part(&work, &rows, list_open, &actions, cx)
+        work_part(&work, &rows, list_open, &actions, self.paint(cx))
+    }
+}
+
+impl RoutinesView {
+    /// The view's colours, read through the center's region.
+    fn paint(&self, cx: &App) -> crate::views::routines_paint::RoutinesPaint {
+        crate::views::routines_paint::RoutinesPaint::of(&self.services, cx)
     }
 }
 
@@ -1143,8 +1150,8 @@ impl Render for RoutinesView {
             .id(ROUTINES_VIEW_ID)
             .test_support()
             .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
+            .bg(self.paint(cx).background)
+            .text_color(self.paint(cx).foreground)
             .child(self.header(connected, cx))
             .when(!connected, |this| {
                 this.child(
@@ -1155,7 +1162,7 @@ impl Render for RoutinesView {
                         .py_1()
                         .aria_label(NOT_CONNECTED_TEXT)
                         .text_sm()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(self.paint(cx).muted_foreground)
                         .child(Label::new(NOT_CONNECTED_TEXT)),
                 )
             })

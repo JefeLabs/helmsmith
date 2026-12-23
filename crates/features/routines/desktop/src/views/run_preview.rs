@@ -7,7 +7,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
@@ -223,9 +223,16 @@ impl RunPreviewView {
     }
 }
 
+impl RunPreviewView {
+    /// The preview's colours, read through the center's region.
+    fn paint(&self, cx: &App) -> crate::views::routines_paint::RoutinesPaint {
+        crate::views::routines_paint::RoutinesPaint::of(&self.services, cx)
+    }
+}
+
 impl Render for RunPreviewView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
+        let muted = self.paint(cx).muted_foreground;
         let (run, cancel) = (cx.entity().downgrade(), cx.entity().downgrade());
         let can_run = self.shown.is_some() && self.running.is_none();
         v_flex()
@@ -257,7 +264,7 @@ impl Render for RunPreviewView {
                         .p_2()
                         .rounded_md()
                         .border_1()
-                        .border_color(cx.theme().border)
+                        .border_color(self.paint(cx).border)
                         .font_family("monospace")
                         .text_sm()
                         .child(Label::new(vm.message.clone())),
@@ -273,7 +280,7 @@ impl Render for RunPreviewView {
             .children(
                 self.said
                     .clone()
-                    .map(|said| line(PREVIEW_SAID_ID, said, cx.theme().danger)),
+                    .map(|said| line(PREVIEW_SAID_ID, said, self.paint(cx).danger)),
             )
             .child(
                 h_flex()

@@ -20,7 +20,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
@@ -598,7 +598,11 @@ impl RoutineForm {
             .problems
             .iter()
             .find(|problem| problem.field == field)?;
-        Some(line(problem_id(field), found.message, cx.theme().danger))
+        Some(line(
+            problem_id(field),
+            found.message,
+            self.paint(cx).danger,
+        ))
     }
 
     /// How it's done: Solo, Crew's two and Fleet; a greyed item says why
@@ -611,7 +615,7 @@ impl RoutineForm {
             FlowType::Fleet { .. } => FLEET_ITEM,
             FlowType::Unknown => NEWER_TEXT,
         };
-        let muted = cx.theme().muted_foreground;
+        let muted = self.paint(cx).muted_foreground;
         let weak = cx.entity().downgrade();
         let trigger = Button::new(HOW_ID)
             .label(shown)
@@ -880,7 +884,7 @@ impl RoutineForm {
     }
 
     fn top_lines(&self, cx: &App) -> Vec<AnyElement> {
-        let warn = cx.theme().warning;
+        let warn = self.paint(cx).warning;
         let mut lines = Vec::new();
         if self.newer() {
             lines.push(line(NEWER_ID, NEWER_FORM_TEXT, warn));
@@ -913,7 +917,7 @@ impl RoutineForm {
                 let on_pick: OnPick = Rc::new(move |n, window, cx| {
                     let _ = weak.update(cx, |form, cx| form.pick_mention(n, window, cx));
                 });
-                mention_menu(shown, &on_pick, cx)
+                mention_menu(shown, &on_pick, self.paint(cx))
             }))
             .children(self.problem(RoutineField::Prompt, cx))
             .child(captioned(HOW_LABEL, self.how_menu(cx), muted))
@@ -967,13 +971,20 @@ impl RoutineForm {
     }
 }
 
+impl RoutineForm {
+    /// The form's colours, read through the center's region.
+    pub(crate) fn paint(&self, cx: &App) -> crate::views::routines_paint::RoutinesPaint {
+        crate::views::routines_paint::RoutinesPaint::of(&self.services, cx)
+    }
+}
+
 impl Render for RoutineForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The `@` menu goes when the prompt loses the keyboard.
         if self.mention.is_some() && !self.prompt.read(cx).focus_handle(cx).is_focused(window) {
             self.mention = None;
         }
-        let muted = cx.theme().muted_foreground;
+        let muted = self.paint(cx).muted_foreground;
         let off = self.newer() || self.saving.is_some();
         let title = self.title();
         let fields = self.fields(off, muted, cx);
@@ -1001,7 +1012,7 @@ impl Render for RoutineForm {
             .children(
                 self.said
                     .clone()
-                    .map(|said| line(SAID_ID, said, cx.theme().danger)),
+                    .map(|said| line(SAID_ID, said, self.paint(cx).danger)),
             )
             .child(self.buttons(cx))
     }
