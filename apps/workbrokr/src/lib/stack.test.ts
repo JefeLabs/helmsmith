@@ -7,7 +7,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +35,7 @@ import {
   unitCopies,
 } from '../core/testing/index.js';
 import { buildCtx } from './context.js';
-import type { Ctx, PrittyClient, ServiceRunner, StorybrokrClient } from './effort.js';
+import type { Ctx, PortProbe, PrittyClient, ServiceRunner, StorybrokrClient } from './effort.js';
 import { instanceEnv, ownerGone, purgeSlot, stopInstance, thisProcess } from './instances.js';
 import {
   describeStack,
@@ -174,11 +173,34 @@ const fakeStackRunner = (): FakeStackRunner => {
   return r;
 };
 
+interface FakePorts extends PortProbe {
+  /** the ports something holds: busy, and answering */
+  held: Set<number>;
+}
+
+/**
+ * Ports as the test says they are, never the machine's: a slot's ports (47401 and on) are
+ * real ones that another run, another program, or on Linux an outgoing connection's ephemeral
+ * port (32768-60999) may hold, which handed out slot 3 where slot 2 was meant. `effort.test.ts`
+ * proves the machine's own probe.
+ */
+const fakePorts = (): FakePorts => {
+  const held = new Set<number>();
+  return {
+    held,
+    busy: async (ports) =>
+      Object.entries(ports)
+        .filter(([, port]) => held.has(port))
+        .map(([service, port]) => `${service}=${port}`),
+    answers: async (ports) => Object.values(ports ?? {}).some((port) => held.has(port)),
+  };
+};
+
 /** `effort.test.ts`'s context shape over a stack fixture: its own home, the main checkout's manifest. */
 const stackCtx = (
   f: StackFixture,
   runner: FakeStackRunner = fakeStackRunner(),
-): Ctx & { runner: FakeStackRunner } => {
+): Ctx & { runner: FakeStackRunner; ports: FakePorts } => {
   const home = mkdtempSync(join(tmpdir(), 'wk-stack-home-'));
   homes.push(home);
   const repoRoot = realpathSync(f.meta);
@@ -194,6 +216,7 @@ const stackCtx = (
     registry,
     owner: currentOwner({ WORK_SESSION: 's1' }),
     runner,
+    ports: fakePorts(),
     storybrokr: {} as StorybrokrClient,
     pritty: {} as PrittyClient,
     log: () => {},
@@ -330,7 +353,7 @@ describe('ownerGone: the one rule for a command that is gone', () => {
 describe('stackUp', () => {
   let f: StackFixture;
   let runner: FakeStackRunner;
-  let ctx: Ctx & { runner: FakeStackRunner };
+  let ctx: Ctx & { runner: FakeStackRunner; ports: FakePorts };
   let m: Manifest;
   let copies: ReturnType<typeof unitCopies>;
   let repos: Record<string, string>;
@@ -429,8 +452,13 @@ describe('stackUp', () => {
         ports: { services: { db: { base: 1100 }, api: { base: 1200 }, web: { base: 1300 } } },
       }),
     );
-    // the real context builder, from the copy (its home is the scratch HELMSMITH_HOME), with the fake runner
-    const built = { ...(await buildCtx({ cwd: copies.meta, quiet: true })), runner };
+    // the real context builder, from the copy (its home is the scratch HELMSMITH_HOME), with the
+    // fake runner and ports
+    const built = {
+      ...(await buildCtx({ cwd: copies.meta, quiet: true })),
+      runner,
+      ports: fakePorts(),
+    };
     const v = await stackUp(built, { cwd: copies.meta, instance: 'unit-a-branch', repos });
     expect(v.project).toBe('shop');
     expect(v.services.find((s) => s.name === 'web')?.port).toBe(47601);
@@ -454,6 +482,19 @@ describe('stackUp', () => {
       message: 'unit-b-branch is starting on slot 2: Starting api.',
     });
     expect(ctx.registry.instanceLeases('shop')).toHaveLength(2);
+  });
+
+  it('up skips a slot whose ports something else holds, and says which', async () => {
+    const lines: string[] = [];
+    ctx.log = (line) => lines.push(line);
+    ctx.ports.held.add(47501);
+    const a = await stackUp(ctx, { ...upA });
+    expect(a.slot).toBe(2);
+    expect(lines).toContain('slot 1: api=47501 already in use');
+    // the skipped slot was released: once its port is free, the next up takes it
+    ctx.ports.held.clear();
+    const b = await stackUp(ctx, { ...upB });
+    expect(b.slot).toBe(1);
   });
 
   it('a second up of a running instance returns it, touched, from the folders it was started with', async () => {
@@ -876,14 +917,10 @@ describe('stackUp', () => {
         });
       return r;
     };
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(47401, '127.0.0.1', resolve));
-    try {
-      const err = await rejection(stackUp(ctx, { ...upA }));
-      expect([err.code, exitCodeFor(err.code)]).toEqual(['INSTANCE_STOPPING', 2]);
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+    ctx.ports.held.add(47401);
+    const err = await rejection(stackUp(ctx, { ...upA }));
+    expect([err.code, exitCodeFor(err.code)]).toEqual(['INSTANCE_STOPPING', 2]);
+    ctx.ports.held.clear();
     // the lease is the down's: not released, and the up took no other slot
     const leases = ctx.registry.leases({ project: 'shop' });
     expect(leases.map((l) => [l.value, l.instance?.state, l.instance?.stepBy?.started])).toEqual([
@@ -1561,14 +1598,10 @@ describe('stackUp', () => {
         message: 'unit-a-branch was not running.',
       });
       ctx.registry.release(held.id);
-      const server = createServer();
-      await new Promise<void>((resolve) => server.listen(47401, '127.0.0.1', resolve));
-      try {
-        const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
-        expect([d.purged, d.purgeSkipped]).toEqual([null, "slot 1's ports answer"]);
-      } finally {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-      }
+      ctx.ports.held.add(47401);
+      const d = await stackDown(ctx, { instance: 'unit-a-branch', purge: true, env });
+      expect([d.purged, d.purgeSkipped]).toEqual([null, "slot 1's ports answer"]);
+      ctx.ports.held.clear();
       expect(existsSync(purgeLog)).toBe(false);
       expect(ctx.registry.slotUse('shop', 1)).toMatchObject({ by: 'instance:unit-a-branch' });
       expect(ctx.registry.leases({ project: 'shop' })).toEqual([]);

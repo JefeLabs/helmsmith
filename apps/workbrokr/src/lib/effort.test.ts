@@ -32,6 +32,7 @@ import {
   type Ctx,
   effortEnv,
   finishEffort,
+  machinePorts,
   type PrittyClient,
   prEffort,
   promoteEffort,
@@ -168,6 +169,8 @@ function ctxFor(
     registry,
     owner: currentOwner({ WORK_SESSION: 's1' }),
     runner,
+    // the machine's own: these tests hold real ports to prove that probe
+    ports: machinePorts,
     storybrokr,
     pritty,
     log: () => {},

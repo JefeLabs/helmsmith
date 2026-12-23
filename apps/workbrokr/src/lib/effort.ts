@@ -80,9 +80,23 @@ export interface Ctx {
   registry: Registry;
   owner: Owner;
   runner: ServiceRunner;
+  /** What holds or answers on a slot's ports: `machinePorts` outside the tests. */
+  ports: PortProbe;
   storybrokr: StorybrokrClient;
   pritty: PrittyClient;
   log: (line: string) => void;
+}
+
+/**
+ * The two questions asked of a slot's ports before it is handed out or purged. The machine's own
+ * answer (`machinePorts`) binds and connects to the real ports; a test gives its own, so what
+ * it proves does not depend on what else holds those ports on the machine it runs on.
+ */
+export interface PortProbe {
+  /** `service=port` for each of `ports` that something holds already. */
+  busy(ports: Record<string, number>): Promise<string[]>;
+  /** Something accepts on any of `ports`. */
+  answers(ports: Record<string, number> | undefined): Promise<boolean>;
 }
 
 export interface StartOptions {
@@ -216,13 +230,16 @@ export async function anyPortAnswers(ports: Record<string, number> | undefined):
   return false;
 }
 
+/** The machine's ports, bound and connected to for real. */
+export const machinePorts: PortProbe = { busy: busyPorts, answers: anyPortAnswers };
+
 async function claimFreeSlot(ctx: Ctx, effortId: string, warnings: string[]): Promise<Lease> {
   const m = ctx.manifest;
   const exclude = new Set<number>();
   const busyNotes: string[] = [];
   for (;;) {
     const candidate = ctx.registry.allocateSlot(m.project, m, ctx.owner, effortId, exclude);
-    const busy = await busyPorts(candidate.ports ?? {});
+    const busy = await ctx.ports.busy(candidate.ports ?? {});
     if (busy.length === 0) {
       if (busyNotes.length) warnings.push(...busyNotes);
       // what an instance left on the slot is cleared while the slot is held; a failing purge
@@ -1428,7 +1445,7 @@ export async function reapLeases(
       continue;
     const expired = Date.parse(l.expires) < at.getTime();
     const orphaned = !effort || !existsSync(effort.worktree);
-    const garbage = orphaned && !(await anyPortAnswers(l.ports));
+    const garbage = orphaned && !(await ctx.ports.answers(l.ports));
     if (expired || garbage) doomed.add(l.effort);
   }
   // A start that died before its first lease leaves a `starting` effort nothing
@@ -1685,7 +1702,7 @@ async function purgeLastSlot(
       return {
         purgeSkipped: `slot ${slot} was used since by ${user.other}; its own purge covers it`,
       };
-    if (await anyPortAnswers(portsForSlot(m, slot)))
+    if (await ctx.ports.answers(portsForSlot(m, slot)))
       return { purgeSkipped: `slot ${slot}'s ports answer; something outside work is using it` };
     ctx.log(`purging slot ${slot}'s database: ${purge}`);
     runRefresh([purge], worktree, ctx.log, { ...process.env, ...slotEnv(m, slot) });
