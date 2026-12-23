@@ -41,14 +41,14 @@ pub const NOT_NOW_LABEL: &str = "Not now";
 /// The banner's button that tries a failed restart again.
 pub const RETRY_LABEL: &str = "Retry";
 /// After Not now: an older build's daemon.
-pub const OLDER_DAEMON_BANNER: &str = "This Workspace's daemon is from an older Helmsmith.";
+pub const OLDER_DAEMON_BANNER: &str = "This runtime's daemon is from an older Helmsmith.";
 /// After Not now: a daemon of the same version with another schema.
-pub const OTHER_BUILD_BANNER: &str = "This Workspace's daemon is another build of Helmsmith.";
+pub const OTHER_BUILD_BANNER: &str = "This runtime's daemon is another build of Helmsmith.";
 /// A newer build's daemon runs: it is never stopped.
 pub const NEWER_DAEMON_BANNER: &str =
-    "A newer Helmsmith is running this Workspace. Update this app to connect.";
+    "This runtime's daemon is from a newer Helmsmith. Update this app to connect.";
 /// A restart left a daemon of another build.
-pub const STILL_MISMATCHED_BANNER: &str = "Helmsmith restarted this Workspace's daemon, but it is still another build. Restart it again, or reinstall Helmsmith.";
+pub const STILL_MISMATCHED_BANNER: &str = "Helmsmith restarted this runtime's daemon, but it is still another build. Restart it again, or reinstall Helmsmith.";
 /// The older daemon did not stop.
 pub const RESTART_FAILED_BANNER: &str = "Couldn't restart Helmsmith's background service";
 
