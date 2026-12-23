@@ -40,7 +40,7 @@ use helmsmith_protocol::agent::{Agent, Repo};
 use helmsmith_protocol::feedback::{
     FeedbackFailure, FeedbackOrigin, FeedbackStep, IdeaOptions, IdeaPackage,
 };
-use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::intent::{
     CreateIntentRequest, Intent, IntentFilter, IntentState, SeedInput,
 };
@@ -696,14 +696,20 @@ impl FeedbackService {
             .ok_or(FeedbackError::RepoNotFound)
     }
 
+    /// Whether `agent` has a turn in flight, or a person works in it in CLI mode: its
+    /// branch may change under a read either way.
+    fn busy(&self, agent: AgentId) -> bool {
+        self.parts.agents.turn_in_flight(agent) || self.parts.agents.in_cli(agent)
+    }
+
     /// The idea intent's agent, once the intent was sent (or resolved) and
-    /// the agent has no turn in flight.
+    /// the agent has no turn in flight and is not in CLI mode.
     async fn idle_agent(&self, intent: &Intent) -> Result<Agent, FeedbackError> {
         let agent = match (intent.state, intent.agent_id) {
             (IntentState::Sent | IntentState::Resolved, Some(agent)) => agent,
             _ => return Err(FeedbackError::NotReady(NOT_SENT.to_owned())),
         };
-        if self.parts.agents.turn_in_flight(agent) {
+        if self.busy(agent) {
             return Err(FeedbackError::NotReady(STILL_WORKING.to_owned()));
         }
         self.store
@@ -718,7 +724,7 @@ impl FeedbackService {
     /// was read, since it may then hold a commit made in the middle of it.
     async fn settled_head(&self, repo: &Repo, agent: &Agent) -> Result<String, FeedbackError> {
         let branch = agent_branch(agent)?;
-        if self.parts.agents.turn_in_flight(agent.id) {
+        if self.busy(agent.id) {
             return Err(FeedbackError::NotReady(STILL_WORKING.to_owned()));
         }
         let head = git::rev_parse(&repo.path, &format!("refs/heads/{branch}"))
@@ -727,7 +733,7 @@ impl FeedbackService {
             .ok_or(FeedbackError::IdeaBlocked(IdeaBlocked::BranchGone))?;
         #[cfg(feature = "test-util")]
         self.after_reading_the_head().await;
-        if self.parts.agents.turn_in_flight(agent.id) {
+        if self.busy(agent.id) {
             return Err(FeedbackError::NotReady(STILL_WORKING.to_owned()));
         }
         Ok(head)

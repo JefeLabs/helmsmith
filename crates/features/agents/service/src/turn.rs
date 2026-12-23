@@ -467,9 +467,32 @@ impl AgentService {
         self.inner.reserved().folders.contains(&repo)
     }
 
+    /// Whether agent `id` is held for its CLI: from the open until what CLI did is in the
+    /// chat. It is no turn: [`Self::turn_in_flight`] is false meanwhile.
+    pub fn in_cli(&self, id: AgentId) -> bool {
+        self.inner.reserved().agents.get(&id) == Some(&Slot::Cli)
+    }
+
     /// Atomically claims `id` for `slot`, failing if it is already claimed.
     pub(super) fn reserve(&self, id: AgentId, slot: Slot) -> Result<Reservation, ServiceError> {
-        match self.inner.reserved().agents.entry(id) {
+        self.reserve_named(id, slot, None)
+    }
+
+    /// Atomically claims `id` for its CLI, under `name` for the refusals meanwhile, failing
+    /// if it is already claimed.
+    pub(crate) fn reserve_cli(&self, id: AgentId, name: &str) -> Result<Reservation, ServiceError> {
+        self.reserve_named(id, Slot::Cli, Some(name))
+    }
+
+    fn reserve_named(
+        &self,
+        id: AgentId,
+        slot: Slot,
+        name: Option<&str>,
+    ) -> Result<Reservation, ServiceError> {
+        let mut guard = self.inner.reserved();
+        let reserved = &mut *guard;
+        match reserved.agents.entry(id) {
             Entry::Occupied(held) => Err(match held.get() {
                 // A change of the program's sign-in folder answers as a
                 // turn does: the caller tries again when it ends.
@@ -477,9 +500,15 @@ impl AgentService {
                 Slot::Delivering => ServiceError::DeliveryInProgress,
                 Slot::Cleaning => ServiceError::SandboxCleaning,
                 Slot::Closing => ServiceError::AgentClosed,
+                Slot::Cli => ServiceError::InCli {
+                    name: reserved.cli_names.get(&id).cloned().unwrap_or_default(),
+                },
             }),
             Entry::Vacant(free) => {
                 free.insert(slot);
+                if let Some(name) = name {
+                    reserved.cli_names.insert(id, name.to_owned());
+                }
                 Ok(Reservation {
                     inner: Arc::clone(&self.inner),
                     id,

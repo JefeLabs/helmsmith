@@ -27,6 +27,11 @@ pub enum Slot {
     /// a message to the agent or a close of it is refused as for a turn in
     /// flight, but it is no turn, so nothing that counts turns counts it.
     Cleaning,
+    /// The agent's CLI is open, or its end is being brought into the chat
+    /// ([`AgentService::open_cli`](crate::AgentService::open_cli)): a message to it
+    /// or a close of it is refused as for a turn in flight, each with its own sentence,
+    /// but it is no turn, so nothing that counts turns counts it.
+    Cli,
 }
 
 /// Exclusive claim on one agent, and for a turn of an agent that works in
@@ -40,6 +45,27 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    /// The name a refusal says the agent in CLI has: `name`, read after the slot was taken.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn rename_cli(&self, name: &str) {
+        self.inner
+            .reserved()
+            .cli_names
+            .insert(self.id, name.to_owned());
+    }
+
+    /// Releases, and publishes `kind` on the bus under the reservations' lock: a new
+    /// reservation of this agent or its folder (and everything it publishes) comes after it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn release_with(mut self, kind: EventKind) {
+        self.armed = false;
+        let mut reserved = self.inner.reserved();
+        reserved.release(self.id, self.folder);
+        self.inner.bus.publish(kind);
+        #[cfg(test)]
+        tests::pause_before_the_end();
+    }
+
     /// Claims the folder of plain repository `repo` as well; `FolderBusy`
     /// while another agent's turn holds it.
     pub(crate) fn claim_folder(&mut self, repo: RepoId) -> Result<(), ServiceError> {
@@ -148,6 +174,37 @@ mod tests {
             reservation.release_turn(EventKind::AgentClosed { agent_id: id }, turn, end.clone());
             let seen = watcher.join().unwrap();
             assert_eq!(seen.ok(), Some(end));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn release_with_publishes_before_the_slot_is_free() {
+        let fx = fixture_with(
+            FakeHarness::scripted(vec![]),
+            NEVER_QUIET,
+            agents_only_users,
+        )
+        .await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+        // Between freeing the slot and publishing, the release waits 100 ms on this thread:
+        // the watcher would read the slot free with nothing on the bus unless the lock
+        // covers both.
+        END_PAUSE.with(|pause| pause.set(Duration::from_millis(100)));
+        for _ in 0..3 {
+            let reservation = fx.svc.reserve_cli(agent.id, "Mercury").unwrap();
+            let mut rx = fx.live();
+            let svc = fx.svc.clone();
+            let id = agent.id;
+            let watcher = std::thread::spawn(move || {
+                while svc.in_cli(id) {
+                    std::hint::spin_loop();
+                }
+                rx.try_recv().map(|event| event.kind)
+            });
+            std::thread::sleep(Duration::from_millis(1));
+            reservation.release_with(EventKind::AgentClosed { agent_id: id });
+            let seen = watcher.join().unwrap();
+            assert_eq!(seen.ok(), Some(EventKind::AgentClosed { agent_id: id }));
         }
     }
 }

@@ -269,11 +269,14 @@ pub(crate) struct Reserved {
     /// The plain repositories with a turn of one of their in-place agents in
     /// flight: one agent works in a folder at a time.
     pub(crate) folders: HashSet<RepoId>,
+    /// The name of each agent held for its CLI, for the sentence a refusal says.
+    pub(crate) cli_names: HashMap<AgentId, String>,
 }
 
 impl Reserved {
     pub(crate) fn release(&mut self, id: AgentId, folder: Option<RepoId>) {
         self.agents.remove(&id);
+        self.cli_names.remove(&id);
         if let Some(repo) = folder {
             self.folders.remove(&repo);
         }

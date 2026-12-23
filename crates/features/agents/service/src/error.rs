@@ -1,6 +1,7 @@
 use helmsmith_protocol::agent::{
     ContainerRefusal, EFFORT_UNSUPPORTED, INVALID_MODEL, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
+use helmsmith_protocol::cli::{in_cli_sentence, CLI_UNAVAILABLE, CLOSE_IN_CLI};
 use helmsmith_protocol::program::HoldReason;
 
 use super::*;
@@ -162,6 +163,20 @@ pub enum ServiceError {
     /// ([`ServiceError::logged`]).
     #[error("{EFFORT_UNSUPPORTED}")]
     EffortUnsupported,
+    /// The agent is in CLI mode: a message, a merge ask, a flow step's or an operation's
+    /// send, and a change of its program's sign-in folder are refused as for a turn in
+    /// flight (409 `turn_in_progress`), with a sentence that names the agent. Logged by
+    /// its fixed text.
+    #[error("{}", in_cli_sentence(name))]
+    InCli { name: String },
+    /// A close while the agent is in CLI mode (409 `turn_in_progress`): CLI's end comes
+    /// first, and brings its work into the chat. Logged by its fixed text.
+    #[error("{CLOSE_IN_CLI}")]
+    CloseInCli,
+    /// CLI does not open (409 `cli_unavailable`), with a sentence that says why. Logged by
+    /// its code only: the sentence may be a hold's or a sign-in's.
+    #[error("{0}")]
+    CliUnavailable(String),
 }
 
 /// Why an agent has no terminal, or not the one asked for.
@@ -252,6 +267,9 @@ impl ServiceError {
                 Cow::Owned(format!("refused: {}", self.status_and_code().1))
             }
             Self::PushCredentialUnresolved(_) => Cow::Borrowed(PUSH_CREDENTIAL_COULD_NOT),
+            Self::InCli { .. } => Cow::Borrowed("the agent is in CLI mode"),
+            Self::CloseInCli => Cow::Borrowed("a close was refused: the agent is in CLI mode"),
+            Self::CliUnavailable(_) => Cow::Borrowed("refused: cli_unavailable"),
             Self::Git(_) => Cow::Owned(format!("git failed: {}", self.status_and_code().1)),
             // Every other variant by name, so that a new one is logged only
             // once someone decides how: these are fixed texts, and the
@@ -284,9 +302,12 @@ impl ServiceError {
             Self::RepoNotFound => (S::NOT_FOUND, "repo_not_found"),
             Self::AgentNotFound => (S::NOT_FOUND, "agent_not_found"),
             Self::AgentClosed => (S::CONFLICT, "agent_closed"),
-            Self::TurnInProgress | Self::DeliveryInProgress | Self::SandboxCleaning => {
-                (S::CONFLICT, "turn_in_progress")
-            }
+            Self::TurnInProgress
+            | Self::DeliveryInProgress
+            | Self::SandboxCleaning
+            | Self::InCli { .. }
+            | Self::CloseInCli => (S::CONFLICT, "turn_in_progress"),
+            Self::CliUnavailable(_) => (S::CONFLICT, CLI_UNAVAILABLE),
             Self::NeedsSourceControl => (S::CONFLICT, "needs_source_control"),
             Self::FolderBusy => (S::CONFLICT, "folder_busy"),
             Self::MessageIdTaken => (S::CONFLICT, "message_id_taken"),

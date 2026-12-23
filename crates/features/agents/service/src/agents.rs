@@ -563,7 +563,11 @@ impl AgentService {
         id: AgentId,
         discard_undelivered: bool,
     ) -> Result<(), ServiceError> {
-        let _reservation = self.reserve(id, Slot::Closing)?;
+        // A close waits for CLI's end, whose work is brought into the chat first.
+        let _reservation = self.reserve(id, Slot::Closing).map_err(|e| match e {
+            ServiceError::InCli { .. } => ServiceError::CloseInCli,
+            e => e,
+        })?;
         let agent = self.open_agent(id).await?;
         let in_container = super::containers::is_container(&agent);
         let engine_file = if in_container {
