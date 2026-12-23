@@ -6719,6 +6719,16 @@
       "title": "ChangeStatus",
       "type": "string"
     },
+    "ChangedBy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Who saved a routine last, as the client says: a hint for the person, not\na check.",
+      "enum": [
+        "app",
+        "api"
+      ],
+      "title": "ChangedBy",
+      "type": "string"
+    },
     "ChangedFile": {
       "$defs": {
         "ChangeStatus": {
@@ -9449,6 +9459,30 @@
       "title": "CheckResult",
       "type": "object"
     },
+    "ClockTime": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A time of day, 00:00 to 23:59.",
+      "properties": {
+        "hour": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "minute": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hour",
+        "minute"
+      ],
+      "title": "ClockTime",
+      "type": "object"
+    },
     "CloseAgentRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Body of `POST /v1/agents/{id}/close`; an empty body is `{}`.",
@@ -10065,6 +10099,21 @@
       "title": "DaemonInfo",
       "type": "object"
     },
+    "DayOfWeek": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A day of the week; cron's 0 is Sunday.",
+      "enum": [
+        "sunday",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday"
+      ],
+      "title": "DayOfWeek",
+      "type": "string"
+    },
     "DeleteFlowRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -10566,6 +10615,32 @@
       ],
       "title": "DiffSide"
     },
+    "DueTime": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One due time: the instant, and the local time in the routine's zone and\nin the app's, each as `YYYY-MM-DDTHH:MM`.",
+      "properties": {
+        "app_local": {
+          "description": "None when the app's zone is the routine's, or was not given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "local": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "local"
+      ],
+      "title": "DueTime",
+      "type": "object"
+    },
     "EditItemRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Body of `POST /v1/intents/{id}/items/{iid}/edit`.",
@@ -10592,6 +10667,20 @@
       ],
       "title": "Effort",
       "type": "string"
+    },
+    "EnabledRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /v1/routines/{id}/enabled`: pause (false) or resume (true).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "title": "EnabledRequest",
+      "type": "object"
     },
     "EngineState": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -12901,6 +12990,40 @@
                 "data"
               ],
               "type": "object"
+            },
+            {
+              "description": "A routine was made, changed, paused, resumed or deleted, or the\nroutine clock wrote runs. It carries nothing; a client reads\n`GET /v1/routines`.",
+              "properties": {
+                "data": {
+                  "type": "object"
+                },
+                "type": {
+                  "const": "routines_changed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A run of a routine was written or changed: its state, its intent or\nwhy it was not run. It carries the run's row, never the prompt.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/RoutineRun"
+                },
+                "type": {
+                  "const": "routine_run_updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -13290,6 +13413,15 @@
             "node_id"
           ],
           "type": "object"
+        },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
         },
         "FoldMeta": {
           "description": "The `_meta` of a thought and a plan.",
@@ -15488,6 +15620,162 @@
           "description": "Identifies a routine.",
           "type": "string"
         },
+        "RoutineRun": {
+          "description": "One run of a routine, or one row of its missed due times.",
+          "properties": {
+            "automatic": {
+              "description": "Started by the schedule, on time or as a catch-up.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "due_at": {
+              "description": "The due time; for a missed row, the last one missed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_missed": {
+              "description": "A missed row's first missed due time.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fleet: the flow run, and the flow's revision at its start."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowTypeName",
+              "description": "The routine's flow type when the run was made."
+            },
+            "goal_id": {
+              "description": "Crew: the goal or the message it made.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineRunId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo and Fleet: the intent it made."
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missed_count": {
+              "description": "A missed row's count of due times.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None also for a code a newer build wrote; `reason` still says it."
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_by": {
+              "$ref": "#/$defs/StartedBy"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState3"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "routine_id",
+            "label",
+            "flow_type",
+            "started_by",
+            "automatic",
+            "state",
+            "due_at",
+            "started_at",
+            "first_missed",
+            "missed_count",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
         "RoutineRunId": {
           "description": "Identifies one run of a routine.",
           "type": "string"
@@ -15657,6 +15945,19 @@
             }
           ]
         },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted"
+          ],
+          "type": "string"
+        },
         "RunState": {
           "description": "Where a run stands. On the wire in snake case (`proposed`, ...).",
           "oneOf": [
@@ -15700,6 +16001,39 @@
             "stopped"
           ],
           "type": "string"
+        },
+        "RunState3": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
         },
         "RunStep": {
           "description": "A step of a run's history and when it was taken.",
@@ -15904,6 +16238,23 @@
             "by_agent"
           ],
           "type": "object"
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
         },
         "StepAttempt": {
           "description": "One attempt of a step: its state, its times and the name of the error it\nended with.",
@@ -18643,6 +18994,15 @@
           ],
           "type": "object"
         },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
+        },
         "FoldMeta": {
           "description": "The `_meta` of a thought and a plan.",
           "properties": {
@@ -20840,6 +21200,162 @@
           "description": "Identifies a routine.",
           "type": "string"
         },
+        "RoutineRun": {
+          "description": "One run of a routine, or one row of its missed due times.",
+          "properties": {
+            "automatic": {
+              "description": "Started by the schedule, on time or as a catch-up.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "due_at": {
+              "description": "The due time; for a missed row, the last one missed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_missed": {
+              "description": "A missed row's first missed due time.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fleet: the flow run, and the flow's revision at its start."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowTypeName",
+              "description": "The routine's flow type when the run was made."
+            },
+            "goal_id": {
+              "description": "Crew: the goal or the message it made.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineRunId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo and Fleet: the intent it made."
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missed_count": {
+              "description": "A missed row's count of due times.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None also for a code a newer build wrote; `reason` still says it."
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_by": {
+              "$ref": "#/$defs/StartedBy"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState3"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "routine_id",
+            "label",
+            "flow_type",
+            "started_by",
+            "automatic",
+            "state",
+            "due_at",
+            "started_at",
+            "first_missed",
+            "missed_count",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
         "RoutineRunId": {
           "description": "Identifies one run of a routine.",
           "type": "string"
@@ -21009,6 +21525,19 @@
             }
           ]
         },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted"
+          ],
+          "type": "string"
+        },
         "RunState": {
           "description": "Where a run stands. On the wire in snake case (`proposed`, ...).",
           "oneOf": [
@@ -21052,6 +21581,39 @@
             "stopped"
           ],
           "type": "string"
+        },
+        "RunState3": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
         },
         "RunStep": {
           "description": "A step of a run's history and when it was taken.",
@@ -21256,6 +21818,23 @@
             "by_agent"
           ],
           "type": "object"
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
         },
         "StepAttempt": {
           "description": "One attempt of a step: its state, its times and the name of the error it\nended with.",
@@ -22280,6 +22859,40 @@
             },
             "type": {
               "const": "flow_run_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A routine was made, changed, paused, resumed or deleted, or the\nroutine clock wrote runs. It carries nothing; a client reads\n`GET /v1/routines`.",
+          "properties": {
+            "data": {
+              "type": "object"
+            },
+            "type": {
+              "const": "routines_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A run of a routine was written or changed: its state, its intent or\nwhy it was not run. It carries the run's row, never the prompt.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/RoutineRun"
+            },
+            "type": {
+              "const": "routine_run_updated",
               "type": "string"
             }
           },
@@ -30137,6 +30750,23 @@
       "title": "Media",
       "type": "string"
     },
+    "MissedRuns": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a routine does about the due times it missed.",
+      "oneOf": [
+        {
+          "const": "once",
+          "description": "One catch-up, when the last missed time is recent and the next is not\nclose.",
+          "type": "string"
+        },
+        {
+          "const": "skip",
+          "description": "None.",
+          "type": "string"
+        }
+      ],
+      "title": "MissedRuns"
+    },
     "Monitor": {
       "$defs": {
         "AlertLevel": {
@@ -30974,6 +31604,313 @@
         "prompt"
       ],
       "title": "NewPromptOperation",
+      "type": "object"
+    },
+    "NewRoutine": {
+      "$defs": {
+        "AgentProgram": {
+          "description": "An agent program: what an agent runs as.",
+          "enum": [
+            "claude_code",
+            "agy",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "CrewAs": {
+          "description": "What the chief of staff takes a Crew run's prompt as.",
+          "oneOf": [
+            {
+              "const": "goal",
+              "description": "A goal to plan and carry out.",
+              "type": "string"
+            },
+            {
+              "const": "message",
+              "description": "A message in its thread.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "A word this build does not know: a newer build wrote it.",
+              "type": "string"
+            }
+          ]
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
+        "FlowType": {
+          "description": "How a routine's run is done: one agent works the prompt (Solo), the\nchief of staff plans it with others (Crew), or a saved flow runs it\n(Fleet). Wire: `{\"type\": \"solo\"}`, `{\"type\": \"crew\", \"as\": \"goal\"}`,\n`{\"type\": \"fleet\", \"flow_id\": \"…\"}`.",
+          "oneOf": [
+            {
+              "description": "One agent works the prompt.",
+              "properties": {
+                "type": {
+                  "const": "solo",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The chief of staff takes the prompt as a goal or as a message.",
+              "properties": {
+                "as": {
+                  "$ref": "#/$defs/CrewAs",
+                  "default": "goal"
+                },
+                "type": {
+                  "const": "crew",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A saved flow runs, by its id.",
+              "properties": {
+                "flow_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "fleet",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "flow_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A type this build does not know: a newer build wrote it. It is read\nand shown, never written.",
+              "properties": {
+                "type": {
+                  "const": "unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "IntentKind": {
+          "enum": [
+            "new_feature",
+            "enhancement",
+            "bug",
+            "refactor",
+            "maintenance",
+            "task"
+          ],
+          "type": "string"
+        },
+        "MissedRuns": {
+          "description": "What a routine does about the due times it missed.",
+          "oneOf": [
+            {
+              "const": "once",
+              "description": "One catch-up, when the last missed time is recent and the next is not\nclose.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "None.",
+              "type": "string"
+            }
+          ]
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "RoutineSchedule": {
+          "additionalProperties": false,
+          "description": "When a routine runs: five-field cron lines read in a time zone.",
+          "properties": {
+            "missed": {
+              "$ref": "#/$defs/MissedRuns",
+              "default": "once",
+              "description": "What happens to due times missed while the daemon was down or asleep."
+            },
+            "times": {
+              "description": "1 to 8 lines: minute, hour, day of month, month, day of week.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "zone": {
+              "description": "An IANA zone name, as the daemon's zone data spells it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "zone",
+            "times"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A routine as `POST` and `PUT` take it, and as it is stored. A key that is\nnot here is refused. Pausing is not in it: that is its own route.",
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A thinking level of `program`'s; needs a program."
+        },
+        "flow_type": {
+          "$ref": "#/$defs/FlowType",
+          "default": {
+            "type": "solo"
+          },
+          "description": "How a run is done; Solo by default."
+        },
+        "keep_runs": {
+          "default": 5,
+          "description": "How many of its last runs keep their agents open: 0 to 50, 5 by\ndefault.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/IntentKind",
+          "default": "task",
+          "description": "The kind of its runs' intents; a task by default."
+        },
+        "label": {
+          "description": "1 to 80 characters, one line; unique on its daemon, case ignored.",
+          "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "A model of `program`'s; needs a program.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "more_repositories": {
+          "default": [],
+          "description": "The other repositories its runs' intents name.",
+          "items": {
+            "$ref": "#/$defs/RepoId"
+          },
+          "type": "array"
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: the daemon's default program, read at each run."
+        },
+        "prompt": {
+          "description": "What its runs are asked, at most 32 KiB. `{now}` and `{last_run}` are\nfilled in at the run; every other brace is text.",
+          "type": "string"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepoId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The repository its runs work in; a schedule needs one."
+        },
+        "role": {
+          "default": null,
+          "description": "A role for its runs' agents; refused until roles are enforced.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runs_a_day": {
+          "$ref": "#/$defs/CapSetting",
+          "default": "default",
+          "description": "The routine's own runs a day: `\"default\"` (24), `{\"limit\": n}` with n\nfrom 1 to 50, or `\"no_limit\"`. The daemon's 50 a day always apply."
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoutineSchedule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it runs; none: on demand only."
+        }
+      },
+      "required": [
+        "label",
+        "prompt"
+      ],
+      "title": "NewRoutine",
       "type": "object"
     },
     "Notice": {
@@ -35087,6 +36024,1007 @@
       ],
       "title": "RouteKind"
     },
+    "Routine": {
+      "$defs": {
+        "AgentProgram": {
+          "description": "An agent program: what an agent runs as.",
+          "enum": [
+            "claude_code",
+            "agy",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ChangedBy": {
+          "description": "Who saved a routine last, as the client says: a hint for the person, not\na check.",
+          "enum": [
+            "app",
+            "api"
+          ],
+          "type": "string"
+        },
+        "CrewAs": {
+          "description": "What the chief of staff takes a Crew run's prompt as.",
+          "oneOf": [
+            {
+              "const": "goal",
+              "description": "A goal to plan and carry out.",
+              "type": "string"
+            },
+            {
+              "const": "message",
+              "description": "A message in its thread.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "A word this build does not know: a newer build wrote it.",
+              "type": "string"
+            }
+          ]
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowType": {
+          "description": "How a routine's run is done: one agent works the prompt (Solo), the\nchief of staff plans it with others (Crew), or a saved flow runs it\n(Fleet). Wire: `{\"type\": \"solo\"}`, `{\"type\": \"crew\", \"as\": \"goal\"}`,\n`{\"type\": \"fleet\", \"flow_id\": \"…\"}`.",
+          "oneOf": [
+            {
+              "description": "One agent works the prompt.",
+              "properties": {
+                "type": {
+                  "const": "solo",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The chief of staff takes the prompt as a goal or as a message.",
+              "properties": {
+                "as": {
+                  "$ref": "#/$defs/CrewAs",
+                  "default": "goal"
+                },
+                "type": {
+                  "const": "crew",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A saved flow runs, by its id.",
+              "properties": {
+                "flow_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "fleet",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "flow_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A type this build does not know: a newer build wrote it. It is read\nand shown, never written.",
+              "properties": {
+                "type": {
+                  "const": "unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "IntentKind": {
+          "enum": [
+            "new_feature",
+            "enhancement",
+            "bug",
+            "refactor",
+            "maintenance",
+            "task"
+          ],
+          "type": "string"
+        },
+        "MessageId": {
+          "description": "Identifies a chat message.",
+          "type": "string"
+        },
+        "MissedRuns": {
+          "description": "What a routine does about the due times it missed.",
+          "oneOf": [
+            {
+              "const": "once",
+              "description": "One catch-up, when the last missed time is recent and the next is not\nclose.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "None.",
+              "type": "string"
+            }
+          ]
+        },
+        "NewRoutine": {
+          "additionalProperties": false,
+          "description": "A routine as `POST` and `PUT` take it, and as it is stored. A key that is\nnot here is refused. Pausing is not in it: that is its own route.",
+          "properties": {
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A thinking level of `program`'s; needs a program."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowType",
+              "default": {
+                "type": "solo"
+              },
+              "description": "How a run is done; Solo by default."
+            },
+            "keep_runs": {
+              "default": 5,
+              "description": "How many of its last runs keep their agents open: 0 to 50, 5 by\ndefault.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/IntentKind",
+              "default": "task",
+              "description": "The kind of its runs' intents; a task by default."
+            },
+            "label": {
+              "description": "1 to 80 characters, one line; unique on its daemon, case ignored.",
+              "type": "string"
+            },
+            "model": {
+              "default": null,
+              "description": "A model of `program`'s; needs a program.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "more_repositories": {
+              "default": [],
+              "description": "The other repositories its runs' intents name.",
+              "items": {
+                "$ref": "#/$defs/RepoId"
+              },
+              "type": "array"
+            },
+            "program": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentProgram"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "None: the daemon's default program, read at each run."
+            },
+            "prompt": {
+              "description": "What its runs are asked, at most 32 KiB. `{now}` and `{last_run}` are\nfilled in at the run; every other brace is text.",
+              "type": "string"
+            },
+            "repository": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RepoId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The repository its runs work in; a schedule needs one."
+            },
+            "role": {
+              "default": null,
+              "description": "A role for its runs' agents; refused until roles are enforced.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runs_a_day": {
+              "$ref": "#/$defs/CapSetting",
+              "default": "default",
+              "description": "The routine's own runs a day: `\"default\"` (24), `{\"limit\": n}` with n\nfrom 1 to 50, or `\"no_limit\"`. The daemon's 50 a day always apply."
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoutineSchedule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "When it runs; none: on demand only."
+            }
+          },
+          "required": [
+            "label",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRun": {
+          "description": "One run of a routine, or one row of its missed due times.",
+          "properties": {
+            "automatic": {
+              "description": "Started by the schedule, on time or as a catch-up.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "due_at": {
+              "description": "The due time; for a missed row, the last one missed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_missed": {
+              "description": "A missed row's first missed due time.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fleet: the flow run, and the flow's revision at its start."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowTypeName",
+              "description": "The routine's flow type when the run was made."
+            },
+            "goal_id": {
+              "description": "Crew: the goal or the message it made.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineRunId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo and Fleet: the intent it made."
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missed_count": {
+              "description": "A missed row's count of due times.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None also for a code a newer build wrote; `reason` still says it."
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_by": {
+              "$ref": "#/$defs/StartedBy"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "routine_id",
+            "label",
+            "flow_type",
+            "started_by",
+            "automatic",
+            "state",
+            "due_at",
+            "started_at",
+            "first_missed",
+            "missed_count",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RoutineSchedule": {
+          "additionalProperties": false,
+          "description": "When a routine runs: five-field cron lines read in a time zone.",
+          "properties": {
+            "missed": {
+              "$ref": "#/$defs/MissedRuns",
+              "default": "once",
+              "description": "What happens to due times missed while the daemon was down or asleep."
+            },
+            "times": {
+              "description": "1 to 8 lines: minute, hour, day of month, month, day of week.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "zone": {
+              "description": "An IANA zone name, as the daemon's zone data spells it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "zone",
+            "times"
+          ],
+          "type": "object"
+        },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted"
+          ],
+          "type": "string"
+        },
+        "RunState": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A routine as `GET /v1/routines` lists it.",
+      "properties": {
+        "changed_by": {
+          "$ref": "#/$defs/ChangedBy"
+        },
+        "changed_outside_app": {
+          "description": "Saved through the API since a person last opened it.",
+          "type": "boolean"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "enabled": {
+          "description": "False while paused.",
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/RoutineId"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoutineRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "newer": {
+          "description": "Made by a newer Helmsmith: never fired and never edited here; pausing,\nresuming and deleting are allowed.",
+          "type": "boolean"
+        },
+        "next_due_at": {
+          "description": "None: on demand only, paused, or newer.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runs_need_you": {
+          "description": "Its runs since History was last opened that need a person.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spec": {
+          "$ref": "#/$defs/NewRoutine"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "spec",
+        "enabled",
+        "newer",
+        "next_due_at",
+        "changed_by",
+        "changed_outside_app",
+        "runs_need_you",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "Routine",
+      "type": "object"
+    },
+    "RoutineErrorBody": {
+      "$defs": {
+        "RoutineField": {
+          "description": "A routine's fields, as a refusal names them.",
+          "enum": [
+            "label",
+            "prompt",
+            "flow_type",
+            "zone",
+            "times",
+            "missed",
+            "repository",
+            "more_repositories",
+            "kind",
+            "program",
+            "model",
+            "effort",
+            "role",
+            "runs_a_day",
+            "keep_runs"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A refusal of the routines' routes: its code, its sentence and, for a\nroutine that cannot be saved, the field.",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoutineField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "message"
+      ],
+      "title": "RoutineErrorBody",
+      "type": "object"
+    },
+    "RoutineField": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A routine's fields, as a refusal names them.",
+      "enum": [
+        "label",
+        "prompt",
+        "flow_type",
+        "zone",
+        "times",
+        "missed",
+        "repository",
+        "more_repositories",
+        "kind",
+        "program",
+        "model",
+        "effort",
+        "role",
+        "runs_a_day",
+        "keep_runs"
+      ],
+      "title": "RoutineField",
+      "type": "string"
+    },
+    "RoutineProblem": {
+      "$defs": {
+        "RoutineField": {
+          "description": "A routine's fields, as a refusal names them.",
+          "enum": [
+            "label",
+            "prompt",
+            "flow_type",
+            "zone",
+            "times",
+            "missed",
+            "repository",
+            "more_repositories",
+            "kind",
+            "program",
+            "model",
+            "effort",
+            "role",
+            "runs_a_day",
+            "keep_runs"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a field of a routine cannot be, in a sentence.",
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/RoutineField"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "message"
+      ],
+      "title": "RoutineProblem",
+      "type": "object"
+    },
+    "RoutineRun": {
+      "$defs": {
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "MessageId": {
+          "description": "Identifies a chat message.",
+          "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted"
+          ],
+          "type": "string"
+        },
+        "RunState": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One run of a routine, or one row of its missed due times.",
+      "properties": {
+        "automatic": {
+          "description": "Started by the schedule, on time or as a catch-up.",
+          "type": "boolean"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "due_at": {
+          "description": "The due time; for a missed row, the last one missed.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "first_missed": {
+          "description": "A missed row's first missed due time.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flow_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flow_run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowRunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Fleet: the flow run, and the flow's revision at its start."
+        },
+        "flow_type": {
+          "$ref": "#/$defs/FlowTypeName",
+          "description": "The routine's flow type when the run was made."
+        },
+        "goal_id": {
+          "description": "Crew: the goal or the message it made.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/RoutineRunId"
+        },
+        "intent_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Solo and Fleet: the intent it made."
+        },
+        "label": {
+          "description": "The routine's label when the run was made.",
+          "type": "string"
+        },
+        "left_out": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missed_count": {
+          "description": "A missed row's count of due times.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None also for a code a newer build wrote; `reason` still says it."
+        },
+        "record_count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routine_id": {
+          "$ref": "#/$defs/RoutineId"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_by": {
+          "$ref": "#/$defs/StartedBy"
+        },
+        "state": {
+          "$ref": "#/$defs/RunState"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "routine_id",
+        "label",
+        "flow_type",
+        "started_by",
+        "automatic",
+        "state",
+        "due_at",
+        "started_at",
+        "first_missed",
+        "missed_count",
+        "record_count",
+        "left_out",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "RoutineRun",
+      "type": "object"
+    },
     "RoutineRunOrigin": {
       "$defs": {
         "RecordRef": {
@@ -35158,6 +37096,980 @@
         "record_count"
       ],
       "title": "RoutineRunOrigin",
+      "type": "object"
+    },
+    "RoutineRunsPage": {
+      "$defs": {
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "MessageId": {
+          "description": "Identifies a chat message.",
+          "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRun": {
+          "description": "One run of a routine, or one row of its missed due times.",
+          "properties": {
+            "automatic": {
+              "description": "Started by the schedule, on time or as a catch-up.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "due_at": {
+              "description": "The due time; for a missed row, the last one missed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_missed": {
+              "description": "A missed row's first missed due time.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fleet: the flow run, and the flow's revision at its start."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowTypeName",
+              "description": "The routine's flow type when the run was made."
+            },
+            "goal_id": {
+              "description": "Crew: the goal or the message it made.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineRunId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo and Fleet: the intent it made."
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missed_count": {
+              "description": "A missed row's count of due times.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None also for a code a newer build wrote; `reason` still says it."
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_by": {
+              "$ref": "#/$defs/StartedBy"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "routine_id",
+            "label",
+            "flow_type",
+            "started_by",
+            "automatic",
+            "state",
+            "due_at",
+            "started_at",
+            "first_missed",
+            "missed_count",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted"
+          ],
+          "type": "string"
+        },
+        "RunState": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/routines/{id}/runs`: a page of the history, newest first.",
+      "properties": {
+        "more": {
+          "description": "Older runs follow: ask again with `before` the last run's id.",
+          "type": "boolean"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/RoutineRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs",
+        "more"
+      ],
+      "title": "RoutineRunsPage",
+      "type": "object"
+    },
+    "RoutineSchedule": {
+      "$defs": {
+        "MissedRuns": {
+          "description": "What a routine does about the due times it missed.",
+          "oneOf": [
+            {
+              "const": "once",
+              "description": "One catch-up, when the last missed time is recent and the next is not\nclose.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "None.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "When a routine runs: five-field cron lines read in a time zone.",
+      "properties": {
+        "missed": {
+          "$ref": "#/$defs/MissedRuns",
+          "default": "once",
+          "description": "What happens to due times missed while the daemon was down or asleep."
+        },
+        "times": {
+          "description": "1 to 8 lines: minute, hour, day of month, month, day of week.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "zone": {
+          "description": "An IANA zone name, as the daemon's zone data spells it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "zone",
+        "times"
+      ],
+      "title": "RoutineSchedule",
+      "type": "object"
+    },
+    "Routines": {
+      "$defs": {
+        "AgentProgram": {
+          "description": "An agent program: what an agent runs as.",
+          "enum": [
+            "claude_code",
+            "agy",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ChangedBy": {
+          "description": "Who saved a routine last, as the client says: a hint for the person, not\na check.",
+          "enum": [
+            "app",
+            "api"
+          ],
+          "type": "string"
+        },
+        "CrewAs": {
+          "description": "What the chief of staff takes a Crew run's prompt as.",
+          "oneOf": [
+            {
+              "const": "goal",
+              "description": "A goal to plan and carry out.",
+              "type": "string"
+            },
+            {
+              "const": "message",
+              "description": "A message in its thread.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "A word this build does not know: a newer build wrote it.",
+              "type": "string"
+            }
+          ]
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowType": {
+          "description": "How a routine's run is done: one agent works the prompt (Solo), the\nchief of staff plans it with others (Crew), or a saved flow runs it\n(Fleet). Wire: `{\"type\": \"solo\"}`, `{\"type\": \"crew\", \"as\": \"goal\"}`,\n`{\"type\": \"fleet\", \"flow_id\": \"…\"}`.",
+          "oneOf": [
+            {
+              "description": "One agent works the prompt.",
+              "properties": {
+                "type": {
+                  "const": "solo",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The chief of staff takes the prompt as a goal or as a message.",
+              "properties": {
+                "as": {
+                  "$ref": "#/$defs/CrewAs",
+                  "default": "goal"
+                },
+                "type": {
+                  "const": "crew",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A saved flow runs, by its id.",
+              "properties": {
+                "flow_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "fleet",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "flow_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A type this build does not know: a newer build wrote it. It is read\nand shown, never written.",
+              "properties": {
+                "type": {
+                  "const": "unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "IntentKind": {
+          "enum": [
+            "new_feature",
+            "enhancement",
+            "bug",
+            "refactor",
+            "maintenance",
+            "task"
+          ],
+          "type": "string"
+        },
+        "MessageId": {
+          "description": "Identifies a chat message.",
+          "type": "string"
+        },
+        "MissedRuns": {
+          "description": "What a routine does about the due times it missed.",
+          "oneOf": [
+            {
+              "const": "once",
+              "description": "One catch-up, when the last missed time is recent and the next is not\nclose.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "None.",
+              "type": "string"
+            }
+          ]
+        },
+        "NewRoutine": {
+          "additionalProperties": false,
+          "description": "A routine as `POST` and `PUT` take it, and as it is stored. A key that is\nnot here is refused. Pausing is not in it: that is its own route.",
+          "properties": {
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A thinking level of `program`'s; needs a program."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowType",
+              "default": {
+                "type": "solo"
+              },
+              "description": "How a run is done; Solo by default."
+            },
+            "keep_runs": {
+              "default": 5,
+              "description": "How many of its last runs keep their agents open: 0 to 50, 5 by\ndefault.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/IntentKind",
+              "default": "task",
+              "description": "The kind of its runs' intents; a task by default."
+            },
+            "label": {
+              "description": "1 to 80 characters, one line; unique on its daemon, case ignored.",
+              "type": "string"
+            },
+            "model": {
+              "default": null,
+              "description": "A model of `program`'s; needs a program.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "more_repositories": {
+              "default": [],
+              "description": "The other repositories its runs' intents name.",
+              "items": {
+                "$ref": "#/$defs/RepoId"
+              },
+              "type": "array"
+            },
+            "program": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentProgram"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "None: the daemon's default program, read at each run."
+            },
+            "prompt": {
+              "description": "What its runs are asked, at most 32 KiB. `{now}` and `{last_run}` are\nfilled in at the run; every other brace is text.",
+              "type": "string"
+            },
+            "repository": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RepoId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The repository its runs work in; a schedule needs one."
+            },
+            "role": {
+              "default": null,
+              "description": "A role for its runs' agents; refused until roles are enforced.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runs_a_day": {
+              "$ref": "#/$defs/CapSetting",
+              "default": "default",
+              "description": "The routine's own runs a day: `\"default\"` (24), `{\"limit\": n}` with n\nfrom 1 to 50, or `\"no_limit\"`. The daemon's 50 a day always apply."
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoutineSchedule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "When it runs; none: on demand only."
+            }
+          },
+          "required": [
+            "label",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "Routine": {
+          "description": "A routine as `GET /v1/routines` lists it.",
+          "properties": {
+            "changed_by": {
+              "$ref": "#/$defs/ChangedBy"
+            },
+            "changed_outside_app": {
+              "description": "Saved through the API since a person last opened it.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "enabled": {
+              "description": "False while paused.",
+              "type": "boolean"
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "last_run": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoutineRun"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "newer": {
+              "description": "Made by a newer Helmsmith: never fired and never edited here; pausing,\nresuming and deleting are allowed.",
+              "type": "boolean"
+            },
+            "next_due_at": {
+              "description": "None: on demand only, paused, or newer.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runs_need_you": {
+              "description": "Its runs since History was last opened that need a person.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "spec": {
+              "$ref": "#/$defs/NewRoutine"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "spec",
+            "enabled",
+            "newer",
+            "next_due_at",
+            "changed_by",
+            "changed_outside_app",
+            "runs_need_you",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRun": {
+          "description": "One run of a routine, or one row of its missed due times.",
+          "properties": {
+            "automatic": {
+              "description": "Started by the schedule, on time or as a catch-up.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "due_at": {
+              "description": "The due time; for a missed row, the last one missed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_missed": {
+              "description": "A missed row's first missed due time.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fleet: the flow run, and the flow's revision at its start."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowTypeName",
+              "description": "The routine's flow type when the run was made."
+            },
+            "goal_id": {
+              "description": "Crew: the goal or the message it made.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineRunId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo and Fleet: the intent it made."
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missed_count": {
+              "description": "A missed row's count of due times.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None also for a code a newer build wrote; `reason` still says it."
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_by": {
+              "$ref": "#/$defs/StartedBy"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "routine_id",
+            "label",
+            "flow_type",
+            "started_by",
+            "automatic",
+            "state",
+            "due_at",
+            "started_at",
+            "first_missed",
+            "missed_count",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RoutineSchedule": {
+          "additionalProperties": false,
+          "description": "When a routine runs: five-field cron lines read in a time zone.",
+          "properties": {
+            "missed": {
+              "$ref": "#/$defs/MissedRuns",
+              "default": "once",
+              "description": "What happens to due times missed while the daemon was down or asleep."
+            },
+            "times": {
+              "description": "1 to 8 lines: minute, hour, day of month, month, day of week.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "zone": {
+              "description": "An IANA zone name, as the daemon's zone data spells it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "zone",
+            "times"
+          ],
+          "type": "object"
+        },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted"
+          ],
+          "type": "string"
+        },
+        "RunState": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/routines`: every routine, and the flow types this daemon accepts.",
+      "properties": {
+        "flow_types": {
+          "items": {
+            "$ref": "#/$defs/FlowTypeName"
+          },
+          "type": "array"
+        },
+        "routines": {
+          "items": {
+            "$ref": "#/$defs/Routine"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "routines",
+        "flow_types"
+      ],
+      "title": "Routines",
       "type": "object"
     },
     "RunFilter": {
@@ -35312,6 +38224,71 @@
         "url"
       ],
       "title": "RunPullRequestAnswer",
+      "type": "object"
+    },
+    "RunReason": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+      "enum": [
+        "runs_not_built",
+        "not_running",
+        "asleep",
+        "late",
+        "stopped_while_starting",
+        "held_too_long",
+        "routine_deleted"
+      ],
+      "title": "RunReason",
+      "type": "string"
+    },
+    "RunState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where a run of a routine is.",
+      "oneOf": [
+        {
+          "enum": [
+            "started",
+            "not_run",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "starting",
+          "description": "Claimed, its intent or message being made.",
+          "type": "string"
+        },
+        {
+          "const": "held",
+          "description": "Waiting for the gate to let it start.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "Not started, for a reason a person may act on.",
+          "type": "string"
+        },
+        {
+          "const": "missed",
+          "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+          "type": "string"
+        }
+      ],
+      "title": "RunState"
+    },
+    "RunsSeenRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /v1/routines/runs-seen`: History was opened; runs up to `until` no\nlonger need the person.",
+      "properties": {
+        "until": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "until"
+      ],
+      "title": "RunsSeenRequest",
       "type": "object"
     },
     "SandboxChoice": {
@@ -36095,6 +39072,955 @@
         "flow"
       ],
       "title": "SaveFlowRequest",
+      "type": "object"
+    },
+    "SaveRoutine": {
+      "$defs": {
+        "AgentProgram": {
+          "description": "An agent program: what an agent runs as.",
+          "enum": [
+            "claude_code",
+            "agy",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ChangedBy": {
+          "description": "Who saved a routine last, as the client says: a hint for the person, not\na check.",
+          "enum": [
+            "app",
+            "api"
+          ],
+          "type": "string"
+        },
+        "CrewAs": {
+          "description": "What the chief of staff takes a Crew run's prompt as.",
+          "oneOf": [
+            {
+              "const": "goal",
+              "description": "A goal to plan and carry out.",
+              "type": "string"
+            },
+            {
+              "const": "message",
+              "description": "A message in its thread.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "A word this build does not know: a newer build wrote it.",
+              "type": "string"
+            }
+          ]
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
+        "FlowType": {
+          "description": "How a routine's run is done: one agent works the prompt (Solo), the\nchief of staff plans it with others (Crew), or a saved flow runs it\n(Fleet). Wire: `{\"type\": \"solo\"}`, `{\"type\": \"crew\", \"as\": \"goal\"}`,\n`{\"type\": \"fleet\", \"flow_id\": \"…\"}`.",
+          "oneOf": [
+            {
+              "description": "One agent works the prompt.",
+              "properties": {
+                "type": {
+                  "const": "solo",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The chief of staff takes the prompt as a goal or as a message.",
+              "properties": {
+                "as": {
+                  "$ref": "#/$defs/CrewAs",
+                  "default": "goal"
+                },
+                "type": {
+                  "const": "crew",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A saved flow runs, by its id.",
+              "properties": {
+                "flow_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "fleet",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "flow_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A type this build does not know: a newer build wrote it. It is read\nand shown, never written.",
+              "properties": {
+                "type": {
+                  "const": "unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "IntentKind": {
+          "enum": [
+            "new_feature",
+            "enhancement",
+            "bug",
+            "refactor",
+            "maintenance",
+            "task"
+          ],
+          "type": "string"
+        },
+        "MissedRuns": {
+          "description": "What a routine does about the due times it missed.",
+          "oneOf": [
+            {
+              "const": "once",
+              "description": "One catch-up, when the last missed time is recent and the next is not\nclose.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "None.",
+              "type": "string"
+            }
+          ]
+        },
+        "NewRoutine": {
+          "additionalProperties": false,
+          "description": "A routine as `POST` and `PUT` take it, and as it is stored. A key that is\nnot here is refused. Pausing is not in it: that is its own route.",
+          "properties": {
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A thinking level of `program`'s; needs a program."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowType",
+              "default": {
+                "type": "solo"
+              },
+              "description": "How a run is done; Solo by default."
+            },
+            "keep_runs": {
+              "default": 5,
+              "description": "How many of its last runs keep their agents open: 0 to 50, 5 by\ndefault.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/IntentKind",
+              "default": "task",
+              "description": "The kind of its runs' intents; a task by default."
+            },
+            "label": {
+              "description": "1 to 80 characters, one line; unique on its daemon, case ignored.",
+              "type": "string"
+            },
+            "model": {
+              "default": null,
+              "description": "A model of `program`'s; needs a program.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "more_repositories": {
+              "default": [],
+              "description": "The other repositories its runs' intents name.",
+              "items": {
+                "$ref": "#/$defs/RepoId"
+              },
+              "type": "array"
+            },
+            "program": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentProgram"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "None: the daemon's default program, read at each run."
+            },
+            "prompt": {
+              "description": "What its runs are asked, at most 32 KiB. `{now}` and `{last_run}` are\nfilled in at the run; every other brace is text.",
+              "type": "string"
+            },
+            "repository": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RepoId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The repository its runs work in; a schedule needs one."
+            },
+            "role": {
+              "default": null,
+              "description": "A role for its runs' agents; refused until roles are enforced.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runs_a_day": {
+              "$ref": "#/$defs/CapSetting",
+              "default": "default",
+              "description": "The routine's own runs a day: `\"default\"` (24), `{\"limit\": n}` with n\nfrom 1 to 50, or `\"no_limit\"`. The daemon's 50 a day always apply."
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoutineSchedule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "When it runs; none: on demand only."
+            }
+          },
+          "required": [
+            "label",
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "RoutineSchedule": {
+          "additionalProperties": false,
+          "description": "When a routine runs: five-field cron lines read in a time zone.",
+          "properties": {
+            "missed": {
+              "$ref": "#/$defs/MissedRuns",
+              "default": "once",
+              "description": "What happens to due times missed while the daemon was down or asleep."
+            },
+            "times": {
+              "description": "1 to 8 lines: minute, hour, day of month, month, day of week.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "zone": {
+              "description": "An IANA zone name, as the daemon's zone data spells it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "zone",
+            "times"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/routines` and `PUT /v1/routines/{id}`: the routine, and who\nsaved it.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/ChangedBy",
+          "default": "api"
+        },
+        "routine": {
+          "$ref": "#/$defs/NewRoutine"
+        }
+      },
+      "required": [
+        "routine"
+      ],
+      "title": "SaveRoutine",
+      "type": "object"
+    },
+    "ScheduleCheck": {
+      "$defs": {
+        "ClockTime": {
+          "description": "A time of day, 00:00 to 23:59.",
+          "properties": {
+            "hour": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minute": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "hour",
+            "minute"
+          ],
+          "type": "object"
+        },
+        "DayOfWeek": {
+          "description": "A day of the week; cron's 0 is Sunday.",
+          "enum": [
+            "sunday",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday"
+          ],
+          "type": "string"
+        },
+        "DueTime": {
+          "description": "One due time: the instant, and the local time in the routine's zone and\nin the app's, each as `YYYY-MM-DDTHH:MM`.",
+          "properties": {
+            "app_local": {
+              "description": "None when the app's zone is the routine's, or was not given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "local": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "local"
+          ],
+          "type": "object"
+        },
+        "RoutineField": {
+          "description": "A routine's fields, as a refusal names them.",
+          "enum": [
+            "label",
+            "prompt",
+            "flow_type",
+            "zone",
+            "times",
+            "missed",
+            "repository",
+            "more_repositories",
+            "kind",
+            "program",
+            "model",
+            "effort",
+            "role",
+            "runs_a_day",
+            "keep_runs"
+          ],
+          "type": "string"
+        },
+        "RoutineProblem": {
+          "description": "What a field of a routine cannot be, in a sentence.",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/RoutineField"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "field",
+            "message"
+          ],
+          "type": "object"
+        },
+        "SchedulePreset": {
+          "description": "The form's schedules, each written as cron lines and read back from them.",
+          "oneOf": [
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "preset": {
+                  "const": "daily",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "preset": {
+                  "const": "weekdays",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "day": {
+                  "$ref": "#/$defs/DayOfWeek"
+                },
+                "preset": {
+                  "const": "weekly",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "day",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every `hours` hours (1, 2, 3, 4, 6, 8 or 12), counted in local hours,\nthrough `from`.",
+              "properties": {
+                "from": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "hours": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "preset": {
+                  "const": "every_hours",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "hours",
+                "from"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "On `day` (1 to 28) of every month.",
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "day": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "preset": {
+                  "const": "monthly",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "day",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "2 to 8 times a day.",
+              "properties": {
+                "preset": {
+                  "const": "times_of_day",
+                  "type": "string"
+                },
+                "times": {
+                  "items": {
+                    "$ref": "#/$defs/ClockTime"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "preset",
+                "times"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ScheduleWarning": {
+          "description": "Something a person should know before saving, that does not refuse it.",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/WarningCode"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "WarningCode": {
+          "oneOf": [
+            {
+              "const": "over_routine_cap",
+              "description": "The schedule runs more often in a day than the routine's own cap.",
+              "type": "string"
+            },
+            {
+              "const": "over_daemon_ceiling",
+              "description": "The enabled routines together are scheduled past the daemon's 50 a\nday.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The check's answer. A schedule with a problem is still a 200: the\nproblem is in the body.",
+      "properties": {
+        "next": {
+          "description": "The next due times, at most 5.",
+          "items": {
+            "$ref": "#/$defs/DueTime"
+          },
+          "type": "array"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchedulePreset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The form's preset the lines are, if any."
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoutineProblem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None: the schedule can be saved."
+        },
+        "runs_a_day": {
+          "description": "The most runs on one day.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ScheduleWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "next",
+        "runs_a_day",
+        "warnings"
+      ],
+      "title": "ScheduleCheck",
+      "type": "object"
+    },
+    "ScheduleCheckRequest": {
+      "$defs": {
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "MissedRuns": {
+          "description": "What a routine does about the due times it missed.",
+          "oneOf": [
+            {
+              "const": "once",
+              "description": "One catch-up, when the last missed time is recent and the next is not\nclose.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "None.",
+              "type": "string"
+            }
+          ]
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineSchedule": {
+          "additionalProperties": false,
+          "description": "When a routine runs: five-field cron lines read in a time zone.",
+          "properties": {
+            "missed": {
+              "$ref": "#/$defs/MissedRuns",
+              "default": "once",
+              "description": "What happens to due times missed while the daemon was down or asleep."
+            },
+            "times": {
+              "description": "1 to 8 lines: minute, hour, day of month, month, day of week.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "zone": {
+              "description": "An IANA zone name, as the daemon's zone data spells it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "zone",
+            "times"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /v1/routines/check-schedule`: a schedule to check as it is typed.",
+      "properties": {
+        "app_zone": {
+          "default": null,
+          "description": "The app's zone, to give each due time in it too.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoutineId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The routine being edited, left out of the daemon's total."
+        },
+        "runs_a_day": {
+          "$ref": "#/$defs/CapSetting",
+          "default": "default"
+        },
+        "schedule": {
+          "$ref": "#/$defs/RoutineSchedule"
+        }
+      },
+      "required": [
+        "schedule"
+      ],
+      "title": "ScheduleCheckRequest",
+      "type": "object"
+    },
+    "SchedulePreset": {
+      "$defs": {
+        "ClockTime": {
+          "description": "A time of day, 00:00 to 23:59.",
+          "properties": {
+            "hour": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minute": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "hour",
+            "minute"
+          ],
+          "type": "object"
+        },
+        "DayOfWeek": {
+          "description": "A day of the week; cron's 0 is Sunday.",
+          "enum": [
+            "sunday",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The form's schedules, each written as cron lines and read back from them.",
+      "oneOf": [
+        {
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/ClockTime"
+            },
+            "preset": {
+              "const": "daily",
+              "type": "string"
+            }
+          },
+          "required": [
+            "preset",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/ClockTime"
+            },
+            "preset": {
+              "const": "weekdays",
+              "type": "string"
+            }
+          },
+          "required": [
+            "preset",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/ClockTime"
+            },
+            "day": {
+              "$ref": "#/$defs/DayOfWeek"
+            },
+            "preset": {
+              "const": "weekly",
+              "type": "string"
+            }
+          },
+          "required": [
+            "preset",
+            "day",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every `hours` hours (1, 2, 3, 4, 6, 8 or 12), counted in local hours,\nthrough `from`.",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/ClockTime"
+            },
+            "hours": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "preset": {
+              "const": "every_hours",
+              "type": "string"
+            }
+          },
+          "required": [
+            "preset",
+            "hours",
+            "from"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "On `day` (1 to 28) of every month.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/ClockTime"
+            },
+            "day": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "preset": {
+              "const": "monthly",
+              "type": "string"
+            }
+          },
+          "required": [
+            "preset",
+            "day",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "2 to 8 times a day.",
+          "properties": {
+            "preset": {
+              "const": "times_of_day",
+              "type": "string"
+            },
+            "times": {
+              "items": {
+                "$ref": "#/$defs/ClockTime"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "preset",
+            "times"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "SchedulePreset"
+    },
+    "ScheduleWarning": {
+      "$defs": {
+        "WarningCode": {
+          "oneOf": [
+            {
+              "const": "over_routine_cap",
+              "description": "The schedule runs more often in a day than the routine's own cap.",
+              "type": "string"
+            },
+            {
+              "const": "over_daemon_ceiling",
+              "description": "The enabled routines together are scheduled past the daemon's 50 a\nday.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Something a person should know before saving, that does not refuse it.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/WarningCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "ScheduleWarning",
       "type": "object"
     },
     "SecretRoute": {
@@ -38476,6 +42402,25 @@
       "title": "StartRunsRequest",
       "type": "object"
     },
+    "StartedBy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Who or what started a run.",
+      "oneOf": [
+        {
+          "enum": [
+            "person",
+            "schedule"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "catch_up",
+          "description": "The one run made for due times that were missed.",
+          "type": "string"
+        }
+      ],
+      "title": "StartedBy"
+    },
     "StepDecisionRequest": {
       "$defs": {
         "StepDecision": {
@@ -40087,6 +44032,22 @@
       },
       "title": "VocabularyOverrides",
       "type": "object"
+    },
+    "WarningCode": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "const": "over_routine_cap",
+          "description": "The schedule runs more often in a day than the routine's own cap.",
+          "type": "string"
+        },
+        {
+          "const": "over_daemon_ceiling",
+          "description": "The enabled routines together are scheduled past the daemon's 50 a\nday.",
+          "type": "string"
+        }
+      ],
+      "title": "WarningCode"
     }
   }
 }

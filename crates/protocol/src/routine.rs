@@ -1,0 +1,802 @@
+//! The routines' wire types: a routine as it is saved and listed, its runs
+//! and their reasons, the schedule's check and its presets.
+
+use std::fmt;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::agent::{AgentProgram, Effort};
+use crate::ids::{FlowRunId, IntentId, MessageId, RepoId, RoutineId, RoutineRunId};
+use crate::intent::{FlowType, FlowTypeName, IntentKind};
+use crate::prompt_operation::CapSetting;
+
+/// The most routines a daemon keeps.
+pub const MAX_ROUTINES: usize = 100;
+/// A label's most characters, after trimming.
+pub const LABEL_MAX: usize = 80;
+/// A prompt's most bytes: 32 KiB.
+pub const PROMPT_MAX_BYTES: usize = 32 * 1024;
+/// A schedule's most lines.
+pub const MAX_TIMES: usize = 8;
+/// The fewest minutes between two due times.
+pub const MIN_SPACING_MINUTES: i64 = 15;
+/// A due time found no more than this many seconds after it is on time.
+pub const ON_TIME_GRACE_SECONDS: i64 = 120;
+/// A catch-up is made only for a missed time under this many hours old…
+pub const CATCH_UP_WITHIN_HOURS: i64 = 12;
+/// …and only when the next due time is at least this many hours away.
+pub const CATCH_UP_CLEAR_HOURS: i64 = 1;
+/// A held run is bound by this many hours after its due time, or the
+/// routine's next due time, whichever is first.
+pub const HELD_BOUND_HOURS: i64 = 12;
+/// How far the next due time is looked for, and how far back a missed span
+/// is walked, in calendar years.
+pub const NEVER_RUNS_YEARS: i32 = 5;
+/// A routine's own cap when it is `"default"`.
+pub const DEFAULT_RUNS_A_DAY: u32 = 24;
+/// The highest cap a routine may set.
+pub const MAX_RUNS_A_DAY: u32 = 50;
+/// How many runs' agents a routine keeps open by default.
+pub const DEFAULT_KEEP_RUNS: u32 = 5;
+/// The most runs' agents a routine keeps open.
+pub const MAX_KEEP_RUNS: u32 = 50;
+/// A history page's runs when `limit` is not given.
+pub const RUNS_PAGE_DEFAULT: u32 = 50;
+/// A history page's most runs.
+pub const RUNS_PAGE_MAX: u32 = 200;
+/// How long a deleted routine's runs are kept, in days.
+pub const DELETED_RUNS_KEPT_DAYS: i64 = 30;
+
+fn task_kind() -> IntentKind {
+    IntentKind::Task
+}
+
+fn default_keep_runs() -> u32 {
+    DEFAULT_KEEP_RUNS
+}
+
+/// A routine as `POST` and `PUT` take it, and as it is stored. A key that is
+/// not here is refused. Pausing is not in it: that is its own route.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewRoutine {
+    /// 1 to 80 characters, one line; unique on its daemon, case ignored.
+    pub label: String,
+    /// What its runs are asked, at most 32 KiB. `{now}` and `{last_run}` are
+    /// filled in at the run; every other brace is text.
+    pub prompt: String,
+    /// How a run is done; Solo by default.
+    #[serde(default)]
+    pub flow_type: FlowType,
+    /// When it runs; none: on demand only.
+    #[serde(default)]
+    pub schedule: Option<RoutineSchedule>,
+    /// The repository its runs work in; a schedule needs one.
+    #[serde(default)]
+    pub repository: Option<RepoId>,
+    /// The other repositories its runs' intents name.
+    #[serde(default)]
+    pub more_repositories: Vec<RepoId>,
+    /// The kind of its runs' intents; a task by default.
+    #[serde(default = "task_kind")]
+    pub kind: IntentKind,
+    /// None: the daemon's default program, read at each run.
+    #[serde(default)]
+    pub program: Option<AgentProgram>,
+    /// A model of `program`'s; needs a program.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// A thinking level of `program`'s; needs a program.
+    #[serde(default)]
+    pub effort: Option<Effort>,
+    /// A role for its runs' agents; refused until roles are enforced.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The routine's own runs a day: `"default"` (24), `{"limit": n}` with n
+    /// from 1 to 50, or `"no_limit"`. The daemon's 50 a day always apply.
+    #[serde(default)]
+    pub runs_a_day: CapSetting,
+    /// How many of its last runs keep their agents open: 0 to 50, 5 by
+    /// default.
+    #[serde(default = "default_keep_runs")]
+    pub keep_runs: u32,
+}
+
+/// Its flow type only: a routine's label and prompt never reach a log.
+impl fmt::Debug for NewRoutine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewRoutine")
+            .field("flow_type", &self.flow_type.name())
+            .finish_non_exhaustive()
+    }
+}
+
+/// When a routine runs: five-field cron lines read in a time zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RoutineSchedule {
+    /// An IANA zone name, as the daemon's zone data spells it.
+    pub zone: String,
+    /// 1 to 8 lines: minute, hour, day of month, month, day of week.
+    pub times: Vec<String>,
+    /// What happens to due times missed while the daemon was down or asleep.
+    #[serde(default)]
+    pub missed: MissedRuns,
+}
+
+/// What a routine does about the due times it missed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MissedRuns {
+    /// One catch-up, when the last missed time is recent and the next is not
+    /// close.
+    #[default]
+    Once,
+    /// None.
+    Skip,
+}
+
+/// `POST /v1/routines` and `PUT /v1/routines/{id}`: the routine, and who
+/// saved it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SaveRoutine {
+    pub routine: NewRoutine,
+    #[serde(default)]
+    pub by: ChangedBy,
+}
+
+/// Who saved a routine last, as the client says: a hint for the person, not
+/// a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ChangedBy {
+    App,
+    #[default]
+    Api,
+}
+
+/// A routine as `GET /v1/routines` lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Routine {
+    pub id: RoutineId,
+    pub spec: NewRoutine,
+    /// False while paused.
+    pub enabled: bool,
+    /// Made by a newer Helmsmith: never fired and never edited here; pausing,
+    /// resuming and deleting are allowed.
+    pub newer: bool,
+    /// None: on demand only, paused, or newer.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_date_time")
+    )]
+    pub next_due_at: Option<DateTime<Utc>>,
+    pub changed_by: ChangedBy,
+    /// Saved through the API since a person last opened it.
+    pub changed_outside_app: bool,
+    pub last_run: Option<RoutineRun>,
+    /// Its runs since History was last opened that need a person.
+    pub runs_need_you: u32,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub created_at: DateTime<Utc>,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub updated_at: DateTime<Utc>,
+}
+
+/// `GET /v1/routines`: every routine, and the flow types this daemon accepts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Routines {
+    pub routines: Vec<Routine>,
+    pub flow_types: Vec<FlowTypeName>,
+}
+
+/// Where a run of a routine is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    /// Claimed, its intent or message being made.
+    Starting,
+    /// Waiting for the gate to let it start.
+    Held,
+    Started,
+    /// Not started, for a reason a person may act on.
+    Skipped,
+    NotRun,
+    /// Due times that passed while nothing could run them: one row with
+    /// their count.
+    Missed,
+    Failed,
+}
+
+/// Who or what started a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StartedBy {
+    Person,
+    Schedule,
+    /// The one run made for due times that were missed.
+    CatchUp,
+}
+
+/// Why a run did not start, or was missed: a fixed code with its sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RunReason {
+    RunsNotBuilt,
+    NotRunning,
+    Asleep,
+    Late,
+    StoppedWhileStarting,
+    HeldTooLong,
+    RoutineDeleted,
+}
+
+impl RunReason {
+    /// Every reason.
+    pub const ALL: [RunReason; 7] = [
+        RunReason::RunsNotBuilt,
+        RunReason::NotRunning,
+        RunReason::Asleep,
+        RunReason::Late,
+        RunReason::StoppedWhileStarting,
+        RunReason::HeldTooLong,
+        RunReason::RoutineDeleted,
+    ];
+
+    /// The code on the wire and in a log line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunReason::RunsNotBuilt => "runs_not_built",
+            RunReason::NotRunning => "not_running",
+            RunReason::Asleep => "asleep",
+            RunReason::Late => "late",
+            RunReason::StoppedWhileStarting => "stopped_while_starting",
+            RunReason::HeldTooLong => "held_too_long",
+            RunReason::RoutineDeleted => "routine_deleted",
+        }
+    }
+
+    /// The reason for its code, read back; `None` for a code this build does
+    /// not know.
+    pub fn from_code(code: &str) -> Option<RunReason> {
+        RunReason::ALL.into_iter().find(|r| r.as_str() == code)
+    }
+
+    /// The sentence a run's `reason` holds. A held run that waited too long
+    /// keeps its own sentence; this one is said only when it had none.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            RunReason::RunsNotBuilt => {
+                "This Helmsmith records due times but does not run routines yet."
+            }
+            RunReason::NotRunning => "Helmsmith was not running.",
+            RunReason::Asleep => "This computer was asleep, or its clock was changed.",
+            RunReason::Late => "The routine clock was late.",
+            RunReason::StoppedWhileStarting => "the daemon stopped while this run was starting",
+            RunReason::HeldTooLong => "it was held too long",
+            RunReason::RoutineDeleted => "the routine was deleted",
+        }
+    }
+}
+
+/// One run of a routine, or one row of its missed due times.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RoutineRun {
+    pub id: RoutineRunId,
+    pub routine_id: RoutineId,
+    /// The routine's label when the run was made.
+    pub label: String,
+    /// The routine's flow type when the run was made.
+    pub flow_type: FlowTypeName,
+    pub started_by: StartedBy,
+    /// Started by the schedule, on time or as a catch-up.
+    pub automatic: bool,
+    pub state: RunState,
+    /// The due time; for a missed row, the last one missed.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_date_time")
+    )]
+    pub due_at: Option<DateTime<Utc>>,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_date_time")
+    )]
+    pub started_at: Option<DateTime<Utc>>,
+    /// A missed row's first missed due time.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_date_time")
+    )]
+    pub first_missed: Option<DateTime<Utc>>,
+    /// A missed row's count of due times.
+    pub missed_count: u32,
+    /// Solo and Fleet: the intent it made.
+    pub intent_id: Option<IntentId>,
+    /// Fleet: the flow run, and the flow's revision at its start.
+    pub flow_run_id: Option<FlowRunId>,
+    pub flow_revision: Option<String>,
+    /// Crew: the goal or the message it made.
+    pub goal_id: Option<String>,
+    pub message_id: Option<MessageId>,
+    pub record_count: u64,
+    pub left_out: u64,
+    /// None also for a code a newer build wrote; `reason` still says it.
+    pub reason_code: Option<RunReason>,
+    pub reason: Option<String>,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub created_at: DateTime<Utc>,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub updated_at: DateTime<Utc>,
+}
+
+/// `GET /v1/routines/{id}/runs`: a page of the history, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RoutineRunsPage {
+    pub runs: Vec<RoutineRun>,
+    /// Older runs follow: ask again with `before` the last run's id.
+    pub more: bool,
+}
+
+/// `POST /v1/routines/{id}/enabled`: pause (false) or resume (true).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct EnabledRequest {
+    pub enabled: bool,
+}
+
+/// `POST /v1/routines/runs-seen`: History was opened; runs up to `until` no
+/// longer need the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RunsSeenRequest {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub until: DateTime<Utc>,
+}
+
+/// `POST /v1/routines/check-schedule`: a schedule to check as it is typed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduleCheckRequest {
+    pub schedule: RoutineSchedule,
+    #[serde(default)]
+    pub runs_a_day: CapSetting,
+    /// The app's zone, to give each due time in it too.
+    #[serde(default)]
+    pub app_zone: Option<String>,
+    /// The routine being edited, left out of the daemon's total.
+    #[serde(default)]
+    pub routine: Option<RoutineId>,
+}
+
+/// The check's answer. A schedule with a problem is still a 200: the
+/// problem is in the body.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduleCheck {
+    /// None: the schedule can be saved.
+    pub problem: Option<RoutineProblem>,
+    /// The form's preset the lines are, if any.
+    pub preset: Option<SchedulePreset>,
+    /// The next due times, at most 5.
+    pub next: Vec<DueTime>,
+    /// The most runs on one day.
+    pub runs_a_day: u32,
+    pub warnings: Vec<ScheduleWarning>,
+}
+
+/// What a field of a routine cannot be, in a sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RoutineProblem {
+    pub field: RoutineField,
+    pub message: String,
+}
+
+/// One due time: the instant, and the local time in the routine's zone and
+/// in the app's, each as `YYYY-MM-DDTHH:MM`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DueTime {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub at: DateTime<Utc>,
+    pub local: String,
+    /// None when the app's zone is the routine's, or was not given.
+    pub app_local: Option<String>,
+}
+
+/// Something a person should know before saving, that does not refuse it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduleWarning {
+    pub code: WarningCode,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WarningCode {
+    /// The schedule runs more often in a day than the routine's own cap.
+    OverRoutineCap,
+    /// The enabled routines together are scheduled past the daemon's 50 a
+    /// day.
+    OverDaemonCeiling,
+}
+
+/// A routine's fields, as a refusal names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineField {
+    Label,
+    Prompt,
+    FlowType,
+    Zone,
+    Times,
+    Missed,
+    Repository,
+    MoreRepositories,
+    Kind,
+    Program,
+    Model,
+    Effort,
+    Role,
+    RunsADay,
+    KeepRuns,
+}
+
+/// A refusal of the routines' routes: its code, its sentence and, for a
+/// routine that cannot be saved, the field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RoutineErrorBody {
+    pub error: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<RoutineField>,
+}
+
+/// A time of day, 00:00 to 23:59.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ClockTime {
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl ClockTime {
+    fn is_valid(self) -> bool {
+        self.hour <= 23 && self.minute <= 59
+    }
+}
+
+/// A day of the week; cron's 0 is Sunday.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DayOfWeek {
+    Sunday,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+}
+
+impl DayOfWeek {
+    /// Every day, Sunday first, as cron numbers them.
+    pub const ALL: [DayOfWeek; 7] = [
+        DayOfWeek::Sunday,
+        DayOfWeek::Monday,
+        DayOfWeek::Tuesday,
+        DayOfWeek::Wednesday,
+        DayOfWeek::Thursday,
+        DayOfWeek::Friday,
+        DayOfWeek::Saturday,
+    ];
+
+    /// Cron's number for the day: Sunday is 0.
+    pub fn number(self) -> u8 {
+        match self {
+            DayOfWeek::Sunday => 0,
+            DayOfWeek::Monday => 1,
+            DayOfWeek::Tuesday => 2,
+            DayOfWeek::Wednesday => 3,
+            DayOfWeek::Thursday => 4,
+            DayOfWeek::Friday => 5,
+            DayOfWeek::Saturday => 6,
+        }
+    }
+}
+
+/// The hours "every N hours" may take: those that divide a day evenly.
+pub const EVERY_HOURS: [u8; 7] = [1, 2, 3, 4, 6, 8, 12];
+/// The last day "every month" may name.
+pub const MONTHLY_LAST_DAY: u8 = 28;
+
+/// The form's schedules, each written as cron lines and read back from them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "preset", rename_all = "snake_case")]
+pub enum SchedulePreset {
+    Daily { at: ClockTime },
+    Weekdays { at: ClockTime },
+    Weekly { day: DayOfWeek, at: ClockTime },
+    /// Every `hours` hours (1, 2, 3, 4, 6, 8 or 12), counted in local hours,
+    /// through `from`.
+    EveryHours { hours: u8, from: ClockTime },
+    /// On `day` (1 to 28) of every month.
+    Monthly { day: u8, at: ClockTime },
+    /// 2 to 8 times a day.
+    TimesOfDay { times: Vec<ClockTime> },
+}
+
+impl SchedulePreset {
+    /// The preset's cron lines, in their one written form; `None` for a
+    /// preset out of its ranges.
+    pub fn lines(&self) -> Option<Vec<String>> {
+        let daily = |at: ClockTime, days: &str| format!("{} {} * * {days}", at.minute, at.hour);
+        match self {
+            SchedulePreset::Daily { at } => at.is_valid().then(|| vec![daily(*at, "*")]),
+            SchedulePreset::Weekdays { at } => at.is_valid().then(|| vec![daily(*at, "1-5")]),
+            SchedulePreset::Weekly { day, at } => at
+                .is_valid()
+                .then(|| vec![daily(*at, &day.number().to_string())]),
+            SchedulePreset::EveryHours { hours, from } => {
+                if !from.is_valid() || !EVERY_HOURS.contains(hours) {
+                    return None;
+                }
+                if *hours == 1 {
+                    return Some(vec![format!("{} * * * *", from.minute)]);
+                }
+                let mut list: Vec<u8> = (0..24 / hours)
+                    .map(|k| (from.hour + k * hours) % 24)
+                    .collect();
+                list.sort_unstable();
+                let list: Vec<String> = list.iter().map(u8::to_string).collect();
+                Some(vec![format!("{} {} * * *", from.minute, list.join(","))])
+            }
+            SchedulePreset::Monthly { day, at } => ((1..=MONTHLY_LAST_DAY).contains(day)
+                && at.is_valid())
+            .then(|| vec![format!("{} {} {day} * *", at.minute, at.hour)]),
+            SchedulePreset::TimesOfDay { times } => {
+                let mut times = times.clone();
+                times.sort_unstable();
+                times.dedup();
+                let fits = (2..=MAX_TIMES).contains(&times.len())
+                    && times.iter().all(|t| t.is_valid());
+                fits.then(|| times.into_iter().map(|t| daily(t, "*")).collect())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn at(hour: u8, minute: u8) -> ClockTime {
+        ClockTime { hour, minute }
+    }
+
+    #[test]
+    fn a_new_routine_reads_with_its_defaults() {
+        let routine: NewRoutine =
+            serde_json::from_value(json!({"label": "Triage", "prompt": "Triage new issues"}))
+                .unwrap();
+        assert_eq!(routine.label, "Triage");
+        assert_eq!(routine.prompt, "Triage new issues");
+        assert_eq!(routine.flow_type, FlowType::Solo);
+        assert_eq!(routine.schedule, None);
+        assert_eq!(routine.repository, None);
+        assert!(routine.more_repositories.is_empty());
+        assert_eq!(routine.kind, IntentKind::Task);
+        assert_eq!(routine.program, None);
+        assert_eq!(routine.model, None);
+        assert_eq!(routine.effort, None);
+        assert_eq!(routine.role, None);
+        assert_eq!(routine.runs_a_day, CapSetting::Default);
+        assert_eq!(routine.keep_runs, 5);
+        assert_eq!(routine.keep_runs, DEFAULT_KEEP_RUNS);
+    }
+
+    #[test]
+    fn a_new_routine_refuses_an_unknown_key() {
+        for extra in [json!({"colour": "red"}), json!({"enabled": true})] {
+            let mut body = json!({"label": "Triage", "prompt": "Triage new issues"});
+            for (key, value) in extra.as_object().unwrap() {
+                body[key] = value.clone();
+            }
+            assert!(
+                serde_json::from_value::<NewRoutine>(body.clone()).is_err(),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_design_example_reads() {
+        let example = json!({
+            "label": "Start of day",
+            "prompt": "Plan my day from {data.my_tickets}. Since {last_run}: …",
+            "flow_type": { "type": "solo" },
+            "schedule": {
+                "zone": "America/New_York",
+                "times": ["50 8 * * 1-5"],
+                "missed": "once"
+            },
+            "repository": "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35",
+            "more_repositories": [],
+            "kind": "task",
+            "program": null, "model": null, "effort": null,
+            "role": null,
+            "runs_a_day": "default",
+            "keep_runs": 5
+        });
+        let routine: NewRoutine = serde_json::from_value(example.clone()).unwrap();
+        assert_eq!(
+            routine.schedule,
+            Some(RoutineSchedule {
+                zone: "America/New_York".into(),
+                times: vec!["50 8 * * 1-5".into()],
+                missed: MissedRuns::Once,
+            })
+        );
+        assert_eq!(serde_json::to_value(&routine).unwrap(), example);
+    }
+
+    #[test]
+    fn presets_write_canonical_lines() {
+        let cases: [(SchedulePreset, &[&str]); 6] = [
+            (
+                SchedulePreset::EveryHours {
+                    hours: 6,
+                    from: at(8, 0),
+                },
+                &["0 2,8,14,20 * * *"],
+            ),
+            (
+                SchedulePreset::EveryHours {
+                    hours: 1,
+                    from: at(0, 30),
+                },
+                &["30 * * * *"],
+            ),
+            (SchedulePreset::Weekdays { at: at(8, 50) }, &["50 8 * * 1-5"]),
+            (
+                SchedulePreset::Weekly {
+                    day: DayOfWeek::Sunday,
+                    at: at(9, 0),
+                },
+                &["0 9 * * 0"],
+            ),
+            (
+                SchedulePreset::Monthly {
+                    day: 15,
+                    at: at(8, 0),
+                },
+                &["0 8 15 * *"],
+            ),
+            (
+                SchedulePreset::TimesOfDay {
+                    times: vec![at(17, 0), at(9, 0), at(9, 0)],
+                },
+                &["0 9 * * *", "0 17 * * *"],
+            ),
+        ];
+        for (preset, lines) in cases {
+            let lines: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+            assert_eq!(preset.lines(), Some(lines), "{preset:?}");
+        }
+        assert_eq!(
+            SchedulePreset::Daily { at: at(9, 5) }.lines(),
+            Some(vec!["5 9 * * *".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_preset_out_of_range_has_no_lines() {
+        let nine: Vec<ClockTime> = (0..9).map(|h| at(h * 2, 0)).collect();
+        let cases = [
+            SchedulePreset::EveryHours {
+                hours: 0,
+                from: at(8, 0),
+            },
+            SchedulePreset::EveryHours {
+                hours: 5,
+                from: at(8, 0),
+            },
+            SchedulePreset::Daily { at: at(24, 0) },
+            SchedulePreset::Daily { at: at(9, 60) },
+            SchedulePreset::Monthly {
+                day: 29,
+                at: at(8, 0),
+            },
+            SchedulePreset::TimesOfDay {
+                times: vec![at(9, 0)],
+            },
+            SchedulePreset::TimesOfDay { times: nine },
+        ];
+        for preset in cases {
+            assert_eq!(preset.lines(), None, "{preset:?}");
+        }
+    }
+
+    #[test]
+    fn every_run_reason_has_its_word_and_sentence() {
+        let table = [
+            (
+                RunReason::RunsNotBuilt,
+                "runs_not_built",
+                "This Helmsmith records due times but does not run routines yet.",
+            ),
+            (
+                RunReason::NotRunning,
+                "not_running",
+                "Helmsmith was not running.",
+            ),
+            (
+                RunReason::Asleep,
+                "asleep",
+                "This computer was asleep, or its clock was changed.",
+            ),
+            (RunReason::Late, "late", "The routine clock was late."),
+            (
+                RunReason::StoppedWhileStarting,
+                "stopped_while_starting",
+                "the daemon stopped while this run was starting",
+            ),
+            (
+                RunReason::HeldTooLong,
+                "held_too_long",
+                "it was held too long",
+            ),
+            (
+                RunReason::RoutineDeleted,
+                "routine_deleted",
+                "the routine was deleted",
+            ),
+        ];
+        for (reason, word, sentence) in table {
+            assert_eq!(reason.as_str(), word);
+            assert_eq!(serde_json::to_value(reason).unwrap(), json!(word));
+            assert_eq!(reason.sentence(), sentence);
+        }
+    }
+}

@@ -205,7 +205,38 @@ impl Seed {
             EventKind::FlowRunUpdated {
                 run: Box::new(flow_run()),
             },
+            EventKind::RoutinesChanged {},
+            EventKind::RoutineRunUpdated(Box::new(routine_run())),
         ]
+    }
+}
+
+/// A routine's due time that was recorded and not run.
+fn routine_run() -> helmsmith_protocol::routine::RoutineRun {
+    use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState, StartedBy};
+    RoutineRun {
+        id: helmsmith_protocol::ids::RoutineRunId::new(),
+        routine_id: helmsmith_protocol::ids::RoutineId::new(),
+        label: "Start of day".into(),
+        flow_type: helmsmith_protocol::intent::FlowTypeName::Solo,
+        started_by: StartedBy::Schedule,
+        automatic: true,
+        state: RunState::NotRun,
+        due_at: Some(Utc::now()),
+        started_at: None,
+        first_missed: None,
+        missed_count: 0,
+        intent_id: None,
+        flow_run_id: None,
+        flow_revision: None,
+        goal_id: None,
+        message_id: None,
+        record_count: 0,
+        left_out: 0,
+        reason_code: Some(RunReason::RunsNotBuilt),
+        reason: Some(RunReason::RunsNotBuilt.sentence().into()),
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
     }
 }
 
@@ -263,7 +294,9 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
         | EventKind::FlowsChanged {}
-        | EventKind::FlowRunUpdated { .. } => NONE,
+        | EventKind::FlowRunUpdated { .. }
+        | EventKind::RoutinesChanged {}
+        | EventKind::RoutineRunUpdated(_) => NONE,
     }
 }
 
