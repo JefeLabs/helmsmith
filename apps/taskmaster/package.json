@@ -68,7 +68,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JefeLabs/helmsmith.git",
-    "directory": "apps/taskmaster"
+    "url": "https://github.com/JefeLabs/helmsmith-releases"
   }
 }
