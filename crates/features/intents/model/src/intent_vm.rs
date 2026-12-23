@@ -10,6 +10,7 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::queue::QueueGroups;
 use helmsmith_protocol::references::{
     is_reference_path, is_secret_name, Reference, ReferenceAt, ReferenceKind,
 };
@@ -828,6 +829,7 @@ pub fn queued_reason(
             programs: model.programs(),
             default_program: model.default_program(),
             warnings: &warnings,
+            groups: model.queue_groups(),
         },
         intent,
         now,
@@ -847,6 +849,8 @@ pub struct Holds<'a> {
     pub programs: Option<&'a ProgramsStatus>,
     pub default_program: AgentProgram,
     pub warnings: &'a [(AgentProgram, ProgramWarning, String)],
+    /// The queue's groups and caps, while known ([`group_reason`]).
+    pub groups: Option<&'a QueueGroups>,
 }
 
 /// A warning's line can be the daemon's sentence or name a machine: of the
@@ -911,6 +915,12 @@ pub fn queued_reason_for(
             return "Waiting: another agent is working in this folder.".to_owned();
         }
     }
+    let grouped = holds
+        .groups
+        .and_then(|groups| group_reason(intents, agents, groups, intent));
+    if let Some(GroupReason::Hold(hold)) = &grouped {
+        return hold.clone();
+    }
     if let Some(text) = holds
         .sign_ins
         .and_then(|overview| intent_sign_in_hold(overview, intent, holds.default_program))
@@ -935,7 +945,68 @@ pub fn queued_reason_for(
     {
         return hold_reason(hold, now, zone);
     }
+    if let Some(GroupReason::CapFull {
+        label,
+        running,
+        max,
+    }) = grouped
+    {
+        return format!("Waiting: {label} ({running} of {max}) is in use.");
+    }
     "Waiting for a free agent slot.".to_owned()
+}
+
+/// Why a queued intent's group keeps it waiting ([`group_reason`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupReason {
+    /// The group is held, with this sentence.
+    Hold(String),
+    /// The group's cap is full: `running` of the cap's `max` agents work.
+    CapFull {
+        label: String,
+        running: usize,
+        max: u32,
+    },
+}
+
+/// Why `intent`'s group keeps it waiting, as `groups` say: its hold, else its cap
+/// when full. A cap's running agents are those `Working` or `Quiet` for an intent of a
+/// group naming that cap, counted from the app's own agents and intents, so it can be a
+/// moment behind the daemon. None for an intent with no group, a group with no row, or a
+/// cap with no row or with room.
+pub fn group_reason(
+    intents: &[&Intent],
+    agents: &[&Agent],
+    groups: &QueueGroups,
+    intent: &Intent,
+) -> Option<GroupReason> {
+    let group_of = |id| groups.groups.iter().find(|group| group.id == id);
+    let group = group_of(intent.group_id?)?;
+    if let Some(hold) = &group.hold {
+        return Some(GroupReason::Hold(hold.clone()));
+    }
+    let cap_name = group.cap.as_deref()?;
+    let cap = groups.caps.iter().find(|cap| cap.name == cap_name)?;
+    let capped = |other: &Intent| {
+        other
+            .group_id
+            .and_then(group_of)
+            .is_some_and(|group| group.cap.as_deref() == Some(cap_name))
+    };
+    let running = agents
+        .iter()
+        .filter(|agent| matches!(agent.state, AgentState::Working | AgentState::Quiet))
+        .filter(|agent| {
+            agent
+                .intent_id
+                .is_some_and(|id| intents.iter().any(|other| other.id == id && capped(other)))
+        })
+        .count();
+    (running >= cap.max as usize).then(|| GroupReason::CapFull {
+        label: cap.label.clone(),
+        running,
+        max: cap.max,
+    })
 }
 
 /// The intent that holds the folder of `intent`'s repository: another of its

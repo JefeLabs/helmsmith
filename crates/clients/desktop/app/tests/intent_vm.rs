@@ -1591,6 +1591,7 @@ fn a_claude_code_intent_does_not_wait_for_agys_plan() {
         programs: None,
         default_program: AgentProgram::ClaudeCode,
         warnings: &[],
+        groups: None,
     };
     let me = intent("me", IntentState::Queued, Phase::Review);
     let mut agy = me.clone();
@@ -1646,6 +1647,7 @@ fn a_held_program_waits_after_a_sign_in_hold_and_before_a_limits_hold() {
         programs: Some(&programs),
         default_program: AgentProgram::ClaudeCode,
         warnings: &warnings,
+        groups: None,
     };
     let mut agys = intent("agy-work", IntentState::Queued, Phase::Review);
     agys.program = Some(AgentProgram::Agy);
@@ -1865,6 +1867,7 @@ fn a_blocked_queued_card_never_waits_for_a_free_agent_slot() {
             programs: Some(&status),
             default_program: AgentProgram::ClaudeCode,
             warnings: &warnings,
+            groups: None,
         };
         let reason = queued_reason_for(&[&of_agy], &[], &[], holds, &of_agy, now, &zone);
         let kind = programs.warning_kind_of(AgentProgram::Agy);
@@ -2380,4 +2383,180 @@ fn reference_line_shows_label_kind_and_folder() {
         reference_line(&r, &[]),
         "The design §4.2 · Plan task · a repository not here"
     );
+}
+
+// ---- a grouped intent's waiting sentence ----
+
+/// A group of `id`'s, with `cap` and `hold`.
+fn group(
+    id: helmsmith_protocol::ids::GroupId,
+    cap: Option<&str>,
+    hold: Option<&str>,
+) -> helmsmith_protocol::queue::QueueGroup {
+    helmsmith_protocol::queue::QueueGroup {
+        id,
+        rank: 0,
+        cap: cap.map(str::to_owned),
+        hold: hold.map(str::to_owned),
+    }
+}
+
+const CREW_SHARE: &str = "the crew's share of agents working at once";
+
+/// The groups `groups` and the crew's cap of `max`.
+fn groups_with_cap(
+    groups: Vec<helmsmith_protocol::queue::QueueGroup>,
+    max: u32,
+) -> helmsmith_protocol::queue::QueueGroups {
+    helmsmith_protocol::queue::QueueGroups {
+        groups,
+        caps: vec![helmsmith_protocol::queue::QueueCap {
+            name: "crew".into(),
+            max,
+            label: CREW_SHARE.into(),
+        }],
+    }
+}
+
+/// A queued intent of `group`.
+fn grouped(slug: &str, group: helmsmith_protocol::ids::GroupId) -> Intent {
+    let mut grouped = intent(slug, IntentState::Queued, Phase::Review);
+    grouped.group_id = Some(group);
+    grouped
+}
+
+/// An agent in `state` working for `intent`.
+fn working_for(intent: &Intent, state: AgentState) -> helmsmith_protocol::agent::Agent {
+    let mut working = agent("crew");
+    working.intent_id = Some(intent.id);
+    working.state = state;
+    working
+}
+
+/// What `queued_reason_for` says of `me` among `intents` and `agents`, with `groups`.
+fn group_sentence(
+    intents: &[&Intent],
+    agents: &[&helmsmith_protocol::agent::Agent],
+    groups: Option<&helmsmith_protocol::queue::QueueGroups>,
+    me: &Intent,
+) -> String {
+    let (now, zone) = local(NOW);
+    let holds = Holds {
+        groups,
+        ..Holds::default()
+    };
+    queued_reason_for(intents, agents, &[], holds, me, now, &zone)
+}
+
+#[test]
+fn a_held_group_s_intent_says_the_hold() {
+    let id = helmsmith_protocol::ids::GroupId::new();
+    let groups = groups_with_cap(
+        vec![group(id, None, Some("Waiting for the goal's design."))],
+        2,
+    );
+    let me = grouped("me", id);
+    assert_eq!(
+        group_reason(&[&me], &[], &groups, &me),
+        Some(GroupReason::Hold("Waiting for the goal's design.".into()))
+    );
+    assert_eq!(
+        group_sentence(&[&me], &[], Some(&groups), &me),
+        "Waiting for the goal's design."
+    );
+}
+
+#[test]
+fn a_full_cap_says_its_label_and_counts() {
+    let (a, b) = (
+        helmsmith_protocol::ids::GroupId::new(),
+        helmsmith_protocol::ids::GroupId::new(),
+    );
+    // Two groups name the crew's cap; one agent of each works.
+    let groups = groups_with_cap(
+        vec![group(a, Some("crew"), None), group(b, Some("crew"), None)],
+        2,
+    );
+    let (first, second, me) = (grouped("first", a), grouped("second", b), grouped("me", a));
+    let busy = [
+        working_for(&first, AgentState::Working),
+        working_for(&second, AgentState::Quiet),
+    ];
+    let agents: Vec<&helmsmith_protocol::agent::Agent> = busy.iter().collect();
+    let intents = [&first, &second, &me];
+    assert_eq!(
+        group_reason(&intents, &agents, &groups, &me),
+        Some(GroupReason::CapFull {
+            label: CREW_SHARE.into(),
+            running: 2,
+            max: 2
+        })
+    );
+    assert_eq!(
+        group_sentence(&intents, &agents, Some(&groups), &me),
+        "Waiting: the crew's share of agents working at once (2 of 2) is in use."
+    );
+}
+
+#[test]
+fn a_cap_with_room_falls_through_to_a_free_slot() {
+    let a = helmsmith_protocol::ids::GroupId::new();
+    let groups = groups_with_cap(vec![group(a, Some("crew"), None)], 2);
+    let (first, me) = (grouped("first", a), grouped("me", a));
+    // One works; an idle one and one of an ungrouped intent are not counted.
+    let ungrouped = intent("mine", IntentState::Sent, Phase::Review);
+    let busy = [
+        working_for(&first, AgentState::Working),
+        working_for(&me, AgentState::Idle),
+        working_for(&ungrouped, AgentState::Working),
+    ];
+    let agents: Vec<&helmsmith_protocol::agent::Agent> = busy.iter().collect();
+    let intents = [&first, &me, &ungrouped];
+    assert_eq!(group_reason(&intents, &agents, &groups, &me), None);
+    assert_eq!(
+        group_sentence(&intents, &agents, Some(&groups), &me),
+        SLOT_TEXT
+    );
+}
+
+#[test]
+fn dependencies_still_come_first() {
+    let a = helmsmith_protocol::ids::GroupId::new();
+    let groups = groups_with_cap(vec![group(a, None, Some("Held."))], 2);
+    let first = intent("first-step", IntentState::Queued, Phase::Review);
+    let mut me = grouped("me", a);
+    let mut needs = item("first step", ItemStatus::Accepted);
+    needs.intent_ref = Some(first.id);
+    me.content.depends_on = vec![needs];
+    assert_eq!(
+        group_sentence(&[&first, &me], &[], Some(&groups), &me),
+        "Waiting for first-step to be resolved."
+    );
+}
+
+#[test]
+fn no_groups_known_changes_nothing() {
+    let a = helmsmith_protocol::ids::GroupId::new();
+    let me = grouped("me", a);
+    // None known.
+    assert_eq!(group_sentence(&[&me], &[], None, &me), SLOT_TEXT);
+    // Known, with no row for its group, and a cap with no row.
+    let other = groups_with_cap(
+        vec![group(
+            helmsmith_protocol::ids::GroupId::new(),
+            None,
+            Some("Held."),
+        )],
+        2,
+    );
+    assert_eq!(group_sentence(&[&me], &[], Some(&other), &me), SLOT_TEXT);
+    let no_cap_row = helmsmith_protocol::queue::QueueGroups {
+        groups: vec![group(a, Some("crew"), None)],
+        caps: Vec::new(),
+    };
+    assert_eq!(group_reason(&[&me], &[], &no_cap_row, &me), None);
+    // An ungrouped intent is never held by a group.
+    let mine = intent("mine", IntentState::Queued, Phase::Review);
+    let held = groups_with_cap(vec![group(a, None, Some("Held."))], 2);
+    assert_eq!(group_sentence(&[&mine], &[], Some(&held), &mine), SLOT_TEXT);
 }

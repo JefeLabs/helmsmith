@@ -122,7 +122,7 @@ type Loads = (
     SecretsOverview,
 );
 
-/// The next actions are the programs' status, then the skill packs' list, as
+/// The next actions are the programs' status, the skill packs' list, then the queue's groups, as
 /// a connect reads them.
 async fn programs_then_skill_packs(rx: &mut Receiver<Action>) {
     assert!(matches!(
@@ -133,12 +133,16 @@ async fn programs_then_skill_packs(rx: &mut Receiver<Action>) {
         next(rx, "skill packs").await,
         Action::SkillPacksLoaded(_)
     ));
+    assert!(matches!(
+        next(rx, "queue groups").await,
+        Action::QueueGroupsLoaded(_)
+    ));
 }
 
 /// What follows a snapshot: the intent list, the agent defaults, the feedback
 /// settings, the limits status, the plugins and their tools, the secrets
 /// overview, the sign-ins overview, the programs status, the skill packs,
-/// the daemon's host (this computer's), no path (the daemon is on
+/// the queue's groups, the daemon's host (this computer's), no path (the daemon is on
 /// this computer), then `Connected`. Returns the seven loads.
 async fn loads_then_connected(rx: &mut Receiver<Action>) -> Loads {
     let intents = match next(rx, "intents").await {
@@ -1857,6 +1861,7 @@ async fn an_ssh_link_connects_through_the_relay_and_says_the_path() {
             "SignInsLoaded",
             "ProgramsLoaded",
             "SkillPacksLoaded",
+            "QueueGroupsLoaded",
             "DaemonHostLoaded",
             "DataPathChanged",
             "Connected"
@@ -1864,15 +1869,15 @@ async fn an_ssh_link_connects_through_the_relay_and_says_the_path() {
         "{:?}",
         actions.iter().map(kind_of).collect::<Vec<_>>()
     );
-    let Action::DaemonHostLoaded(Some(host)) = &actions[from + 10] else {
-        panic!("no host: {:?}", actions[from + 10]);
+    let Action::DaemonHostLoaded(Some(host)) = &actions[from + 11] else {
+        panic!("no host: {:?}", actions[from + 11]);
     };
     assert_eq!(
         (host.os.as_str(), host.arch.as_str()),
         (std::env::consts::OS, std::env::consts::ARCH)
     );
     assert_eq!(
-        actions[from + 11],
+        actions[from + 12],
         Action::DataPathChanged(Some(PathInUse::Https {
             host: "127.0.0.1".into(),
             port: tls.port
@@ -2231,6 +2236,7 @@ fn kind_of(action: &Action) -> &'static str {
         Action::ProgramsUnknown => "ProgramsUnknown",
         Action::SkillPacksLoaded(_) => "SkillPacksLoaded",
         Action::SkillPacksUnknown => "SkillPacksUnknown",
+        Action::QueueGroupsLoaded(_) => "QueueGroupsLoaded",
         Action::DaemonHostLoaded(_) => "DaemonHostLoaded",
         Action::DataPathChanged(_) => "DataPathChanged",
         Action::ConnectionChanged(Connection::Connected) => "Connected",

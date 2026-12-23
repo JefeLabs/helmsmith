@@ -176,3 +176,57 @@ Two places the tools deliberately stop: they never rebase, and they never merge 
 | `PR_CLOSED` | the stored PR was merged or closed | `--force` to open a new one |
 | `UNPUSHED` at retire | work on neither origin nor the base | push, or finish; retire never deletes unmerged work |
 | hook exit 2 | protected branch, locked commons, or another effort's scope | the message names the holder; `--no-verify` is the emergency bypass only |
+
+---
+
+## 5. Intents in a group
+
+Helmsmith can be given intents that belong together: a design, then a plan, then the work, with a check of each. This section says what such intents carry and how the queue treats them.
+
+### Design and Plan intents
+
+Besides the five kinds of work (new feature, enhancement, bug, refactor, maintenance), an intent can be a **Design** or a **Plan**. Its agent writes one Markdown document, `design.md` or `plan.md`, in the unit's `.artifacts/` folder, and it is filed as an artifact of the intent when each turn ends. The agent changes no repository. A design may add user journeys (`user-journeys/<name>.md`) and ADRs (`adr/NNNN-<name>.md`) to the Workspace's META repository, on its own branch, with a pull request.
+
+A Design or Plan intent starts only from a worktree on this computer with no sandbox, because that is the only place its document can be filed from. Its start is refused, with a sentence, when the runtime's agents run in a sandbox or in containers, or when the repository has no source control. The New form says so under the Design and Plan rows when it already knows. Helmsmith never runs such an intent with weaker isolation than the runtime's default.
+
+### References
+
+An intent can name up to 32 **References**, each of one kind: Design, Plan task, ADR, Journey step, Criterion or Document. Each one is a file in one of the runtime's repositories, or a file of an artifact. The New form adds them under "Also works in". The detail lists them after the acceptance criteria, where each can be removed while the intent is still a draft or is complete.
+
+Where an agent runs decides what it gets:
+
+- An agent in a worktree on this computer with no sandbox gets read-only copies in its unit's `.references/` folder, one numbered folder per Reference (`.references/01/design.md`). A Reference to a repository the agent already has a copy of, with no commit named, is read in that copy instead, as it is now.
+- An agent in a container or in a sandbox (Docker Sandboxes or Strands Box) gets no copies. Its brief lists each Reference by repository, path and commit, marked "not copied here". One that is in its own copy is named there.
+- A flow's run names its References by label only.
+
+The copies are the files as they were when the agent started: a repository's file at the commit the Reference names, or else at the commit its default branch pointed at, and an artifact at its newest version. A new start of the intent replaces the whole folder. Each copy is cut at 1 MiB, and one start copies at most 8 MiB.
+
+Some References are always refused, whatever the secret-files setting says:
+
+- a secret file (`.env`, a private key, a `.pem` file and the rest of the default list);
+- git's own files (anything under `.git/`);
+- the keys in the home folder (`.ssh/`, `.aws/` and the like).
+
+Each copy's name is checked against the same list again just before it is written, and the `.references/` folder is covered by the same rules as the working copies. Reading the References runs while the intent starts, so Send can wait up to 30 seconds for them; a Reference that cannot be read by then is listed as not given, and the start goes on.
+
+### Roles and skills
+
+An intent can name a **role** (designer, checker, planner, builder, reviewer, merger or researcher) and up to eight skills from the runtime's skill packs. The agent's brief names its role and gives the skills' text, or their names when the agent's program reads the skill packs itself. No intent can be the chief of staff's.
+
+A **reviewer** or a **checker** reviews and changes nothing. It writes its findings to `.artifacts/findings.md` in its unit, and they are filed when each turn ends.
+
+### The reviewer's mark
+
+Helmsmith checks a reviewer's or a checker's working copies itself at each turn's end, and again just before its findings are filed. It compares each copy with the commit it was cut from, which Helmsmith recorded and the agent cannot move. When a copy changed, or could not be read, the findings are filed with a mark: "This review changed files; its findings were not used." or "This review's working copies could not be read; its findings were not used." The mark is kept on the agent and is never lifted. Every later filing of that agent is marked too, and so is one whose turn's end was never checked because the next turn had already started.
+
+The mark is a strong signal of what a reviewer touched, not proof: an agent that can run anything on its machine cannot be fully constrained.
+
+### Groups, caps and holds
+
+Intents made for one piece of coordinated work share a **group**, which the queue uses in three ways:
+
+- **Rank.** Among the grouped intents ready to start, a lower rank starts first. The person's own intents keep their places in the queue: grouped intents only fill the places grouped intents held.
+- **A cap.** Groups can share a cap: at most that many of their agents work at once. An intent whose cap is full waits, and its card says "Waiting: <the cap's name> (<n> of <max>) is in use." The person's own intents are never held by a cap.
+- **A hold.** A group can be held with a sentence. Its intents wait, and their cards show that sentence.
+
+A dependency, the folder an intent works in, and the sign-in, program and limits holds come before a group's cap in what a card says. A group's hold comes right after the folder.
