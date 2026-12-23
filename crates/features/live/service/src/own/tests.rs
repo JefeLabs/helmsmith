@@ -623,10 +623,18 @@ fn every_kind_poisoned() -> Vec<EventKind> {
     let agent: Agent = of(poisoned(AGENT_JSON, &[&["worktree_path"]]));
     let mut blocked = agent.clone();
     blocked.state = AgentState::Blocked;
-    let intent: Intent = of(poisoned(
+    let mut intent = poisoned(
         INTENT_JSON,
         &[&["seed", "text"], &["content", "current_behavior"]],
-    ));
+    );
+    intent["origin"] = json!({"routine": {
+        "run_id": "5e1b7c3a-2d4f-4a86-9b0e-1c3d5f7a9b24",
+        "routine_id": "8a2c4e6f-0b1d-4c3e-a5f7-9b1d3f5a7c96",
+        "label": POISON, "automatic": true,
+        "records": [{"plugin_id": "github", "resource": "pulls", "id": POISON}],
+        "record_count": 1
+    }});
+    let intent: Intent = of(intent);
     let mut queued = intent.clone();
     queued.state = IntentState::Queued;
     let message: ChatMessage = of(json!({

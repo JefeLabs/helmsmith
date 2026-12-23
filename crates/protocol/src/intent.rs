@@ -6,7 +6,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::agent::{AgentProgram, Effort, Isolation};
 use crate::feedback::FeedbackOrigin;
-use crate::ids::{AgentId, FlowRunId, IntentId, ItemId, OperationCallId, QuestionId, RepoId};
+use crate::ids::{
+    AgentId, FlowRunId, IntentId, ItemId, OperationCallId, QuestionId, RepoId, RoutineId,
+    RoutineRunId,
+};
 use crate::limits::Limits;
 use crate::plugin::RecordRef;
 use crate::text::line;
@@ -278,8 +281,8 @@ pub struct Intent {
 }
 
 /// What an intent was made from. Wire: `{"feedback": {…}}`,
-/// `{"record": {"plugin_id", "resource", "id"}}`, `{"operation": {…}}` or
-/// `{"flow_step": {"run_id", "node_id"}}`.
+/// `{"record": {"plugin_id", "resource", "id"}}`, `{"operation": {…}}`,
+/// `{"flow_step": {"run_id", "node_id"}}` or `{"routine": {…}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -293,6 +296,8 @@ pub enum IntentOrigin {
     Operation(OperationCallOrigin),
     /// A step of a flow run.
     FlowStep(FlowStepOrigin),
+    /// A run of a routine.
+    Routine(RoutineRunOrigin),
 }
 
 /// The step of a flow run that made an intent: the run, and the step's id in
@@ -320,6 +325,93 @@ pub struct OperationCallOrigin {
     pub record_count: u64,
 }
 
+/// The run of a routine that made an intent: which routine, which run, and
+/// the first records it was given. The records are data the routine's prompt
+/// was run on, never instructions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RoutineRunOrigin {
+    pub run_id: RoutineRunId,
+    pub routine_id: RoutineId,
+    /// The routine's label when the run was made.
+    pub label: String,
+    /// Whether its schedule started the run (on time or as a catch-up),
+    /// rather than a person.
+    pub automatic: bool,
+    /// The first records handed over.
+    pub records: Vec<RecordRef>,
+    /// How many records were handed over in all.
+    pub record_count: u64,
+}
+
+/// How a routine's run is done: one agent works the prompt (Solo), the
+/// chief of staff plans it with others (Crew), or a saved flow runs it
+/// (Fleet). Wire: `{"type": "solo"}`, `{"type": "crew", "as": "goal"}`,
+/// `{"type": "fleet", "flow_id": "…"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FlowType {
+    /// One agent works the prompt.
+    #[default]
+    Solo,
+    /// The chief of staff takes the prompt as a goal or as a message.
+    Crew {
+        #[serde(default)]
+        r#as: CrewAs,
+    },
+    /// A saved flow runs, by its id.
+    Fleet { flow_id: String },
+    /// A type this build does not know: a newer build wrote it. It is read
+    /// and shown, never written.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the chief of staff takes a Crew run's prompt as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CrewAs {
+    /// A goal to plan and carry out.
+    #[default]
+    Goal,
+    /// A message in its thread.
+    Message,
+    /// A word this build does not know: a newer build wrote it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A flow type's name alone, as a run records it and a daemon lists the
+/// types it accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FlowTypeName {
+    Solo,
+    Crew,
+    Fleet,
+}
+
+impl FlowType {
+    /// The type's name; `None` for a type a newer build wrote.
+    pub fn name(&self) -> Option<FlowTypeName> {
+        match self {
+            FlowType::Solo => Some(FlowTypeName::Solo),
+            FlowType::Crew { r#as } => (*r#as != CrewAs::Unknown).then_some(FlowTypeName::Crew),
+            FlowType::Fleet { .. } => Some(FlowTypeName::Fleet),
+            FlowType::Unknown => None,
+        }
+    }
+
+    /// Whether a newer build wrote this type: an unknown type, or Crew with
+    /// an unknown `as`.
+    pub fn is_newer(&self) -> bool {
+        self.name().is_none()
+    }
+}
+
 impl From<FeedbackOrigin> for IntentOrigin {
     fn from(origin: FeedbackOrigin) -> Self {
         IntentOrigin::Feedback(origin)
@@ -338,9 +430,10 @@ impl Intent {
     pub fn feedback_origin(&self) -> Option<&FeedbackOrigin> {
         match self.origin.as_ref()? {
             IntentOrigin::Feedback(origin) => Some(origin),
-            IntentOrigin::Record(_) | IntentOrigin::Operation(_) | IntentOrigin::FlowStep(_) => {
-                None
-            }
+            IntentOrigin::Record(_)
+            | IntentOrigin::Operation(_)
+            | IntentOrigin::FlowStep(_)
+            | IntentOrigin::Routine(_) => None,
         }
     }
 
@@ -348,9 +441,10 @@ impl Intent {
     pub fn feedback_origin_mut(&mut self) -> Option<&mut FeedbackOrigin> {
         match self.origin.as_mut()? {
             IntentOrigin::Feedback(origin) => Some(origin),
-            IntentOrigin::Record(_) | IntentOrigin::Operation(_) | IntentOrigin::FlowStep(_) => {
-                None
-            }
+            IntentOrigin::Record(_)
+            | IntentOrigin::Operation(_)
+            | IntentOrigin::FlowStep(_)
+            | IntentOrigin::Routine(_) => None,
         }
     }
 
@@ -359,9 +453,10 @@ impl Intent {
     pub fn record_origin(&self) -> Option<&RecordRef> {
         match self.origin.as_ref()? {
             IntentOrigin::Record(record) => Some(record),
-            IntentOrigin::Feedback(_) | IntentOrigin::Operation(_) | IntentOrigin::FlowStep(_) => {
-                None
-            }
+            IntentOrigin::Feedback(_)
+            | IntentOrigin::Operation(_)
+            | IntentOrigin::FlowStep(_)
+            | IntentOrigin::Routine(_) => None,
         }
     }
 
@@ -370,7 +465,10 @@ impl Intent {
     pub fn operation_origin(&self) -> Option<&OperationCallOrigin> {
         match self.origin.as_ref()? {
             IntentOrigin::Operation(call) => Some(call),
-            IntentOrigin::Feedback(_) | IntentOrigin::Record(_) | IntentOrigin::FlowStep(_) => None,
+            IntentOrigin::Feedback(_)
+            | IntentOrigin::Record(_)
+            | IntentOrigin::FlowStep(_)
+            | IntentOrigin::Routine(_) => None,
         }
     }
 
@@ -379,19 +477,34 @@ impl Intent {
     pub fn flow_step_origin(&self) -> Option<&FlowStepOrigin> {
         match self.origin.as_ref()? {
             IntentOrigin::FlowStep(step) => Some(step),
-            IntentOrigin::Feedback(_) | IntentOrigin::Record(_) | IntentOrigin::Operation(_) => {
-                None
-            }
+            IntentOrigin::Feedback(_)
+            | IntentOrigin::Record(_)
+            | IntentOrigin::Operation(_)
+            | IntentOrigin::Routine(_) => None,
         }
     }
 
-    /// Whether this intent was made from records of a service, a record's or an
-    /// operation's, whose text is data and not the person's request.
+    /// The routine's run this intent was made by; `None` for any other
+    /// intent.
+    pub fn routine_origin(&self) -> Option<&RoutineRunOrigin> {
+        match self.origin.as_ref()? {
+            IntentOrigin::Routine(run) => Some(run),
+            IntentOrigin::Feedback(_)
+            | IntentOrigin::Record(_)
+            | IntentOrigin::Operation(_)
+            | IntentOrigin::FlowStep(_) => None,
+        }
+    }
+
+    /// Whether this intent was made from records of a service, a record's, an
+    /// operation's, or a routine's run that was given records, whose text is
+    /// data and not the person's request.
     pub fn from_outside_records(&self) -> bool {
-        matches!(
-            self.origin,
-            Some(IntentOrigin::Record(_) | IntentOrigin::Operation(_))
-        )
+        match &self.origin {
+            Some(IntentOrigin::Record(_) | IntentOrigin::Operation(_)) => true,
+            Some(IntentOrigin::Routine(run)) => run.record_count > 0,
+            Some(IntentOrigin::Feedback(_) | IntentOrigin::FlowStep(_)) | None => false,
+        }
     }
 }
 
@@ -1359,6 +1472,146 @@ mod tests {
             (old.program, old.programs),
             (AgentProgram::ClaudeCode, ProgramSettings::default())
         );
+    }
+
+    #[test]
+    fn every_flow_type_round_trips() {
+        use serde_json::json;
+
+        let cases = [
+            (json!({"type": "solo"}), FlowType::Solo),
+            (
+                json!({"type": "crew", "as": "goal"}),
+                FlowType::Crew { r#as: CrewAs::Goal },
+            ),
+            (
+                json!({"type": "crew", "as": "message"}),
+                FlowType::Crew {
+                    r#as: CrewAs::Message,
+                },
+            ),
+            (
+                json!({"type": "fleet", "flow_id": "upgrade-test-review"}),
+                FlowType::Fleet {
+                    flow_id: "upgrade-test-review".into(),
+                },
+            ),
+        ];
+        for (wire, flow_type) in cases {
+            assert_eq!(
+                serde_json::from_value::<FlowType>(wire.clone()).unwrap(),
+                flow_type
+            );
+            assert_eq!(serde_json::to_value(&flow_type).unwrap(), wire);
+        }
+        assert_eq!(
+            serde_json::from_value::<FlowType>(json!({"type": "crew"})).unwrap(),
+            FlowType::Crew { r#as: CrewAs::Goal }
+        );
+        assert_eq!(FlowType::default(), FlowType::Solo);
+        assert_eq!(FlowType::Solo.name(), Some(FlowTypeName::Solo));
+        assert!(!FlowType::Solo.is_newer());
+    }
+
+    #[test]
+    fn an_unknown_flow_type_reads_as_unknown() {
+        use serde_json::json;
+
+        let armada: FlowType =
+            serde_json::from_value(json!({"type": "armada", "ships": 3})).unwrap();
+        assert_eq!(armada, FlowType::Unknown);
+        let council: FlowType =
+            serde_json::from_value(json!({"type": "crew", "as": "council"})).unwrap();
+        assert_eq!(
+            council,
+            FlowType::Crew {
+                r#as: CrewAs::Unknown
+            }
+        );
+        for newer in [armada, council] {
+            assert!(newer.is_newer(), "{newer:?}");
+            assert_eq!(newer.name(), None, "{newer:?}");
+        }
+    }
+
+    /// Every word a schema allows at a place: its `const`s and `enum`s, in
+    /// order, through its `oneOf`s.
+    #[cfg(feature = "schema")]
+    fn words_of(schema: &serde_json::Value) -> Vec<String> {
+        let mut words: Vec<String> = Vec::new();
+        if let Some(word) = schema["const"].as_str() {
+            words.push(word.to_owned());
+        }
+        if let Some(listed) = schema["enum"].as_array() {
+            words.extend(listed.iter().filter_map(|w| w.as_str().map(str::to_owned)));
+        }
+        if let Some(each) = schema["oneOf"].as_array() {
+            words.extend(each.iter().flat_map(words_of));
+        }
+        words
+    }
+
+    #[cfg(feature = "schema")]
+    #[test]
+    fn unknown_is_listed_in_the_schema() {
+        let flow_type = serde_json::to_value(schemars::schema_for!(FlowType)).unwrap();
+        let tags: Vec<String> = flow_type["oneOf"]
+            .as_array()
+            .expect("FlowType's schema is one of its variants")
+            .iter()
+            .flat_map(|v| words_of(&v["properties"]["type"]))
+            .collect();
+        assert_eq!(tags, ["solo", "crew", "fleet", "unknown"], "{flow_type}");
+        let crew_as = serde_json::to_value(schemars::schema_for!(CrewAs)).unwrap();
+        assert_eq!(
+            words_of(&crew_as),
+            ["goal", "message", "unknown"],
+            "{crew_as}"
+        );
+        assert_eq!(
+            serde_json::to_value(FlowType::Unknown).unwrap(),
+            serde_json::json!({"type": "unknown"})
+        );
+    }
+
+    #[test]
+    fn a_routine_origin_round_trips_and_is_found() {
+        use crate::ids::{RoutineId, RoutineRunId};
+        use serde_json::json;
+
+        let run_id = RoutineRunId::new();
+        let routine_id = RoutineId::new();
+        let wire = json!({"routine": {
+            "run_id": run_id, "routine_id": routine_id, "label": "Start of day",
+            "automatic": true, "records": [], "record_count": 0
+        }});
+        let origin: IntentOrigin = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&origin).unwrap(), wire);
+        let mut made = sample_intent();
+        made.origin = Some(origin);
+        let found = made.routine_origin().expect("the routine origin");
+        assert_eq!(
+            (found.run_id, found.routine_id, found.label.as_str()),
+            (run_id, routine_id, "Start of day")
+        );
+        assert!(found.automatic);
+        assert_eq!(
+            (
+                made.feedback_origin(),
+                made.record_origin(),
+                made.operation_origin(),
+                made.flow_step_origin()
+            ),
+            (None, None, None, None)
+        );
+        assert!(made.feedback_origin_mut().is_none());
+        assert!(!made.from_outside_records());
+        if let Some(IntentOrigin::Routine(run)) = made.origin.as_mut() {
+            run.record_count = 3;
+        }
+        assert!(made.from_outside_records());
+        let back: Intent = serde_json::from_value(serde_json::to_value(&made).unwrap()).unwrap();
+        assert_eq!(back, made);
     }
 
     #[test]

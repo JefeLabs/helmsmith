@@ -48,10 +48,10 @@ use helmsmith_protocol::ids::{
     ActionRunId, AgentId, FlowRunId, IntentId, MessageId, RepoId, TerminalId, WorkSessionId,
 };
 use helmsmith_protocol::intent::{
-    AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
-    IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
-    ListIntentsQuery, OperationCallOrigin, Patch, RecordIntentRequest, ReviewAction,
-    SetIntentProgramRequest,
+    AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, CrewAs, EditItemRequest,
+    FlowType, FlowTypeName, IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion,
+    IsolationSettings, ListIntentsQuery, OperationCallOrigin, Patch, RecordIntentRequest,
+    ReviewAction, RoutineRunOrigin, SetIntentProgramRequest,
 };
 use helmsmith_protocol::limits::{Limits, LimitsStatus};
 use helmsmith_protocol::live::{
@@ -297,6 +297,7 @@ macro_rules! wire_types {
             CopyState,
             CreateAgentRequest,
             CreateIntentRequest,
+            CrewAs,
             DaemonInfo,
             DeleteFlowRequest,
             DeliverAnswer,
@@ -329,6 +330,8 @@ macro_rules! wire_types {
             FlowRun,
             FlowRunList,
             FlowRunSettings,
+            FlowType,
+            FlowTypeName,
             FolderEntry,
             FolderListing,
             GivenFile,
@@ -426,6 +429,7 @@ macro_rules! wire_types {
             Role,
             RouteHeader,
             RouteKind,
+            RoutineRunOrigin,
             RunFilter,
             RunPullRequest,
             RunPullRequestAnswer,

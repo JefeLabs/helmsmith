@@ -9972,6 +9972,28 @@
       "title": "CreateIntentRequest",
       "type": "object"
     },
+    "CrewAs": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What the chief of staff takes a Crew run's prompt as.",
+      "oneOf": [
+        {
+          "const": "goal",
+          "description": "A goal to plan and carry out.",
+          "type": "string"
+        },
+        {
+          "const": "message",
+          "description": "A message in its thread.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A word this build does not know: a newer build wrote it.",
+          "type": "string"
+        }
+      ],
+      "title": "CrewAs"
+    },
     "DaemonInfo": {
       "$defs": {
         "DaemonToken": {
@@ -13782,7 +13804,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}`,\n`{\"flow_step\": {\"run_id\", \"node_id\"}}` or `{\"routine\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -13833,6 +13855,19 @@
               },
               "required": [
                 "flow_step"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A run of a routine.",
+              "properties": {
+                "routine": {
+                  "$ref": "#/$defs/RoutineRunOrigin"
+                }
+              },
+              "required": [
+                "routine"
               ],
               "type": "object"
             }
@@ -15448,6 +15483,55 @@
             "tool"
           ],
           "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RoutineRunOrigin": {
+          "description": "The run of a routine that made an intent: which routine, which run, and\nthe first records it was given. The records are data the routine's prompt\nwas run on, never instructions.",
+          "properties": {
+            "automatic": {
+              "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
+              "type": "boolean"
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "run_id": {
+              "$ref": "#/$defs/RoutineRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "routine_id",
+            "label",
+            "automatic",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
         },
         "RunCopy": {
           "description": "One integration copy of a run: its folder's name, its branch and the\nbranch its changes are counted against, and whether it was removed, or\nkept with a sentence, when the intent was resolved.",
@@ -19072,7 +19156,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}`,\n`{\"flow_step\": {\"run_id\", \"node_id\"}}` or `{\"routine\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -19123,6 +19207,19 @@
               },
               "required": [
                 "flow_step"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A run of a routine.",
+              "properties": {
+                "routine": {
+                  "$ref": "#/$defs/RoutineRunOrigin"
+                }
+              },
+              "required": [
+                "routine"
               ],
               "type": "object"
             }
@@ -20738,6 +20835,55 @@
             "tool"
           ],
           "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RoutineRunOrigin": {
+          "description": "The run of a routine that made an intent: which routine, which run, and\nthe first records it was given. The records are data the routine's prompt\nwas run on, never instructions.",
+          "properties": {
+            "automatic": {
+              "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
+              "type": "boolean"
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "run_id": {
+              "$ref": "#/$defs/RoutineRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "routine_id",
+            "label",
+            "automatic",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
         },
         "RunCopy": {
           "description": "One integration copy of a run: its folder's name, its branch and the\nbranch its changes are counted against, and whether it was removed, or\nkept with a sentence, when the intent was resolved.",
@@ -22629,7 +22775,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}`,\n`{\"flow_step\": {\"run_id\", \"node_id\"}}` or `{\"routine\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -22680,6 +22826,19 @@
               },
               "required": [
                 "flow_step"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A run of a routine.",
+              "properties": {
+                "routine": {
+                  "$ref": "#/$defs/RoutineRunOrigin"
+                }
+              },
+              "required": [
+                "routine"
               ],
               "type": "object"
             }
@@ -22924,6 +23083,55 @@
         "RepoId": {
           "description": "Identifies a registered repository.",
           "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RoutineRunOrigin": {
+          "description": "The run of a routine that made an intent: which routine, which run, and\nthe first records it was given. The records are data the routine's prompt\nwas run on, never instructions.",
+          "properties": {
+            "automatic": {
+              "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
+              "type": "boolean"
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "run_id": {
+              "$ref": "#/$defs/RoutineRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "routine_id",
+            "label",
+            "automatic",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
         },
         "Seed": {
           "properties": {
@@ -24723,6 +24931,106 @@
       "title": "FlowRunSettings",
       "type": "object"
     },
+    "FlowType": {
+      "$defs": {
+        "CrewAs": {
+          "description": "What the chief of staff takes a Crew run's prompt as.",
+          "oneOf": [
+            {
+              "const": "goal",
+              "description": "A goal to plan and carry out.",
+              "type": "string"
+            },
+            {
+              "const": "message",
+              "description": "A message in its thread.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "A word this build does not know: a newer build wrote it.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "How a routine's run is done: one agent works the prompt (Solo), the\nchief of staff plans it with others (Crew), or a saved flow runs it\n(Fleet). Wire: `{\"type\": \"solo\"}`, `{\"type\": \"crew\", \"as\": \"goal\"}`,\n`{\"type\": \"fleet\", \"flow_id\": \"…\"}`.",
+      "oneOf": [
+        {
+          "description": "One agent works the prompt.",
+          "properties": {
+            "type": {
+              "const": "solo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The chief of staff takes the prompt as a goal or as a message.",
+          "properties": {
+            "as": {
+              "$ref": "#/$defs/CrewAs",
+              "default": "goal"
+            },
+            "type": {
+              "const": "crew",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A saved flow runs, by its id.",
+          "properties": {
+            "flow_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "fleet",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "flow_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A type this build does not know: a newer build wrote it. It is read\nand shown, never written.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "FlowType"
+    },
+    "FlowTypeName": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+      "enum": [
+        "solo",
+        "crew",
+        "fleet"
+      ],
+      "title": "FlowTypeName",
+      "type": "string"
+    },
     "FolderEntry": {
       "$defs": {
         "EntryKind": {
@@ -26189,7 +26497,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}`,\n`{\"flow_step\": {\"run_id\", \"node_id\"}}` or `{\"routine\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -26240,6 +26548,19 @@
               },
               "required": [
                 "flow_step"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A run of a routine.",
+              "properties": {
+                "routine": {
+                  "$ref": "#/$defs/RoutineRunOrigin"
+                }
+              },
+              "required": [
+                "routine"
               ],
               "type": "object"
             }
@@ -26484,6 +26805,55 @@
         "RepoId": {
           "description": "Identifies a registered repository.",
           "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RoutineRunOrigin": {
+          "description": "The run of a routine that made an intent: which routine, which run, and\nthe first records it was given. The records are data the routine's prompt\nwas run on, never instructions.",
+          "properties": {
+            "automatic": {
+              "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
+              "type": "boolean"
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "run_id": {
+              "$ref": "#/$defs/RoutineRunId"
+            }
+          },
+          "required": [
+            "run_id",
+            "routine_id",
+            "label",
+            "automatic",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
         },
         "Seed": {
           "properties": {
@@ -34716,6 +35086,79 @@
         }
       ],
       "title": "RouteKind"
+    },
+    "RoutineRunOrigin": {
+      "$defs": {
+        "RecordRef": {
+          "description": "A record of a plugin, by its address.\n\nThe three members are a plugin's text, and this type neither bounds nor\ncleans them: they are checked where they enter the daemon and shown\nonly through [`crate::text::line`].",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "plugin_id",
+            "resource",
+            "id"
+          ],
+          "type": "object"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The run of a routine that made an intent: which routine, which run, and\nthe first records it was given. The records are data the routine's prompt\nwas run on, never instructions.",
+      "properties": {
+        "automatic": {
+          "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "The routine's label when the run was made.",
+          "type": "string"
+        },
+        "record_count": {
+          "description": "How many records were handed over in all.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "records": {
+          "description": "The first records handed over.",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "type": "array"
+        },
+        "routine_id": {
+          "$ref": "#/$defs/RoutineId"
+        },
+        "run_id": {
+          "$ref": "#/$defs/RoutineRunId"
+        }
+      },
+      "required": [
+        "run_id",
+        "routine_id",
+        "label",
+        "automatic",
+        "records",
+        "record_count"
+      ],
+      "title": "RoutineRunOrigin",
+      "type": "object"
     },
     "RunFilter": {
       "$defs": {
