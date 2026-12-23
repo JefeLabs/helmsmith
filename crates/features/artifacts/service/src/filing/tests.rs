@@ -1330,3 +1330,55 @@ async fn a_mark_raised_later_in_a_filing_covers_what_it_filed_before() {
     assert!(restarted.file_from(&agent).await.is_empty());
     assert_eq!(w.of(&agent).await.len(), 2);
 }
+
+// ---- marks raised by maker ----
+
+#[tokio::test]
+async fn a_marked_reviewer_whose_folder_is_now_empty_still_raises_its_artifacts() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+    // A later turn changed files and removed its findings: nothing is left to walk.
+    std::fs::remove_file(folder(&agent).join("findings.md")).unwrap();
+    w.changes.answer(CopiesChanged::Changed);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].use_, ArtifactUse::ChangedFiles);
+}
+
+#[tokio::test]
+async fn another_maker_s_identical_artifact_keeps_its_mark_and_a_new_one_is_filed() {
+    let w = World::new().await;
+    let builder = w.with_role(Some("builder")).await;
+    write(&folder(&builder).join("design.md"), "# Design\n");
+    let built = w.service.file_from(&builder).await;
+    assert_eq!(built.len(), 1);
+    // A reviewer of the same intent, which changed files, leaves the same document. Read
+    // by a service that remembers nothing of the builder's filing, the commit decides.
+    let mut reviewer = w.agent(AgentState::Idle);
+    reviewer.intent_id = builder.intent_id;
+    reviewer.role = helmsmith_protocol::skill_packs::RoleName::new("reviewer");
+    w.store.insert_agent(&reviewer).await.unwrap();
+    write(&folder(&reviewer).join("design.md"), "# Design\n");
+    w.changes.answer(CopiesChanged::Changed);
+    let restarted = w.reopened().await;
+    let reviewed = restarted.file_from(&reviewer).await;
+    assert_eq!(
+        reviewed.len(),
+        1,
+        "same content from another maker is filed"
+    );
+    assert_eq!(reviewed[0].made_by.agent, Some(reviewer.id));
+    assert_eq!(reviewed[0].use_, ArtifactUse::ChangedFiles);
+    assert_eq!(reviewed[0].supersedes, Some(built[0].id));
+    // The builder's own artifact keeps its mark.
+    let kept = restarted
+        .get(built[0].id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("the builder's artifact"));
+    assert_eq!(kept.use_, ArtifactUse::Used);
+}

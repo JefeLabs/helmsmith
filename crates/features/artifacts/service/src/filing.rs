@@ -30,7 +30,7 @@ use helmsmith_protocol::artifacts::{
     CheckedManifest, FileRefusal, GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
 };
 use helmsmith_protocol::event::{Event, EventKind};
-use helmsmith_protocol::ids::{AgentId, ArtifactId};
+use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::skill_packs::{RoleName, WorkRole};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -158,9 +158,6 @@ struct Walking {
     /// room.
     waiting: usize,
     added: Vec<Artifact>,
-    /// The artifacts already kept that this filing found its candidates unchanged from: a
-    /// reviewer's mark raised in this filing raises them too.
-    current: Vec<ArtifactId>,
 }
 
 /// Takes an agent out of the filings being run when its filing ends
@@ -197,8 +194,7 @@ enum Room {
 /// What filing one artifact came to.
 enum Filed {
     Added(Box<Artifact>),
-    /// The same content as the artifact kept, this one.
-    Unchanged(ArtifactId),
+    Unchanged,
     /// Refused for what it holds: not looked at again until it changes.
     Refused,
     /// Not kept for a reason of the daemon's: tried again next time.
@@ -521,19 +517,35 @@ impl ArtifactsService {
         } else {
             ArtifactUse::Used
         };
+        let (mut added, seen) = self.file_folder(&agent, reviews, use_).await;
+        // Whatever the walk found, kept, refused or left waiting, and with no folder at all.
+        if reviews {
+            self.mark_the_agent_s_artifacts(id, seen, &mut added).await;
+        }
+        added
+    }
 
-        let Some(owner) = self.owner_of(&agent).await else {
-            return Vec::new();
+    /// Files what `agent`'s folder holds, under the mark `use_`. Answers the artifacts
+    /// added and the strictest mark the filing saw.
+    async fn file_folder(
+        &self,
+        agent: &Agent,
+        reviews: bool,
+        use_: ArtifactUse,
+    ) -> (Vec<Artifact>, ArtifactUse) {
+        let id = agent.id;
+        let Some(owner) = self.owner_of(agent).await else {
+            return (Vec::new(), use_);
         };
         let worktree = agent.worktree_path.clone();
         let Ok(scan) = tokio::task::spawn_blocking(move || scan(&worktree)).await else {
-            return Vec::new();
+            return (Vec::new(), use_);
         };
         for note in &scan.notes {
             log_note(id, note);
         }
         let Some(folder) = scan.folder else {
-            return Vec::new();
+            return (Vec::new(), use_);
         };
         let mut walk = Walking {
             id,
@@ -547,7 +559,6 @@ impl ArtifactsService {
             skipped: 0,
             waiting: 0,
             added: Vec::new(),
-            current: Vec::new(),
         };
         for candidate in scan.candidates {
             if !self.file_candidate(&mut walk, candidate).await {
@@ -564,57 +575,37 @@ impl ArtifactsService {
                 "a filing's budget was spent; the rest waits for the next turn's end"
             );
         }
-        if walk.reviews && !(walk.added.is_empty() && walk.current.is_empty()) {
-            self.mark_the_whole_filing(&mut walk).await;
-        }
-        walk.added
+        (walk.added, walk.use_)
     }
 
-    /// The mark covers the whole filing: once its candidates are done, a reviewer's copies
-    /// are checked once more, and every artifact the filing kept or found unchanged with a
-    /// weaker mark than the strictest seen (mid-filing or now) is raised to it, in the store
-    /// and on disk, with no new artifact ([`ArtifactsService::raise_marks`]).
-    async fn mark_the_whole_filing(&self, walk: &mut Walking) {
-        let last = use_of(self.inner.changes.copies_changed(walk.id).await);
-        walk.use_ = stricter(walk.use_, last);
-        let ids: Vec<ArtifactId> = walk
-            .added
-            .iter()
-            .filter(|artifact| mark_rank(artifact.use_) < mark_rank(walk.use_))
-            .map(|artifact| artifact.id)
-            .chain(walk.current.iter().copied())
-            .collect();
-        if ids.is_empty() {
+    /// The mark covers everything the reviewer made: once its filing is done, its copies
+    /// are checked once more, and when the strictest mark seen (at the turn's end, before a
+    /// commit, or now) is above used, every artifact the store says this agent made is raised
+    /// to it, in the store and on disk, with no new artifact
+    /// ([`ArtifactsService::raise_marks_of`]). No other maker's artifact is touched.
+    async fn mark_the_agent_s_artifacts(
+        &self,
+        id: AgentId,
+        seen: ArtifactUse,
+        added: &mut [Artifact],
+    ) {
+        let last = use_of(self.inner.changes.copies_changed(id).await);
+        let strictest = stricter(seen, last);
+        if strictest.is_used() {
             return;
         }
-        let raised = match self.raise_marks(&ids, walk.use_).await {
+        let raised = match self.raise_marks_of(id, strictest).await {
             Ok(raised) => raised,
             Err(e) => {
-                tracing::warn!(agent_id = %walk.id, class = e.class(), "a filing's raised mark could not be kept");
+                tracing::warn!(agent_id = %id, class = e.class(), "a reviewer's raised mark could not be kept");
                 return;
             }
         };
-        for artifact in &mut walk.added {
+        for artifact in added {
             if raised.iter().any(|done| done.id == artifact.id) {
-                artifact.use_ = walk.use_;
+                artifact.use_ = strictest;
             }
         }
-    }
-
-    /// The artifact kept from `key` of `owner`, its newest, when there is one.
-    async fn kept_from(&self, owner: &Owner, key: &str) -> Option<ArtifactId> {
-        let newest: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM artifacts WHERE intent_id IS ? AND group_id IS ? AND source = ? \
-             ORDER BY made_at DESC, rowid DESC LIMIT 1",
-        )
-        .bind(owner.intent().map(|i| i.to_string()))
-        .bind(owner.group().map(|g| g.to_string()))
-        .bind(key)
-        .fetch_optional(self.inner.store.reader())
-        .await
-        .ok()
-        .flatten();
-        newest.and_then(|id| id.parse().ok())
     }
 
     /// Files one candidate of a filing, staging it only when it changed
@@ -646,11 +637,6 @@ impl ArtifactsService {
         // for a mark, which raises the artifact kept instead.
         let fingerprint = survey.fingerprint;
         if self.fingerprint_of(&remembered) == Some(fingerprint) {
-            if walk.reviews {
-                if let Some(kept) = self.kept_from(&walk.owner, &remembered.1).await {
-                    walk.current.push(kept);
-                }
-            }
             return true;
         }
         let budget = self.inner.limits.artifact_bytes;
@@ -720,11 +706,7 @@ impl ArtifactsService {
                 self.remember(remembered, fingerprint);
                 walk.added.push(*artifact);
             }
-            Filed::Unchanged(kept) => {
-                self.remember(remembered, fingerprint);
-                walk.current.push(kept);
-            }
-            Filed::Refused => self.remember(remembered, fingerprint),
+            Filed::Unchanged | Filed::Refused => self.remember(remembered, fingerprint),
             Filed::Failed => {}
         }
         true
@@ -881,7 +863,7 @@ impl ArtifactsService {
         };
         match committed {
             Ok(Committed::Added(artifact)) => Filed::Added(Box::new(artifact)),
-            Ok(Committed::Unchanged(kept)) => Filed::Unchanged(kept),
+            Ok(Committed::Unchanged(_)) => Filed::Unchanged,
             Err(e @ (ArtifactsError::BadManifest(_) | ArtifactsError::Invalid(_))) => {
                 tracing::info!(agent_id = %id, class = e.class(), "an artifact folder was not filed");
                 Filed::Refused

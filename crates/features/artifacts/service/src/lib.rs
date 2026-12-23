@@ -46,8 +46,8 @@ use rustix::fs::{Mode, OFlags};
 use sha2::{Digest, Sha256};
 
 use crate::rows::{
-    artifact_in, insert_artifact_in, newest_from_in, oldest_walkthroughs_in, owner_bytes_in,
-    replace_artifact_in, rewrite_artifact_in, total_bytes_in, ArtifactRows, RowKey,
+    artifact_in, ids_made_by_in, insert_artifact_in, newest_from_in, oldest_walkthroughs_in,
+    owner_bytes_in, replace_artifact_in, rewrite_artifact_in, total_bytes_in, ArtifactRows, RowKey,
 };
 use crate::staging::STAGING_PREFIX;
 
@@ -755,12 +755,16 @@ impl ArtifactsService {
                     .map_err(StoreError::from)?;
                 newest_from_in(&mut reader, &header.owner, key).await?
             };
+            // Unchanged only when this maker made the same content: another's is never
+            // taken for it, and never takes its mark.
             match newest {
-                Some((newest, newest_hash)) if newest_hash == hash => {
+                Some((newest, newest_hash, maker))
+                    if newest_hash == hash && maker == header.made_by.agent =>
+                {
                     blocking("remove a staging folder", move || staging.discard()).await?;
                     return Ok(Committed::Unchanged(newest));
                 }
-                Some((newest, _)) => artifact.supersedes = Some(newest),
+                Some((newest, _, _)) => artifact.supersedes = Some(newest),
                 None => {}
             }
         }
@@ -803,7 +807,31 @@ impl ArtifactsService {
         Ok(Committed::Added(artifact))
     }
 
-    /// Raises the mark of each of `ids`, artifacts a reviewer's filing just kept, to `use_`
+    /// Raises the mark of every artifact agent `agent` made to `use_` where it is weaker
+    /// ([`Self::raise_marks`]); no other maker's.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure; nothing is raised then.
+    pub(crate) async fn raise_marks_of(
+        &self,
+        agent: AgentId,
+        use_: ArtifactUse,
+    ) -> Result<Vec<Artifact>, ArtifactsError> {
+        let ids = {
+            let mut reader = self
+                .inner
+                .store
+                .reader()
+                .acquire()
+                .await
+                .map_err(StoreError::from)?;
+            ids_made_by_in(&mut reader, agent).await?
+        };
+        self.raise_marks(&ids, use_).await
+    }
+
+    /// Raises the mark of each of `ids`, a reviewer's artifacts, to `use_`
     /// where it is weaker: in the row's record and in the folder's `manifest.json`, with no
     /// new artifact and no new hash, since the mark is not hashed. Answers the artifacts
     /// changed. A row that is gone is left; a manifest that cannot be written again is
@@ -859,11 +887,13 @@ impl ArtifactsService {
         let mut tx = self.inner.store.begin_write().await?;
         if let Some(key) = &header.key {
             match newest_from_in(&mut tx, &header.owner, key).await? {
-                Some((newest, newest_hash)) if newest_hash == hash => {
+                Some((newest, newest_hash, maker))
+                    if newest_hash == hash && maker == header.made_by.agent =>
+                {
                     tx.rollback().await.map_err(StoreError::from)?;
                     return Ok(Rows::Unchanged(newest));
                 }
-                Some((newest, _)) => artifact.supersedes = Some(newest),
+                Some((newest, _, _)) => artifact.supersedes = Some(newest),
                 None => artifact.supersedes = None,
             }
         }

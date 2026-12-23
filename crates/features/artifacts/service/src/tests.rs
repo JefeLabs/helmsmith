@@ -217,32 +217,34 @@ async fn commit_writes_the_manifest_and_files_under_the_id() {
 async fn the_same_content_from_the_same_source_is_unchanged_and_a_change_supersedes() {
     let fx = Fx::new(SMALL).await;
     let owner = of_intent(IntentId::new());
+    let maker = AgentId::new();
     let first = added(
-        fx.commit(
-            filed_design(owner, AgentId::new()),
-            &[("design.md", b"one")],
-        )
-        .await
-        .unwrap(),
+        fx.commit(filed_design(owner, maker), &[("design.md", b"one")])
+            .await
+            .unwrap(),
     );
-    // Another agent, the same content: unchanged.
+    // The same agent, the same content: unchanged.
     let again = fx
-        .commit(
-            filed_design(owner, AgentId::new()),
-            &[("design.md", b"one")],
-        )
+        .commit(filed_design(owner, maker), &[("design.md", b"one")])
         .await
         .unwrap();
     assert_eq!(again, Committed::Unchanged(first.id));
-    let second = added(
+    // Another agent, the same content: its own artifact, which supersedes the first.
+    let theirs = added(
         fx.commit(
             filed_design(owner, AgentId::new()),
-            &[("design.md", b"two")],
+            &[("design.md", b"one")],
         )
         .await
         .unwrap(),
     );
-    assert_eq!(second.supersedes, Some(first.id));
+    assert_eq!(theirs.supersedes, Some(first.id));
+    let second = added(
+        fx.commit(filed_design(owner, maker), &[("design.md", b"two")])
+            .await
+            .unwrap(),
+    );
+    assert_eq!(second.supersedes, Some(theirs.id));
     // A route's artifact has no key, so it is never unchanged.
     let routed_once = added(
         fx.commit(
@@ -261,8 +263,9 @@ async fn the_same_content_from_the_same_source_is_unchanged_and_a_change_superse
         .await
         .unwrap(),
     );
-    // Only the staged folders committed are left.
-    assert_eq!(entries(&fx.dir()).len(), 4);
+    // Only the staged folders committed are left: two of the first maker's, the other
+    // maker's, and two of the route's.
+    assert_eq!(entries(&fx.dir()).len(), 5);
 }
 
 #[tokio::test]
@@ -442,21 +445,16 @@ async fn past_the_runtime_s_total_nothing_is_kept_and_no_video_is_dropped() {
 async fn two_commits_at_once_never_both_pass() {
     let fx = Arc::new(Fx::new(SMALL).await);
     let owner = of_intent(IntentId::new());
+    let maker = AgentId::new();
     let both = {
         let (one, two) = (Arc::clone(&fx), Arc::clone(&fx));
         let first = tokio::spawn(async move {
-            one.commit(
-                filed_design(owner, AgentId::new()),
-                &[("design.md", b"same")],
-            )
-            .await
+            one.commit(filed_design(owner, maker), &[("design.md", b"same")])
+                .await
         });
         let second = tokio::spawn(async move {
-            two.commit(
-                filed_design(owner, AgentId::new()),
-                &[("design.md", b"same")],
-            )
-            .await
+            two.commit(filed_design(owner, maker), &[("design.md", b"same")])
+                .await
         });
         [
             first.await.unwrap().unwrap(),

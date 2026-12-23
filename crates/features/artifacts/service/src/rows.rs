@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use helmsmith_kernel::store::{corrupt, ts, Store, StoreError};
 use helmsmith_protocol::artifacts::{Artifact, ArtifactKind, ArtifactsQuery};
-use helmsmith_protocol::ids::ArtifactId;
+use helmsmith_protocol::ids::{AgentId, ArtifactId};
 use sqlx::{Row, SqliteConnection};
 
 use crate::{Owner, SourceKey};
@@ -118,16 +118,16 @@ impl ArtifactRows for Store {
     }
 }
 
-/// The newest artifact of `owner` from `key`, and its content's hash. Both
-/// owner columns match exactly, so two intents of one group never share a
-/// source.
+/// The newest artifact of `owner` from `key`, its content's hash and the agent that made
+/// it (none for one no agent made). Both owner columns match exactly, so two intents of one
+/// group never share a source.
 pub(crate) async fn newest_from_in(
     tx: &mut SqliteConnection,
     owner: &Owner,
     key: &SourceKey,
-) -> Result<Option<(ArtifactId, String)>, StoreError> {
+) -> Result<Option<(ArtifactId, String, Option<AgentId>)>, StoreError> {
     let row = sqlx::query(
-        "SELECT id, content_hash FROM artifacts \
+        "SELECT id, content_hash, agent_id FROM artifacts \
          WHERE intent_id IS ? AND group_id IS ? AND source = ? \
          ORDER BY made_at DESC, rowid DESC LIMIT 1",
     )
@@ -141,7 +141,11 @@ pub(crate) async fn newest_from_in(
             .try_get::<String, _>("id")?
             .parse()
             .map_err(|_| corrupt("an artifact's id"))?;
-        Ok((id, r.try_get::<String, _>("content_hash")?))
+        let maker = r
+            .try_get::<Option<String>, _>("agent_id")?
+            .map(|text| text.parse().map_err(|_| corrupt("an artifact's agent")))
+            .transpose()?;
+        Ok((id, r.try_get::<String, _>("content_hash")?, maker))
     })
     .transpose()
 }
@@ -222,6 +226,20 @@ pub(crate) async fn rewrite_artifact_in(
         .execute(&mut *tx)
         .await?;
     Ok(())
+}
+
+/// The ids of every artifact agent `agent` made.
+pub(crate) async fn ids_made_by_in(
+    tx: &mut SqliteConnection,
+    agent: AgentId,
+) -> Result<Vec<ArtifactId>, StoreError> {
+    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM artifacts WHERE agent_id = ?")
+        .bind(agent.to_string())
+        .fetch_all(&mut *tx)
+        .await?;
+    rows.iter()
+        .map(|id| id.parse().map_err(|_| corrupt("an artifact's id")))
+        .collect()
 }
 
 /// The record of artifact `id`, when there is one.
@@ -384,7 +402,7 @@ mod tests {
         let mine = Owner::of(Some(first), Some(group)).unwrap();
         assert_eq!(
             newest_from_in(&mut tx, &mine, &doc).await.unwrap(),
-            Some((a.id, "h".to_owned()))
+            Some((a.id, "h".to_owned(), a.made_by.agent))
         );
         let theirs = Owner::of(Some(second), Some(group)).unwrap();
         assert_eq!(newest_from_in(&mut tx, &theirs, &doc).await.unwrap(), None);
