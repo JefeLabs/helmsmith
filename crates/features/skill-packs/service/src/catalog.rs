@@ -18,13 +18,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use helmsmith_kernel::mask::Masker;
 use helmsmith_protocol::skill_packs::{
-    PackSkill, PackSkills, SkillCatalog, WorkRole, MAX_DESCRIPTION_CHARS,
+    is_pack_name, PackSkill, PackSkills, SkillCatalog, WorkRole, MAX_DESCRIPTION_CHARS,
 };
 use rustix::fs::{FileType, Mode, OFlags};
 
 use crate::skills::{
     find_skills, front_matter_value, listed_skills, resolve_role, FoundSkill, FRONT_MATTER_MAX,
-    MANIFEST_MAX,
+    MANIFEST_MAX, SKILL_FILE_MAX,
 };
 use crate::SkillPacksService;
 
@@ -167,6 +167,69 @@ impl SkillPacksService {
                 Some((key.0, held))
             })
             .collect()
+    }
+}
+
+/// The start of a skill's `SKILL.md`, as [`SkillPacksService::skill_file_start`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillFileStart {
+    /// Its first bytes, up to [`SKILL_FILE_MAX`]; `whole` when that is all of it.
+    Text { read: Vec<u8>, whole: bool },
+    /// Its first [`BINARY_PROBE`] bytes hold a NUL: its size in bytes.
+    Binary { size: u64 },
+}
+
+/// Where a file whose first bytes hold a NUL is binary.
+const BINARY_PROBE: u64 = 8 * 1024;
+
+impl SkillPacksService {
+    /// The start of skill `skill`'s `SKILL.md` in pack `pack`. `pack` must be
+    /// a pack name, and the name of a pack of the list that is on and fetched
+    /// at its pin here; `skill` must be one of the names that pack's kept
+    /// catalogue lists, read now when it is not kept. Neither is ever joined
+    /// into a path: the kept file, relative to the pack's folder, is opened
+    /// below the skill packs' folder one folder at a time and never through a
+    /// link ([`open_below`]), and checked to be a regular file. A NUL in its
+    /// first 8 KiB answers `Binary`; else its first [`SKILL_FILE_MAX`] bytes,
+    /// read as one more so that `whole` is exact. Run on the blocking pool.
+    pub fn skill_file_start(&self, pack: &str, skill: &str) -> Option<SkillFileStart> {
+        if !is_pack_name(pack) {
+            return None;
+        }
+        let commit = self
+            .readable_packs()
+            .into_iter()
+            .find_map(|(name, commit)| (name == pack).then_some(commit))??;
+        let kept = self.kept_pack_now(pack, &commit);
+        let file = &kept.skills.iter().find(|s| s.name == skill)?.file;
+        let top = [OsStr::new(pack), OsStr::new(&commit)];
+        let mut opened = open_below(&self.inner.paths.skill_packs_dir(), &top, file)?;
+        let size = opened.metadata().ok()?.len();
+        let mut read = Vec::new();
+        (&mut opened)
+            .take(BINARY_PROBE)
+            .read_to_end(&mut read)
+            .ok()?;
+        if read.contains(&0) {
+            return Some(SkillFileStart::Binary { size });
+        }
+        let more = (SKILL_FILE_MAX + 1).saturating_sub(read.len() as u64);
+        opened.take(more).read_to_end(&mut read).ok()?;
+        let whole = read.len() as u64 <= SKILL_FILE_MAX;
+        read.truncate(usize::try_from(SKILL_FILE_MAX).unwrap_or(usize::MAX));
+        Some(SkillFileStart::Text { read, whole })
+    }
+
+    /// What is kept of `pack` at `commit`, read now when it is not: for the
+    /// text of one of its skills. Run on the blocking pool.
+    fn kept_pack_now(&self, pack: &str, commit: &str) -> Arc<KeptPack> {
+        let key = (pack.to_owned(), commit.to_owned());
+        if let Some(held) = lock(&self.inner.kept).get(&key) {
+            return held.clone();
+        }
+        let held = Arc::new(read_pack(&self.inner.paths.skill_packs_dir(), pack, commit));
+        lock(&self.inner.kept).insert(key, held.clone());
+        held
     }
 }
 

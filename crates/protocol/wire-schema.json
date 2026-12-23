@@ -655,6 +655,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/skill-packs/skill-text"
+    },
+    {
+      "method": "GET",
       "path": "/v1/skill-packs/skills"
     },
     {

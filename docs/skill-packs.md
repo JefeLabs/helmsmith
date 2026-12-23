@@ -77,5 +77,6 @@ Every change is saved with the Workspace and sent to the runtime shown, and to t
 | `POST /v1/skill-packs/fetch` | the person's answer, for the pins the question showed | `409 not_approved` |
 | `POST /v1/skill-packs/tags` | a pack address's tags, newest first | `422 invalid`, `502 tags_failed` |
 | `GET /v1/skill-packs/skills` | each pack of the list, with its description and skills, masked, and the roles that use each | `503 skill_packs_unavailable`, `504 skill_packs_timeout` |
+| `GET /v1/skill-packs/skill-text?pack=…&skill=…` | a listed skill's `SKILL.md`, masked as an agent's document is, cut at 256 KB | `400 bad_request`, `404 skill_not_found`, `409` as the agent's environment refuses, `503 skill_packs_unavailable`, `504 skill_packs_timeout` |
 
 Each change publishes `skill_packs_updated`, which carries nothing.

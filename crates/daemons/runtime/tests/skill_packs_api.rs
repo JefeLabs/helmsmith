@@ -520,3 +520,135 @@ async fn without_the_service_the_catalogue_is_503() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(answer["error"], "skill_packs_unavailable");
 }
+
+/// `GET` of `checkout`'s text in `shop-pack`.
+const CHECKOUT_TEXT: &str = "/v1/skill-packs/skill-text?pack=shop-pack&skill=checkout";
+
+#[tokio::test]
+async fn a_skill_s_text_is_answered_masked() {
+    let env: Arc<dyn AgentEnvSource> = FixedEnv::new(vec![("TOKEN", V.to_owned())]);
+    let fx = Fx::with_env(AddressRule::AlsoFile, Some(env)).await;
+    let skill = checkout_skill(&format!("# Checkout\n\nkey = {V}\n"));
+    let (_repos, _, _) = ready_pack(&fx, &[("skills/checkout/SKILL.md", &skill)]).await;
+    let (status, body) = fx.call(Method::GET, CHECKOUT_TEXT, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["kind"], "text");
+    assert_eq!(body["truncated"], false);
+    let text = body["text"].as_str().unwrap_or_default();
+    assert!(text.ends_with("# Checkout\n\nkey = [TOKEN]\n"), "{text}");
+    assert!(!text.contains(&V[..4]), "{text}");
+}
+
+#[tokio::test]
+async fn a_long_skill_s_text_is_cut_and_says_so() {
+    let env: Arc<dyn AgentEnvSource> = FixedEnv::new(vec![("TOKEN", V.to_owned())]);
+    let fx = Fx::with_env(AddressRule::AlsoFile, Some(env)).await;
+    let skill = checkout_skill(&"line of a long skill\n".repeat(15_000));
+    let (_repos, _, _) = ready_pack(&fx, &[("skills/checkout/SKILL.md", &skill)]).await;
+    let (status, body) = fx.call(Method::GET, CHECKOUT_TEXT, None).await;
+    assert_eq!(status, StatusCode::OK, "{body:.200}");
+    assert_eq!(body["truncated"], true);
+    let len = body["text"].as_str().map(str::len).unwrap_or_default();
+    assert!((200 * 1024..=256 * 1024).contains(&len), "{len}");
+}
+
+#[tokio::test]
+async fn an_unknown_skill_is_404_skill_not_found_and_a_missing_key_400() {
+    let env: Arc<dyn AgentEnvSource> = FixedEnv::new(vec![("TOKEN", V.to_owned())]);
+    let fx = Fx::with_env(AddressRule::AlsoFile, Some(env)).await;
+    let skill = checkout_skill("# Checkout\n");
+    let (_repos, _, _) = ready_pack(&fx, &[("skills/checkout/SKILL.md", &skill)]).await;
+    for uri in [
+        "/v1/skill-packs/skill-text?pack=shop-pack&skill=refunds",
+        "/v1/skill-packs/skill-text?pack=other&skill=checkout",
+        "/v1/skill-packs/skill-text?pack=..&skill=checkout",
+        "/v1/skill-packs/skill-text?pack=shop-pack&skill=..%2Fcheckout",
+    ] {
+        let (status, body) = fx.call(Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(body["error"], "skill_not_found", "{uri}");
+    }
+    let long = format!(
+        "/v1/skill-packs/skill-text?pack=shop-pack&skill={}",
+        "a".repeat(5 * 1024)
+    );
+    for uri in [
+        "/v1/skill-packs/skill-text?pack=shop-pack",
+        "/v1/skill-packs/skill-text?skill=checkout",
+        "/v1/skill-packs/skill-text?pack=shop-pack&skill=checkout&skill=checkout",
+        long.as_str(),
+    ] {
+        let (status, body) = fx.call(Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri:.80}");
+        assert_eq!(body["error"], "bad_request", "{uri:.80}");
+    }
+}
+
+#[tokio::test]
+async fn a_skill_s_text_is_refused_when_the_environment_does_not_resolve() {
+    let env: Arc<dyn AgentEnvSource> = FixedEnv::failing();
+    let fx = Fx::with_env(AddressRule::AlsoFile, Some(env)).await;
+    let skill = checkout_skill(&format!("# Checkout\n\nkey = {V}\n"));
+    let (_repos, _, _) = ready_pack(&fx, &[("skills/checkout/SKILL.md", &skill)]).await;
+    let (status, body) = fx.call(Method::GET, CHECKOUT_TEXT, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "agent_env_unresolved");
+    let answered = body.to_string();
+    for line in ["# Checkout", "key = ", &V[..4], "payment"] {
+        assert!(!answered.contains(line), "{line}: {answered}");
+    }
+}
+
+/// A made-up line of a skill's text, for the log test alone.
+const LOG_MARK: &str = "Lq5 a line of the skill text that no log line may hold";
+
+#[tokio::test]
+async fn the_skill_routes_log_no_text_name_or_path() {
+    let logs = common::logs::logs();
+    let refusing: Arc<dyn AgentEnvSource> = FixedEnv::failing_with(
+        "the agent's environment could not be put together: shop-pack checkout (made up).",
+    );
+    let refused = Fx::with_env(AddressRule::AlsoFile, Some(refusing)).await;
+    let skill = checkout_skill(&format!("# Checkout\n\n{LOG_MARK}\n"));
+    let (refused_repos, _, _) = ready_pack(&refused, &[("skills/checkout/SKILL.md", &skill)]).await;
+    let (status, _) = refused
+        .call(Method::GET, "/v1/skill-packs/skills", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = refused.call(Method::GET, CHECKOUT_TEXT, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let env: Arc<dyn AgentEnvSource> = FixedEnv::new(vec![("TOKEN", V.to_owned())]);
+    let read = Fx::with_env(AddressRule::AlsoFile, Some(env)).await;
+    let (read_repos, _, _) = ready_pack(&read, &[("skills/checkout/SKILL.md", &skill)]).await;
+    let (status, body) = read.call(Method::GET, CHECKOUT_TEXT, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.to_string().contains(LOG_MARK));
+
+    assert!(
+        !logs
+            .lines_with(&["skill catalogue read", "packs=1"])
+            .is_empty(),
+        "the catalogue's read was not logged"
+    );
+    assert!(
+        !logs
+            .lines_with(&["skill text refused", "agent_env_unresolved"])
+            .is_empty(),
+        "the refused read was not logged with its code"
+    );
+    let paths = [
+        refused.paths.home.to_string_lossy().into_owned(),
+        read.paths.home.to_string_lossy().into_owned(),
+        refused_repos.path().to_string_lossy().into_owned(),
+        read_repos.path().to_string_lossy().into_owned(),
+    ];
+    for held in [LOG_MARK, "shop-pack", "checkout", "made up"]
+        .into_iter()
+        .chain(paths.iter().map(String::as_str))
+    {
+        assert!(
+            logs.lines_with(&[held]).is_empty(),
+            "a line of the log holds {held}"
+        );
+    }
+}

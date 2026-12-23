@@ -26,6 +26,7 @@ pub mod rows;
 mod skills;
 mod text;
 
+pub use catalog::SkillFileStart;
 pub use routes::SkillTextMask;
 pub use skills::{find_skills, role_skills, FoundSkill, ResolvedSkill, MAX_SKILLS};
 pub use text::{excerpt, needs_skill_text, skill_text, CUT_LINE, SKILL_TEXT_MAX};

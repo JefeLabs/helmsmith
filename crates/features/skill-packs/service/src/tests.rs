@@ -21,7 +21,9 @@ use crate::routes::SkillPackRoutes;
 use crate::rows::tests::{choice, set_row};
 use crate::rows::SkillPackRows;
 use crate::skills::tests::skill;
-use crate::{PackFolder, SkillPacksConfig, SkillPacksError, SkillPacksService, SkillTextMask};
+use crate::{
+    PackFolder, SkillFileStart, SkillPacksConfig, SkillPacksError, SkillPacksService, SkillTextMask,
+};
 
 struct Fx {
     _tmp: TempDir,
@@ -814,4 +816,226 @@ async fn a_route_past_its_limit_answers_504() {
             "skill_packs_timeout".to_owned()
         )
     );
+}
+
+// ----------------------------------------------------------- a skill's text
+
+/// The text `start` holds, failing on anything else.
+fn text_of_start(start: Option<SkillFileStart>) -> (Vec<u8>, bool) {
+    match start {
+        Some(SkillFileStart::Text { read, whole }) => (read, whole),
+        Some(SkillFileStart::Binary { size }) => panic!("binary, {size} bytes"),
+        None => panic!("not read"),
+    }
+}
+
+/// `shop-pack` on and fetched with `checkout`, `refunds` and the folder
+/// `do-checkout` named `checkout2`; `off-pack` fetched but off, with its own
+/// `checkout`; a `SKILL.md` at the pack's top and in `skills/`; and a
+/// `SKILL.md` outside the packs holding `OUTSIDE`. The service, and the
+/// outside folder.
+async fn packs_to_read(fx: &Fx) -> (SkillPacksService, std::path::PathBuf) {
+    let mut off = choice("off-pack", '2');
+    off.on = false;
+    let service = with_fetched(
+        fx,
+        &[choice("shop-pack", '1'), off],
+        &["shop-pack", "off-pack"],
+    )
+    .await;
+    let shop = folder_of(fx, "shop-pack", '1');
+    skill(
+        &shop.join("skills/checkout"),
+        "---\nname: checkout\n---\n# Checkout\n",
+    );
+    skill(
+        &shop.join("skills/refunds"),
+        "---\nname: refunds\n---\n# Refunds\n",
+    );
+    skill(
+        &shop.join("skills/do-checkout"),
+        "---\nname: checkout2\n---\n# Two\n",
+    );
+    put_file(&shop, "SKILL.md", "---\nname: top\n---\nTOP\n");
+    put_file(&shop, "skills/SKILL.md", "---\nname: skills\n---\nSKILLS\n");
+    skill(
+        &folder_of(fx, "off-pack", '2').join("skills/checkout"),
+        "---\nname: checkout\n---\n# Off\n",
+    );
+    let outside = fx.paths.home.with_file_name("outside");
+    skill(&outside, "---\nname: refunds\n---\nOUTSIDE\n");
+    // A skill whose `SKILL.md` is a link from the start.
+    std::fs::create_dir_all(shop.join("skills/linked")).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(
+        outside.join("SKILL.md"),
+        shop.join("skills/linked/SKILL.md"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    (service, outside)
+}
+
+#[tokio::test]
+async fn only_a_listed_skill_s_text_is_read() {
+    let fx = Fx::new().await;
+    let (service, outside) = packs_to_read(&fx).await;
+    let (read, whole) = text_of_start(service.skill_file_start("shop-pack", "checkout"));
+    assert_eq!(
+        (read.as_slice(), whole),
+        (&b"---\nname: checkout\n---\n# Checkout\n"[..], true)
+    );
+    let commit = "1".repeat(40);
+    let shop_commit = format!("shop-pack/{commit}");
+    let refused = [
+        ("shop-pack", ".."),
+        ("shop-pack", "skills/checkout"),
+        ("shop-pack", "checkout/../refunds"),
+        ("shop-pack", "check out"),
+        ("shop-pack", "SKILL.md"),
+        ("shop-pack", "skills"),
+        ("shop-pack", "top"),
+        ("shop-pack", "do-checkout"),
+        ("shop-pack", "linked"),
+        ("..", "checkout"),
+        ("../x", "checkout"),
+        (shop_commit.as_str(), "checkout"),
+        ("", "checkout"),
+        ("off-pack", "checkout"),
+        ("no-pack", "checkout"),
+    ];
+    for (pack, name) in refused {
+        assert!(
+            service.skill_file_start(pack, name).is_none(),
+            "{pack} {name}"
+        );
+    }
+    let (two, _) = text_of_start(service.skill_file_start("shop-pack", "checkout2"));
+    assert!(two.ends_with(b"# Two\n"));
+    // `refunds`' file replaced by a link after the catalogue was read.
+    let shop = folder_of(&fx, "shop-pack", '1');
+    std::fs::remove_file(shop.join("skills/refunds/SKILL.md")).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(
+        outside.join("SKILL.md"),
+        shop.join("skills/refunds/SKILL.md"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(service.skill_file_start("shop-pack", "refunds").is_none());
+    // `checkout2`'s folder replaced by a link after the catalogue was read.
+    std::fs::rename(shop.join("skills/do-checkout"), shop.join("moved"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(&outside, shop.join("skills/do-checkout"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(service.skill_file_start("shop-pack", "checkout2").is_none());
+    // The control: `checkout` is still read.
+    assert!(service.skill_file_start("shop-pack", "checkout").is_some());
+}
+
+#[tokio::test]
+async fn a_long_skill_file_is_read_to_its_bound() {
+    let fx = Fx::new().await;
+    let service = with_fetched(&fx, &[choice("shop-pack", '1')], &["shop-pack"]).await;
+    let max = usize::try_from(crate::skills::SKILL_FILE_MAX).unwrap_or(usize::MAX);
+    let sized = |name: &str, size: usize| {
+        let mut text = format!("---\nname: {name}\n---\n");
+        text.push_str(&"x".repeat(size - text.len()));
+        skill(
+            &folder_of(&fx, "shop-pack", '1').join(format!("skills/{name}")),
+            &text,
+        );
+    };
+    sized("long", 300 * 1024);
+    sized("exact", max);
+    sized("over", max + 1);
+    let short = "---\nname: short\n---\nShort.\n";
+    skill(
+        &folder_of(&fx, "shop-pack", '1').join("skills/short"),
+        short,
+    );
+    for (name, len, whole) in [
+        ("long", max, false),
+        ("exact", max, true),
+        ("over", max, false),
+        ("short", short.len(), true),
+    ] {
+        let (read, read_whole) = text_of_start(service.skill_file_start("shop-pack", name));
+        assert_eq!((read.len(), read_whole), (len, whole), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_skill_file_with_a_nul_is_binary() {
+    let fx = Fx::new().await;
+    let service = with_fetched(&fx, &[choice("shop-pack", '1')], &["shop-pack"]).await;
+    let mut bytes = b"---\nname: blob\n---\n".to_vec();
+    bytes.push(0);
+    bytes.resize(4096, b'x');
+    let folder = folder_of(&fx, "shop-pack", '1').join("skills/blob");
+    std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(folder.join("SKILL.md"), &bytes).unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        service.skill_file_start("shop-pack", "blob"),
+        Some(SkillFileStart::Binary { size: 4096 })
+    ));
+}
+
+#[tokio::test]
+async fn the_text_route_past_its_limit_answers_504() {
+    let fx = Fx::new().await;
+    let service = with_fetched(&fx, &[choice("shop-pack", '1')], &["shop-pack"]).await;
+    skill(
+        &folder_of(&fx, "shop-pack", '1').join("skills/checkout"),
+        "# Checkout\n",
+    );
+    assert_eq!(
+        get_past_the_limit(
+            service,
+            "/v1/skill-packs/skill-text?pack=shop-pack&skill=checkout"
+        )
+        .await,
+        (
+            StatusCode::GATEWAY_TIMEOUT,
+            "skill_packs_timeout".to_owned()
+        )
+    );
+}
+
+#[tokio::test]
+async fn without_a_mask_the_text_route_is_503_and_the_catalogue_has_no_descriptions() {
+    use tower::ServiceExt as _;
+    let fx = Fx::new().await;
+    let service = with_fetched(&fx, &[choice("shop-pack", '1')], &["shop-pack"]).await;
+    skill(
+        &folder_of(&fx, "shop-pack", '1').join("skills/checkout"),
+        "---\nname: checkout\ndescription: Use when paying.\n---\n# Checkout\n",
+    );
+    let routes = crate::routes::routes(SkillPackRoutes {
+        skill_packs: Some(service),
+        tasks: TaskScope::new(),
+        mask: None,
+        limit: Duration::from_secs(5),
+    });
+    let mut answers = Vec::new();
+    for uri in [
+        "/v1/skill-packs/skill-text?pack=shop-pack&skill=checkout",
+        "/v1/skill-packs/skills",
+    ] {
+        let request = axum::http::Request::get(uri)
+            .body(axum::body::Body::empty())
+            .unwrap_or_else(|e| panic!("a request: {e}"));
+        let answer = routes
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let status = answer.status();
+        let body = axum::body::to_bytes(answer.into_body(), 64 * 1024)
+            .await
+            .unwrap_or_else(|e| panic!("a body: {e}"));
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        answers.push((status, value));
+    }
+    assert_eq!(answers[0].0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(answers[0].1["error"], "skill_packs_unavailable");
+    assert_eq!(answers[1].0, StatusCode::OK);
+    assert_eq!(answers[1].1["packs"][0]["skills"][0]["name"], "checkout");
+    assert!(answers[1].1["packs"][0]["skills"][0]["description"].is_null());
 }
