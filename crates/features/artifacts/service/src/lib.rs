@@ -47,7 +47,8 @@ use sha2::{Digest, Sha256};
 
 use crate::rows::{
     artifact_in, ids_made_by_in, insert_artifact_in, newest_from_in, oldest_walkthroughs_in,
-    owner_bytes_in, replace_artifact_in, rewrite_artifact_in, total_bytes_in, ArtifactRows, RowKey,
+    owner_bytes_in, replace_artifact_in, rewrite_artifact_in, same_content_after_in,
+    total_bytes_in, ArtifactRows, Newest, RowKey,
 };
 use crate::staging::STAGING_PREFIX;
 
@@ -413,6 +414,17 @@ impl From<ArtifactsError> for ApiError {
     }
 }
 
+/// The mark of an artifact that supersedes `newest`: its own, `own`, or, for the same content
+/// (`hash`) another agent filed marked, the stricter of the two, so a mark is never washed
+/// off by another agent filing the same file.
+fn inherited_mark(own: ArtifactUse, newest: &Newest, hash: &str) -> ArtifactUse {
+    if newest.hash == hash && mark_rank(newest.use_) > mark_rank(own) {
+        newest.use_
+    } else {
+        own
+    }
+}
+
 /// How strict a reviewer's mark is: changed files over unread copies, either over used.
 pub(crate) fn mark_rank(use_: ArtifactUse) -> u8 {
     match use_ {
@@ -762,19 +774,20 @@ impl ArtifactsService {
             // Unchanged only when this maker made the same content: another's is never
             // taken for it, and never takes its mark.
             match newest {
-                Some((newest, newest_hash, maker))
-                    if newest_hash == hash && maker == header.made_by.agent =>
-                {
+                Some(newest) if newest.hash == hash && newest.maker == header.made_by.agent => {
                     blocking("remove a staging folder", move || staging.discard()).await?;
-                    return Ok(Committed::Unchanged(newest));
+                    return Ok(Committed::Unchanged(newest.id));
                 }
-                Some((newest, _, _)) => artifact.supersedes = Some(newest),
+                Some(newest) => {
+                    artifact.supersedes = Some(newest.id);
+                    artifact.use_ = inherited_mark(header.use_, &newest, &hash);
+                }
                 None => {}
             }
         }
         let folder = self.inner.dir.join(artifact.id.to_string());
         place(staging, &artifact, folder.clone()).await?;
-        let predicted = artifact.supersedes;
+        let (predicted, predicted_use) = (artifact.supersedes, artifact.use_);
         let rows = self
             .add_rows(&header, &mut artifact, hash, data_bytes)
             .await;
@@ -791,7 +804,8 @@ impl ArtifactsService {
         };
         // After the rows: the dropped videos go, and the manifest is written
         // again when a newer artifact came in between.
-        let stale = (artifact.supersedes != predicted).then(|| artifact.clone());
+        let stale = (artifact.supersedes != predicted || artifact.use_ != predicted_use)
+            .then(|| artifact.clone());
         let dir = self.inner.dir.clone();
         let finished = blocking("finish an artifact's commit", move || {
             finish_drops(&dir, dropped);
@@ -851,7 +865,16 @@ impl ArtifactsService {
     ) -> Result<Vec<Artifact>, ArtifactsError> {
         let mut tx = self.inner.store.begin_write().await?;
         let mut raised = Vec::new();
+        // The same content filed after a raised artifact, by any agent, is raised with it.
+        let mut all: Vec<ArtifactId> = Vec::new();
         for id in ids {
+            for found in std::iter::once(*id).chain(same_content_after_in(&mut tx, *id).await?) {
+                if !all.contains(&found) {
+                    all.push(found);
+                }
+            }
+        }
+        for id in &all {
             let Some(mut artifact) = artifact_in(&mut tx, *id).await? else {
                 continue;
             };
@@ -891,14 +914,18 @@ impl ArtifactsService {
         let mut tx = self.inner.store.begin_write().await?;
         if let Some(key) = &header.key {
             match newest_from_in(&mut tx, &header.owner, key).await? {
-                Some((newest, newest_hash, maker))
-                    if newest_hash == hash && maker == header.made_by.agent =>
-                {
+                Some(newest) if newest.hash == hash && newest.maker == header.made_by.agent => {
                     tx.rollback().await.map_err(StoreError::from)?;
-                    return Ok(Rows::Unchanged(newest));
+                    return Ok(Rows::Unchanged(newest.id));
                 }
-                Some((newest, _, _)) => artifact.supersedes = Some(newest),
-                None => artifact.supersedes = None,
+                Some(newest) => {
+                    artifact.supersedes = Some(newest.id);
+                    artifact.use_ = inherited_mark(header.use_, &newest, &hash);
+                }
+                None => {
+                    artifact.supersedes = None;
+                    artifact.use_ = header.use_;
+                }
             }
         }
         let Some(dropped) = self.make_room(&mut tx, &header.owner, data_bytes).await? else {

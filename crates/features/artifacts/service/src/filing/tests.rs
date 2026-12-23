@@ -1410,3 +1410,55 @@ async fn a_reviewer_back_at_work_before_its_check_has_what_it_filed_marked_unrea
     let stored = w.of(&reviewer).await;
     assert_eq!(stored[0].use_, ArtifactUse::ChangesUnread);
 }
+
+// ---- no laundering of a mark through another agent ----
+
+/// An agent of `of`'s intent with `role`, working in a folder of its own.
+async fn another_of(w: &World, of: &Agent, role: Option<&str>) -> Agent {
+    let mut other = w.agent(AgentState::Idle);
+    other.intent_id = of.intent_id;
+    other.role = role.and_then(helmsmith_protocol::skill_packs::RoleName::new);
+    w.store.insert_agent(&other).await.unwrap();
+    other
+}
+
+#[tokio::test]
+async fn another_agent_s_identical_file_takes_the_marked_one_s_mark() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Changed);
+    let marked = w.service.file_from(&reviewer).await;
+    assert_eq!(marked[0].use_, ArtifactUse::ChangedFiles);
+    // Another agent files the identical file: the mark is not washed off.
+    let builder = another_of(&w, &reviewer, None).await;
+    write(&folder(&builder).join("findings.md"), "# Findings\n");
+    let theirs = w.service.file_from(&builder).await;
+    assert_eq!(theirs.len(), 1);
+    assert_eq!(theirs[0].supersedes, Some(marked[0].id));
+    assert_eq!(theirs[0].use_, ArtifactUse::ChangedFiles);
+}
+
+#[tokio::test]
+async fn a_later_raise_reaches_the_same_content_filed_after_it() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let first = w.service.file_from(&reviewer).await;
+    assert_eq!(first[0].use_, ArtifactUse::Used);
+    let builder = another_of(&w, &reviewer, None).await;
+    write(&folder(&builder).join("findings.md"), "# Findings\n");
+    let second = w.service.file_from(&builder).await;
+    assert_eq!(second[0].use_, ArtifactUse::Used);
+    // The reviewer is marked later: its artifact and the same content after it are raised.
+    w.changes.answer(CopiesChanged::Changed);
+    assert!(w.service.file_from(&reviewer).await.is_empty());
+    let stored = w.of(&reviewer).await;
+    assert_eq!(stored.len(), 2);
+    assert!(
+        stored.iter().all(|a| a.use_ == ArtifactUse::ChangedFiles),
+        "{:?}",
+        stored.iter().map(|a| a.use_).collect::<Vec<_>>()
+    );
+}
