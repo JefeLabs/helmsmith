@@ -15,13 +15,15 @@ use helmsmith_protocol::skill_packs::{
 
 use crate::skill_packs_vm::OLDER_LINE;
 
-/// The view's label: its button and its breadcrumb.
-pub const SKILLS_LABEL: &str = "Skills";
+/// The view's label: its button in the Configs list, its breadcrumb, its
+/// cards' heading and the window's title. Skill packs are its only cards
+/// until command-line tools join them.
+pub const SKILLS_LABEL: &str = "Skills & Tools";
 /// The heading of a pack's skills on its page, apart from the label.
 pub const SKILLS_HEADING: &str = "Skills";
 /// The words over the cards while there is a pack.
-pub const SKILLS_EXPLAINER: &str = "A skill pack gives your Claude Code agents skills: written \
-     steps they follow for a kind of work. Open one to see its skills and where they are used.";
+pub const SKILLS_EXPLAINER: &str = "What agents know and can use. Skill packs work with every \
+     agent program; command-line tools come later.";
 /// The words with no packs.
 pub const NO_PACKS_TEXT: &str =
     "This Workspace has no skill packs. New skill pack adds one in Settings.";
@@ -184,9 +186,9 @@ pub fn role_label(role: WorkRole) -> &'static str {
     }
 }
 
-/// The cards' heading: `Skill packs on {runtime}`.
+/// The cards' heading: `{SKILLS_LABEL} on {runtime}`.
 pub fn cards_heading(runtime: &str) -> String {
-    format!("Skill packs on {runtime}")
+    format!("{SKILLS_LABEL} on {runtime}")
 }
 
 /// `1 skill`, `{n} skills`.

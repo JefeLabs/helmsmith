@@ -1,6 +1,7 @@
-//! The Skills view: a full view that opens on a card per skill pack of the
-//! shown runtime, with New skill pack first, and a pack's page under each
-//! card. The shell's frame draws the cards, the header, the slim list and
+//! The Skills & Tools view (labelled [`SKILLS_LABEL`]): a full view that
+//! opens on a card per skill pack of the shown runtime, with New skill pack
+//! first, and a pack's page under each card. Command-line tools join it
+//! later. The shell's frame draws the cards, the header, the slim list and
 //! the steps between pages; the view gives its items ([`SkillItems`]) and
 //! draws the page ([`SkillsView`]).
 

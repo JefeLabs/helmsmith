@@ -2,7 +2,7 @@
 
 A **skill pack** is a Claude Code plugin pinned to one commit of its repository. A Workspace chooses its skill packs; each of its runtimes fetches them into its daemon's home, and Claude Code's turns are pointed at them. A pack is **fetched, never installed**: nothing is written into a sign-in's configuration.
 
-Contents: [the defaults](#the-defaults), [the list](#the-list), [fetching](#fetching), [the question](#the-question), [where packs reach](#where-packs-reach), [hooks, MCP and LSP servers](#hooks-mcp-and-lsp-servers), [the empty data folder](#the-empty-data-folder), [in Settings](#in-settings), [the Skills view](#the-skills-view), [the gaps](#the-gaps), [the routes](#the-routes), [not built yet](#not-built-yet).
+Contents: [the defaults](#the-defaults), [the list](#the-list), [fetching](#fetching), [the question](#the-question), [where packs reach](#where-packs-reach), [hooks, MCP and LSP servers](#hooks-mcp-and-lsp-servers), [the empty data folder](#the-empty-data-folder), [in Settings](#in-settings), [the Skills & Tools view](#the-skills--tools-view), [the gaps](#the-gaps), [the routes](#the-routes), [not built yet](#not-built-yet).
 
 ## The defaults
 
@@ -63,9 +63,9 @@ Claude Code makes a folder for each pack, `plugins/data/<pack>-inline`, in the s
 
 Every change is saved with the Workspace and sent to the runtime shown, and to the Workspace's other runtimes whose daemons are running.
 
-## The Skills view
+## The Skills & Tools view
 
-**Skills** is a button in the left menu's Configs list, before Flows. It opens a full view of cards, one per pack of the runtime shown, with **New skill pack** first:
+**Skills & Tools** is a button in the left menu's Configs list, before Flows. It opens a full view of what agents know and can use: for now, a card per skill pack of the runtime shown, with **New skill pack** first; command-line tools join later.
 
 - each card says the pack's description, how many skills it holds (or why they are not read: the catalogue is still reading, the pack is off, or it is not fetched on this runtime), where it comes from ("Built-in" for a default pack at its own address, else "Added from <host>") with its version, and a chip for where it stands: Ready, Fetching, Not fetched, Not now, Fetch failed or Off;
 - **New skill pack** opens Settings at Skill packs, where **Add pack…** is;

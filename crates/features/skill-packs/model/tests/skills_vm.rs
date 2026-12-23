@@ -17,14 +17,14 @@ use helmsmith_protocol::skill_packs::{
 };
 use helmsmith_skill_packs_model::skill_packs_vm::OLDER_LINE;
 use helmsmith_skill_packs_model::skills_vm::{
-    added_line, built_in_line, every_agent_ready_line, every_agent_unfetched_line,
+    added_line, built_in_line, cards_heading, every_agent_ready_line, every_agent_unfetched_line,
     fetch_failed_line, fetch_to_see_line, fetched_line, fetching_line, more_line, not_fetched_line,
     origin, pack_card, pack_page, pack_read, pack_uses, role_label, skill_count, skills_listing,
     state_line, without_front_matter, CatalogRead, ListRead, PackOrigin, PackRead, UseVm,
     AGENTS_NONE_TEXT, FETCHING_STATUS, FETCH_FAILED_STATUS, FLOWS_USE_TEXT, INTENTS_NONE_TEXT,
     LIST_FAILED_TEXT, LIST_READING_TEXT, NOT_FETCHED_STATUS, NOT_NOW_STATUS, NOT_READ_COUNT_TEXT,
     OFF_COUNT_TEXT, OFF_EVERY_AGENT_TEXT, OFF_STATE_TEXT, OFF_STATUS, OLDER_SKILLS_TEXT,
-    PACK_EXPLAINER, READING_SKILLS_TEXT, READY_STATUS, READ_FAILED_TEXT, USES_SHOWN,
+    PACK_EXPLAINER, READING_SKILLS_TEXT, READY_STATUS, READ_FAILED_TEXT, SKILLS_LABEL, USES_SHOWN,
 };
 
 const RUNTIME: &str = "this Mac";
@@ -603,4 +603,10 @@ fn the_front_matter_is_left_out_of_the_shown_text() {
         without_front_matter("---\nname: checkout\n"),
         "---\nname: checkout\n"
     );
+}
+
+#[test]
+fn the_label_heads_the_cards() {
+    assert_eq!(SKILLS_LABEL, "Skills & Tools");
+    assert_eq!(cards_heading(RUNTIME), "Skills & Tools on this Mac");
 }
