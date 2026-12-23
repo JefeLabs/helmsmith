@@ -530,6 +530,14 @@
       "path": "/v1/routines/runs-seen"
     },
     {
+      "method": "POST",
+      "path": "/v1/routines/schedule"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines/schedule/days"
+    },
+    {
       "method": "DELETE",
       "path": "/v1/routines/{id}"
     },

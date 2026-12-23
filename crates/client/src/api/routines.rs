@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
     EnabledRequest, Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunNowAnswer,
-    RunNowRequest, RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest,
+    RunNowRequest, RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, ScheduleDays,
+    ScheduleRequest, ScheduleSpan,
 };
 
 use super::Client;
@@ -157,6 +158,38 @@ impl Client {
     ) -> Result<ScheduleCheck, ClientError> {
         let url = self.segments_url(ROUTINES, &["check-schedule"], &[])?;
         self.fetch_mutation(self.http.post(url).json(req)).await
+    }
+
+    /// A week of the app's day starts: each routine's due times, the runs
+    /// and missed times shown, and each day's facts. The starts go as JSON.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 400 `bad_request`, 503
+    /// `routines_unavailable`, or the client's own.
+    pub async fn routine_schedule(
+        &self,
+        starts: &[DateTime<Utc>],
+    ) -> Result<ScheduleSpan, ClientError> {
+        let url = self.segments_url(ROUTINES, &["schedule"], &[])?;
+        let body = ScheduleRequest {
+            starts: starts.to_vec(),
+        };
+        self.fetch_read(self.http.post(url).json(&body)).await
+    }
+
+    /// A month of the app's day starts: each day's facts only.
+    ///
+    /// # Errors
+    /// As [`Client::routine_schedule`].
+    pub async fn routine_schedule_days(
+        &self,
+        starts: &[DateTime<Utc>],
+    ) -> Result<ScheduleDays, ClientError> {
+        let url = self.segments_url(ROUTINES, &["schedule", "days"], &[])?;
+        let body = ScheduleRequest {
+            starts: starts.to_vec(),
+        };
+        self.fetch_read(self.http.post(url).json(&body)).await
     }
 
     /// Runs a routine now, for a person, or with `preview`, says what a run
