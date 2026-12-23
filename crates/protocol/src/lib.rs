@@ -131,7 +131,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// CreateIntentRequest's and Patch's references; the refusals flow_document_kind,
 /// document_place and references_not_copied; an agent's role; an artifact's made_by.role and
 /// use; GET /v1/queue-groups and the event queue_groups_updated.
-pub const PROTOCOL: u32 = 36;
+/// 37: routines' list says when it was read and each routine's preset (Routines.read_at, Routine.preset); routines' work: GET /v1/routines/{id}/work (RoutineWork, WorkRun).
+pub const PROTOCOL: u32 = 37;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -148,6 +149,7 @@ pub mod env;
 pub mod event;
 pub mod feedback;
 pub mod flow;
+pub mod flow_page;
 pub mod flow_run;
 pub mod hosts;
 pub mod icon;
@@ -157,6 +159,7 @@ pub mod limits;
 pub mod live;
 pub mod monitor;
 pub mod overrides;
+pub mod pages;
 pub mod palette;
 pub mod parts;
 pub mod plugin;

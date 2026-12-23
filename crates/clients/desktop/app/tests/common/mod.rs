@@ -14,6 +14,7 @@
 //! [`operations`] has prompt-based operations, their calls, follow-ups and caps.
 //! [`documents`] opens document tabs on a stand-in panel.
 //! [`terminals`] opens terminal tabs on a stand-in panel.
+//! [`pages`] stands in for the app's web pages, so a test can speak as a page.
 #![allow(dead_code)]
 
 pub mod action_runs;
@@ -24,16 +25,20 @@ pub mod chat;
 pub mod documents;
 pub mod feedback;
 pub mod feedback_submit;
+pub mod flow_view;
+pub mod flows;
 pub mod hosts;
 pub mod impostor;
 pub mod intents;
 pub mod monitors;
 pub mod operations;
 pub mod page;
+pub mod pages;
 pub mod panes;
 pub mod programs;
 pub mod remote;
 pub mod root;
+pub mod routines;
 pub mod sandbox_part;
 pub mod sandboxes;
 pub mod secrets;

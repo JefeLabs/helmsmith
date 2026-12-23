@@ -25,7 +25,7 @@ pub use domains::{
     SkillPacksElsewhereVm, WorkspaceMeta,
 };
 pub use facade::{ShellEvent, ShellState};
-pub use parts::{FeatureParts, Given};
+pub use parts::{FeatureParts, Given, HomeNotHeld};
 pub use tabs::report_center_bounds;
 pub use tabs::{TabAgents, TabsEvent, TabsState};
 

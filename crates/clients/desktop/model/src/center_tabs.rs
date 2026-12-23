@@ -66,6 +66,12 @@ pub fn terminal_title(agent_title: &str, slot: u8) -> String {
     }
 }
 
+/// The `+` menu's entry that opens a sidekick, and the chat's Sidekick button's tooltip.
+pub const NEW_SIDEKICK: &str = "Sidekick: Claude Code here";
+/// Why no new terminal opens for an agent with all its terminal tabs open: the `+`'s tooltip
+/// and the chat's Sidekick button's.
+pub const AT_MOST_FOUR: &str = "An agent has at most 4 terminals.";
+
 /// A sidekick tab's title: `Sidekick · Mercury` for the agent's first open sidekick (`rank`
 /// 1), else `Sidekick 2 · Mercury`, numbered by its rank among the agent's open sidekicks.
 pub fn sidekick_title(agent_title: &str, rank: usize) -> String {

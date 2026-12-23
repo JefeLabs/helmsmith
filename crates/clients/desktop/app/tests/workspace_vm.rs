@@ -204,6 +204,7 @@ fn in_use(
             remove: None,
             reason,
             daemon,
+            local_restart: edit && !daemon,
         },
         others: Vec::new(),
         // The Workspace's one runtime: no shape.
@@ -604,6 +605,9 @@ fn runtime_menu(edit: bool, reason: Option<&'static str>, daemon: bool) -> Runti
         remove: None,
         reason,
         daemon,
+        // This computer's runtime: a runtime this version uses that is
+        // not on another machine.
+        local_restart: edit && !daemon,
     }
 }
 
@@ -615,6 +619,9 @@ fn last_runtime_menu(edit: bool, daemon: bool) -> RuntimeMenuVm {
         remove: Some(false),
         reason: Some(LAST_RUNTIME_TEXT),
         daemon,
+        // This computer's runtime: a runtime this version uses that is
+        // not on another machine.
+        local_restart: edit && !daemon,
     }
 }
 
@@ -625,6 +632,9 @@ fn removable_menu(edit: bool, daemon: bool) -> RuntimeMenuVm {
         remove: Some(true),
         reason: None,
         daemon,
+        // This computer's runtime: a runtime this version uses that is
+        // not on another machine.
+        local_restart: edit && !daemon,
     }
 }
 
@@ -3011,7 +3021,8 @@ fn every_runtime_has_a_row_found_by_its_id_and_a_menu() {
             edit: true,
             remove: Some(false),
             reason: Some(SHOW_ANOTHER_FIRST),
-            daemon: false
+            daemon: false,
+            local_restart: true,
         }
     );
     assert_eq!(studio[1].menu, removable_menu(true, true));
@@ -3136,7 +3147,8 @@ fn a_runtimes_menu_offers_remove_by_the_designs_rules() {
             edit: false,
             remove: Some(true),
             reason: None,
-            daemon: false
+            daemon: false,
+            local_restart: false,
         }
     );
     assert_eq!(

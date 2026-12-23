@@ -1,0 +1,39 @@
+[package]
+name = "helmsmith-routines-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The routines feature's desktop part. It names no higher feature: only the
+# shell, the desktop model, its own model and lower features' parts.
+[dependencies]
+chrono.workspace = true
+futures.workspace = true
+gpui-kit.workspace = true
+# The agents' repositories and defaults, the intents' programs status, and the
+# operation editor's and programs' menus, which the routine's form offers.
+helmsmith-agents-desktop.workspace = true
+helmsmith-client.workspace = true
+helmsmith-desktop.workspace = true
+helmsmith-desktop-model.workspace = true
+helmsmith-intents-desktop.workspace = true
+helmsmith-intents-model.workspace = true
+helmsmith-operations-model.workspace = true
+helmsmith-programs-model.workspace = true
+helmsmith-protocol.workspace = true
+# This computer's zone name, behind `AppZone`.
+iana-time-zone.workspace = true
+helmsmith-routines-model.workspace = true
+tracing.workspace = true
+
+[features]
+# The shell link's test support.
+test-support = [
+    "helmsmith-desktop/test-support",
+    "helmsmith-agents-desktop/test-support",
+    "helmsmith-intents-desktop/test-support",
+]

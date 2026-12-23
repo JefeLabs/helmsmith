@@ -120,15 +120,19 @@ use crate::check_vm::{
     check_sections, check_title, no_answer_sections, CheckState, CheckTarget, ONE_OPERATION_TEXT,
 };
 use crate::install_vm::{
-    daemon_log_title, held_text, log_no_answer_text, steps_vm, ConnectState, QuestionContext,
-    StepsContext, StepsVm, RUNS_ELSEWHERE_TEXT, UNLOCKED_TEXT,
+    daemon_log_title, held_text, local_ask, local_restart_case, local_restart_question,
+    local_restart_work, local_said_vm, local_steps_vm, log_no_answer_text, steps_vm, ConnectState,
+    LocalRestartAnswer, LocalRestartCase, QuestionContext, StepsContext, StepsVm, NO_ANSWER_TEXT,
+    RUNS_ELSEWHERE_TEXT, SAME_BUILD_TEXT, UNLOCKED_TEXT, UNREADABLE_TEXT,
 };
 use crate::link::{logged_remote_error, LinkFailure};
 use crate::model::Connection;
 use crate::remote_runner::{CancelCopy, CopyCanceller};
 use crate::shell_state::ConnectionState;
 use crate::workspace_vm::{remote_failure_text, runtime_shown_name};
-use crate::workspaces::{Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId};
+use crate::workspaces::{
+    workspace_folder, Place, Runtime, RuntimeId, SshRuntime, Workspace, WorkspaceId,
+};
 
 /// How often the time a check or a step has run is drawn again.
 const TICK: Duration = Duration::from_secs(1);
@@ -171,12 +175,42 @@ pub(super) struct Runs {
     /// The read of a daemon's log under way. One operation runs at a time:
     /// never beside `current` or `steps`.
     reading: Option<Reading>,
+    /// This computer's `Restart daemon…`.
+    local: LocalRuns,
+}
+
+/// This computer's `Restart daemon…`: the health read before its question,
+/// the question asked last, its steps, and the run the panel shows.
+#[derive(Default)]
+struct LocalRuns {
+    reading: Option<(WorkspaceId, RuntimeId, Task<()>)>,
+    /// The question asked last, and what it asked.
+    question: Option<(WorkspaceId, RuntimeId, helmsmith_client::LocalAsk)>,
+    steps: Option<LocalSteps>,
+    /// What the panel's steps are of, which `Try again` asks about again.
+    shown: Option<(WorkspaceId, RuntimeId)>,
+}
+
+/// This computer's restart under way.
+struct LocalSteps {
+    workspace: WorkspaceId,
+    runtime: RuntimeId,
+    vm: StepsVm,
+    /// The run holds the open Workspace's link: its steps end with Connect.
+    connect: bool,
+    _news: Task<()>,
+    _ticks: Task<()>,
 }
 
 impl Runs {
-    /// Whether an operation runs: a check, steps, or a log's read.
+    /// Whether an operation runs: a check, steps, a log's read, or this
+    /// computer's restart (its health read or its steps).
     fn running(&self) -> bool {
-        self.current.is_some() || self.steps.is_some() || self.reading.is_some()
+        self.current.is_some()
+            || self.steps.is_some()
+            || self.reading.is_some()
+            || self.local.reading.is_some()
+            || self.local.steps.is_some()
     }
 
     /// What a check or a run starting on `ssh` no longer lets stand: the
@@ -700,7 +734,7 @@ impl AppRoot {
     /// it holds it ([`AppRoot::lock_is`]; the store saves the list all the
     /// same).
     pub(super) fn busy(&self) -> Busy {
-        let held = match &self.runs.steps {
+        let mut held: Vec<WorkspaceId> = match &self.runs.steps {
             Some(run) => self
                 .list
                 .workspaces()
@@ -710,6 +744,9 @@ impl AppRoot {
                 .collect(),
             None => Vec::new(),
         };
+        if let Some(run) = &self.runs.local.steps {
+            held.push(run.workspace.clone());
+        }
         let no_lock = self.no_lock();
         Busy {
             running: self.runs.running(),
@@ -726,6 +763,12 @@ impl AppRoot {
     fn operation_of(&self) -> Option<(WorkspaceId, RuntimeId)> {
         if let Some(run) = &self.runs.steps {
             return Some((run.workspace.clone(), run.runtime.clone()));
+        }
+        if let Some(run) = &self.runs.local.steps {
+            return Some((run.workspace.clone(), run.runtime.clone()));
+        }
+        if let Some((workspace, runtime, _)) = &self.runs.local.reading {
+            return Some((workspace.clone(), runtime.clone()));
         }
         if let Some(current) = &self.runs.current {
             return current.of.listed.clone();
@@ -860,6 +903,10 @@ impl AppRoot {
     /// The steps' `Try again`: the question of the run the steps shown are
     /// of is asked again, as from the menu. It runs nothing by itself.
     pub(super) fn try_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((workspace, runtime)) = self.runs.local.shown.clone() {
+            self.ask_local_restart(&workspace, &runtime, window, cx);
+            return;
+        }
         let Some((workspace, runtime, kind)) = self.runs.shown.clone() else {
             tracing::debug!("Try again with no steps shown");
             return;
@@ -1190,6 +1237,7 @@ impl AppRoot {
             }
         });
         self.runs.shown = Some((workspace.clone(), runtime.clone(), kind));
+        self.runs.local.shown = None;
         self.runs.steps = Some(Stepping {
             workspace,
             runtime,
@@ -1489,6 +1537,7 @@ impl AppRoot {
     /// followed are no longer shown, so nothing follows for them.
     pub(super) fn panel_goes(&mut self) {
         self.runs.following = None;
+        self.runs.local.shown = None;
     }
 
     /// Reads the log of the runtime's daemon on the runner (one operation) and shows it in the panel:
@@ -1677,6 +1726,11 @@ impl AppRoot {
     pub(super) fn runs_end_with_the_window(&mut self) {
         self.runs.following = None;
         self.runs.held = None;
+        self.runs.local.reading = None;
+        if let Some(run) = self.runs.local.steps.take() {
+            tracing::info!(workspace = %run.workspace, runtime = %run.runtime,
+                "this computer's restart ended because the window closed");
+        }
         if let Some(run) = self.runs.steps.take() {
             tracing::info!(workspace = %run.workspace, runtime = %run.runtime, kind = ?run.kind,
                 "the steps ended because the window closed");
@@ -1693,7 +1747,7 @@ impl AppRoot {
     /// Nothing while steps are under way: they hold the link off, and the
     /// run's end opens the Workspace again ([`AppRoot::reconnect`]).
     pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.runs.steps.is_some() {
+        if self.runs.steps.is_some() || self.runs.local.steps.is_some() {
             tracing::debug!("not opening the Workspace again: steps are under way");
             return;
         }
@@ -1737,7 +1791,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.runs.steps.is_some() {
+        if self.runs.steps.is_some() || self.runs.local.steps.is_some() {
             tracing::debug!("not connecting again: steps are under way");
             return;
         }
@@ -1775,12 +1829,346 @@ impl AppRoot {
     }
 
     /// Whether steps under way hold the machine and folder that `runtime`
-    /// may reach (S1): it is not shown meanwhile.
+    /// may reach (S1), or this computer's restart holds it: it is not shown
+    /// meanwhile.
     pub(super) fn runtime_held_by_a_run(&self, runtime: &Runtime) -> bool {
-        self.runs
+        let remote = self
+            .runs
             .steps
             .as_ref()
-            .is_some_and(|run| runtime_reaches(runtime, &run.context.ssh))
+            .is_some_and(|run| runtime_reaches(runtime, &run.context.ssh));
+        // This computer's restart holds its runtime of the open Workspace: a
+        // shell shown on it now would reach for the daemon mid-restart.
+        let local = self.runs.local.steps.as_ref().is_some_and(|run| {
+            run.workspace == self.open_id
+                && run.runtime == runtime.id
+                && runtime.place == Place::ThisComputer
+        });
+        remote || local
+    }
+}
+
+/// This computer's `Restart daemon…`.
+impl AppRoot {
+    /// This computer's runtime menu's `Restart daemon…`: its daemon's health
+    /// is read first (one operation), then the page asks, or says what runs.
+    /// Why nothing is read is said on the page.
+    pub(super) fn ask_local_restart(
+        &mut self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(text) = self.read_local_health(workspace, runtime, window, cx) {
+            self.page
+                .update(cx, |page, cx| page.operation_failed(text, cx));
+        }
+    }
+
+    /// The local restart's port and the runner it runs on, when the runtime
+    /// is this computer's, listed, and nothing stands in the way.
+    fn local_ready(
+        &self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+    ) -> Result<Option<Arc<dyn super::LocalDaemon>>, String> {
+        if self.runs.running() {
+            tracing::info!("not restarting this computer's daemon: another operation runs");
+            return Err(ONE_OPERATION_TEXT.to_owned());
+        }
+        if let Some(why) = self.no_lock() {
+            tracing::info!("not restarting this computer's daemon: no app home lock");
+            return Err(why.to_owned());
+        }
+        let here = self
+            .list
+            .workspace(workspace)
+            .and_then(|listed| listed.find(runtime))
+            .is_some_and(|listed| listed.place == Place::ThisComputer);
+        if !here {
+            tracing::debug!("not restarting: not this computer's runtime, as listed");
+            return Ok(None);
+        }
+        if self.runner.is_none() {
+            return Err(SHUT_DOWN_TEXT.to_owned());
+        }
+        Ok(self.remote.local.clone())
+    }
+
+    fn read_local_health(
+        &mut self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(local) = self.local_ready(workspace, runtime)? else {
+            return Ok(());
+        };
+        let home = workspace_folder(&self.app_home, workspace);
+        let Some(read) = self
+            .runner
+            .as_ref()
+            .map(|runner| runner.run(local.health(&home)))
+        else {
+            return Err(SHUT_DOWN_TEXT.to_owned());
+        };
+        tracing::info!(workspace = %workspace, runtime = %runtime, "reading this computer's daemon");
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let health = read.await.unwrap_or(helmsmith_client::LocalHealth::Silent {
+                version: String::new(),
+            });
+            let _ = this.update_in(cx, |root, window, cx| {
+                root.local_health_read(health, window, cx)
+            });
+        });
+        self.runs.local.reading = Some((workspace.clone(), runtime.clone(), task));
+        let busy = self.busy();
+        self.page.update(cx, |page, cx| page.set_busy(busy, cx));
+        Ok(())
+    }
+
+    /// The health was read: what runs decides what is offered. Nothing holds
+    /// the home: Restart only starts. A newer daemon, or one whose version
+    /// does not read: said, with Close alone. A daemon that did not answer
+    /// is asked about as such, never taken for nothing. Otherwise the page
+    /// asks, saying what stops.
+    fn local_health_read(
+        &mut self,
+        health: helmsmith_client::LocalHealth,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use helmsmith_client::LocalHealth;
+        let Some((workspace, runtime, _)) = self.runs.local.reading.take() else {
+            return;
+        };
+        let busy = self.busy();
+        self.page.update(cx, |page, cx| page.set_busy(busy, cx));
+        let expected = DaemonVersion::this_build();
+        let case = local_restart_case(&health, expected.version.as_str());
+        tracing::info!(workspace = %workspace, ?case, "this computer's daemon, read");
+        let said = match case {
+            LocalRestartCase::Newer => Some(crate::desktop_model::words::NEWER_DAEMON_BANNER),
+            LocalRestartCase::Unreadable => Some(UNREADABLE_TEXT),
+            _ => None,
+        };
+        if let Some(said) = said {
+            self.runs.following = None;
+            self.runs.shown = None;
+            self.runs.local.shown = None;
+            let vm = local_said_vm(said);
+            self.page.update(cx, |page, cx| page.show_steps(vm, cx));
+            return;
+        }
+        let Some(ask) = local_ask(case) else {
+            return;
+        };
+        let work = |health: &LocalHealth| match health {
+            LocalHealth::Answers(h) => (h.running_agents, h.busy),
+            _ => (0, None),
+        };
+        let (agents, busy) = work(&health);
+        let text = match case {
+            LocalRestartCase::NothingRuns => {
+                if let Err(text) = self.start_local_steps(&workspace, &runtime, ask, window, cx) {
+                    self.page
+                        .update(cx, |page, cx| page.operation_failed(text, cx));
+                }
+                return;
+            }
+            LocalRestartCase::Silent => NO_ANSWER_TEXT.to_owned(),
+            LocalRestartCase::SameBuild => {
+                format!("{SAME_BUILD_TEXT} {}", local_restart_work(agents, busy))
+            }
+            LocalRestartCase::Older => local_restart_question(agents, busy, false),
+            _ => local_restart_question(agents, busy, true),
+        };
+        self.runs.local.question = Some((workspace.clone(), runtime.clone(), ask));
+        self.page.update(cx, |page, cx| {
+            page.ask_local_restart(&workspace, &runtime, text, window, cx)
+        });
+    }
+
+    /// The local restart's question confirmed: its run begins when it is the
+    /// question asked last.
+    pub(super) fn local_restart_confirmed(
+        &mut self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = self
+            .runs
+            .local
+            .question
+            .take_if(|(w, r, _)| w == workspace && r == runtime);
+        let Some((_, _, ask)) = asked else {
+            tracing::debug!("a local restart confirmed that was not the question asked last");
+            return;
+        };
+        if let Err(text) = self.start_local_steps(workspace, runtime, ask, window, cx) {
+            self.page
+                .update(cx, |page, cx| page.operation_failed(text, cx));
+        }
+    }
+
+    /// Runs this computer's restart as steps in the page's panel: the open
+    /// Workspace's link held off first when it shows this runtime, then the
+    /// port's restart (which reads the health again and never stops a newer
+    /// daemon), then Connect.
+    fn start_local_steps(
+        &mut self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+        ask: helmsmith_client::LocalAsk,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(local) = self.local_ready(workspace, runtime)? else {
+            return Err(NOT_LISTED_TEXT.to_owned());
+        };
+        let stops = ask != helmsmith_client::LocalAsk::StartOnly;
+        tracing::info!(workspace = %workspace, runtime = %runtime, ?ask,
+            "restarting this computer's daemon");
+        self.runs.following = None;
+        let connect = *workspace == self.open_id && *runtime == self.shown;
+        let vm = local_steps_vm(stops, connect, cx.background_executor().now());
+        let join_link = if connect {
+            tracing::info!(workspace = %self.open_id, "holding the open Workspace's link off");
+            let services = self.shell.read(cx).services().clone();
+            let note = held_text(&vm.title);
+            let task = services
+                .connection
+                .update(cx, |conn, cx| conn.hold_link_off(note, &services, cx));
+            self.runs.held = Some(Held {
+                open: self.open_id.clone(),
+                workspace: workspace.clone(),
+                runtime: runtime.clone(),
+                shown: self.shown.clone(),
+            });
+            task
+        } else {
+            None
+        };
+        let work = local.restart(&workspace_folder(&self.app_home, workspace), ask);
+        let news = cx.spawn_in(window, async move |this, cx| {
+            if let Some(join) = join_link {
+                join.await;
+            }
+            let run = this
+                .update(cx, |root, _| {
+                    root.runner.as_ref().map(|runner| runner.run(work))
+                })
+                .ok()
+                .flatten();
+            let answer = match run {
+                Some(run) => run.await,
+                None => None,
+            };
+            let _ = this.update_in(cx, |root, window, cx| {
+                root.local_steps_ended(answer, window, cx)
+            });
+        });
+        let page = self.page.clone();
+        let ticks = cx.spawn(async move |_, cx| loop {
+            cx.background_executor().timer(TICK).await;
+            if !cx.update(|cx| page.update(cx, |page, cx| page.notify(cx))) {
+                break;
+            }
+        });
+        self.runs.shown = None;
+        self.runs.local.shown = Some((workspace.clone(), runtime.clone()));
+        self.runs.local.steps = Some(LocalSteps {
+            workspace: workspace.clone(),
+            runtime: runtime.clone(),
+            vm: vm.clone(),
+            connect,
+            _news: news,
+            _ticks: ticks,
+        });
+        let busy = self.busy();
+        self.page.update(cx, |page, cx| {
+            page.set_busy(busy, cx);
+            page.show_steps(vm, cx);
+        });
+        Ok(())
+    }
+
+    /// This computer's restart answered (`None`: the runner went first):
+    /// its steps say how, the hold ends ([`AppRoot::reconnect`]) and the
+    /// Connect row follows the Workspace opened again. The log holds the
+    /// answer's name, never its sentence.
+    fn local_steps_ended(
+        &mut self,
+        answer: Option<Result<bool, helmsmith_client::EnsureError>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use helmsmith_client::EnsureError as E;
+        let Some(mut run) = self.runs.local.steps.take() else {
+            return;
+        };
+        let said = match answer {
+            Some(Ok(true)) => LocalRestartAnswer::Restarted,
+            Some(Ok(false)) => LocalRestartAnswer::Started,
+            Some(Err(E::NewerDaemon { .. })) => LocalRestartAnswer::Newer,
+            Some(Err(E::NotAsAsked)) => LocalRestartAnswer::NotAsAsked,
+            Some(Err(E::RestartStopFailed { .. })) => LocalRestartAnswer::StopFailed,
+            Some(Err(E::StillMismatched { .. })) => LocalRestartAnswer::StillMismatched,
+            Some(Err(e @ E::RestartStartFailed { .. })) => {
+                LocalRestartAnswer::StartFailed(e.to_string())
+            }
+            Some(Err(e)) => LocalRestartAnswer::NotStopped(e.to_string()),
+            None => LocalRestartAnswer::NotStopped(SHUT_DOWN_TEXT.to_owned()),
+        };
+        tracing::info!(workspace = %run.workspace, runtime = %run.runtime,
+            outcome = local_outcome(&said), "this computer's restart ended");
+        run.vm.local_answered(&said);
+        let busy = self.busy();
+        let vm = run.vm;
+        let shown = vm.clone();
+        self.page.update(cx, |page, cx| {
+            page.show_steps(shown, cx);
+            page.set_busy(busy, cx);
+        });
+        if self.runner.is_none() {
+            self.runs.held = None;
+            return;
+        }
+        let before = self.shell.entity_id();
+        let held_open = self.runs.held.as_ref().map(|held| held.open.clone());
+        self.reconnect(&run.workspace, &run.runtime, window, cx);
+        if run.connect {
+            if self.shell.entity_id() != before {
+                self.follow(vm, cx);
+            } else if held_open.as_ref() == Some(&self.open_id) {
+                self.not_followed(vm, ConnectState::LeftForRuntime, cx);
+            } else {
+                self.not_followed(vm, ConnectState::Left, cx);
+            }
+        }
+        // What runs differed from the question: nothing was stopped, and the
+        // person is asked anew, about what runs now.
+        if said == LocalRestartAnswer::NotAsAsked {
+            self.ask_local_restart(&run.workspace, &run.runtime, window, cx);
+        }
+    }
+}
+
+/// A local restart's answer, as the log names it.
+fn local_outcome(said: &LocalRestartAnswer) -> &'static str {
+    match said {
+        LocalRestartAnswer::Restarted => "restarted",
+        LocalRestartAnswer::Started => "started",
+        LocalRestartAnswer::Newer => "newer daemon",
+        LocalRestartAnswer::StopFailed => "stop failed",
+        LocalRestartAnswer::StartFailed(_) => "start failed",
+        LocalRestartAnswer::StillMismatched => "still another build",
+        LocalRestartAnswer::NotAsAsked => "not as asked",
+        LocalRestartAnswer::NotStopped(_) => "refused before a stop",
     }
 }
 

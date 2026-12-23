@@ -4,8 +4,11 @@
 mod common;
 
 use common::run_node;
-use helmsmith_center_host::{event_push_script, page_boot, TabEvent, TabId, TabKind, TabSpec};
+use helmsmith_center_host::{
+    event_push_script, feature_boot, page_boot, FeaturePage, TabEvent, TabId, TabKind, TabSpec,
+};
 use helmsmith_protocol::agent_files::{DocumentContent, DocumentRef, FileText};
+use helmsmith_protocol::flow_page::FlowPageEvent;
 use helmsmith_theme::state::ThemeState;
 use helmsmith_theme::tokens::Appearance;
 use helmsmith_web_host::boot::boot_script;
@@ -125,4 +128,67 @@ process.stdout.write(JSON.stringify({
         serde_json::json!(["__helmsmithOnEvent", "got"])
     );
     assert_eq!(seen["globals"], 0);
+}
+
+/// A flow page's boot: its theme and the bridge, nothing of the flow and no token.
+fn flow_boot() -> String {
+    let spec = TabSpec {
+        id: TabId(2),
+        kind: TabKind::Feature {
+            page: FeaturePage::Flow,
+            key: "6d1f0d4e-27a4-4f3c-9c1e-0b8f1f8b2c11".into(),
+        },
+        title: "Flow: review-and-ship".into(),
+    };
+    let boot =
+        feature_boot(&spec, &theme(), "helmsmith://app").unwrap_or_else(|e| panic!("no boot: {e}"));
+    boot_script(&boot)
+}
+
+#[test]
+fn a_flow_page_sends_its_messages_as_json() {
+    let script = flow_boot();
+    assert!(!script.contains("__SMITH_HOST__") && !script.contains("6d1f0d4e"));
+    let runner = format!(
+        "{WINDOW}window.__SMITH_BRIDGE__.send({{kind: \"typing\", round: 1, text: \"é</script>\"}});\
+         process.stdout.write(JSON.stringify({{said: window.said}}));"
+    );
+    let seen = run_node(&script, &runner);
+    let said = seen["said"][0].as_str().unwrap_or_default();
+    let message: serde_json::Value =
+        serde_json::from_str(said).unwrap_or_else(|e| panic!("not JSON: {e}"));
+    assert_eq!(
+        message,
+        serde_json::json!({"kind": "typing", "round": 1, "text": "é</script>"})
+    );
+}
+
+#[test]
+fn a_flow_with_script_breaking_text_arrives_unchanged() {
+    let text = "</script>\u{2028}\u{2029}\"'\\`${x}`";
+    let flow = serde_json::json!({
+        "id": "review-and-ship",
+        "nodes": [{ "id": "build", "kind": "agent",
+                    "config": { "agent": { "id": "build", "systemPrompt": text } } }],
+        "edges": []
+    });
+    let event = TabEvent::Flow(FlowPageEvent::Open {
+        round: 1,
+        flow,
+        layout: Default::default(),
+        read_only: false,
+    });
+    let runner = r#"
+const fs = require("fs");
+const window = {};
+window.__helmsmithOnEvent = (event) => { window.got = event; };
+new Function("window", fs.readFileSync(process.argv[1], "utf8"))(window);
+process.stdout.write(JSON.stringify({
+  type: window.got.type,
+  prompt: window.got.data.flow.nodes[0].config.agent.systemPrompt,
+}));
+"#;
+    let seen = run_node(&event_push_script(&event), runner);
+    assert_eq!(seen["type"], "flow");
+    assert_eq!(seen["prompt"], text);
 }

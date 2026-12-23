@@ -4,6 +4,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[cfg(unix)]
 use helmsmith_plugin_host::{icon_version, MAX_ICON_BYTES};
@@ -13,6 +14,19 @@ use helmsmith_plugins_service::{
     discover, load_backend, Origin, PluginBackend, FEEDBACK_PLUGIN_ID,
 };
 use helmsmith_plugins_tool::pack_fixtures_once;
+
+/// How long a test's engine lets a component wait for a compile permit, and
+/// then compile: patience, not a property. The product's 30 s is for its
+/// optimised compiler; a test build's compiles the github component in about
+/// 15 s alone on a loaded machine, and a full run compiles many at once.
+const TEST_COMPILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A WebAssembly engine with the tests' compile budget.
+fn engine() -> WasmEngine {
+    WasmEngine::new(None)
+        .unwrap_or_else(|e| panic!("the engine starts: {e}"))
+        .with_compile_timeout(TEST_COMPILE_TIMEOUT)
+}
 
 /// Sets the mode; off Unix there are no modes, so this does nothing.
 fn chmod(path: &Path, mode: u32) {
@@ -103,7 +117,7 @@ async fn builtin_and_installed_wasm_are_discovered_and_load() {
     assert_eq!(found[0].origin(), Origin::Installed);
     assert_eq!(found[1].origin(), Origin::Builtin);
 
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     for d in &found {
         let backend = load_backend(d, Some(&engine)).await.unwrap();
         let PluginBackend::Code(rt) = backend else {
@@ -509,7 +523,7 @@ async fn a_directory_swapped_after_discovery_is_refused() {
     )
     .unwrap();
     install_fixture(tmp.path(), "fixture-wasm", "fixture-wasm");
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let err = load_backend(&found[0], Some(&engine)).await.err().unwrap();
     assert!(matches!(err, LoadError::Refused { .. }), "{err:?}");
 }
@@ -522,7 +536,7 @@ async fn an_entry_made_writable_after_discovery_is_refused() {
     let (found, _) = discover(None, tmp.path());
     let entry = found[0].manifest().entry().unwrap().to_owned();
     chmod(&dir.join(entry), 0o666);
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let err = load_backend(&found[0], Some(&engine)).await.err().unwrap();
     assert!(matches!(err, LoadError::Refused { .. }), "{err:?}");
 }
@@ -902,7 +916,7 @@ async fn a_wasm_plugin_of_contract_3_acts_and_one_of_contract_1_carries_out_no_a
         ]
     );
 
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let refuse = ActionRequest::new("refuse", json!({}), json!({}));
     let mut answers = Vec::new();
     for d in &found {

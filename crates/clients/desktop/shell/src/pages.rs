@@ -1,12 +1,13 @@
-//! The seam between the shell and the app's web pages: a document tab's panel asks
-//! [`center_page`] for what to paint, and the app, which holds the web engine, answers through
-//! the [`CenterPages`] it sets as a GPUI global. With none set (a test, or a build with no web
-//! pages) a document says so in a sentence.
+//! The seam between the shell and the app's web pages: a document tab's panel, or a feature's
+//! view holding a page of its own, asks [`center_page`] for what to paint, and gives
+//! [`listen_to_page`] who is told what its page says. The app, which holds the web engine,
+//! answers through the [`CenterPages`] it sets as a GPUI global. With none set (a test, or a
+//! build with no web pages) a document says so in a sentence, and no one is told anything.
 
 use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, Global, Hsla, SharedString, Window};
-use helmsmith_center_host::TabKind as HostTabKind;
+use helmsmith_center_host::{PageNews, TabKind as HostTabKind};
 
 /// What a document tab's panel paints.
 pub enum PageView {
@@ -15,6 +16,10 @@ pub enum PageView {
     /// A sentence in its place.
     Unavailable(SharedString),
 }
+
+/// Who is told what a page says and when its process ends: the same type as the web host's,
+/// which the shell does not depend on.
+pub type PageListener = Rc<dyn Fn(PageNews, &mut App)>;
 
 /// The app's pages, by the kind of tab they are for.
 pub trait CenterPages {
@@ -26,6 +31,10 @@ pub trait CenterPages {
         window: &mut Window,
         cx: &mut App,
     ) -> PageView;
+
+    /// `listener` is told what the page of `kind` says, and when its process ends: the last
+    /// one given. Given before the page is first drawn, it is kept for it.
+    fn listen(&self, kind: &HostTabKind, listener: PageListener);
 }
 
 /// What a document says when the app has no pages.
@@ -50,5 +59,13 @@ pub fn center_page(
             pages.page(kind, background, window, cx)
         }
         None => PageView::Unavailable(PAGES_UNAVAILABLE.into()),
+    }
+}
+
+/// Gives `listener` to the page of `kind` ([`CenterPages::listen`]); nothing when the app set
+/// no pages.
+pub fn listen_to_page(kind: &HostTabKind, listener: PageListener, cx: &App) {
+    if let Some(pages) = cx.try_global::<CenterPagesGlobal>() {
+        pages.0.listen(kind, listener);
     }
 }

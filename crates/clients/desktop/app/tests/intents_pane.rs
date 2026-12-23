@@ -1022,3 +1022,65 @@ fn a_refused_command_shows_the_daemons_sentence(cx: &mut TestAppContext) {
     click(cx, window, CREATE_CLOSE_ID);
     assert_eq!(error_line(cx, window), None, "opening a screen clears it");
 }
+
+/// An intent a routine called `label` made.
+fn routine_intent(slug: &str, label: &str) -> Intent {
+    use helmsmith_protocol::intent::{IntentOrigin, RoutineRunOrigin};
+    let mut made = intent(slug, IntentState::Sent, Phase::Review);
+    made.origin = Some(IntentOrigin::Routine(RoutineRunOrigin {
+        run_id: helmsmith_protocol::ids::RoutineRunId::new(),
+        routine_id: helmsmith_protocol::ids::RoutineId::new(),
+        label: label.into(),
+        automatic: true,
+        records: Vec::new(),
+        record_count: 0,
+        model: None,
+        effort: None,
+    }));
+    made
+}
+
+/// Turns the filter menu's From routines switch.
+fn turn_from_routines(cx: &mut TestAppContext, window: WindowHandle<Root>) {
+    use helmsmith_desktop_app::app::views::intents::FROM_ROUTINES_ITEM_ID;
+    open_filter_menu(cx, window);
+    with_window(cx, window, |window, cx| {
+        window.within("popup-menu").click(FROM_ROUTINES_ITEM_ID, cx)
+    });
+    frame(cx, window);
+}
+
+#[gpui_kit::test]
+fn the_from_routines_switch_shows_them_with_their_mark(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::intents::CARD_ROUTINE_ID;
+    let made = routine_intent("plan-the-day", "Start of day");
+    let opened = Setup::new(vec![made.clone()], vec![]).open(cx);
+    let window = opened.window;
+    assert!(cards(cx, window, &[&made]).is_empty(), "hidden while off");
+    assert_eq!(
+        label_of(cx, window, INTENTS_EMPTY_ID).as_deref(),
+        Some("Intents a routine made are hidden. Turn on From routines to see them.")
+    );
+    turn_from_routines(cx, window);
+    assert_eq!(cards(cx, window, &[&made]), [made.id]);
+    assert_eq!(
+        card_part(cx, window, made.id, CARD_ROUTINE_ID).as_deref(),
+        Some("From Start of day")
+    );
+    turn_from_routines(cx, window);
+    assert!(cards(cx, window, &[&made]).is_empty(), "hidden again");
+}
+
+#[gpui_kit::test]
+fn a_person_s_intents_are_shown_either_way(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::intents::CARD_ROUTINE_ID;
+    let mine = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let made = routine_intent("plan-the-day", "Start of day");
+    let opened = Setup::new(vec![mine.clone(), made.clone()], vec![]).open(cx);
+    let window = opened.window;
+    assert_eq!(cards(cx, window, &[&mine, &made]), [mine.id]);
+    assert_eq!(card_part(cx, window, mine.id, CARD_ROUTINE_ID), None);
+    turn_from_routines(cx, window);
+    assert_eq!(cards(cx, window, &[&mine, &made]).len(), 2);
+    assert!(cards(cx, window, &[&mine]).contains(&mine.id));
+}

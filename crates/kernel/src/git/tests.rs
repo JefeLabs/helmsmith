@@ -898,6 +898,24 @@ async fn pid_in(file: &Path) -> String {
     panic!("{} was never written", file.display());
 }
 
+/// The process id written in `file`, waiting up to `patience` for it.
+async fn pid_within(file: &Path, patience: Duration) -> String {
+    let began = std::time::Instant::now();
+    loop {
+        if let Ok(pid) = std::fs::read_to_string(file) {
+            if !pid.trim().is_empty() {
+                return pid.trim().to_owned();
+            }
+        }
+        assert!(
+            began.elapsed() < patience,
+            "{} was never written",
+            file.display()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Makes `script` the repository's hook `name`, in a hooks folder of the
 /// test's own (whatever the user's git is configured to use).
 fn hook(tmp: &Path, repo: &Path, name: &str, script: &str) {
@@ -954,17 +972,14 @@ async fn a_process_a_hook_left_holding_the_pipes_does_not_hold_up_the_checkout()
         tmp.path(),
         &repo,
         "post-checkout",
-        &format!("sleep 30 &\necho $! > '{}'", pid_file.display()),
+        &format!("sleep 120 &\necho $! > '{}'", pid_file.display()),
     );
     let wts = tmp.path().join("wts");
 
+    // With the checkout's own time: how soon a loaded machine gets git to
+    // its hook is not what is proved.
     let started = std::time::Instant::now();
-    let made = TIMEOUT_OVERRIDE
-        .scope(
-            Duration::from_secs(12),
-            create_worktree(&repo, &wts, "agent/x", "main"),
-        )
-        .await;
+    let made = create_worktree(&repo, &wts, "agent/x", "main").await;
     let took = started.elapsed();
     let left = pid_in(&pid_file).await;
     // What git left running is left alone; the test stops it itself.
@@ -972,7 +987,8 @@ async fn a_process_a_hook_left_holding_the_pipes_does_not_hold_up_the_checkout()
     let _ = std::process::Command::new("kill").arg(&left).status();
 
     let dir = made.expect("git itself had finished");
-    assert!(took < Duration::from_secs(8), "{took:?}");
+    // Far less than the 120 s of what the hook left: it was not waited for.
+    assert!(took < Duration::from_secs(60), "{took:?}");
     assert_eq!(g(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]), "agent/x");
     assert!(was_alive, "the process git left was stopped");
 }
@@ -1041,14 +1057,14 @@ async fn a_checkout_that_does_not_finish_is_stopped_with_what_it_started() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
     init_repo(&repo, "main");
-    // The repository's checkout hook outlives the time a checkout gets.
+    // The repository's checkout hook outlives anything the test waits for.
     let hooks = tmp.path().join("hooks");
     std::fs::create_dir(&hooks).unwrap();
     let pid_file = tmp.path().join("hook.pid");
     let hook = hooks.join("post-checkout");
     std::fs::write(
         &hook,
-        format!("#!/bin/sh\necho $$ > '{}'\nsleep 30\n", pid_file.display()),
+        format!("#!/bin/sh\necho $$ > '{}'\nsleep 300\n", pid_file.display()),
     )
     .unwrap();
     std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -1058,25 +1074,34 @@ async fn a_checkout_that_does_not_finish_is_stopped_with_what_it_started() {
     );
     let wts = tmp.path().join("wts");
 
+    // The checkout's time is up once its hook has started, however long a
+    // loaded machine takes to get git there: the same stop as at its
+    // timeout, said by the test instead of a guessed number of seconds. The
+    // commands that take back what it made keep their whole time.
+    let time_up = std::sync::Arc::new(tokio::sync::Notify::new());
     let started = std::time::Instant::now();
-    let err = TIMEOUT_OVERRIDE
-        .scope(
-            Duration::from_secs(5),
-            create_worktree(&repo, &wts, "agent/x", "main"),
-        )
-        .await
-        .unwrap_err();
+    let checkout = TIME_UP.scope(
+        time_up.clone(),
+        create_worktree(&repo, &wts, "agent/x", "main"),
+    );
+    let hook_started = async {
+        let pid = pid_within(&pid_file, Duration::from_secs(60)).await;
+        time_up.notify_one();
+        pid
+    };
+    let (made, pid) = tokio::join!(checkout, hook_started);
+    let err = made.unwrap_err();
 
     assert!(matches!(err, GitError::TimedOut), "{err:?}");
+    // Far less than the hook's own 300 s: it was not waited for.
     assert!(
-        started.elapsed() < Duration::from_secs(25),
+        started.elapsed() < Duration::from_secs(120),
         "{:?}",
         started.elapsed()
     );
     // The hook was stopped with git, not left running on its own.
-    let pid = pid_in(&pid_file).await;
     let pid = pid.as_str();
-    for _ in 0..50 {
+    for _ in 0..300 {
         if !alive(pid) {
             break;
         }

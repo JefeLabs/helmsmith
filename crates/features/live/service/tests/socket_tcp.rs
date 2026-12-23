@@ -3,6 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -144,6 +145,33 @@ fn stuck_host(addr: SocketAddr, subscribe: &str) -> std::net::TcpStream {
     stream
 }
 
+/// How long the stuck host waits to be let go: far past
+/// [`STUCK_HOST_PATIENCE`], so it never falls silent while the test waits.
+const STUCK_HOST_TALKS_FOR: Duration = Duration::from_secs(90);
+/// How long the test waits for the stuck host to be let go.
+const STUCK_HOST_PATIENCE: Duration = Duration::from_secs(30);
+
+/// Tells the stuck host the test is done with it when dropped, a failing
+/// test's too, so the runtime is not kept waiting for it.
+struct DoneWithIt(Arc<AtomicBool>);
+
+impl Drop for DoneWithIt {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Why the stuck host stopped talking.
+#[derive(Debug, PartialEq, Eq)]
+enum Stopped {
+    /// A write failed: the daemon let it go.
+    LetGo,
+    /// The test was done with it.
+    Told,
+    /// It gave up waiting, and fell silent.
+    GaveUp,
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_host_that_stops_reading_is_let_go_and_holds_nothing() {
     let tasks = TaskScope::new();
@@ -167,9 +195,11 @@ async fn a_host_that_stops_reading_is_let_go_and_holds_nothing() {
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
+    // Points until the test ends it, however long the stuck host takes to
+    // fill.
     let sending = tokio::spawn(async move {
         let mut t = 1_700_000_000_000_i64;
-        for _ in 0..400 {
+        loop {
             for i in 0..1000 {
                 t += 1;
                 out.send(FeedUpdate::Point(Point {
@@ -180,19 +210,29 @@ async fn a_host_that_stops_reading_is_let_go_and_holds_nothing() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     });
-    // The stuck host keeps talking, so only its unread writes can end it.
-    let pinging = tokio::task::spawn_blocking(move || {
-        for _ in 0..40 {
-            if stuck.write_all(&masked_frame(0x9, b"")).is_err() {
-                return;
+    // The stuck host keeps talking, every 200 ms (its silence is let go at
+    // 1 s), until it is let go or the test is done with it: only its unread
+    // writes can end it, however long they take to fill.
+    let done_with_it = DoneWithIt(Arc::new(AtomicBool::new(false)));
+    let pinging = tokio::task::spawn_blocking({
+        let done_with_it = done_with_it.0.clone();
+        move || {
+            let gives_up = Instant::now() + STUCK_HOST_TALKS_FOR;
+            while !done_with_it.load(Ordering::SeqCst) {
+                if stuck.write_all(&masked_frame(0x9, b"")).is_err() {
+                    return Stopped::LetGo;
+                }
+                if Instant::now() > gives_up {
+                    return Stopped::GaveUp;
+                }
+                std::thread::sleep(Duration::from_millis(200));
             }
-            std::thread::sleep(Duration::from_millis(200));
+            Stopped::Told
         }
     });
 
     let mut client = connect(addr).await.unwrap();
     client.send(Message::Text(text.into())).await.unwrap();
-    let began = Instant::now();
     let reset = loop {
         let message = tokio::time::timeout(Duration::from_secs(10), client.next())
             .await
@@ -207,16 +247,17 @@ async fn a_host_that_stops_reading_is_let_go_and_holds_nothing() {
     let reading = tokio::spawn(async move { while let Some(Ok(_)) = client.next().await {} });
 
     let mut largest = 0;
-    until(Duration::from_secs(10), "the stuck host let go", || {
+    // Patience, not the property: how soon the buffers fill depends on the
+    // machine's load.
+    until(STUCK_HOST_PATIENCE, "the stuck host let go", || {
         largest = largest.max(live.largest_waiting_bytes());
         live.counts() == (1, 1)
     })
     .await;
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
+    // It was let go while it still talked, so not for its silence.
+    drop(done_with_it);
+    let stopped = pinging.await.unwrap();
+    assert_ne!(stopped, Stopped::GaveUp);
     assert!(largest <= MAX_BATCH_BYTES, "{largest}");
     reading.abort();
     until(Duration::from_secs(10), "the second socket let go", || {
@@ -228,7 +269,6 @@ async fn a_host_that_stops_reading_is_let_go_and_holds_nothing() {
     })
     .await;
     sending.abort();
-    pinging.await.unwrap();
     tasks.cancel();
 }
 

@@ -1,0 +1,22 @@
+[package]
+name = "helmsmith-routines-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The routines feature's GPUI-free model: its state and every view model.
+[dependencies]
+chrono.workspace = true
+helmsmith-desktop-model.workspace = true
+# The operation editor's repository items.
+helmsmith-operations-model.workspace = true
+helmsmith-protocol.workspace = true
+# Which events and reads reach the routines' model: ids and counts only.
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

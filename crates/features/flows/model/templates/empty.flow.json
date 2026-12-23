@@ -1,0 +1,19 @@
+{
+  "id": "empty",
+  "nodes": [
+    { "id": "start", "kind": "trigger", "config": { "kind": "manual" } },
+    {
+      "id": "work",
+      "kind": "agent",
+      "config": {
+        "agent": {
+          "id": "work",
+          "role": "Worker",
+          "adapter": "claude-code-cli",
+          "systemPrompt": "Do the request."
+        }
+      }
+    }
+  ],
+  "edges": [{ "from": "start", "to": "work", "type": "sequence" }]
+}

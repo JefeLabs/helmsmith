@@ -41,6 +41,9 @@ pub enum RoutineError {
     /// The routines' runs are not wired on this daemon.
     #[error("routines' runs are not available")]
     RunsUnavailable,
+    /// A work read's deadline passed before any run was known.
+    #[error("the runs' work could not be read in time")]
+    WorkTooLong,
     #[error("store error")]
     Store(#[from] StoreError),
 }

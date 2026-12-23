@@ -27,11 +27,13 @@ pub use web::WebPages;
 mod web {
     use gpui_kit::{App, Hsla, Window};
     use helmsmith_center_host::TabKind;
-    use helmsmith_desktop::pages::{CenterPages, PageView, PAGES_UNAVAILABLE};
+    use helmsmith_desktop::pages::{CenterPages, PageListener, PageView, PAGES_UNAVAILABLE};
     use helmsmith_desktop::shell::{CloseActiveTab, NextTab, PreviousTab, Quit, ToggleAgentsPane};
     use helmsmith_web_host::host::{CenterContent, WebHost};
 
-    /// The app's pages: each document tab's page, from the web engine.
+    /// The app's pages: each document tab's page, and each page a feature opens, from the web
+    /// engine. A page is drawn with its element, which hands it the Edit menu's Undo and Redo,
+    /// so neither is reserved on its view.
     pub struct WebPages(pub WebHost);
 
     impl CenterPages for WebPages {
@@ -47,18 +49,27 @@ mod web {
             match self.0.page(kind, window, cx) {
                 Some(CenterContent::Page(page)) => {
                     // The app's own keys go to the app while a page has the keyboard.
-                    let view = page.view();
-                    view.reserve_action::<Quit>();
-                    view.reserve_action::<CloseActiveTab>();
-                    view.reserve_action::<NextTab>();
-                    view.reserve_action::<PreviousTab>();
-                    view.reserve_action::<ToggleAgentsPane>();
+                    if let Some(view) = page.native_view() {
+                        view.reserve_action::<Quit>();
+                        view.reserve_action::<CloseActiveTab>();
+                        view.reserve_action::<NextTab>();
+                        view.reserve_action::<PreviousTab>();
+                        view.reserve_action::<ToggleAgentsPane>();
+                        // A flow's page: ⌘S saves it.
+                        if matches!(kind, TabKind::Feature { .. }) {
+                            view.reserve_action::<helmsmith_flows_desktop::SaveFlow>();
+                        }
+                    }
                     page.set_background(background, cx);
                     PageView::Shown(page.element())
                 }
                 Some(CenterContent::Failed(text)) => PageView::Unavailable(text.into()),
                 None => PageView::Unavailable(PAGES_UNAVAILABLE.into()),
             }
+        }
+
+        fn listen(&self, kind: &TabKind, listener: PageListener) {
+            self.0.listen(kind, listener);
         }
     }
 }

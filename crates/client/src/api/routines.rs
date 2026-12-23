@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
-    EnabledRequest, Routine, RoutineRun, RoutineRunsPage, Routines, RunNowAnswer, RunNowRequest,
-    RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest,
+    EnabledRequest, Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunNowAnswer,
+    RunNowRequest, RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest,
 };
 
 use super::Client;
@@ -110,6 +110,16 @@ impl Client {
             params.push(("limit", limit));
         }
         let url = self.segments_url(ROUTINES, &[&id.to_string(), "runs"], &params)?;
+        self.fetch_read(self.http.get(url)).await
+    }
+
+    /// Which of routine `id`'s runs have work not yet pushed or merged.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `routine_not_found`, 503
+    /// `routines_unavailable`, or the client's own.
+    pub async fn routine_work(&self, id: RoutineId) -> Result<RoutineWork, ClientError> {
+        let url = self.segments_url(ROUTINES, &[&id.to_string(), "work"], &[])?;
         self.fetch_read(self.http.get(url)).await
     }
 

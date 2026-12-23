@@ -50,30 +50,44 @@ assert.ok(!js.includes("URLSearchParams"), "URLSearchParams in production build"
 assert.ok(!js.includes("location.search"), "location.search in production build");
 assert.ok(!js.includes('"daemon"'), "dev query key leaked into production build");
 
-// The document page: charset, its policy, then the theme bootstrap as a file, all before anything else loads.
+// The document and flow pages: charset, the document's policy, then the theme bootstrap as a file, all before
+// anything else loads, and no inline script.
 const policyLine = /^export const DOCUMENT_CSP = "([^"]*)";$/m.exec(readFileSync("src/document/csp.ts", "utf8"));
 assert.ok(policyLine, "src/document/csp.ts must hold the policy on one line");
 const documentCsp = policyLine[1];
-const documentHtml = readFileSync("dist/document.html", "utf8");
 const cspOf = (page) => /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(page)?.[1];
-assert.equal(cspOf(documentHtml), documentCsp, "document.html must carry the document's CSP");
 assert.notEqual(csp, documentCsp, "index.html must not carry the document's CSP");
 for (const policy of [csp, documentCsp]) assert.ok(!policy.includes("unsafe-eval"), "CSP allows eval");
-const documentOrder = [
-  documentHtml.indexOf("<meta charset"),
-  documentHtml.indexOf('http-equiv="Content-Security-Policy"'),
-  documentHtml.search(/<script\s+src="\/theme-bootstrap\.js"\s*><\/script>/),
-  documentHtml.search(/<script[^>]*type="module"|<link|<style/),
-];
-assert.ok(
-  documentOrder.every((at, i) => at > (i === 0 ? -1 : documentOrder[i - 1])),
-  "document.html must hold charset, CSP, the theme bootstrap (a plain script), then the rest",
-);
-assert.ok(documentOrder[0] < 1024, "document.html's charset must be within the first 1024 bytes");
-for (const [tag] of documentHtml.matchAll(/<script[^>]*>/g)) {
-  assert.ok(/\ssrc="/.test(tag), "document.html must hold no inline script");
+
+function checkFilePage(name) {
+  const page = readFileSync(`dist/${name}`, "utf8");
+  assert.equal(cspOf(page), documentCsp, `${name} must carry the document's CSP`);
+  const order = [
+    page.indexOf("<meta charset"),
+    page.indexOf('http-equiv="Content-Security-Policy"'),
+    page.search(/<script\s+src="\/theme-bootstrap\.js"\s*><\/script>/),
+    page.search(/<script[^>]*type="module"|<link|<style/),
+  ];
+  assert.ok(
+    order.every((at, i) => at > (i === 0 ? -1 : order[i - 1])),
+    `${name} must hold charset, CSP, the theme bootstrap (a plain script), then the rest`,
+  );
+  assert.ok(order[0] < 1024, `${name}'s charset must be within the first 1024 bytes`);
+  for (const [tag] of page.matchAll(/<script[^>]*>/g)) {
+    assert.ok(/\ssrc="/.test(tag), `${name} must hold no inline script`);
+  }
 }
-for (const file of ["theme-bootstrap.js", "monaco-editor-LICENSE.txt"]) {
+checkFilePage("document.html");
+checkFilePage("flow.html");
+
+// The flow page asks nothing of the network: no font request in any stylesheet or page.
+for (const file of [
+  ...readdirSync("dist").filter((f) => f.endsWith(".html")),
+  ...readdirSync("dist/assets").filter((f) => f.endsWith(".css")).map((f) => `assets/${f}`),
+]) {
+  assert.ok(!readFileSync(`dist/${file}`, "utf8").includes("fonts.googleapis.com"), `${file} requests a font`);
+}
+for (const file of ["theme-bootstrap.js", "monaco-editor-LICENSE.txt", "flow-designer-LICENSES.txt"]) {
   assert.ok(existsSync(`dist/${file}`), `no dist/${file}`);
 }
 assert.ok(

@@ -18,6 +18,7 @@ use helmsmith_protocol::prompt_operation::{
 };
 use helmsmith_protocol::routine::{RunReason, RunState};
 use helmsmith_runtime::agents::rows::agents::AgentRows;
+use helmsmith_runtime::git::with_git_program;
 use helmsmith_runtime::intents::rows::intents::IntentRows;
 use helmsmith_runtime::operations::rows::operations::OperationRows;
 use helmsmith_runtime::operations::{OtherAutomatic, SlotUser};
@@ -347,4 +348,106 @@ async fn two_routines_due_on_one_plain_folder_in_one_tick_start_one() {
         .unwrap_or_else(|e| panic!("reads the intents: {e}"));
     assert!(queued.is_empty(), "{queued:?}");
     w.turns.release(10);
+}
+
+/// A closed run's worktree that holds a commit is work waiting; pushed to a
+/// local bare repository set as its upstream, it no longer is.
+#[tokio::test]
+async fn a_closed_run_s_committed_worktree_is_work_waiting() {
+    let mut w = world().await;
+    let id = w
+        .make("Start of day", &w.web.clone(), json!({"keep_runs": 1}))
+        .await;
+    w.pass_to_due().await;
+    let first = w.settled(id).await;
+    let first_intent = intent_of(&w, first.intent_id.unwrap_or_default()).await;
+    let first_agent = first_intent.agent_id.unwrap_or_else(|| panic!("an agent"));
+    w.idle(first_agent).await;
+    let worktree = w
+        .store
+        .get_agent(first_agent)
+        .await
+        .unwrap_or_else(|e| panic!("reads: {e}"))
+        .unwrap_or_else(|| panic!("the agent"))
+        .worktree_path;
+    w.pass_to_next_day().await;
+    // keep_runs closes the first run's agent and keeps its worktree.
+    let deadline = tokio::time::Instant::now() + routine_world::WAIT;
+    while !w
+        .store
+        .get_agent(first_agent)
+        .await
+        .unwrap_or_else(|e| panic!("reads: {e}"))
+        .is_some_and(|a| a.closed_at.is_some())
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the old run was not closed"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The daemon's git runs with scratch configuration, never the user's.
+    let git = w.scratch_git();
+    let waiting_of = |work: &helmsmith_protocol::routine::RoutineWork| {
+        work.waiting.iter().any(|run| run.run == first.id)
+    };
+    let work = with_git_program(git.clone(), w.routines.work(id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!waiting_of(&work), "nothing committed yet");
+    assert!(work.looked_at >= 1, "its run is looked at");
+
+    // An agent with working copies keeps its repository's copy in a folder
+    // of its own, named as the repository's.
+    let worktree = if worktree.join(".git").exists() {
+        worktree
+    } else {
+        worktree.join("shop-web")
+    };
+    std::fs::write(worktree.join("notes.md"), "work\n").unwrap_or_else(|e| panic!("{e}"));
+    common::scratch_git(&worktree, &["add", "notes.md"]);
+    common::scratch_git(&worktree, &["commit", "-q", "-m", "work"]);
+    let work = with_git_program(git.clone(), w.routines.work(id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let counted = work
+        .waiting
+        .iter()
+        .find(|run| run.run == first.id)
+        .unwrap_or_else(|| panic!("the closed run's work waits"));
+    assert_eq!(
+        (counted.intent, counted.agent),
+        (first_intent.id, first_agent)
+    );
+    assert!(!counted.agent_open);
+    // The answer as the route sends it holds ids, times and counts only:
+    // never the scratch home's path, the worktree's or its file's name.
+    let body = serde_json::to_string(&work).unwrap_or_else(|e| panic!("{e}"));
+    for private in [
+        w.tmp.path().display().to_string(),
+        worktree.display().to_string(),
+        "notes.md".to_owned(),
+    ] {
+        assert!(
+            !body.contains(&private),
+            "the work answer holds a path or a name"
+        );
+    }
+
+    let bare = w.tmp.path().join("origin.git");
+    std::fs::create_dir_all(&bare).unwrap_or_else(|e| panic!("{e}"));
+    common::scratch_git(&bare, &["init", "-q", "--bare"]);
+    common::scratch_git(
+        &worktree,
+        &["remote", "add", "origin", &bare.display().to_string()],
+    );
+    common::scratch_git(&worktree, &["push", "-q", "-u", "origin", "HEAD"]);
+    let work = with_git_program(git.clone(), w.routines.work(id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!waiting_of(&work), "pushed: no longer waiting");
+    assert!(
+        w.scratch_git_calls() > 0,
+        "the work read ran the scratch git"
+    );
 }

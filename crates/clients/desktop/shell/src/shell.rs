@@ -93,8 +93,8 @@ use crate::model::{Action, CenterTab, ShellModel};
 use crate::notifier::Notifier;
 use crate::persistence::PersistenceWorker;
 use crate::registry::{
-    BottomView, CloseBottom, DockPane, MakeOverlay, Overlay, OwnButton, PaneId, Registry,
-    ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
+    BottomView, CloseBottom, DockPane, FullViewPane, MakeOverlay, Overlay, OwnButton, PaneId,
+    Registry, ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
 };
 use crate::settings::AppSettingsStore;
 use crate::shell_state::Given;
@@ -107,8 +107,9 @@ use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceS
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
-use crate::views::center::{notify_tab_failure, CenterPanel};
+use crate::views::center::{connection_banner, notify_tab_failure, CenterPanel};
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
+use crate::views::full_views::{full_view_buttons, FullViewButton, OnFullView};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -580,6 +581,12 @@ pub struct Shell {
     focus: FocusHandle,
     focus_before_right: Option<WeakFocusHandle>,
     focus_before_bottom: Option<WeakFocusHandle>,
+    /// The full views made so far, by their ids: each is made at its first
+    /// opening and kept for the shell's life.
+    full_panes: Vec<(&'static str, FullViewPane)>,
+    /// Where the focus was when a full view opened over the center, for
+    /// its button and ⌘W to give it back.
+    focus_before_full: Option<WeakFocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -781,6 +788,7 @@ impl Shell {
             given: given.clone(),
         };
         (features.all)(&mut registry, &services, parts, cx);
+        (features.full_views)(&mut registry, &services);
         services.install_runtime_info(registry.runtime_info_parts());
         let slot_fillers = Rc::new(registry.slot_fillers());
         services.slots().install(&slot_fillers);
@@ -1059,6 +1067,8 @@ impl Shell {
             focus,
             focus_before_right: None,
             focus_before_bottom: None,
+            full_panes: Vec::new(),
+            focus_before_full: None,
             _subscriptions: subscriptions,
         };
         shell.materialize_bottom_tool(window, cx);
@@ -1282,6 +1292,117 @@ impl Shell {
             .update(cx, |tabs, _| tabs.shut_down_tabs());
     }
 
+    /// The full view `id`'s view, once it was made (at its first opening).
+    pub fn full_view_made(&self, id: &str) -> Option<AnyView> {
+        self.full_panes
+            .iter()
+            .find(|(made, _)| *made == id)
+            .map(|(_, pane)| pane.view.clone())
+    }
+
+    /// The full view open over the center, by its id.
+    pub fn full_view(&self, cx: &App) -> Option<&'static str> {
+        self.services.chrome.read(cx).full_view()
+    }
+
+    /// A full view's button: it opens its view over everything right of the
+    /// left pane (made at its first opening), in place of another open one,
+    /// and gives it the keyboard, remembering where the keyboard was; on the
+    /// view already open, it closes it ([`Shell::close_full_view`]).
+    pub fn press_full_view(&mut self, id: &'static str, window: &mut Window, cx: &mut App) {
+        let open = self.full_view(cx);
+        if open == Some(id) {
+            self.close_full_view(window, cx);
+            return;
+        }
+        let Some(made) = self.full_view_pane(id, window, cx) else {
+            tracing::error!(view = id, "no full view registered");
+            return;
+        };
+        if open.is_none() {
+            self.focus_before_full = window.focused(cx).map(|focus| focus.downgrade());
+        }
+        tracing::debug!(source = "left pane", view = id, "full view open");
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.show_full_view(id, cx));
+        made.focus(window, cx);
+        self.notify(cx);
+    }
+
+    /// Closes the full view open and gives the keyboard back to where it was
+    /// when it opened. What was under the view was not drawn in the last
+    /// frame, so it is focused without asking whether it is drawn; gone, the
+    /// shell's focus-lost hook takes it back.
+    fn close_full_view(&mut self, window: &mut Window, cx: &mut App) {
+        if self.full_view(cx).is_none() {
+            return;
+        }
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.leave_full_view(cx));
+        let before = self
+            .focus_before_full
+            .take()
+            .and_then(|weak| weak.upgrade());
+        tracing::debug!(restored = before.is_some(), "full view closed");
+        before
+            .unwrap_or_else(|| self.focus.clone())
+            .focus(window, cx);
+        self.notify(cx);
+    }
+
+    /// Leaves the full view for something the person showed, which takes
+    /// the keyboard by its own rule.
+    fn leave_full_view(&mut self, cx: &mut App) {
+        if self.full_view(cx).is_none() {
+            return;
+        }
+        self.focus_before_full = None;
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.leave_full_view(cx));
+        self.notify(cx);
+    }
+
+    /// The made full view `id`'s focus, making it first if it is not made yet;
+    /// `None` when no feature registered it.
+    fn full_view_pane(
+        &mut self,
+        id: &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<FocusHandle> {
+        if let Some((_, pane)) = self.full_panes.iter().find(|(made, _)| *made == id) {
+            return Some(pane.focus.clone());
+        }
+        let view = self
+            .registry
+            .full_views()
+            .iter()
+            .find(|view| view.id == id)?;
+        let pane = (view.view)(window, cx);
+        let focus = pane.focus.clone();
+        self.full_panes.push((id, pane));
+        Some(focus)
+    }
+
+    /// The full views' buttons, as the left pane draws them now.
+    fn full_view_buttons(&self, cx: &App) -> Vec<FullViewButton> {
+        let open = self.full_view(cx);
+        self.registry
+            .full_views()
+            .iter()
+            .map(|view| FullViewButton {
+                id: view.id,
+                name: view.name,
+                icon: view.icon,
+                mark: view.mark.as_ref().and_then(|mark| mark(cx)),
+                open: open == Some(view.id),
+            })
+            .collect()
+    }
+
     pub fn dock(&self) -> &Entity<DockArea> {
         &self.dock
     }
@@ -1320,7 +1441,8 @@ impl Shell {
                 return;
             }
         }
-        if self.rail_active(cx) == Some(entry) {
+        // Over a full view the rail's keys show and never close.
+        if self.rail_active(cx) == Some(entry) && self.full_view(cx).is_none() {
             self.close_rail_entry(entry, window, cx);
         } else {
             self.show_rail_entry(entry, window, cx);
@@ -1417,6 +1539,7 @@ impl Shell {
             tracing::error!(?entry, "no pane for this rail entry");
             return;
         };
+        self.leave_full_view(cx);
         // Switching from one right pane to another keeps what was
         // remembered when the first took the focus.
         if !self.right_pane_has_focus(window, cx) {
@@ -1465,7 +1588,8 @@ impl Shell {
                 let shown = !chrome.changes_shown()
                     && !chrome.alerts_shown()
                     && self.bottom_pane_shown(cx)
-                    && chrome.bottom_tool().as_deref() == Some(id);
+                    && chrome.bottom_tool().as_deref() == Some(id)
+                    && chrome.full_view().is_none();
                 if shown {
                     self.close_bottom_pane(window, cx);
                 } else {
@@ -1475,7 +1599,8 @@ impl Shell {
             ToolPlace::Right => {
                 let shown = self.services.chrome.read(cx).right_view(cx)
                     == RightView::Tool(id.to_owned())
-                    && self.dock.read(cx).is_dock_open(DockPlacement::Right);
+                    && self.dock.read(cx).is_dock_open(DockPlacement::Right)
+                    && self.full_view(cx).is_none();
                 if shown {
                     let had_focus = self.right_pane_has_focus(window, cx);
                     self.dock.update(cx, |area, cx| {
@@ -1520,10 +1645,11 @@ impl Shell {
     }
 
     pub fn select_changes(&mut self, window: &mut Window, cx: &mut App) {
-        if self.changes_shown() {
+        if self.changes_shown() && self.full_view(cx).is_none() {
             self.close_bottom_pane(window, cx);
             return;
         }
+        self.leave_full_view(cx);
         if !self.bottom_has_focus(window, cx) {
             self.focus_before_bottom = window.focused(cx).map(|focus| focus.downgrade());
         }
@@ -1546,10 +1672,11 @@ impl Shell {
     /// otherwise Alerts takes the bottom pane (from Changes or a tool), opens
     /// it and its view takes the focus.
     pub fn select_alerts(&mut self, window: &mut Window, cx: &mut App) {
-        if self.alerts_shown() {
+        if self.alerts_shown() && self.full_view(cx).is_none() {
             self.close_bottom_pane(window, cx);
             return;
         }
+        self.leave_full_view(cx);
         if !self.bottom_has_focus(window, cx) {
             self.focus_before_bottom = window.focused(cx).map(|focus| focus.downgrade());
         }
@@ -1633,6 +1760,7 @@ impl Shell {
         })
     }
     fn show_bottom_tool(&mut self, id: &str, window: &mut Window, cx: &mut App) {
+        self.leave_full_view(cx);
         if !self.bottom_has_focus(window, cx) {
             self.focus_before_bottom = window.focused(cx).map(|focus| focus.downgrade());
         }
@@ -1687,6 +1815,7 @@ impl Shell {
     /// Shows the right tool `id` in the right dock's Tool panel, as
     /// [`Shell::show_rail_entry`] shows an entry's pane.
     fn show_right_tool(&mut self, id: &str, window: &mut Window, cx: &mut App) {
+        self.leave_full_view(cx);
         if !self.right_pane_has_focus(window, cx) {
             self.focus_before_right = window.focused(cx).map(|focus| focus.downgrade());
         }
@@ -1729,6 +1858,7 @@ impl Shell {
     }
 
     fn show_record(&mut self, window: &mut Window, cx: &mut App) {
+        self.leave_full_view(cx);
         let had_focus = self.right_pane_has_focus(window, cx);
         self.services.chrome.update(cx, |chrome, cx| {
             chrome.set_right_view(RightView::Record, cx)
@@ -1905,7 +2035,18 @@ impl Shell {
         }
     }
 
-    fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_close_active_tab(
+        &mut self,
+        _: &CloseActiveTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Over a full view ⌘W closes the view, and no tab.
+        if self.full_view(cx).is_some() {
+            tracing::debug!(source = "shortcut", "close full view");
+            self.close_full_view(window, cx);
+            return;
+        }
         let Some(active) = self.services.tabs.read(cx).active_tab() else {
             return;
         };
@@ -1990,6 +2131,7 @@ impl Shell {
             }
         };
         if let Some(next) = next {
+            self.leave_full_view(cx);
             tracing::debug!(source = "shortcut", agent = %next.agent(), "switch tab");
             crate::views::tabs_area::activate(&self.services, next, cx);
         }
@@ -2342,6 +2484,27 @@ impl Render for Shell {
         let annotating = self.overlay.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();
+        // A full view open takes everything right of the left pane.
+        let full_open = self.full_view(cx);
+        let full_pane = full_open.and_then(|id| {
+            self.full_panes
+                .iter()
+                .find(|(made, _)| *made == id)
+                .map(|(_, pane)| pane.view.clone())
+        });
+        let on_full_view: OnFullView = {
+            let shell = cx.entity().downgrade();
+            Rc::new(move |id, window: &mut Window, cx: &mut App| {
+                let _ = shell.update(cx, |this, cx| this.press_full_view(id, window, cx));
+            })
+        };
+        let full_buttons = full_view_buttons(
+            self.full_view_buttons(cx),
+            !expanded,
+            native.as_deref(),
+            &on_full_view,
+            cx,
+        );
         let rail_active = self.rail_active(cx);
         let shown = self.shown_tools(cx);
         let marks = self
@@ -2380,11 +2543,13 @@ impl Render for Shell {
             .w(left_width)
             .overflow_hidden()
             .bg(left_surface)
-            // The card, when set, then the agents pane in the rest.
+            // The card, when set, the full views' buttons, then the agents
+            // pane in the rest.
             .child(
                 v_flex()
                     .size_full()
                     .children(self.workspace_card.clone())
+                    .children(full_buttons)
                     .child(
                         div()
                             .flex_1()
@@ -2406,51 +2571,66 @@ impl Render for Shell {
                         }),
                 )
             });
-        let body = h_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .when(!zoomed, |body| body.child(left_pane))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .on_drag_move(cx.listener(Self::on_bottom_pane_drag))
-                    .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
-                    .when_some(bottom_view.filter(|_| !zoomed), |this, view| {
-                        this.child(bottom_pane(view, bottom_height))
-                    }),
-            )
-            .when(!zoomed, |body| {
-                body.child(rail(
-                    RailEntries {
-                        entries: self.registry.rail_entries(),
-                        shown: |pane| {
-                            if pane == CHANGES_PANE {
-                                changes_shown && bottom.open
-                            } else if pane == ALERTS_PANE {
-                                alerts_shown && bottom.open
-                            } else {
-                                rail_active.is_some_and(|entry| entry.pane() == pane)
-                            }
+        let body = match full_pane {
+            Some(view) => {
+                let banner = self.services.connection.read(cx).banner(cx);
+                h_flex().flex_1().min_h_0().w_full().child(left_pane).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .children(banner.map(|vm| connection_banner(&self.services, &vm, cx)))
+                        .child(div().flex_1().min_h_0().w_full().child(view)),
+                )
+            }
+            None => h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .when(!zoomed, |body| body.child(left_pane))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .on_drag_move(cx.listener(Self::on_bottom_pane_drag))
+                        .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
+                        .when_some(bottom_view.filter(|_| !zoomed), |this, view| {
+                            this.child(bottom_pane(view, bottom_height))
+                        }),
+                )
+                .when(!zoomed, |body| {
+                    body.child(rail(
+                        RailEntries {
+                            entries: self.registry.rail_entries(),
+                            shown: |pane| {
+                                if pane == CHANGES_PANE {
+                                    changes_shown && bottom.open
+                                } else if pane == ALERTS_PANE {
+                                    alerts_shown && bottom.open
+                                } else {
+                                    rail_active.is_some_and(|entry| entry.pane() == pane)
+                                }
+                            },
+                            on_open,
+                            own_buttons: self
+                                .own_buttons
+                                .iter()
+                                .map(|(pane, button)| {
+                                    (*pane, button.view.clone().into_any_element())
+                                })
+                                .collect(),
                         },
-                        on_open,
-                        own_buttons: self
-                            .own_buttons
-                            .iter()
-                            .map(|(pane, button)| (*pane, button.view.clone().into_any_element()))
-                            .collect(),
-                    },
-                    rail_active,
-                    (on_select, on_close),
-                    self.agent_tool_buttons(native.as_deref(), cx),
-                    tools,
-                    on_tool,
-                    native.as_deref(),
-                    cx,
-                ))
-            });
+                        rail_active,
+                        (on_select, on_close),
+                        self.agent_tool_buttons(native.as_deref(), cx),
+                        tools,
+                        on_tool,
+                        native.as_deref(),
+                        cx,
+                    ))
+                }),
+        };
         let status_msg = {
             let chrome = self.services.chrome.read(cx);
             self.services.connection.read(cx).status_message(chrome, cx)
@@ -2475,9 +2655,10 @@ impl Render for Shell {
             })
             // Only with a tab to close, so the menu's Close Tab is disabled
             // otherwise (macOS asks whether the action is available).
-            .when(has_active_tab && !annotating, |this| {
-                this.on_action(cx.listener(Self::on_close_active_tab))
-            })
+            .when(
+                (has_active_tab || full_open.is_some()) && !annotating,
+                |this| this.on_action(cx.listener(Self::on_close_active_tab)),
+            )
             // The text size is the whole window's, the annotator's too, so
             // its keys act while it is open.
             .on_action(cx.listener(Self::on_larger_text))

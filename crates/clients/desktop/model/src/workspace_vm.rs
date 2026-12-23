@@ -800,6 +800,9 @@ pub struct RuntimeMenuVm {
     /// The install over SSH's items (a runtime on another machine): they
     /// show after a separator.
     pub daemon: bool,
+    /// `Restart daemon…` alone (this computer's runtime): it shows after a
+    /// separator.
+    pub local_restart: bool,
 }
 
 /// One row of a Workspace's card: one of its runtimes.
@@ -1064,6 +1067,7 @@ fn runtime_row(
                     remove: None,
                     reason: None,
                     daemon: matches!(runtime.place, Place::Ssh(_)),
+                    local_restart: runtime.place == Place::ThisComputer,
                 },
                 shown,
                 others,
@@ -1096,6 +1100,7 @@ fn runtime_row(
                     remove: None,
                     reason: None,
                     daemon: false,
+                    local_restart: false,
                 },
                 others,
                 shape: None,

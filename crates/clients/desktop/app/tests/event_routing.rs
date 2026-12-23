@@ -273,6 +273,7 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
     const AGENTS: &[&str] = &["agents", "facade"];
     const INTENTS: &[&str] = &["facade", "intents"];
     const PLUGINS: &[&str] = &["facade", "plugins"];
+    const ROUTINES: &[&str] = &["facade", "routines"];
     const NONE: &[&str] = &[];
     match kind {
         EventKind::AgentCreated(_) | EventKind::AgentUpdated(_) | EventKind::AgentClosed { .. } => {
@@ -293,16 +294,17 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::MonitorUpdated(_)
         | EventKind::PromptOperationsUpdated {}
         | EventKind::OperationCallUpdated(_) => PLUGINS,
+        // The flows' own state alone of the features', and the facade, as
+        // for every state that follows events.
+        EventKind::FlowsChanged {} => &["facade", "flows"],
         EventKind::SecretsUpdated {}
         | EventKind::SkillPacksUpdated {}
         | EventKind::ArtifactAdded(_)
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
-        | EventKind::FlowsChanged {}
         | EventKind::FlowRunUpdated { .. }
-        | EventKind::RoutinesChanged {}
-        | EventKind::RoutineRunUpdated(_)
         | EventKind::QueueGroupsUpdated {} => NONE,
+        EventKind::RoutinesChanged {} | EventKind::RoutineRunUpdated(_) => ROUTINES,
     }
 }
 
@@ -356,10 +358,12 @@ fn told_by(
         ("chrome", counted(cx, &s.chrome)),
         ("connection", counted(cx, &s.connection)),
         ("facade", counted(cx, state)),
+        ("flows", counted(cx, &s.flows())),
         ("hosts", counted(cx, &s.hosts())),
         ("intents", counted(cx, &s.intents())),
         ("meta", counted(cx, &s.meta)),
         ("plugins", counted(cx, &s.plugins())),
+        ("routines", counted(cx, &s.routines())),
         ("secrets", counted(cx, &s.secrets())),
         ("sign_ins", counted(cx, &s.sign_ins())),
     ];

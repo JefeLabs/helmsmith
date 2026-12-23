@@ -58,6 +58,12 @@ impl FeatureParts {
     }
 }
 
+/// Given to a shell whose process does not hold the app home's lock (a
+/// second app process on the same home): the features keep their own files
+/// in memory only, so that two processes never write the same file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HomeNotHeld;
+
 /// What a shell is given for its features when it is made, each by its
 /// type: the commands that stand in for the daemon link's, and what a
 /// feature needs of the app. A clone shares the values, not the map: what is

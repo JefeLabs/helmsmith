@@ -9,6 +9,7 @@ use gpui_kit::App;
 pub mod app;
 pub mod options;
 pub mod pages;
+pub mod platform;
 pub mod register;
 
 /// The accessors of the states a shell's services hold for the features,
@@ -17,11 +18,13 @@ pub mod register;
 pub mod accessors {
     pub use crate::app::shell_state::agents::AgentsOf;
     pub use crate::app::shell_state::chats::ChatsOf;
+    pub use crate::app::shell_state::flows::FlowsOf;
     pub use crate::app::shell_state::hosts::HostsOf;
     pub use crate::app::shell_state::intents::IntentsOf;
     pub use crate::app::shell_state::monitors::MonitorsIn;
     pub use crate::app::shell_state::operations::OperationsIn;
     pub use crate::app::shell_state::plugins::PluginsOf;
+    pub use crate::app::shell_state::routines::RoutinesOf;
     pub use crate::app::shell_state::secrets::SecretsOf;
     pub use crate::app::shell_state::sign_ins::SignInsOf;
 }

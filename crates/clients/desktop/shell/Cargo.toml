@@ -32,6 +32,8 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
+# The key a feature's page is minted with as it opens (`tabs`).
+uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Quit on SIGTERM and SIGINT (`run`).

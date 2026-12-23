@@ -57,6 +57,7 @@ use crate::app::shell_state::agents::{
     action_taker as agents_actions, center_watch as agents_center_watch,
     event_subscriber as agents_events, shell_watch as agents_shell_watch, AgentViewReads,
 };
+use crate::app::shell_state::flows::FlowsOf;
 use crate::app::shell_state::hosts::{
     action_taker as hosts_actions, batch_hook as hosts_batch, HostsOf,
 };
@@ -71,6 +72,9 @@ use crate::app::shell_state::operations::OperationsIn;
 use crate::app::shell_state::plugins::{
     action_routes as plugins_action_routes, batch_hook as plugins_batch,
     event_subscriber as plugins_events, shell_watch as plugins_shell_watch,
+};
+use crate::app::shell_state::routines::{
+    action_route as routines_action_route, events as routines_events, RoutinesOf as _,
 };
 use crate::app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use crate::app::shell_state::sign_ins::action_taker as sign_ins_actions;
@@ -111,6 +115,7 @@ use crate::app::views::rail::AgentToolButton;
 use crate::app::views::rail::RailEntry as RightDockEntry;
 use crate::app::views::record_clone::fill_record_pane as fill_record_clone;
 use crate::app::views::record_pane::{RecordPaneReads, RecordPanel};
+use crate::app::views::routines_watch::{RoutinesWatch, ROUTINES_WATCH};
 use crate::app::views::settings::skill_packs::SkillPacksSection;
 use crate::app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
@@ -128,16 +133,32 @@ pub const FEATURES: Features = Features {
     actions: register_actions,
     center: register_center,
     all: register_all,
+    full_views: register_full_views,
     start_page_init: crate::app::views::workspaces::init,
     start_page: crate::app::views::workspaces::start_page,
     workspace_card: crate::app::views::workspaces::workspace_card,
     connect_reads,
-    given: crate::app::feedback::state::shell_given,
+    given,
     // The platform's capturer and file dialog are given by `main` alone
     // (`with_platform`), so no shell a test opens with these features gets
     // them.
     with_platform: |_| {},
 };
+
+/// What the features give the shell of runtime `runtime`, whose Workspace's
+/// folder on this computer is `folder`: feedback's draft store and the
+/// flows' files, in that folder.
+fn given(folder: &std::path::Path, runtime: &crate::app::workspaces::RuntimeId) -> Given {
+    let given = crate::app::feedback::state::shell_given(folder);
+    helmsmith_flows_desktop::shell_given(given, folder, runtime)
+}
+
+/// The full views, each a button on the left between the Workspace card and
+/// the agents, in the order drawn: Flows, then Routines.
+pub fn register_full_views(registry: &mut Registry, services: &ShellServices) {
+    helmsmith_flows_desktop::register_full_view(registry, services);
+    registry.full_view(crate::app::views::routines_view::full_view(services));
+}
 
 /// What each feature's link reads besides what a connect needs, in the
 /// order the link sends them: the plugins', then the secrets', sign-ins'
@@ -176,12 +197,14 @@ pub type FeatureInit = fn(&mut App);
 
 /// Each feature's own setup of the app, by the feature's name, in the order
 /// [`init`] runs them.
-pub const FEATURE_INITS: [(&str, FeatureInit); 5] = [
+pub const FEATURE_INITS: [(&str, FeatureInit); 7] = [
     ("agents", crate::app::views::agents::init),
     ("settings", crate::app::views::settings::init),
     ("intents", crate::app::views::intents::init),
     ("feedback", crate::app::views::feedback::init),
     ("terminals", crate::app::terminals::init),
+    ("flows", helmsmith_flows_desktop::init),
+    ("routines", crate::app::views::routines_view::init),
 ];
 
 /// Sets the app up for the features, each in turn: the shell's own
@@ -293,10 +316,12 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     crate::app::shell_state::plugins::provide(parts, cx);
     crate::app::shell_state::monitors::host(parts, cx);
     crate::app::shell_state::operations::host(parts, cx);
+    crate::app::shell_state::routines::provide(parts, cx);
     crate::app::shell_state::secrets::provide(parts, cx);
     crate::app::shell_state::sign_ins::provide(parts, cx);
     crate::app::shell_state::skill_packs::provide(parts, cx);
     crate::app::shell_state::hosts::provide(parts, cx);
+    crate::app::shell_state::flows::provide(parts, cx);
     crate::app::shell_state::chats::provide(parts, cx);
 }
 
@@ -346,12 +371,17 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     for (feature, route) in [
         monitors_action_route(&services.plugins()),
         operations_action_route(&services.plugins()),
+        routines_action_route(&services.routines()),
     ] {
         registry.on_action(feature, route);
     }
     registry.on_event(agents_events(&services.agents()));
     registry.on_event(intents_events(&services.intents()));
     registry.on_event(plugins_events(&services.plugins()));
+    registry.on_event(crate::app::shell_state::flows::event_subscriber(
+        &services.flows(),
+    ));
+    registry.on_event(routines_events(&services.routines()));
     registry.on_shell_actions(agents_actions(&services.agents()));
     registry.on_shell_actions(intents_actions(&services.intents()));
     registry.on_shell_actions(secrets_actions(&services.secrets()));
@@ -609,6 +639,7 @@ fn register_watches(
     operations: Entity<OperationsWatch>,
     notifier: Option<Rc<dyn Notifier>>,
 ) {
+    let routines_told = notifier.clone();
     let runs: Rc<RefCell<Option<Entity<ActionRunsWatch>>>> = Rc::default();
     let alerts: Rc<RefCell<Option<Entity<AlertsWatch>>>> = Rc::default();
     let made = operations.clone();
@@ -635,6 +666,14 @@ fn register_watches(
     registry.watch(
         HOSTS_WATCH,
         Box::new(move |cx| cx.new(|cx| HostsWatch::new(s.clone(), cx)).into()),
+    );
+    let (s, told) = (services.clone(), routines_told);
+    registry.watch(
+        ROUTINES_WATCH,
+        Box::new(move |cx| {
+            cx.new(|cx| RoutinesWatch::new(s.clone(), told.clone(), cx))
+                .into()
+        }),
     );
     let told = runs.clone();
     registry.on_news(

@@ -29,6 +29,7 @@ use helmsmith_desktop::views::page_drop::DropsOverPages;
 use helmsmith_theme::tokens::Appearance;
 
 use crate::document::{diff_script, file_script, PageTheme};
+use crate::flow::{init_script as flow_init_script, FlowState};
 use crate::page::{Overlay, PagePanel, PageSpec, Place};
 use crate::{CloseWindow, Quit};
 
@@ -39,6 +40,8 @@ pub enum Mode {
     Pages,
     /// The built document page, and the other page, beneath GPUI's content.
     Document,
+    /// The built flow page, and the other page, beneath GPUI's content.
+    Flow,
     /// The first page above GPUI's content, hidden under what opens.
     Above,
 }
@@ -56,6 +59,10 @@ const LONG_HINT: &str = "A long hint that reaches out of the column and over the
 
 /// Said where the document page would show, when it was never built.
 const NO_PAGE: &str = "Build the page first: npm run build in web/.";
+
+/// Said where the flow page would show, when it was never built.
+const NO_FLOW_PAGE: &str = "Build the page first: pnpm --filter @helmsmith/flow-designer run \
+    build:lib at the repository's root, then npm run build in web/.";
 
 /// Runs the window until it is closed.
 pub fn run(mode: Mode) {
@@ -208,18 +215,26 @@ struct Proof {
     rows: Entity<Rows>,
     /// What was last chosen in the context menu.
     chosen: SharedString,
-    /// The document page's theme, in the document mode.
+    /// The document or flow page's theme, in those modes.
     theme: Option<PageTheme>,
+    mode: Mode,
     _dropdown_closed: Subscription,
+    _page_changed: Subscription,
 }
 
 impl Proof {
     fn new(mode: Mode, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let theme = (mode == Mode::Document).then(|| PageTheme::new(Appearance::Dark));
+        let theme =
+            matches!(mode, Mode::Document | Mode::Flow).then(|| PageTheme::new(Appearance::Dark));
         let (page, other) = pages(mode, theme.as_ref(), window, cx);
         if mode == Mode::Document {
             page.update(cx, |page, _| page.push_document(file_script()));
         }
+        if mode == Mode::Flow {
+            page.update(cx, |page, _| page.hold_flow());
+        }
+        // The column lists what the flow page says.
+        let page_changed = cx.observe(&page, |_, _, cx| cx.notify());
         let mut skin = None;
         let dock = cx.new(|cx| {
             let own = DockSkin::new(cx);
@@ -247,7 +262,9 @@ impl Proof {
             rows: cx.new(|_| Rows { clicks: 0 }),
             chosen: "nothing".into(),
             theme,
+            mode,
             _dropdown_closed: closed,
+            _page_changed: page_changed,
         }
     }
 
@@ -378,6 +395,44 @@ impl Proof {
             )
     }
 
+    /// What the flow page is sent, and the kind and size of what it said.
+    fn flow_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let send = |id: &'static str, label: &'static str, event: fn(&mut FlowState) -> String| {
+            Button::new(id)
+                .label(label)
+                .on_click(cx.listener(move |proof, _, _, cx| {
+                    proof.page.update(cx, |page, _| page.send_flow(event));
+                }))
+        };
+        let log = self.page.read(cx).flow_log();
+        v_flex()
+            .gap_3()
+            .child(send("flow-ask", "Ask", FlowState::ask))
+            .child(send("flow-compare", "Compare", |flow| flow.compare()))
+            .child(
+                Button::new("flow-read-only")
+                    .label("Read only")
+                    .on_click(cx.listener(|proof, _, _, cx| {
+                        proof.page.update(cx, |page, _| page.toggle_read_only());
+                    })),
+            )
+            .child(
+                Button::new("switch-theme")
+                    .label("Switch theme")
+                    .on_click(cx.listener(|proof, _, _, cx| {
+                        let Some(theme) = proof.theme.as_ref().map(PageTheme::other) else {
+                            return;
+                        };
+                        proof.page.update(cx, |page, cx| {
+                            page.push_theme(theme.script(), theme.background, cx);
+                        });
+                        proof.theme = Some(theme);
+                    })),
+            )
+            .child("Messages, newest last:")
+            .children(log)
+    }
+
     /// The column. Each button sits at its right edge, so that what it opens
     /// reaches over the pages.
     fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -391,8 +446,11 @@ impl Proof {
             .border_r_1()
             .border_color(cx.theme().border)
             .child(Input::new(&self.field))
-            .when(self.theme.is_some(), |column| {
+            .when(self.mode == Mode::Document, |column| {
                 column.child(self.document_buttons(cx))
+            })
+            .when(self.mode == Mode::Flow, |column| {
+                column.child(self.flow_buttons(cx))
             })
             .child(at_the_edge(self.popover().into_any_element()))
             .child(at_the_edge(self.dropdown().into_any_element()))
@@ -422,7 +480,7 @@ fn pages(
     let own: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/bare");
     let background = cx.theme().background;
     let place = match mode {
-        Mode::Pages | Mode::Document => Place::Beneath,
+        Mode::Pages | Mode::Document | Mode::Flow => Place::Beneath,
         Mode::Above => Place::Above,
     };
     let bare = |title, url| PageSpec {
@@ -433,27 +491,44 @@ fn pages(
         place,
         init: None,
     };
-    let first = match theme {
-        None => bare("Page", "helmsmith://app/index.html"),
-        Some(theme) => PageSpec {
-            title: "Page",
-            root: helmsmith_test_support::repo_root().join("web").join("dist"),
-            url: "helmsmith://app/document.html",
-            background: theme.background,
-            place,
-            init: Some(theme.init_script()),
-        },
+    let dist = helmsmith_test_support::repo_root().join("web").join("dist");
+    let (first, file, missing) = match (mode, theme) {
+        (Mode::Flow, Some(theme)) => (
+            PageSpec {
+                title: "Flow",
+                root: dist,
+                url: "helmsmith://app/flow.html",
+                background: theme.background,
+                place,
+                init: Some(flow_init_script(theme)),
+            },
+            Some("flow.html"),
+            NO_FLOW_PAGE,
+        ),
+        (_, Some(theme)) => (
+            PageSpec {
+                title: "Page",
+                root: dist,
+                url: "helmsmith://app/document.html",
+                background: theme.background,
+                place,
+                init: Some(theme.init_script()),
+            },
+            Some("document.html"),
+            NO_PAGE,
+        ),
+        (_, None) => (bare("Page", "helmsmith://app/index.html"), None, NO_PAGE),
     };
-    let built = theme.is_none() || first.root.join("document.html").is_file();
+    let built = file.is_none_or(|file| first.root.join(file).is_file());
     let page = cx.new(|cx| {
         if built {
             PagePanel::built(first, window, cx)
         } else {
-            PagePanel::saying("Page", NO_PAGE, window, cx)
+            PagePanel::saying("Page", missing, window, cx)
         }
     });
     let other = cx.new(|cx| match mode {
-        Mode::Pages | Mode::Document => {
+        Mode::Pages | Mode::Document | Mode::Flow => {
             PagePanel::new(bare("Other", "helmsmith://app/other.html"), window, cx)
         }
         Mode::Above => PagePanel::saying("Other", "W1 shows one page at a time.", window, cx),

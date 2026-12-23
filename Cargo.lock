@@ -4740,6 +4740,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -4760,6 +4761,8 @@ dependencies = [
  "helmsmith-desktop-app",
  "helmsmith-desktop-model",
  "helmsmith-feedback-desktop",
+ "helmsmith-flows-desktop",
+ "helmsmith-flows-model",
  "helmsmith-intents-desktop",
  "helmsmith-intents-model",
  "helmsmith-isolation-desktop",
@@ -4778,6 +4781,8 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-repositories-desktop",
  "helmsmith-repositories-model",
+ "helmsmith-routines-desktop",
+ "helmsmith-routines-model",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-desktop",
  "helmsmith-secrets-model",
@@ -4904,6 +4909,38 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "helmsmith-flows-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-center-host",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-flows-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-flows-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "helmsmith-desktop-model",
+ "helmsmith-flow-spec",
+ "helmsmith-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -5647,12 +5684,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-routines-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-agents-desktop",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-intents-desktop",
+ "helmsmith-intents-model",
+ "helmsmith-operations-model",
+ "helmsmith-programs-model",
+ "helmsmith-protocol",
+ "helmsmith-routines-model",
+ "iana-time-zone",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-routines-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-operations-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-routines-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "futures",
  "helmsmith-agents-service",
  "helmsmith-intents-service",
  "helmsmith-kernel",

@@ -376,6 +376,62 @@ async fn copy_changes(
     })
 }
 
+/// What one copy holds that is not pushed or merged, as [`copy_work`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyWork {
+    /// An uncommitted change, or a commit reachable neither from a remote-tracking ref nor
+    /// from the copy's base.
+    Waiting,
+    /// Neither, or the copy is gone.
+    Clean,
+    /// Not read: past its time, or git could not read it.
+    Unread,
+}
+
+/// What `copy` holds that is not pushed or merged, within `min(local_timeout(),
+/// COPY_READ_TIME)`, its git run as its `content` says, from local refs only: an uncommitted
+/// change (a tracked change against `HEAD`, or an untracked file, as the changes route lists
+/// them), else a commit [`git::commits_not_pushed`] counts. A copy without source control
+/// holds none; one that is gone is `Clean`.
+pub(crate) async fn copy_work(copy: &CopyToRead) -> CopyWork {
+    if !copy.git {
+        return CopyWork::Clean;
+    }
+    if !is_folder(&copy.folder).await {
+        return CopyWork::Clean;
+    }
+    let time = git::local_timeout().min(COPY_READ_TIME);
+    let read = async {
+        let (from, segments) = copy.opened_as();
+        let folder = open_folder(from, &segments).await?;
+        let content = &copy.content;
+        let changed = !git::tracked_changes(&folder.path, "HEAD", content)
+            .await
+            .map_err(git_refused)?
+            .is_empty();
+        let untracked = !git::untracked_paths(&folder.path, content)
+            .await
+            .map_err(git_refused)?
+            .is_empty();
+        if changed || untracked {
+            return Ok::<_, ServiceError>(CopyWork::Waiting);
+        }
+        let base = copy.base.as_deref().unwrap_or_default();
+        let ahead = git::commits_not_pushed(&folder.path, base, content)
+            .await
+            .map_err(git_refused)?;
+        Ok(if ahead > 0 {
+            CopyWork::Waiting
+        } else {
+            CopyWork::Clean
+        })
+    };
+    match tokio::time::timeout(time, read).await {
+        Ok(Ok(work)) => work,
+        Ok(Err(_)) | Err(_) => CopyWork::Unread,
+    }
+}
+
 /// The state of a copy of `agent` in `folder` whose read failed with `e` (not its time): one
 /// copy's trouble is its own, and the others are still answered. In this order: `gone` when
 /// its place is no longer a folder; `unreadable` when it is there but git could not read it

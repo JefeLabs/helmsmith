@@ -16,12 +16,20 @@ import { unlayerReactFlow } from './unlayer-react-flow.ts';
  * skipLibCheck. `workspace:*` publishes as an EXACT version, which
  * keeps those types pinned to the same flow-spec the bundle carries.
  *
+ * React Flow 13 calls the React Compiler's runtime through the
+ * `react-compiler-runtime` package, which is CommonJS and requires
+ * `react` as it runs: bundled, that require is left for a host that has
+ * none, and finds no React (or a second copy) where it does. React 19
+ * ships the same runtime as `react/compiler-runtime`, so the build reads
+ * that, and leaves it to the host's React like the rest.
+ *
  * Tailwind runs HERE, so the
  * emitted stylesheet carries exactly the utilities the components use
  * — the reason raw-source imports could never work for consumers.
  */
 export default defineConfig({
   plugins: [react(), tailwindcss(), unlayerReactFlow()],
+  resolve: { alias: { 'react-compiler-runtime': 'react/compiler-runtime' } },
   build: {
     outDir: 'dist-lib',
     sourcemap: true,
@@ -32,7 +40,13 @@ export default defineConfig({
       cssFileName: 'styles',
     },
     rollupOptions: {
-      external: ['react', 'react-dom', 'react/jsx-runtime', 'react-dom/client'],
+      external: [
+        'react',
+        'react-dom',
+        'react/jsx-runtime',
+        'react/compiler-runtime',
+        'react-dom/client',
+      ],
     },
   },
 });
