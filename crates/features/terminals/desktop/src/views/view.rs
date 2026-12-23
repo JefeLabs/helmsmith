@@ -237,6 +237,8 @@ pub struct TerminalView {
     slot: u8,
     /// Whether it may open a terminal of its own: a CLI's view made to attach never does.
     opens: bool,
+    /// The daemon's own sentence for the last refusal of an open or an attach.
+    refusal: Option<String>,
     /// What it runs: a shell, or a sidekick.
     kind: TerminalKind,
     services: ShellServices,
@@ -321,6 +323,7 @@ impl TerminalView {
             agent,
             slot,
             opens: kind != TerminalKind::Cli || saved.is_none(),
+            refusal: None,
             kind,
             services,
             screen: Screen::new(GridSize { cols: 80, rows: 24 }, palette),
@@ -370,6 +373,11 @@ impl TerminalView {
     /// What it runs.
     pub fn kind(&self) -> TerminalKind {
         self.kind
+    }
+
+    /// The daemon's own sentence for the last refusal of an open or an attach, if it gave one.
+    pub fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
     }
 
     pub fn notice(&self) -> Option<&'static str> {
@@ -578,6 +586,9 @@ impl TerminalView {
     }
 
     fn refused(&mut self, error: &LinkError, cx: &mut Context<Self>) {
+        if let LinkError::Client(ClientError::Api { message, .. }) = error {
+            self.refusal = Some(message.clone());
+        }
         match refusal_code(error) {
             Some(code) => {
                 tracing::warn!(agent = %self.agent, code = %helmsmith_protocol::text::line(code, 64), "a terminal was refused");

@@ -9,7 +9,7 @@
 //! name them (`crate::registry`, `crate::chat_vm`, ...).
 
 use helmsmith_agents_model::{
-    agent_card_vm, agent_rows_vm, agent_tools_vm, chat_vm, document_vm, working_copies_vm,
+    agent_card_vm, agent_rows_vm, agent_tools_vm, chat_vm, cli_vm, document_vm, working_copies_vm,
 };
 use helmsmith_desktop::{app_state, model, registry, shell, theme_adapter, view_models};
 use helmsmith_desktop_model::{workspace_vm, workspaces};
@@ -23,6 +23,8 @@ use helmsmith_sign_ins_model::sign_ins_vm;
 // Named by a doc link only (the agents' state's `default_program`).
 #[cfg(doc)]
 use helmsmith_desktop_model as desktop_model;
+
+pub mod cli_owners;
 
 /// The feature's views, beside the shell's (`helmsmith_desktop::views`) and
 /// the lower features' it draws or opens.

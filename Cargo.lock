@@ -4540,6 +4540,7 @@ dependencies = [
  "helmsmith-repositories-desktop",
  "helmsmith-repositories-model",
  "helmsmith-sign-ins-model",
+ "helmsmith-terminals-desktop",
  "helmsmith-theme",
  "serde_json",
  "tokio",

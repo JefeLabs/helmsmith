@@ -1,14 +1,14 @@
 //! The chat's header: the agent's state as the agents pane draws it, in the
 //! shown runtime's shape and a ring of the agent's hue, its name, and its
 //! program with the runtime's defaults for it, the program named as the
-//! agents pane names it while it is held or cannot run. It has no ×: the tab
-//! has its own close.
+//! agents pane names it while it is held or cannot run; and at its right the
+//! Chat | CLI toggle. It has no ×: the tab has its own close.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::label::Label;
 use gpui_kit::{
-    div, px, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _,
+    div, px, AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, TestSupportExt as _,
 };
 use helmsmith_protocol::agent::Agent;
 
@@ -31,6 +31,7 @@ pub(super) fn header(
     dot: DotStyle,
     shape: RuntimeShape,
     paint: &Paint,
+    toggle: AnyElement,
 ) -> impl IntoElement {
     h_flex()
         .id(CHAT_HEADER_ID)
@@ -69,4 +70,7 @@ pub(super) fn header(
                 .text_xs()
                 .text_color(paint.muted_foreground),
         )
+        // The Chat | CLI toggle, at the right.
+        .child(div().flex_1())
+        .child(toggle)
 }
