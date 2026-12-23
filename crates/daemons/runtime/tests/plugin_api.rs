@@ -850,20 +850,18 @@ fn command(name: &str) -> String {
 /// 3; `slow` creates `<dir>/started-slow` and waits for `<dir>/go`; any
 /// other spec creates an executable of that name in `<dir>`.
 fn fake_mise(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     let d = dir.display();
     let body = format!(
-        "#!/bin/sh\n\
-         for a in \"$@\"; do echo \"$a\" >> '{d}/mise-'\"$3\"'.log'; done\n\
+        "for a in \"$@\"; do echo \"$a\" >> '{d}/mise-'\"$3\"'.log'; done\n\
          case \"$3\" in\n\
          fail) echo out-5ecret; echo err-5ecret >&2; exit 3 ;;\n\
          slow) touch '{d}/started-slow'; while [ ! -f '{d}/go' ]; do sleep 0.02; done ;;\n\
          esac\n\
          printf '#!/bin/sh\\n' > '{d}/'\"$3\"; chmod 755 '{d}/'\"$3\"\n"
     );
-    let path = dir.join("mise");
-    std::fs::write(&path, body).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Run once as a warm-up: a check of a program's version gets 10 s in
+    // all, and its first run is the slow one.
+    helmsmith_test_support::shell_script(&dir.join("mise"), &body);
 }
 
 fn mise_log(dir: &Path, spec: &str) -> String {
@@ -1291,26 +1289,22 @@ async fn reaped(pid: i32) {
 // another reason.
 #[tokio::test]
 async fn a_plugin_list_whose_caller_gives_up_keeps_its_answer() {
-    use std::os::unix::fs::PermissionsExt;
-
     let (bin, marks) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let m = marks.path().display();
     // Notes its process id, waits for `release`, marks its end, then says a
-    // version older than the manifest's minimum.
-    let held = bin.path().join("held-cli");
-    std::fs::write(
-        &held,
-        format!(
-            "#!/bin/sh\n\
-             echo $$ >> '{m}/runs'\n\
+    // version older than the manifest's minimum. Run once as a warm-up, which
+    // notes nothing: the check's 10 s count from its start, and a program's
+    // first run is the slow one (seconds under load).
+    helmsmith_test_support::shell_script(
+        &bin.path().join("held-cli"),
+        &format!(
+            "echo $$ >> '{m}/runs'\n\
              i=0\n\
              while [ ! -f '{m}/release' ] && [ \"$i\" -lt 50 ]; do sleep 0.1; i=$((i+1)); done\n\
              : > '{m}/ended'\n\
-             if [ \"$i\" -lt 50 ]; then echo 0.9.0; fi\n"
+             if [ \"$i\" -lt 50 ]; then echo 0.9.0; fi"
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let manifest = Manifest::parse(
         "id = \"held\"\nname = \"Test held\"\nversion = \"1.0.0\"\ncontract = 1\n\
          host = \"in-process\"\n\
@@ -1887,21 +1881,19 @@ async fn get_of_the_install_route_under_the_switch_runs_no_node() {
 // test waits out the bound: about 10 s.
 #[tokio::test]
 async fn a_get_whose_caller_gives_up_still_ends_what_node_started() {
-    use std::os::unix::fs::PermissionsExt;
-
     let (dir, marks) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     fake_mise(dir.path());
-    // Starts a child, notes its process id, and waits for it.
-    let node = dir.path().join("node");
-    std::fs::write(
-        &node,
-        format!(
-            "#!/bin/sh\nsleep 45 &\necho $! > '{}/child'\nwait\n",
+    // Starts a child, notes its process id, and waits for it. Run once as a
+    // warm-up, which starts nothing: the 10 s count from its start, and a
+    // program's first run is the slow one (seconds under load), which could
+    // end it before it notes its child.
+    helmsmith_test_support::shell_script(
+        &dir.path().join("node"),
+        &format!(
+            "sleep 45 &\necho $! > '{}/child'\nwait",
             marks.path().display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let npm = "[[commands]]\nname = \"example-cli\"\nlabel = \"Example CLI\"\n\
                install = { mise = \"npm:example-cli\" }\n";
     let fx = app(

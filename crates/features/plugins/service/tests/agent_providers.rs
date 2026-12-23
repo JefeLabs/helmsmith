@@ -156,13 +156,12 @@ fn logs() -> &'static Logs {
     })
 }
 
-/// Writes an executable `#!/bin/sh` script `name` running `body` into `dir`.
+/// Writes an executable `#!/bin/sh` script `name` running `body` into `dir`,
+/// run once as a warm-up ([`helmsmith_test_support::shell_script`]): macOS
+/// looks at a program the first time it runs, seconds under load, and a
+/// check of its version gets 10 s in all.
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
+    helmsmith_test_support::shell_script(&dir.join(name), body)
 }
 
 // ---------------------------------------------------------------------------
