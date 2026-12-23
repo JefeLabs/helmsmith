@@ -74,6 +74,10 @@ impl RoutineService {
         if exists.is_none() {
             return Err(RoutineError::NotFound);
         }
+        // Not wired: 503, as the route's table says, never an empty answer.
+        if self.run_parts().is_none() {
+            return Err(RoutineError::RunsUnavailable);
+        }
         let read = self.joined_read(id);
         let answer = read.await.flatten();
         if let Some(Err(WorkFail::TooLong)) = answer {

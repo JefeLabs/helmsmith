@@ -193,3 +193,28 @@ fn the_menu_closes_when_the_caret_leaves_the_query(cx: &mut TestAppContext) {
     }
     assert!(!menu(cx, &opened), "the caret is before the @");
 }
+
+/// The review's M6: with every item greyed, Up and Down are the prompt's:
+/// the caret moves, and leaving the query closes the menu.
+#[gpui_kit::test]
+fn up_and_down_are_the_prompt_s_when_nothing_can_be_picked(cx: &mut TestAppContext) {
+    let opened = opened(cx, vec![FlowTypeName::Solo]);
+    type_text(cx, &opened, "first line\n@chi");
+    assert!(menu(cx, &opened));
+    press(cx, &opened, "up");
+    assert!(!menu(cx, &opened), "the caret went up, out of the query");
+}
+
+/// The review's M6: the menu goes when the prompt loses the keyboard.
+#[gpui_kit::test]
+fn the_menu_goes_when_the_prompt_loses_the_keyboard(cx: &mut TestAppContext) {
+    let opened = opened(cx, vec![FlowTypeName::Solo, FlowTypeName::Crew]);
+    type_text(cx, &opened, "@chi");
+    assert!(menu(cx, &opened));
+    let form = shown_form(cx, &opened);
+    with_window(cx, opened.window, |window, cx| {
+        form.read(cx).label_focus(cx).focus(window, cx);
+    });
+    frame(cx, opened.window);
+    assert!(!menu(cx, &opened));
+}

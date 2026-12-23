@@ -362,7 +362,14 @@ impl RoutinesWatch {
         if !known {
             return;
         }
-        let told: Vec<_> = news
+        // Each run once, at its newest state: a run that changed twice in the
+        // burst is one notice, and the count counts runs.
+        let mut newest: Vec<helmsmith_protocol::routine::RoutineRun> = Vec::new();
+        for run in news {
+            newest.retain(|held| held.id != run.id);
+            newest.push(run);
+        }
+        let told: Vec<_> = newest
             .iter()
             .filter_map(|run| notice_of(run).map(|notice| (run.id, run.state, notice)))
             .collect();

@@ -532,9 +532,14 @@ fn card(
         shape,
         accent_hue: agent.map(|a| a.color.h),
         a11y_label,
-        routine: intent
-            .routine_origin()
-            .map(|origin| format!("From {}", origin.label)),
+        routine: intent.routine_origin().map(|origin| {
+            // As the routines' own views show a label: one clean line.
+            let label = helmsmith_desktop_model::words::shown_text(
+                &origin.label,
+                helmsmith_protocol::routine::LABEL_MAX,
+            );
+            format!("From {label}")
+        }),
     }
 }
 

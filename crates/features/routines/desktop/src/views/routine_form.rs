@@ -306,7 +306,8 @@ impl RoutineForm {
             return;
         };
         match keystroke.key.as_str() {
-            "up" | "down" => {
+            // With nothing that can be picked, Up and Down are the prompt's.
+            "up" | "down" if shown.items.iter().any(|item| item.enabled) => {
                 shown.step(keystroke.key == "down");
                 cx.stop_propagation();
                 cx.notify();
@@ -967,7 +968,11 @@ impl RoutineForm {
 }
 
 impl Render for RoutineForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The `@` menu goes when the prompt loses the keyboard.
+        if self.mention.is_some() && !self.prompt.read(cx).focus_handle(cx).is_focused(window) {
+            self.mention = None;
+        }
         let muted = cx.theme().muted_foreground;
         let off = self.newer() || self.saving.is_some();
         let title = self.title();
