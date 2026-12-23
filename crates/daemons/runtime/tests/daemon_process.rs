@@ -1786,6 +1786,7 @@ async fn plant_open_call(store: &Store, agent: AgentId, part: &str) -> MessageId
         kind: PartKind::ToolCall,
         part: Some(part.into()),
         open: true,
+        from_cli: false,
     };
     let planted = store.insert_message(agent, new).await;
     planted.unwrap_or_else(|e| panic!("the row was not planted: {e}"));

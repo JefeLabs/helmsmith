@@ -1422,6 +1422,7 @@ impl AgentService {
             kind: PartKind::Text,
             part: None,
             open: false,
+            from_cli: false,
         };
         let store = &self.inner.store;
         self.store_new_row(id, Some(fence), || store.insert_message(id, new))

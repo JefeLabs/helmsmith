@@ -26,7 +26,7 @@ use helmsmith_kernel::store::{
 /// The columns every read of a message names.
 macro_rules! columns {
     () => {
-        "id, agent_id, seq, role, text, created_at, mode, kind, part, open, rev, updated_at"
+        "id, agent_id, seq, role, text, created_at, mode, kind, part, open, rev, updated_at, from_cli"
     };
 }
 
@@ -44,6 +44,8 @@ pub struct NewMessage {
     /// The whole part's JSON, bounded and masked; `None` for text.
     pub part: Option<String>,
     pub open: bool,
+    /// Brought in from the agent's CLI.
+    pub from_cli: bool,
 }
 
 /// An open row as closing reads it: its part decoded on its own, `None`
@@ -66,6 +68,7 @@ struct RowToStore<'a> {
     open: bool,
     /// The person's mode, on the person's messages only.
     mode: Option<TurnMode>,
+    from_cli: bool,
 }
 
 /// How a read gives a message's part.
@@ -158,7 +161,7 @@ fn message_from_row(
         open: r.try_get::<i64, _>("open")? != 0,
         rev: u64::try_from(r.try_get::<i64, _>("rev")?).map_err(corrupt)?,
         updated_at: opt_ts(r, "updated_at")?,
-        from_cli: false,
+        from_cli: r.try_get::<i64, _>("from_cli")? != 0,
     })
 }
 
@@ -417,6 +420,7 @@ impl MessageRows for Store {
             part: None,
             open: false,
             mode,
+            from_cli: false,
         };
         insert_row(self, agent_id, row).await
     }
@@ -434,6 +438,7 @@ impl MessageRows for Store {
             part: new.part.as_deref(),
             open: new.open,
             mode: None,
+            from_cli: new.from_cli,
         };
         insert_row(self, agent_id, row).await
     }
@@ -579,6 +584,7 @@ impl MessageRows for Store {
             part: None,
             open: false,
             mode,
+            from_cli: false,
         };
         insert_row(self, agent_id, row).await
     }
@@ -718,31 +724,80 @@ async fn insert_row(
     row: RowToStore<'_>,
 ) -> Result<ChatMessage, StoreError> {
     let mut tx = store.begin_write().await?;
+    let stored = insert_row_in(&mut tx, agent_id, &row, false)
+        .await?
+        .ok_or_else(|| corrupt("a message insert answered no row"))?;
+    tx.commit().await?;
+    message_from(&stored, Form::Folded)
+}
+
+/// Inserts `row` as agent `agent_id`'s next message on `conn`, which is in a transaction.
+/// With `skip_taken`, a row whose id is stored already is skipped and answers `None`;
+/// without it, it is refused.
+async fn insert_row_in(
+    conn: &mut sqlx::SqliteConnection,
+    agent_id: AgentId,
+    row: &RowToStore<'_>,
+    skip_taken: bool,
+) -> Result<Option<SqliteRow>, StoreError> {
     let seq: i64 =
         sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE agent_id = ?")
             .bind(agent_id.to_string())
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *conn)
             .await?;
-    let stored = sqlx::query(concat!(
-        "INSERT INTO messages \
-         (id, agent_id, seq, role, text, created_at, mode, kind, part, open) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ",
-        columns!()
-    ))
-    .bind(row.id.to_string())
-    .bind(agent_id.to_string())
-    .bind(seq)
-    .bind(enum_to_str(&row.role)?)
-    .bind(row.text)
-    .bind(ts(Utc::now()))
-    .bind(row.mode.map(TurnMode::word))
-    .bind(row.kind.map(PartKind::as_str))
-    .bind(row.part)
-    .bind(row.open)
-    .fetch_one(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    message_from(&stored, Form::Folded)
+    let sql = if skip_taken {
+        concat!(
+            "INSERT INTO messages \
+             (id, agent_id, seq, role, text, created_at, mode, kind, part, open, from_cli) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING RETURNING ",
+            columns!()
+        )
+    } else {
+        concat!(
+            "INSERT INTO messages \
+             (id, agent_id, seq, role, text, created_at, mode, kind, part, open, from_cli) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ",
+            columns!()
+        )
+    };
+    Ok(sqlx::query(sql)
+        .bind(row.id.to_string())
+        .bind(agent_id.to_string())
+        .bind(seq)
+        .bind(enum_to_str(&row.role)?)
+        .bind(row.text)
+        .bind(ts(Utc::now()))
+        .bind(row.mode.map(TurnMode::word))
+        .bind(row.kind.map(PartKind::as_str))
+        .bind(row.part)
+        .bind(row.open)
+        .bind(row.from_cli)
+        .fetch_optional(&mut *conn)
+        .await?)
+}
+
+/// Stores `new` as agent `agent_id`'s next message on `conn`, which is in a transaction;
+/// `None` when its id is stored already, which is skipped.
+pub(crate) async fn insert_new_in(
+    conn: &mut sqlx::SqliteConnection,
+    agent_id: AgentId,
+    new: &NewMessage,
+) -> Result<Option<ChatMessage>, StoreError> {
+    let row = RowToStore {
+        id: new.id,
+        role: new.role,
+        text: &new.text,
+        kind: Some(new.kind),
+        part: new.part.as_deref(),
+        open: new.open,
+        mode: None,
+        from_cli: new.from_cli,
+    };
+    let stored = insert_row_in(conn, agent_id, &row, true).await?;
+    stored
+        .as_ref()
+        .map(|r| message_from(r, Form::Folded))
+        .transpose()
 }
 
 /// For a test of a close that fails: the database turns every change of
@@ -841,6 +896,7 @@ mod tests {
             kind,
             part: Some(part),
             open,
+            from_cli: false,
         }
     }
 
@@ -918,6 +974,7 @@ mod tests {
                     kind: PartKind::ToolCall,
                     part: Some(whole.clone()),
                     open: true,
+                    from_cli: false,
                 },
             )
             .await

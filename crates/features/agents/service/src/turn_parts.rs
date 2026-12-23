@@ -458,6 +458,7 @@ impl AgentService {
             kind: part.kind(),
             part: Some(json),
             open: open_while_running(part),
+            from_cli: false,
         };
         let store = &self.inner.store;
         let message = self

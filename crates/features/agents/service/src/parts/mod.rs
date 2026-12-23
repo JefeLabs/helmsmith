@@ -384,6 +384,7 @@ mod tests {
             kind: PartKind::ToolCall,
             part: Some(part),
             open,
+            from_cli: false,
         };
         store.insert_message(agent, new).await.unwrap();
         id

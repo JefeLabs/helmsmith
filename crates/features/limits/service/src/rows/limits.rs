@@ -123,6 +123,37 @@ where
     Ok(())
 }
 
+/// Writes `row` on `conn`, which may be in another write's transaction. The caller calls
+/// [`Store::note_usage_changed`] once that is committed.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+pub async fn insert_run_usage_in(
+    conn: &mut sqlx::SqliteConnection,
+    row: &RunUsageRow,
+) -> Result<(), StoreError> {
+    let u = &row.usage;
+    sqlx::query(
+        "INSERT INTO run_usage (program, kind, agent_id, intent_id, ended_at, input_tokens, \
+         output_tokens, cache_creation_tokens, cache_read_tokens, cost_usd) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(enum_to_str(&row.program)?)
+    .bind(row.kind.as_str())
+    .bind(row.agent_id.map(|id| id.to_string()))
+    .bind(row.intent_id.map(|id| id.to_string()))
+    .bind(ts(row.ended_at))
+    .bind(stored_count(u.input_tokens))
+    .bind(stored_count(u.output_tokens))
+    .bind(stored_count(u.cache_creation_tokens))
+    .bind(stored_count(u.cache_read_tokens))
+    .bind(u.cost_usd)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// The usage runs reported and the plan's windows, for the limits.
 #[async_trait]
 pub trait LimitRows {
@@ -192,24 +223,8 @@ pub trait LimitRows {
 #[async_trait]
 impl LimitRows for Store {
     async fn insert_run_usage(&self, row: &RunUsageRow) -> Result<(), StoreError> {
-        let u = &row.usage;
-        sqlx::query(
-            "INSERT INTO run_usage (program, kind, agent_id, intent_id, ended_at, input_tokens, \
-             output_tokens, cache_creation_tokens, cache_read_tokens, cost_usd) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(enum_to_str(&row.program)?)
-        .bind(row.kind.as_str())
-        .bind(row.agent_id.map(|id| id.to_string()))
-        .bind(row.intent_id.map(|id| id.to_string()))
-        .bind(ts(row.ended_at))
-        .bind(stored_count(u.input_tokens))
-        .bind(stored_count(u.output_tokens))
-        .bind(stored_count(u.cache_creation_tokens))
-        .bind(stored_count(u.cache_read_tokens))
-        .bind(u.cost_usd)
-        .execute(self.writer())
-        .await?;
+        let mut conn = self.writer().acquire().await?;
+        insert_run_usage_in(&mut conn, row).await?;
         self.note_usage_changed();
         Ok(())
     }

@@ -801,6 +801,7 @@ pub mod working_copies;
 /// state database.
 pub mod rows {
     pub mod agents;
+    pub mod cli;
     pub mod messages;
     pub mod working_copies;
 }

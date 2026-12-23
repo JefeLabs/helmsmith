@@ -505,6 +505,23 @@ fn signal_group(leader: Option<u32>, signal: rustix::process::Signal) {
     }
 }
 
+/// A process as it was when it was started: its id, and its start time as the system reports
+/// it. An id is given again once its process has ended; with the start time it names one
+/// process only. `Debug` prints the id only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProcessMark {
+    pub pid: u32,
+    pub started: String,
+}
+
+impl std::fmt::Debug for ProcessMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessMark")
+            .field("pid", &self.pid)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

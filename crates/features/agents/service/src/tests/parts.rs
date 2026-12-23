@@ -117,6 +117,7 @@ async fn plant_unreadable_row(fx: &Fx, agent: AgentId) -> MessageId {
                 kind: PartKind::ToolCall,
                 part: Some(r#"{"nonsense":1}"#.into()),
                 open: true,
+                from_cli: false,
             },
         )
         .await;
@@ -839,6 +840,7 @@ async fn plant_open_call(fx: &Fx, agent: AgentId, id: &str) -> MessageId {
                 kind: PartKind::ToolCall,
                 part: Some(part.to_string()),
                 open: true,
+                from_cli: false,
             },
         )
         .await;

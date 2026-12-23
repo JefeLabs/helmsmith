@@ -52,6 +52,24 @@ pub struct TurnRequest {
     pub packs: TurnPacks,
 }
 
+/// How far an import of a CLI's log has come: the session and the entry of the last entry
+/// stored. `Debug` prints the first 8 characters of each.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CliProgress {
+    pub session: String,
+    pub entry: String,
+}
+
+impl fmt::Debug for CliProgress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let short = |text: &str| text.chars().take(8).collect::<String>();
+        f.debug_struct("CliProgress")
+            .field("session", &short(&self.session))
+            .field("entry", &short(&self.entry))
+            .finish()
+    }
+}
+
 /// The skill packs of a turn: the folders the program is pointed at (one
 /// `--plugin-dir` each, in order), each pack's name in the same order, and
 /// for a container turn the host folders mounted read-only at those paths.
