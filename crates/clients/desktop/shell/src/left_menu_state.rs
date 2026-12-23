@@ -1,10 +1,75 @@
 //! The left menu's state, with no window: the person's choice (open or
-//! icons only, and whether they hid it), whether the full views' group under
-//! the Workspace card is open, and a full view's own hiding of the menu,
+//! icons only, whether they hid it, and which of its tabs shows: the agents
+//! or the configurations), and a full view's own hiding of the menu,
 //! which is never kept. Each of the person's acts says whether their choice
 //! changed, so only a change is written for the Workspace.
 
+use helmsmith_protocol::agent::AgentState;
+
 use crate::view_models::LeftPaneMode;
+
+/// The left menu's two tabs under the Workspace card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MenuTab {
+    /// The agents list and New agent.
+    #[default]
+    Agents,
+    /// The full views' buttons: the Workspace's configuration.
+    Configs,
+}
+
+impl MenuTab {
+    /// The kept spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MenuTab::Agents => "agents",
+            MenuTab::Configs => "configs",
+        }
+    }
+
+    /// Reads [`MenuTab::as_str`]'s spelling; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "agents" => Some(MenuTab::Agents),
+            "configs" => Some(MenuTab::Configs),
+            _ => None,
+        }
+    }
+
+    /// The tab's words.
+    pub fn label(self) -> &'static str {
+        match self {
+            MenuTab::Agents => "Agents",
+            MenuTab::Configs => "Configs",
+        }
+    }
+
+    /// The other tab.
+    pub fn other(self) -> Self {
+        match self {
+            MenuTab::Agents => MenuTab::Configs,
+            MenuTab::Configs => MenuTab::Agents,
+        }
+    }
+}
+
+/// How many agents wait on the person: those done with their turn (waiting
+/// for the next message) or waiting for input.
+pub fn waiting_on_you(states: impl IntoIterator<Item = AgentState>) -> usize {
+    states
+        .into_iter()
+        .filter(|state| matches!(state, AgentState::Done | AgentState::Waiting))
+        .count()
+}
+
+/// The Agents tab's accessible name: its words, then how many agents wait
+/// on the person when any do.
+pub fn agents_tab_label(waiting: usize) -> String {
+    match waiting {
+        0 => MenuTab::Agents.label().to_owned(),
+        n => format!("{}, {n} waiting on you", MenuTab::Agents.label()),
+    }
+}
 
 /// Whether an act changed the person's choice, which is then written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,24 +84,23 @@ pub struct LeftMenu {
     mode: LeftPaneMode,
     hidden: bool,
     hidden_by_view: bool,
-    views_open: bool,
+    tab: MenuTab,
 }
 
 impl LeftMenu {
-    /// The person's choice: `mode`, and hidden or not. The views' group is
-    /// closed.
+    /// The person's choice: `mode`, and hidden or not, on the Agents tab.
     pub fn new(mode: LeftPaneMode, hidden: bool) -> Self {
         Self {
             mode,
             hidden,
             hidden_by_view: false,
-            views_open: false,
+            tab: MenuTab::Agents,
         }
     }
 
-    /// This menu with the views' group open or closed.
-    pub fn with_views_open(self, views_open: bool) -> Self {
-        Self { views_open, ..self }
+    /// This menu on `tab`.
+    pub fn with_tab(self, tab: MenuTab) -> Self {
+        Self { tab, ..self }
     }
 
     /// Open or icons only, as the person chose.
@@ -54,9 +118,9 @@ impl LeftMenu {
         self.hidden || self.hidden_by_view
     }
 
-    /// Whether the full views' group under the Workspace card is open.
-    pub fn views_open(&self) -> bool {
-        self.views_open
+    /// The tab that shows under the Workspace card.
+    pub fn tab(&self) -> MenuTab {
+        self.tab
     }
 
     /// The edge button: open, then icons only, then hidden; from hidden,
@@ -112,9 +176,12 @@ impl LeftMenu {
         self.hidden_by_view = hides;
     }
 
-    /// Opens or closes the views' group.
-    pub fn toggle_views(&mut self) -> Kept {
-        self.views_open = !self.views_open;
+    /// Shows `tab`.
+    pub fn set_tab(&mut self, tab: MenuTab) -> Kept {
+        if self.tab == tab {
+            return Kept::Unchanged;
+        }
+        self.tab = tab;
         Kept::Changed
     }
 
@@ -224,11 +291,30 @@ mod tests {
     }
 
     #[test]
-    fn the_views_group_starts_closed_and_toggles() {
+    fn the_agents_tab_shows_first_and_a_change_is_kept() {
         let mut menu = open();
-        assert!(!menu.views_open());
-        assert_eq!(menu.toggle_views(), Kept::Changed);
-        assert!(menu.views_open());
-        assert!(open().with_views_open(true).views_open());
+        assert_eq!(menu.tab(), MenuTab::Agents);
+        assert_eq!(menu.set_tab(MenuTab::Configs), Kept::Changed);
+        assert_eq!(menu.tab(), MenuTab::Configs);
+        assert_eq!(menu.set_tab(MenuTab::Configs), Kept::Unchanged);
+        assert_eq!(MenuTab::parse("configs"), Some(MenuTab::Configs));
+        assert_eq!(
+            MenuTab::parse(MenuTab::Agents.as_str()),
+            Some(MenuTab::Agents)
+        );
+        assert_eq!(MenuTab::parse("views"), None);
+        assert_eq!(open().with_tab(MenuTab::Configs).tab(), MenuTab::Configs);
+    }
+
+    #[test]
+    fn agents_done_or_waiting_wait_on_you() {
+        use helmsmith_protocol::agent::AgentState::*;
+        assert_eq!(
+            waiting_on_you([Idle, Working, Quiet, Dead, Stopped, Blocked]),
+            0
+        );
+        assert_eq!(waiting_on_you([Done, Working, Waiting, Done]), 3);
+        assert_eq!(agents_tab_label(0), "Agents");
+        assert_eq!(agents_tab_label(2), "Agents, 2 waiting on you");
     }
 }

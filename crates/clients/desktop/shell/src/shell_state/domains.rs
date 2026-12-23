@@ -29,7 +29,7 @@ use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{
     BottomPaneLayout, LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH,
 };
-use crate::left_menu_state::{Kept, LeftMenu};
+use crate::left_menu_state::{Kept, LeftMenu, MenuTab};
 use crate::link::{CommandSource, DaemonLink, LinkFailure};
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
@@ -1151,7 +1151,7 @@ impl ChromeState {
         let kept = app_state.borrow().state.left_menu;
         let left_menu = kept.map_or_else(
             || LeftMenu::new(left_pane.mode, false),
-            |kept| LeftMenu::new(kept.mode, kept.hidden).with_views_open(kept.views_open),
+            |kept| LeftMenu::new(kept.mode, kept.hidden).with_tab(kept.tab),
         );
         let left_pane = LeftPaneLayout {
             mode: left_menu.mode(),
@@ -1364,15 +1364,15 @@ impl ChromeState {
         self.left_menu_changed(Kept::Unchanged, cx);
     }
 
-    /// Whether the full views' group under the Workspace card is open.
-    pub fn left_menu_views_open(&self) -> bool {
-        self.left_menu.views_open()
+    /// The left menu's tab under the Workspace card.
+    pub fn left_menu_tab(&self) -> MenuTab {
+        self.left_menu.tab()
     }
 
-    /// Opens or closes the full views' group under the Workspace card.
-    pub fn toggle_left_menu_views(&mut self, cx: &mut Context<Self>) {
-        let kept = self.left_menu.toggle_views();
-        tracing::debug!(open = self.left_menu.views_open(), "left menu views");
+    /// Shows the left menu's `tab`, kept for the Workspace.
+    pub fn set_left_menu_tab(&mut self, tab: MenuTab, cx: &mut Context<Self>) {
+        let kept = self.left_menu.set_tab(tab);
+        tracing::debug!(?tab, "left menu tab");
         self.left_menu_changed(kept, cx);
     }
 
@@ -1387,7 +1387,7 @@ impl ChromeState {
                     state.left_menu = Some(SavedLeftMenu {
                         mode: menu.mode(),
                         hidden: menu.hidden(),
-                        views_open: menu.views_open(),
+                        tab: menu.tab(),
                     });
                 });
         }

@@ -36,6 +36,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::left_menu_state::MenuTab;
 use crate::view_models::{LeftPaneMode, SettingsSection};
 use crate::views::rail::RailEntry;
 use crate::workspaces::{RuntimeId, WorkspaceId};
@@ -99,9 +100,8 @@ pub struct AppState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_order: Option<Vec<AgentId>>,
     /// The left menu as the person left it in this Workspace: open or icons
-    /// only, hidden or not, and whether the full views' group is open.
-    /// `None`: never changed here, so the layout file's mode, shown, with
-    /// the group closed.
+    /// only, hidden or not, and its tab. `None`: never changed here, so the
+    /// layout file's mode, shown, on the Agents tab.
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "left_menu_value"
@@ -114,12 +114,12 @@ pub struct AppState {
 }
 
 /// The left menu a Workspace keeps (`left_menu` in the file):
-/// `{"mode": "expanded" | "compact", "hidden": bool, "views_open": bool}`.
+/// `{"mode": "expanded" | "compact", "hidden": bool, "tab": "agents" | "configs"}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedLeftMenu {
     pub mode: LeftPaneMode,
     pub hidden: bool,
-    pub views_open: bool,
+    pub tab: MenuTab,
 }
 
 impl SavedLeftMenu {
@@ -128,19 +128,26 @@ impl SavedLeftMenu {
         serde_json::json!({
             "mode": self.mode.as_str(),
             "hidden": self.hidden,
-            "views_open": self.views_open,
+            "tab": self.tab.as_str(),
         })
     }
 
     /// Reads the file's value: an object with a mode this version knows;
-    /// `hidden` and `views_open` are false when absent or not a boolean.
+    /// `hidden` is false when absent or not a boolean, and `tab` the Agents
+    /// tab when absent or not one this version knows.
     fn read(value: &Value) -> Option<Self> {
         let mode = value.get("mode")?.as_str().and_then(LeftPaneMode::parse)?;
-        let flag = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
         Some(Self {
             mode,
-            hidden: flag("hidden"),
-            views_open: flag("views_open"),
+            hidden: value
+                .get("hidden")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            tab: value
+                .get("tab")
+                .and_then(Value::as_str)
+                .and_then(MenuTab::parse)
+                .unwrap_or_default(),
         })
     }
 }

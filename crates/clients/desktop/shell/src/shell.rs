@@ -66,10 +66,10 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
-    OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
+    div, px, AnyElement, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent,
+    Empty, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem,
+    MouseButton, OsAction, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::{CenterTabHost, TabId};
 use helmsmith_protocol::terminal::{TerminalKind, MAX_TERMINALS_PER_AGENT};
@@ -88,6 +88,7 @@ use crate::layout_store::{
     SavedWindow, DEFAULT_RIGHT_DOCK_SIZE, LAYOUT_FILE_NAME, LAYOUT_VERSION, MIN_BOTTOM_PANE_HEIGHT,
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
+use crate::left_menu_state::{waiting_on_you, MenuTab};
 use crate::link::{DaemonLink, LinkConfig};
 use crate::model::{Action, CenterTab, ShellModel};
 use crate::notifier::Notifier;
@@ -112,7 +113,9 @@ use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::full_view_frame::{FrameParts, FullViewFrame};
 pub use crate::views::full_view_frame::{NextItem, PreviousItem};
 use crate::views::full_views::{full_view_buttons, FullViewButton, OnFullView};
-use crate::views::left_menu::{left_menu_foot, left_menu_handle, MenuAction};
+use crate::views::left_menu::{
+    left_menu_foot, left_menu_handle, left_menu_tabs, ChooseTab, MenuAction,
+};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -127,6 +130,10 @@ gpui_kit::actions!(
         ToggleAgentsPane,
         /// Hide the left menu, or show it again as it was.
         ToggleLeftMenu,
+        /// Show the left menu's Agents tab.
+        ShowAgentsTab,
+        /// Show the left menu's Configs tab: the full views.
+        ShowConfigsTab,
         /// Show the Settings view in the right dock (opening the dock, or
         /// switching it from the pane it shows), or close the dock when
         /// Settings is on screen.
@@ -265,6 +272,11 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-\\"
     };
+    let [agents_tab_key, configs_tab_key] = if cfg!(target_os = "macos") {
+        ["cmd-1", "cmd-2"]
+    } else {
+        ["ctrl-1", "ctrl-2"]
+    };
     let close_tab_key = if cfg!(target_os = "macos") {
         "cmd-w"
     } else {
@@ -285,6 +297,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(quit_key, Quit, None),
         KeyBinding::new(toggle_agents_key, ToggleAgentsPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_menu_key, ToggleLeftMenu, Some(KEY_CONTEXT)),
+        KeyBinding::new(agents_tab_key, ShowAgentsTab, Some(KEY_CONTEXT)),
+        KeyBinding::new(configs_tab_key, ShowConfigsTab, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_settings_key, ToggleSettingsPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_feedback_key, ToggleFeedbackPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_intents_key, ToggleIntentsPane, None),
@@ -597,6 +611,8 @@ pub struct Shell {
     /// Tracked by the left menu, never a tab stop: whether the keyboard is
     /// somewhere in it.
     left_focus: FocusHandle,
+    /// The left menu's "Agents | Configs" switch, one keyboard stop.
+    tabs_focus: FocusHandle,
     focus_before_right: Option<WeakFocusHandle>,
     focus_before_bottom: Option<WeakFocusHandle>,
     /// The full views made so far, by their ids: each is made at its first
@@ -1102,6 +1118,7 @@ impl Shell {
             pending_save: None,
             focus,
             left_focus: cx.focus_handle(),
+            tabs_focus: cx.focus_handle().tab_stop(true),
             focus_before_right: None,
             focus_before_bottom: None,
             full_panes: Vec::new(),
@@ -2096,6 +2113,74 @@ impl Shell {
         }
     }
 
+    /// The left menu's body: the Workspace card; under it the "Agents |
+    /// Configs" switch and the chosen tab's list (with no card, as in a
+    /// shell without a Workspace, the full views' buttons over the agents);
+    /// then the foot.
+    fn left_menu_body(
+        &self,
+        full_buttons: Option<AnyElement>,
+        mode: LeftPaneMode,
+        native: Option<&NativeTheme>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tabbed = self.workspace_card.is_some();
+        let tab = self.services.chrome.read(cx).left_menu_tab();
+        let tabs = tabbed.then(|| {
+            let waiting = waiting_on_you(
+                self.state
+                    .read(cx)
+                    .model()
+                    .agents()
+                    .iter()
+                    .map(|agent| agent.state),
+            );
+            let chrome = self.services.chrome.downgrade();
+            let focus = self.tabs_focus.clone();
+            let choose: ChooseTab = Rc::new(move |tab, window, cx| {
+                let _ = chrome.update(cx, |chrome, cx| chrome.set_left_menu_tab(tab, cx));
+                focus.focus(window, cx);
+            });
+            left_menu_tabs((tab, waiting, mode), native, &self.tabs_focus, choose, cx)
+        });
+        let configs = tabbed && tab == MenuTab::Configs;
+        let (full_buttons, full_buttons_flat) = if tabbed {
+            (full_buttons, None)
+        } else {
+            (None, full_buttons)
+        };
+        let list = div().flex_1().min_h_0().w_full().map(|list| {
+            if configs {
+                list.id("left-menu-configs")
+                    .overflow_y_scroll()
+                    .children(full_buttons)
+                    .into_any_element()
+            } else {
+                list.children(self.left_pane.clone()).into_any_element()
+            }
+        });
+        v_flex()
+            .size_full()
+            .children(self.workspace_card.clone())
+            .children(tabs)
+            .when(!tabbed, |this| this.children(full_buttons_flat))
+            .child(list)
+            .child(self.left_menu_foot(mode, native, cx))
+    }
+
+    /// ⌘1 and ⌘2: the left menu's Agents and Configs tabs.
+    fn on_show_agents_tab(&mut self, _: &ShowAgentsTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.services.chrome.update(cx, |chrome, cx| {
+            chrome.set_left_menu_tab(MenuTab::Agents, cx)
+        });
+    }
+
+    fn on_show_configs_tab(&mut self, _: &ShowConfigsTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.services.chrome.update(cx, |chrome, cx| {
+            chrome.set_left_menu_tab(MenuTab::Configs, cx)
+        });
+    }
+
     /// The left menu's foot, with its edge button.
     fn left_menu_foot(
         &self,
@@ -2709,20 +2794,7 @@ impl Render for Shell {
             .bg(left_surface)
             // The card, when set, the full views' buttons, then the agents
             // pane in the rest.
-            .child(
-                v_flex()
-                    .size_full()
-                    .children(self.workspace_card.clone())
-                    .children(full_buttons)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .children(self.left_pane.clone()),
-                    )
-                    .child(self.left_menu_foot(left_layout.mode, native.as_deref(), cx)),
-            )
+            .child(self.left_menu_body(full_buttons, left_layout.mode, native.as_deref(), cx))
             // Only an expanded pane resizes; a compact one is a fixed strip.
             .when(expanded, |this| {
                 this.child(
@@ -2818,6 +2890,8 @@ impl Render for Shell {
             .when(!annotating, |this| {
                 this.on_action(cx.listener(Self::on_toggle_agents))
                     .on_action(cx.listener(Self::on_toggle_left_menu))
+                    .on_action(cx.listener(Self::on_show_agents_tab))
+                    .on_action(cx.listener(Self::on_show_configs_tab))
                     .on_action(cx.listener(Self::on_toggle_settings))
                     .on_action(cx.listener(Self::on_toggle_feedback))
                     .on_action(cx.listener(Self::on_toggle_intents))
