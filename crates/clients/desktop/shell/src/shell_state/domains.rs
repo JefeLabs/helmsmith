@@ -23,12 +23,13 @@ use helmsmith_theme::state::{AppearanceSettings, ThemeState};
 use helmsmith_theme::tokens::{Appearance, ThemeSet};
 use tokio::sync::mpsc;
 
-use crate::app_state::{AppState, AppStateKey, AppStateStore, APP_STATE_FILE_NAME};
+use crate::app_state::{AppState, AppStateKey, AppStateStore, SavedLeftMenu, APP_STATE_FILE_NAME};
 use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{
     BottomPaneLayout, LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH,
 };
+use crate::left_menu_state::{Kept, LeftMenu};
 use crate::link::{CommandSource, DaemonLink, LinkFailure};
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
@@ -1092,6 +1093,9 @@ pub enum FullViewAt {
 
 pub struct ChromeState {
     left_pane: LeftPaneLayout,
+    /// The left menu's state; `left_pane`'s mode and hidden flag are drawn
+    /// from it.
+    left_menu: LeftMenu,
     right_dock_open: bool,
     right_tool: Option<String>,
     right_record: bool,
@@ -1142,8 +1146,21 @@ impl ChromeState {
         app_state: Rc<RefCell<AppStateHolder>>,
         hooks: Rc<SharedHooks>,
     ) -> Self {
+        // The Workspace's kept menu; without one, the layout file's mode,
+        // shown.
+        let kept = app_state.borrow().state.left_menu;
+        let left_menu = kept.map_or_else(
+            || LeftMenu::new(left_pane.mode, false),
+            |kept| LeftMenu::new(kept.mode, kept.hidden).with_views_open(kept.views_open),
+        );
+        let left_pane = LeftPaneLayout {
+            mode: left_menu.mode(),
+            hidden: left_menu.drawn_hidden(),
+            ..left_pane
+        };
         Self {
             left_pane,
+            left_menu,
             right_dock_open: true,
             right_tool: None,
             right_record: false,
@@ -1257,16 +1274,87 @@ impl ChromeState {
         self.left_pane.mode
     }
 
+    /// ⌘B and the tab strip's toggle: a hidden menu shows as it was;
+    /// otherwise open and icons only switch.
     pub fn toggle_left_pane(&mut self, cx: &mut Context<Self>) {
-        self.set_left_pane_mode(self.left_pane.mode.toggled(), cx);
+        let kept = self.left_menu.toggle_mode();
+        self.left_menu_changed(kept, cx);
     }
 
+    /// Sets open or icons only, leaving a hidden menu hidden.
     pub fn set_left_pane_mode(&mut self, mode: LeftPaneMode, cx: &mut Context<Self>) {
-        if self.left_pane.mode == mode {
+        let kept = self.left_menu.set_mode(mode);
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// Whether the left menu is drawn hidden, by the person or a view.
+    pub fn left_menu_hidden(&self) -> bool {
+        self.left_menu.drawn_hidden()
+    }
+
+    /// ⌘\: hides the menu, or shows it as the mode it had.
+    pub fn toggle_left_menu(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.toggle_hidden();
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// The menu's edge button: open, icons only, hidden.
+    pub fn cycle_left_menu(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.cycle();
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// The hidden menu's handle: shown, open.
+    pub fn open_left_menu(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.open();
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// A full view's own hiding of the menu, as it opens (true) or is left
+    /// (false); never kept as the person's choice.
+    pub fn set_left_menu_hidden_by_view(&mut self, hides: bool, cx: &mut Context<Self>) {
+        self.left_menu.view_hides(hides);
+        self.left_menu_changed(Kept::Unchanged, cx);
+    }
+
+    /// Whether the full views' group under the Workspace card is open.
+    pub fn left_menu_views_open(&self) -> bool {
+        self.left_menu.views_open()
+    }
+
+    /// Opens or closes the full views' group under the Workspace card.
+    pub fn toggle_left_menu_views(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.toggle_views();
+        tracing::debug!(open = self.left_menu.views_open(), "left menu views");
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// Draws the menu as its state now says, tells the facade and the
+    /// shell when that changed, and keeps the person's choice when it did.
+    fn left_menu_changed(&mut self, kept: Kept, cx: &mut Context<Self>) {
+        if kept == Kept::Changed {
+            let menu = self.left_menu;
+            self.app_state
+                .borrow_mut()
+                .change(AppStateKey::LeftMenu, |state| {
+                    state.left_menu = Some(SavedLeftMenu {
+                        mode: menu.mode(),
+                        hidden: menu.hidden(),
+                        views_open: menu.views_open(),
+                    });
+                });
+        }
+        let drawn = LeftPaneLayout {
+            mode: self.left_menu.mode(),
+            hidden: self.left_menu.drawn_hidden(),
+            ..self.left_pane
+        };
+        if drawn == self.left_pane {
+            cx.notify();
             return;
         }
-        tracing::debug!(?mode, "left pane mode");
-        self.left_pane.mode = mode;
+        tracing::debug!(mode = ?drawn.mode, hidden = drawn.hidden, "left menu");
+        self.left_pane = drawn;
         cx.emit(ChromeEvent::LeftPaneChanged);
         if !self.hooks.in_facade() {
             if let Some(compat) = &self.compat {
