@@ -4,11 +4,12 @@
 //! setting of the repository's or of the copy's (attributes, filters, line endings, case,
 //! modes, a work tree named elsewhere, the index's flags) can steer what is seen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::Read;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -48,14 +49,19 @@ const TREE_LISTING_MAX: u64 = 64 * 1024 * 1024;
 ///
 /// - `HEAD`, read through the recorded git folder, must still be `base`: a commit or a reset
 ///   is a change, whatever the files say.
-/// - The tree is `git ls-tree -r -z --full-tree <base>`, run with `GIT_DIR`, `GIT_COMMON_DIR`
+/// - The tree is `git ls-tree -r -l -z --full-tree <base>`, run with `GIT_DIR`, `GIT_COMMON_DIR`
 ///   and `GIT_WORK_TREE` from the record. A gitlink in it is [`ReviewChange::NotChecked`].
 /// - Each file of the folder, its name as raw bytes, links never followed, is hashed as git
 ///   hashes a blob (SHA-1 or SHA-256, as the commit's id is long), with its mode (the
 ///   owner's execute bit) or, for a link, its target. The copy's own `.git` at its top is
 ///   left out while it is the file naming the recorded entry; any other `.git` is a path like
 ///   any other. Anything that is not a file, a link or a folder is a change, never opened.
-///   An empty folder is nothing, as git sees it.
+///   An empty folder is nothing, as git sees it. A file of another size than its blob is a
+///   change with nothing read; a folder no tracked path is in is only searched for a file.
+/// - The walk is iterative and bounded: at most [`MAX_DEPTH`] folders deep (one descriptor
+///   open per level), checking `time`'s end and a flag set when this future is dropped at
+///   every entry and every chunk it hashes. Past any of them it is
+///   [`ReviewChange::NotChecked`].
 ///
 /// # Errors
 ///
@@ -106,7 +112,7 @@ pub async fn review_changes(
         return Ok(ReviewChange::Changed);
     }
     let listed = run(
-        git(&["ls-tree", "-r", "-z", "--full-tree", base]),
+        git(&["ls-tree", "-r", "-l", "-z", "--full-tree", base]),
         local_timeout(),
         None,
         TREE_LISTING_MAX,
@@ -125,176 +131,350 @@ pub async fn review_changes(
         .filter(|file| !tree.contains_key(file))
         .collect();
     let long = base.len() == 64;
+    // A future dropped (the caller's time is up) stops the walk too: its thread checks the
+    // flag as it goes.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _stop_on_drop = CancelOnDrop(Arc::clone(&cancel));
     tokio::task::spawn_blocking(move || {
-        Walk {
-            tree: &tree,
-            exempt: &exempt,
-            long,
-            deadline,
-            seen: 0,
-        }
-        .compare(folder.as_fd())
+        Walk::new(&tree, &exempt, long, (deadline, &cancel)).compare(folder.as_fd())
     })
     .await
     .map_err(|_| GitError::Failed { status: None })
 }
 
-/// A tracked path's mode and blob id (lowercase hex), from a tree listing.
+/// Sets its flag when dropped: a walk under way sees it and stops.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// The deepest folder a walk enters, from the copy's top; each level holds one descriptor
+/// open, so it bounds those too. Past it, nothing is known.
+const MAX_DEPTH: usize = 64;
+
+/// A tracked path's mode, blob id (lowercase hex) and size, from a tree listing.
 struct Tracked {
     mode: Vec<u8>,
     id: Vec<u8>,
+    size: u64,
 }
 
-/// The tree listing `ls-tree -r -z` printed, by path; `None` when it holds a gitlink or a
-/// line that is not one of its own.
+/// The tree listing `ls-tree -r -l -z` printed, by path; `None` when it holds a gitlink or
+/// a line that is not one of its own.
 fn tree_of(listing: &[u8]) -> Option<HashMap<Vec<u8>, Tracked>> {
     let mut tree = HashMap::new();
     for entry in listing.split(|b| *b == 0).filter(|entry| !entry.is_empty()) {
         let tab = entry.iter().position(|b| *b == b'\t')?;
         let (head, path) = (&entry[..tab], &entry[tab + 1..]);
-        let mut fields = head.split(|b| *b == b' ');
-        let (mode, kind, id) = (fields.next()?, fields.next()?, fields.next()?);
+        // The size is padded with spaces.
+        let mut fields = head.split(|b| *b == b' ').filter(|field| !field.is_empty());
+        let (mode, kind, id, size) = (
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+        );
         if kind != b"blob" || !matches!(mode, b"100644" | b"100755" | b"120000") {
             return None;
         }
+        let size = std::str::from_utf8(size).ok()?.parse().ok()?;
         tree.insert(
             path.to_vec(),
             Tracked {
                 mode: mode.to_vec(),
                 id: id.to_vec(),
+                size,
             },
         );
     }
     Some(tree)
 }
 
-/// One walk of a copy's folder against its commit's tree.
+/// One walk of a copy's folder against its commit's tree: iterative, at most
+/// [`MAX_DEPTH`] folders deep, stopping at the first difference, at its deadline, and when
+/// its flag is set.
 struct Walk<'a> {
     tree: &'a HashMap<Vec<u8>, Tracked>,
     exempt: &'a [Vec<u8>],
+    /// Every folder a tracked or exempt path is in, from the top, each ending in `/`: any
+    /// other folder can only hold changes.
+    folders: HashSet<Vec<u8>>,
     /// The repository's ids are SHA-256.
     long: bool,
     deadline: Instant,
+    cancel: &'a AtomicBool,
     /// The tracked paths found, each once.
     seen: usize,
 }
 
-/// What one entry of the walk found.
+/// What one step of the walk found.
 enum Seen {
     Same,
     Differs,
+    /// Out of time, or stopped.
     OutOfTime,
+    /// Past [`MAX_DEPTH`].
+    TooDeep,
 }
 
-impl Walk<'_> {
+/// What an entry is, once looked at.
+enum Step {
+    Seen(Seen),
+    /// A folder to walk into: open, at its path (ending in `/`).
+    Folder(OwnedFd, Vec<u8>),
+}
+
+/// An open folder of the walk, with its names and the next one to look at.
+struct Level {
+    dir: OwnedFd,
+    prefix: Vec<u8>,
+    names: Vec<Vec<u8>>,
+    at: usize,
+}
+
+impl<'a> Walk<'a> {
+    fn new(
+        tree: &'a HashMap<Vec<u8>, Tracked>,
+        exempt: &'a [Vec<u8>],
+        long: bool,
+        (deadline, cancel): (Instant, &'a AtomicBool),
+    ) -> Self {
+        let mut folders = HashSet::new();
+        for path in tree.keys().chain(exempt) {
+            for (at, byte) in path.iter().enumerate() {
+                if *byte == b'/' {
+                    folders.insert(path[..=at].to_vec());
+                }
+            }
+        }
+        Walk {
+            tree,
+            exempt,
+            folders,
+            long,
+            deadline,
+            cancel,
+            seen: 0,
+        }
+    }
+
+    /// Whether the walk must stop: its time is up, or its flag is set.
+    fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::Acquire) || Instant::now() >= self.deadline
+    }
+
     /// The whole folder `root` compared with the tree.
-    fn compare(mut self, root: std::os::fd::BorrowedFd<'_>) -> ReviewChange {
-        match self.folder(root, &[]) {
+    fn compare(mut self, root: BorrowedFd<'_>) -> ReviewChange {
+        match self.walk(root) {
             Seen::Differs => ReviewChange::Changed,
-            Seen::OutOfTime => ReviewChange::NotChecked,
+            Seen::OutOfTime | Seen::TooDeep => ReviewChange::NotChecked,
             // A tracked path not found is a file removed.
             Seen::Same if self.seen < self.tree.len() => ReviewChange::Changed,
             Seen::Same => ReviewChange::Unchanged,
         }
     }
 
-    /// The folder `dir`, at `prefix` (empty at the top, else ending in `/`).
-    fn folder(&mut self, dir: std::os::fd::BorrowedFd<'_>, prefix: &[u8]) -> Seen {
-        let Ok(names) = names_in(dir) else {
+    /// Every entry from `root` down, one folder level open at a time per depth.
+    fn walk(&mut self, root: BorrowedFd<'_>) -> Seen {
+        let Ok(top) = reopen(root) else {
             return Seen::Differs;
         };
-        for name in names {
-            if Instant::now() >= self.deadline {
+        let names = match self.names_in(top.as_fd()) {
+            Ok(names) => names,
+            Err(seen) => return seen,
+        };
+        let mut stack = vec![Level {
+            dir: top,
+            prefix: Vec::new(),
+            names,
+            at: 0,
+        }];
+        while let Some(level) = stack.last_mut() {
+            if self.stopped() {
                 return Seen::OutOfTime;
             }
-            let found = self.entry(dir, prefix, &name);
-            if !matches!(found, Seen::Same) {
-                return found;
+            let Some(name) = level.names.get(level.at).cloned() else {
+                stack.pop();
+                continue;
+            };
+            level.at += 1;
+            let (dir, prefix) = (level.dir.as_fd(), level.prefix.clone());
+            match self.entry(dir, &prefix, &name) {
+                Step::Seen(Seen::Same) => {}
+                Step::Seen(other) => return other,
+                Step::Folder(sub, path) => {
+                    if stack.len() >= MAX_DEPTH {
+                        return Seen::TooDeep;
+                    }
+                    if !self.folders.contains(&path) {
+                        // Nothing tracked is in it: any file in it is a change.
+                        match self.holds_a_file(sub, stack.len()) {
+                            Seen::Same => continue,
+                            other => return other,
+                        }
+                    }
+                    let names = match self.names_in(sub.as_fd()) {
+                        Ok(names) => names,
+                        Err(seen) => return seen,
+                    };
+                    stack.push(Level {
+                        dir: sub,
+                        prefix: path,
+                        names,
+                        at: 0,
+                    });
+                }
+            }
+        }
+        Seen::Same
+    }
+
+    /// Whether the folder `dir`, `depth` levels down, holds anything but folders, at any
+    /// depth: `Differs` when it does, `Same` when it holds only folders (git sees none).
+    /// Walked the same way, within the same bounds.
+    fn holds_a_file(&self, dir: OwnedFd, depth: usize) -> Seen {
+        let mut stack = vec![(dir, depth)];
+        while let Some((dir, depth)) = stack.pop() {
+            let names = match self.names_in(dir.as_fd()) {
+                Ok(names) => names,
+                Err(seen) => return seen,
+            };
+            for name in names {
+                if self.stopped() {
+                    return Seen::OutOfTime;
+                }
+                let Ok(stat) =
+                    rustix::fs::statat(&dir, OsStr::from_bytes(&name), AtFlags::SYMLINK_NOFOLLOW)
+                else {
+                    return Seen::Differs;
+                };
+                if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+                    return Seen::Differs;
+                }
+                if depth + 1 >= MAX_DEPTH {
+                    return Seen::TooDeep;
+                }
+                let Ok(sub) = open_folder_at(dir.as_fd(), &name) else {
+                    return Seen::Differs;
+                };
+                stack.push((sub, depth + 1));
             }
         }
         Seen::Same
     }
 
     /// The entry `name` of `dir`, at `prefix`.
-    fn entry(&mut self, dir: std::os::fd::BorrowedFd<'_>, prefix: &[u8], name: &[u8]) -> Seen {
+    fn entry(&mut self, dir: BorrowedFd<'_>, prefix: &[u8], name: &[u8]) -> Step {
         let Ok(stat) = rustix::fs::statat(dir, OsStr::from_bytes(name), AtFlags::SYMLINK_NOFOLLOW)
         else {
-            return Seen::Differs;
+            return Step::Seen(Seen::Differs);
         };
         let kind = FileType::from_raw_mode(stat.st_mode);
         // The copy's own `.git`, the file naming the recorded entry, is git's, not the
         // copy's.
         if prefix.is_empty() && name == b".git" {
-            return if kind == FileType::RegularFile {
+            return Step::Seen(if kind == FileType::RegularFile {
                 Seen::Same
             } else {
                 Seen::Differs
-            };
+            });
         }
         let mut path = prefix.to_vec();
         path.extend_from_slice(name);
         match kind {
-            FileType::Directory => {
-                let flags = OFlags::RDONLY
-                    | OFlags::DIRECTORY
-                    | OFlags::NOFOLLOW
-                    | OFlags::NONBLOCK
-                    | OFlags::CLOEXEC;
-                let Ok(sub) =
-                    rustix::fs::openat(dir, OsStr::from_bytes(name), flags, Mode::empty())
-                else {
-                    return Seen::Differs;
-                };
-                path.push(b'/');
-                self.folder(sub.as_fd(), &path)
-            }
+            FileType::Directory => match open_folder_at(dir, name) {
+                Ok(sub) => {
+                    path.push(b'/');
+                    Step::Folder(sub, path)
+                }
+                Err(_) => Step::Seen(Seen::Differs),
+            },
             FileType::RegularFile | FileType::Symlink => {
-                if self.exempt.contains(&path) {
-                    return Seen::Same;
-                }
-                let Some(tracked) = self.tree.get(&path) else {
-                    return Seen::Differs;
-                };
-                let (mode, id) = if kind == FileType::Symlink {
-                    let Ok(target) =
-                        rustix::fs::readlinkat(dir, OsStr::from_bytes(name), Vec::new())
-                    else {
-                        return Seen::Differs;
-                    };
-                    (&b"120000"[..], Some(blob_id(self.long, target.as_bytes())))
-                } else {
-                    let mode: &[u8] = if stat.st_mode & 0o100 != 0 {
-                        b"100755"
-                    } else {
-                        b"100644"
-                    };
-                    (mode, file_blob_id(self.long, dir, name, stat.st_size))
-                };
-                if tracked.mode != mode || id.as_deref() != Some(&tracked.id[..]) {
-                    return Seen::Differs;
-                }
-                self.seen += 1;
-                Seen::Same
+                Step::Seen(self.file(dir, name, &path, (kind, &stat)))
             }
-            _ => Seen::Differs,
+            _ => Step::Seen(Seen::Differs),
         }
+    }
+
+    /// The file or link `name` of `dir`, at `path`, as `stat` saw it, against the tree.
+    fn file(
+        &mut self,
+        dir: BorrowedFd<'_>,
+        name: &[u8],
+        path: &[u8],
+        (kind, stat): (FileType, &rustix::fs::Stat),
+    ) -> Seen {
+        if self.exempt.iter().any(|exempt| exempt == path) {
+            return Seen::Same;
+        }
+        let Some(tracked) = self.tree.get(path) else {
+            return Seen::Differs;
+        };
+        // Another size is another file: nothing is hashed for it.
+        if u64::try_from(stat.st_size).ok() != Some(tracked.size) {
+            return Seen::Differs;
+        }
+        let (mode, id): (&[u8], Option<Vec<u8>>) = if kind == FileType::Symlink {
+            let Ok(target) = rustix::fs::readlinkat(dir, OsStr::from_bytes(name), Vec::new())
+            else {
+                return Seen::Differs;
+            };
+            (b"120000", Some(blob_id(self.long, target.as_bytes())))
+        } else {
+            let mode: &[u8] = if stat.st_mode & 0o100 != 0 {
+                b"100755"
+            } else {
+                b"100644"
+            };
+            if tracked.mode != mode {
+                return Seen::Differs;
+            }
+            match file_blob_id(self, dir, name, tracked.size) {
+                Ok(id) => (mode, id),
+                Err(seen) => return seen,
+            }
+        };
+        if tracked.mode != mode || id.as_deref() != Some(&tracked.id[..]) {
+            return Seen::Differs;
+        }
+        self.seen += 1;
+        Seen::Same
+    }
+
+    /// The names in the folder `dir`, as raw bytes, without `.` and `..`, in a stable
+    /// order; stopped as the walk is.
+    fn names_in(&self, dir: BorrowedFd<'_>) -> Result<Vec<Vec<u8>>, Seen> {
+        let own = reopen(dir).map_err(|_| Seen::Differs)?;
+        let mut names = Vec::new();
+        for entry in rustix::fs::Dir::read_from(&own).map_err(|_| Seen::Differs)? {
+            if self.stopped() {
+                return Err(Seen::OutOfTime);
+            }
+            let entry = entry.map_err(|_| Seen::Differs)?;
+            let name = entry.file_name().to_bytes();
+            if name != b"." && name != b".." {
+                names.push(name.to_vec());
+            }
+        }
+        names.sort();
+        Ok(names)
     }
 }
 
-/// The names in the folder `dir`, as raw bytes, without `.` and `..`, in a stable order.
-fn names_in(dir: std::os::fd::BorrowedFd<'_>) -> rustix::io::Result<Vec<Vec<u8>>> {
+/// The folder `dir` opened again on its own descriptor.
+fn reopen(dir: BorrowedFd<'_>) -> rustix::io::Result<OwnedFd> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let own = rustix::fs::openat(dir, ".", flags, Mode::empty())?;
-    let mut names = Vec::new();
-    for entry in rustix::fs::Dir::read_from(&own)? {
-        let entry = entry?;
-        let name = entry.file_name().to_bytes();
-        if name != b"." && name != b".." {
-            names.push(name.to_vec());
-        }
-    }
-    names.sort();
-    Ok(names)
+    rustix::fs::openat(dir, ".", flags, Mode::empty())
+}
+
+/// The folder `name` of `dir`, never through a link and never waiting.
+fn open_folder_at(dir: BorrowedFd<'_>, name: &[u8]) -> rustix::io::Result<OwnedFd> {
+    let flags =
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    rustix::fs::openat(dir, OsStr::from_bytes(name), flags, Mode::empty())
 }
 
 /// The blob id git gives `bytes`, as lowercase hex.
@@ -305,35 +485,43 @@ fn blob_id(long: bool, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The blob id of the regular file `name` in `dir`, `size` bytes long when it was looked at:
-/// opened never through a link and never waiting; `None` when it cannot be read, or holds
-/// another length by now.
+/// opened never through a link and never waiting, its time and flag checked at each chunk.
+/// `Ok(None)` when it cannot be read, or holds another length by now.
 fn file_blob_id(
-    long: bool,
-    dir: std::os::fd::BorrowedFd<'_>,
+    walk: &Walk<'_>,
+    dir: BorrowedFd<'_>,
     name: &[u8],
-    size: i64,
-) -> Option<Vec<u8>> {
-    let size = u64::try_from(size).ok()?;
+    size: u64,
+) -> Result<Option<Vec<u8>>, Seen> {
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let file = rustix::fs::openat(dir, OsStr::from_bytes(name), flags, Mode::empty()).ok()?;
-    let stat = rustix::fs::fstat(&file).ok()?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-        return None;
+    let Ok(file) = rustix::fs::openat(dir, OsStr::from_bytes(name), flags, Mode::empty()) else {
+        return Ok(None);
+    };
+    match rustix::fs::fstat(&file) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {}
+        _ => return Ok(None),
     }
-    let mut hash = BlobHash::new(long, size);
+    let mut hash = BlobHash::new(walk.long, size);
     let mut file = std::fs::File::from(file).take(size + 1);
     let mut chunk = vec![0u8; 64 * 1024];
     let mut read = 0u64;
     loop {
-        let n = file.read(&mut chunk).ok()?;
+        if walk.stopped() {
+            return Err(Seen::OutOfTime);
+        }
+        let Ok(n) = file.read(&mut chunk) else {
+            return Ok(None);
+        };
         if n == 0 {
             break;
         }
         read += n as u64;
+        #[cfg(test)]
+        tests::HASHED.with(|hashed| hashed.set(hashed.get() + n as u64));
         hash.update(&chunk[..n]);
     }
-    (read == size).then(|| hash.finish())
+    Ok((read == size).then(|| hash.finish()))
 }
 
 /// A blob's id being made: `blob <len>\0` then its bytes, with SHA-1 or SHA-256.
@@ -383,7 +571,14 @@ impl BlobHash {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// The bytes hashed from files on this thread.
+        pub(super) static HASHED: Cell<u64> = const { Cell::new(0) };
+    }
 
     #[test]
     fn a_blob_id_is_git_s() {
@@ -403,20 +598,26 @@ mod tests {
         );
     }
 
-    /// A walk of `dir` against a tree of `app.txt` ("one\n"), ending at `deadline`.
-    fn walked(dir: &std::path::Path, deadline: Instant) -> ReviewChange {
-        let tree = tree_of(b"100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171\tapp.txt\0")
-            .unwrap_or_default();
+    /// The tree of `app.txt` ("one\n"), as `ls-tree -r -l -z` lists it.
+    const APP_TREE: &[u8] =
+        b"100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171       4\tapp.txt\0";
+
+    /// A walk of `dir` against the tree `listing`, ending at `deadline`, stopped by `cancel`.
+    fn walked_with(
+        dir: &std::path::Path,
+        listing: &[u8],
+        deadline: Instant,
+        cancel: &AtomicBool,
+    ) -> ReviewChange {
+        let tree = tree_of(listing).unwrap_or_default();
         let root = rustix::fs::open(dir, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())
             .unwrap_or_else(|e| panic!("the folder: {e}"));
-        Walk {
-            tree: &tree,
-            exempt: &[],
-            long: false,
-            deadline,
-            seen: 0,
-        }
-        .compare(root.as_fd())
+        Walk::new(&tree, &[], false, (deadline, cancel)).compare(root.as_fd())
+    }
+
+    /// A walk of `dir` against the tree of `app.txt`, ending at `deadline`.
+    fn walked(dir: &std::path::Path, deadline: Instant) -> ReviewChange {
+        walked_with(dir, APP_TREE, deadline, &AtomicBool::new(false))
     }
 
     #[test]
@@ -451,13 +652,93 @@ mod tests {
     }
 
     #[test]
+    fn a_big_file_past_the_deadline_is_not_checked() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+        // 1 GiB with no blocks: hashing it takes longer than the walk's time.
+        let big =
+            std::fs::File::create(tmp.path().join("big.bin")).unwrap_or_else(|e| panic!("{e}"));
+        big.set_len(1 << 30).unwrap_or_else(|e| panic!("{e}"));
+        let listing = b"100644 blob 0123456789abcdef0123456789abcdef01234567 1073741824\tbig.bin\0";
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(50);
+        assert_eq!(
+            walked_with(tmp.path(), listing, deadline, &AtomicBool::new(false)),
+            ReviewChange::NotChecked
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "stopped at its time"
+        );
+    }
+
+    #[test]
+    fn a_size_that_differs_is_a_change_with_nothing_hashed() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+        std::fs::write(tmp.path().join("app.txt"), b"one more\n").unwrap_or_else(|e| panic!("{e}"));
+        HASHED.with(|hashed| hashed.set(0));
+        assert_eq!(
+            walked(tmp.path(), Instant::now() + Duration::from_secs(60)),
+            ReviewChange::Changed
+        );
+        assert_eq!(HASHED.with(Cell::get), 0, "nothing was read");
+        // The same size is read and hashed.
+        std::fs::write(tmp.path().join("app.txt"), b"two\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            walked(tmp.path(), Instant::now() + Duration::from_secs(60)),
+            ReviewChange::Changed
+        );
+        assert_eq!(HASHED.with(Cell::get), 4);
+    }
+
+    #[test]
+    fn a_folder_nested_past_the_depth_is_not_checked() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+        std::fs::write(tmp.path().join("app.txt"), b"one\n").unwrap_or_else(|e| panic!("{e}"));
+        let mut deep = tmp.path().to_path_buf();
+        for _ in 0..200 {
+            deep.push("d");
+        }
+        std::fs::create_dir_all(&deep).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            walked(tmp.path(), Instant::now() + Duration::from_secs(60)),
+            ReviewChange::NotChecked
+        );
+        // Within the depth, folders that hold nothing are nothing.
+        std::fs::remove_dir_all(tmp.path().join("d")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(tmp.path().join("d/d/d")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            walked(tmp.path(), Instant::now() + Duration::from_secs(60)),
+            ReviewChange::Unchanged
+        );
+    }
+
+    #[test]
+    fn a_walk_stops_when_its_flag_is_set() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+        std::fs::write(tmp.path().join("app.txt"), b"one\n").unwrap_or_else(|e| panic!("{e}"));
+        let later = Instant::now() + Duration::from_secs(60);
+        assert_eq!(
+            walked_with(tmp.path(), APP_TREE, later, &AtomicBool::new(true)),
+            ReviewChange::NotChecked
+        );
+        // A dropped review's guard sets it.
+        let flag = Arc::new(AtomicBool::new(false));
+        drop(CancelOnDrop(Arc::clone(&flag)));
+        assert!(flag.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn a_tree_listing_with_a_gitlink_or_a_strange_line_is_not_read() {
-        let one = b"100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171\tapp.txt\0";
-        let tree = tree_of(one).unwrap_or_default();
+        let tree = tree_of(APP_TREE).unwrap_or_default();
         assert_eq!(tree.len(), 1);
-        assert!(tree.contains_key(b"app.txt".as_slice()));
-        let gitlink = b"160000 commit 0123456789abcdef0123456789abcdef01234567\tvendor/lib\0";
+        assert_eq!(tree.get(b"app.txt".as_slice()).map(|t| t.size), Some(4));
+        let gitlink =
+            b"160000 commit 0123456789abcdef0123456789abcdef01234567       -\tvendor/lib\0";
         assert!(tree_of(gitlink).is_none());
         assert!(tree_of(b"no tab here\0").is_none());
+        // With no size, not one of `ls-tree -l`'s lines.
+        assert!(
+            tree_of(b"100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171\tapp.txt\0").is_none()
+        );
     }
 }
