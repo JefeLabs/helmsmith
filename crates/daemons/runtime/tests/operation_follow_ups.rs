@@ -1720,3 +1720,47 @@ async fn follow_ups_on_a_file(
         .unwrap_or_else(|e| panic!("the second pool did not open: {e}"));
     (dir, ops_fixture_with_follow_ups_on(store, n).await, raw)
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alert_waits_for_the_automatic_starts_lock() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    let starts = fx.gate().starts().mutex();
+    let held = starts.lock().await;
+    let monitors = fx.monitors();
+    let evaluated = monitor.clone();
+    let pass = tokio::spawn(async move { monitors.evaluate_one(&evaluated).await });
+    // The store answers from its own thread: yields alone would not give the pass time to
+    // write, so it is given half a second as well.
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        fx.calls_of(&monitor).await.is_empty(),
+        "a call was written with the lock held"
+    );
+    drop(held);
+    tokio::time::timeout(WAIT, pass)
+        .await
+        .unwrap_or_else(|_| panic!("the pass ended once the lock was free"))
+        .unwrap_or_else(|e| panic!("the pass ran: {e}"))
+        .unwrap_or_else(|e| panic!("the pass evaluated: {e}"));
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls.len(), 1);
+}

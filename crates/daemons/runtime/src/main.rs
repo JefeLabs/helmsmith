@@ -61,7 +61,7 @@ use helmsmith_runtime::live::{LiveService, Registry};
 use helmsmith_runtime::live_inputs::DaemonLiveInputs;
 use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
 use helmsmith_runtime::move_home;
-use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
+use helmsmith_runtime::operations::{AutomaticGate, AutomaticRuns, OperationService};
 use helmsmith_runtime::parts::close_all_open;
 use helmsmith_runtime::paths::{ensure_private_real_dir, Paths};
 use helmsmith_runtime::plugins::{
@@ -708,7 +708,7 @@ async fn run(
         &bus,
         &plugins,
         &tasks,
-        AutomaticRuns::new(operations, tasks.clone()),
+        AutomaticRuns::new(AutomaticGate::new(operations), tasks.clone()),
     );
     // Runs a routine's stopped daemon left starting are settled by the
     // intents made, before the clock's first tick and the scheduler's first
