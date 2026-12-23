@@ -46,8 +46,8 @@ use rustix::fs::{Mode, OFlags};
 use sha2::{Digest, Sha256};
 
 use crate::rows::{
-    insert_artifact_in, newest_from_in, oldest_walkthroughs_in, owner_bytes_in,
-    replace_artifact_in, total_bytes_in, ArtifactRows, RowKey,
+    artifact_in, insert_artifact_in, newest_from_in, oldest_walkthroughs_in, owner_bytes_in,
+    replace_artifact_in, rewrite_artifact_in, total_bytes_in, ArtifactRows, RowKey,
 };
 use crate::staging::STAGING_PREFIX;
 
@@ -409,6 +409,15 @@ impl From<ArtifactsError> for ApiError {
     }
 }
 
+/// How strict a reviewer's mark is: changed files over unread copies, either over used.
+pub(crate) fn mark_rank(use_: ArtifactUse) -> u8 {
+    match use_ {
+        ArtifactUse::Used => 0,
+        ArtifactUse::ChangesUnread => 1,
+        ArtifactUse::ChangedFiles => 2,
+    }
+}
+
 /// An artifact's content hash: its kind, title, step and criterion, and
 /// each kept file's name and digest, each part with its length.
 fn content_hash(header: &ArtifactHeader, staging: &Staging) -> String {
@@ -425,11 +434,8 @@ fn content_hash(header: &ArtifactHeader, staging: &Staging) -> String {
         part(file.name.as_bytes());
         part(digest);
     }
-    // Only a mark is hashed, so every hash kept before the mark still
-    // matches.
-    if !header.use_.is_used() {
-        part(header.use_.word().as_bytes());
-    }
+    // The mark is not hashed: a commit compares it beside the hash, so a mark raised on
+    // a kept artifact ([`ArtifactsService::raise_marks`]) needs no new hash.
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -749,11 +755,11 @@ impl ArtifactsService {
                 newest_from_in(&mut reader, &header.owner, key).await?
             };
             match newest {
-                Some((newest, newest_hash)) if newest_hash == hash => {
+                Some((newest, newest_hash, use_)) if newest_hash == hash && use_ == header.use_ => {
                     blocking("remove a staging folder", move || staging.discard()).await?;
                     return Ok(Committed::Unchanged(newest));
                 }
-                Some((newest, _)) => artifact.supersedes = Some(newest),
+                Some((newest, _, _)) => artifact.supersedes = Some(newest),
                 None => {}
             }
         }
@@ -796,6 +802,49 @@ impl ArtifactsService {
         Ok(Committed::Added(artifact))
     }
 
+    /// Raises the mark of each of `ids`, artifacts a reviewer's filing just kept, to `use_`
+    /// where it is weaker: in the row's record and in the folder's `manifest.json`, with no
+    /// new artifact and no new hash, since the mark is not hashed. Answers the artifacts
+    /// changed. A row that is gone is left; a manifest that cannot be written again is
+    /// logged, and the row stays raised.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure; nothing is raised then.
+    pub(crate) async fn raise_marks(
+        &self,
+        ids: &[ArtifactId],
+        use_: ArtifactUse,
+    ) -> Result<Vec<Artifact>, ArtifactsError> {
+        let mut tx = self.inner.store.begin_write().await?;
+        let mut raised = Vec::new();
+        for id in ids {
+            let Some(mut artifact) = artifact_in(&mut tx, *id).await? else {
+                continue;
+            };
+            if mark_rank(artifact.use_) >= mark_rank(use_) {
+                continue;
+            }
+            artifact.use_ = use_;
+            rewrite_artifact_in(&mut tx, &artifact).await?;
+            raised.push(artifact);
+        }
+        tx.commit().await.map_err(StoreError::from)?;
+        let (dir, written) = (self.inner.dir.clone(), raised.clone());
+        let finished = blocking("write a raised mark's manifest", move || {
+            for artifact in written {
+                if rewrite_manifest(&dir.join(artifact.id.to_string()), &artifact).is_err() {
+                    tracing::warn!(artifact = %artifact.id, "a raised mark's manifest could not be written");
+                }
+            }
+        })
+        .await;
+        if finished.is_err() {
+            tracing::warn!("a raised mark's manifests could not be written");
+        }
+        Ok(raised)
+    }
+
     /// The rows of a placed artifact, in one write transaction: the
     /// newest's check, the owner's cap with its drops, the runtime's cap
     /// and the insert. No file is touched while it is held.
@@ -809,11 +858,11 @@ impl ArtifactsService {
         let mut tx = self.inner.store.begin_write().await?;
         if let Some(key) = &header.key {
             match newest_from_in(&mut tx, &header.owner, key).await? {
-                Some((newest, newest_hash)) if newest_hash == hash => {
+                Some((newest, newest_hash, use_)) if newest_hash == hash && use_ == header.use_ => {
                     tx.rollback().await.map_err(StoreError::from)?;
                     return Ok(Rows::Unchanged(newest));
                 }
-                Some((newest, _)) => artifact.supersedes = Some(newest),
+                Some((newest, _, _)) => artifact.supersedes = Some(newest),
                 None => artifact.supersedes = None,
             }
         }

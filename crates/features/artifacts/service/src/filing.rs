@@ -30,7 +30,7 @@ use helmsmith_protocol::artifacts::{
     CheckedManifest, FileRefusal, GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
 };
 use helmsmith_protocol::event::{Event, EventKind};
-use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::ids::{AgentId, ArtifactId};
 use helmsmith_protocol::skill_packs::{RoleName, WorkRole};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -40,8 +40,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use crate::rows::total_bytes_in;
 use crate::staging::{open_dir_no_follow, Staging};
 use crate::{
-    ArtifactHeader, ArtifactsError, ArtifactsService, Committed, IntentGroup, Owner, SourceKey,
-    StorageLimits, RUNTIME_FULL,
+    mark_rank, ArtifactHeader, ArtifactsError, ArtifactsService, Committed, IntentGroup, Owner,
+    SourceKey, StorageLimits, RUNTIME_FULL,
 };
 
 /// The folder an agent leaves its artifacts in, in its unit's `worktree/`.
@@ -158,6 +158,9 @@ struct Walking {
     /// room.
     waiting: usize,
     added: Vec<Artifact>,
+    /// Beside each of `added`: its remembered key, and its content's fingerprint before the
+    /// mark, so a mark raised after it was kept is remembered too.
+    kept: Vec<((Owner, String), [u8; 32])>,
 }
 
 /// Takes an agent out of the filings being run when its filing ends
@@ -543,6 +546,7 @@ impl ArtifactsService {
             skipped: 0,
             waiting: 0,
             added: Vec::new(),
+            kept: Vec::new(),
         };
         for candidate in scan.candidates {
             if !self.file_candidate(&mut walk, candidate).await {
@@ -559,7 +563,39 @@ impl ArtifactsService {
                 "a filing's budget was spent; the rest waits for the next turn's end"
             );
         }
+        if walk.reviews && !walk.added.is_empty() {
+            self.mark_the_whole_filing(&mut walk).await;
+        }
         walk.added
+    }
+
+    /// The mark covers the whole filing: after its last commit a reviewer's copies are
+    /// checked once more, and every artifact this filing kept with a weaker mark than the
+    /// strictest seen (mid-filing or now) is raised to it, in the store and on disk, with no
+    /// new artifact ([`ArtifactsService::raise_marks`]). What is remembered of each is
+    /// raised too, so the next filing finds it unchanged.
+    async fn mark_the_whole_filing(&self, walk: &mut Walking) {
+        let last = use_of(self.inner.changes.copies_changed(walk.id).await);
+        walk.use_ = stricter(walk.use_, last);
+        let weaker: Vec<ArtifactId> = walk
+            .added
+            .iter()
+            .filter(|artifact| mark_rank(artifact.use_) < mark_rank(walk.use_))
+            .map(|artifact| artifact.id)
+            .collect();
+        if weaker.is_empty() {
+            return;
+        }
+        if let Err(e) = self.raise_marks(&weaker, walk.use_).await {
+            tracing::warn!(agent_id = %walk.id, class = e.class(), "a filing's raised mark could not be kept");
+            return;
+        }
+        for (artifact, (key, content)) in walk.added.iter_mut().zip(&walk.kept) {
+            if weaker.contains(&artifact.id) {
+                artifact.use_ = walk.use_;
+                self.remember(key.clone(), marked_fingerprint(*content, walk.use_));
+            }
+        }
     }
 
     /// Files one candidate of a filing, staging it only when it changed
@@ -663,6 +699,7 @@ impl ArtifactsService {
             .await
         {
             Filed::Added(artifact) => {
+                walk.kept.push((remembered.clone(), content));
                 self.remember(remembered, fingerprint);
                 walk.added.push(*artifact);
             }
@@ -990,12 +1027,7 @@ fn use_of(changed: CopiesChanged) -> ArtifactUse {
 /// The stricter of two marks, as the agents' service keeps them: changed files over
 /// unread copies, either over used.
 fn stricter(a: ArtifactUse, b: ArtifactUse) -> ArtifactUse {
-    let rank = |use_: ArtifactUse| match use_ {
-        ArtifactUse::Used => 0,
-        ArtifactUse::ChangesUnread => 1,
-        ArtifactUse::ChangedFiles => 2,
-    };
-    if rank(b) > rank(a) {
+    if mark_rank(b) > mark_rank(a) {
         b
     } else {
         a

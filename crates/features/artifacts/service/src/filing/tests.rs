@@ -1153,8 +1153,8 @@ async fn a_reviewer_that_changed_files_is_marked() {
     let filed = w.service.file_from(&agent).await;
     assert_eq!(filed.len(), 1);
     assert_eq!(filed[0].use_, ArtifactUse::ChangedFiles);
-    // Once at the turn's end, and once more before the commit.
-    assert_eq!(w.changes.asked(), 2);
+    // At the turn's end, before the commit, and once the filing's last commit is done.
+    assert_eq!(w.changes.asked(), 3);
     assert_eq!(
         ArtifactUse::ChangedFiles.sentence(),
         Some("This review changed files; its findings were not used.")
@@ -1294,4 +1294,37 @@ async fn a_reviewer_at_work_again_before_the_commit_files_nothing() {
         .await
         .unwrap();
     assert_eq!(w.service.file_from(&agent).await.len(), 1);
+}
+
+// ---- the mark covers the whole filing ----
+
+#[tokio::test]
+async fn a_mark_raised_later_in_a_filing_covers_what_it_filed_before() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    write(&folder(&agent).join("design.md"), "# Design\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    // The copies change between the first artifact's commit and the second's.
+    let (changes, surveys) = (w.changes.clone(), Arc::new(AtomicUsize::new(0)));
+    w.service.set_after_survey(Box::new(move |_| {
+        if surveys.fetch_add(1, Ordering::SeqCst) == 1 {
+            changes.answer(CopiesChanged::Changed);
+        }
+    }));
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed.len(), 2);
+    assert!(
+        filed.iter().all(|a| a.use_ == ArtifactUse::ChangedFiles),
+        "{:?}",
+        filed.iter().map(|a| a.use_).collect::<Vec<_>>()
+    );
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().all(|a| a.use_ == ArtifactUse::ChangedFiles));
+    // Metadata only: nothing is filed again, now or after a restart.
+    assert!(w.service.file_from(&agent).await.is_empty());
+    let restarted = w.reopened().await;
+    assert!(restarted.file_from(&agent).await.is_empty());
+    assert_eq!(w.of(&agent).await.len(), 2);
 }

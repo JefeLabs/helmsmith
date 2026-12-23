@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use helmsmith_kernel::store::{corrupt, ts, Store, StoreError};
-use helmsmith_protocol::artifacts::{Artifact, ArtifactKind, ArtifactsQuery};
+use helmsmith_protocol::artifacts::{Artifact, ArtifactKind, ArtifactUse, ArtifactsQuery};
 use helmsmith_protocol::ids::ArtifactId;
 use sqlx::{Row, SqliteConnection};
 
@@ -118,16 +118,16 @@ impl ArtifactRows for Store {
     }
 }
 
-/// The newest artifact of `owner` from `key`, and its content's hash. Both
+/// The newest artifact of `owner` from `key`, its content's hash and its mark. Both
 /// owner columns match exactly, so two intents of one group never share a
 /// source.
 pub(crate) async fn newest_from_in(
     tx: &mut SqliteConnection,
     owner: &Owner,
     key: &SourceKey,
-) -> Result<Option<(ArtifactId, String)>, StoreError> {
+) -> Result<Option<(ArtifactId, String, ArtifactUse)>, StoreError> {
     let row = sqlx::query(
-        "SELECT id, content_hash FROM artifacts \
+        "SELECT id, content_hash, artifact_json FROM artifacts \
          WHERE intent_id IS ? AND group_id IS ? AND source = ? \
          ORDER BY made_at DESC, rowid DESC LIMIT 1",
     )
@@ -141,7 +141,8 @@ pub(crate) async fn newest_from_in(
             .try_get::<String, _>("id")?
             .parse()
             .map_err(|_| corrupt("an artifact's id"))?;
-        Ok((id, r.try_get::<String, _>("content_hash")?))
+        let use_ = artifact_of(&r.try_get::<String, _>("artifact_json")?)?.use_;
+        Ok((id, r.try_get::<String, _>("content_hash")?, use_))
     })
     .transpose()
 }
@@ -209,6 +210,32 @@ pub(crate) async fn replace_artifact_in(
         .execute(&mut *tx)
         .await?;
     Ok(())
+}
+
+/// Writes `artifact`'s record over its row, its bytes and hash as they are.
+pub(crate) async fn rewrite_artifact_in(
+    tx: &mut SqliteConnection,
+    artifact: &Artifact,
+) -> Result<(), StoreError> {
+    sqlx::query("UPDATE artifacts SET artifact_json = ? WHERE id = ?")
+        .bind(json_of(artifact)?)
+        .bind(artifact.id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+/// The record of artifact `id`, when there is one.
+pub(crate) async fn artifact_in(
+    tx: &mut SqliteConnection,
+    id: ArtifactId,
+) -> Result<Option<Artifact>, StoreError> {
+    let row = sqlx::query("SELECT artifact_json FROM artifacts WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+    row.map(|r| artifact_of(&r.try_get::<String, _>("artifact_json")?))
+        .transpose()
 }
 
 /// Inserts `artifact`'s row.
@@ -358,7 +385,7 @@ mod tests {
         let mine = Owner::of(Some(first), Some(group)).unwrap();
         assert_eq!(
             newest_from_in(&mut tx, &mine, &doc).await.unwrap(),
-            Some((a.id, "h".to_owned()))
+            Some((a.id, "h".to_owned(), ArtifactUse::Used))
         );
         let theirs = Owner::of(Some(second), Some(group)).unwrap();
         assert_eq!(newest_from_in(&mut tx, &theirs, &doc).await.unwrap(), None);
