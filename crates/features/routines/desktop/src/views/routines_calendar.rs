@@ -24,9 +24,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, Weekday};
+use futures::FutureExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, point, px, App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
@@ -34,13 +35,14 @@ use gpui_kit::{
     Styled as _, Subscription, Task, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::ids::RoutineId;
-use helmsmith_protocol::routine::ScheduleSpan;
+use helmsmith_protocol::routine::{ScheduleDays, ScheduleSpan};
 use helmsmith_routines_model::calendar::{
-    day_starts, CalendarAnswer, CalendarModel, WEEK_STARTS_FALLBACK,
+    day_starts, CalendarAnswer, CalendarMode, CalendarModel, WEEK_STARTS_FALLBACK,
 };
+use helmsmith_routines_model::calendar_month_vm::{month_title, month_vm, MonthVm};
 use helmsmith_routines_model::calendar_vm::{
-    week_title, CALENDAR_FAILED_TEXT, CALENDAR_READING_TEXT, NEXT_WEEK_LABEL, PREVIOUS_WEEK_LABEL,
-    TODAY_LABEL,
+    week_title, CALENDAR_FAILED_TEXT, CALENDAR_READING_TEXT, MONTH_LABEL, NEXT_MONTH_LABEL,
+    NEXT_WEEK_LABEL, PREVIOUS_MONTH_LABEL, PREVIOUS_WEEK_LABEL, TODAY_LABEL, WEEK_LABEL,
 };
 use helmsmith_routines_model::calendar_vm::{
     week_vm, BlockKind, CalendarInput, WeekVm, HOUR_HEIGHT,
@@ -54,6 +56,7 @@ use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::views::answered;
 use crate::views::calendar_legend::legend;
+use crate::views::calendar_month::{month as month_grid, CellClick, MONTH_ID, WEEK_ID};
 use crate::views::calendar_week::{body, headings, minute_px, WeekActions, WeekPaint, WeekState};
 use crate::views::routines_view::ROUTINES_VIEW;
 use helmsmith_desktop::view_models::{command_error_text, DAEMON_SILENT_TEXT};
@@ -106,6 +109,16 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
+/// The toolbar's buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Week,
+    Month,
+    Previous,
+    Today,
+    Next,
+}
+
 /// What the week was built from: a new one is built when any changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WeekKey {
@@ -126,6 +139,8 @@ pub enum CalendarEvent {
 pub struct RoutinesCalendar {
     services: ShellServices,
     body: FocusHandle,
+    week_focus: FocusHandle,
+    month_focus: FocusHandle,
     previous_focus: FocusHandle,
     today_focus: FocusHandle,
     next_focus: FocusHandle,
@@ -190,6 +205,8 @@ impl RoutinesCalendar {
         Self {
             services,
             body,
+            week_focus: cx.focus_handle(),
+            month_focus: cx.focus_handle(),
             previous_focus: cx.focus_handle(),
             today_focus: cx.focus_handle(),
             next_focus: cx.focus_handle(),
@@ -336,12 +353,19 @@ impl RoutinesCalendar {
     /// Reads the grid shown.
     fn read_now(&mut self, cx: &mut Context<Self>) {
         let starts = self.range(cx);
+        let month = self.model.mode() == CalendarMode::Month;
         let (command, timeout) = {
             let connection = self.services.connection.read(cx);
             (
-                connection
-                    .routine_commands()
-                    .map(|commands| commands.schedule_span(starts.clone())),
+                connection.routine_commands().map(|commands| {
+                    if month {
+                        let days = commands.schedule_days(starts.clone());
+                        async move { days.await.map(CalendarAnswer::Month) }.boxed_local()
+                    } else {
+                        let span = commands.schedule_span(starts.clone());
+                        async move { span.await.map(CalendarAnswer::Week) }.boxed_local()
+                    }
+                }),
                 connection.command_timeout(),
             )
         };
@@ -366,7 +390,7 @@ impl RoutinesCalendar {
     fn answered(
         &mut self,
         number: u64,
-        answer: Option<Result<ScheduleSpan, LinkError>>,
+        answer: Option<Result<CalendarAnswer, LinkError>>,
         cx: &mut Context<Self>,
     ) {
         self.read = None;
@@ -415,20 +439,27 @@ impl RoutinesCalendar {
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (first, _) = self.model.shown();
-        let title = week_title(first);
+        let in_month = self.model.mode() == CalendarMode::Month;
+        let title = if in_month {
+            let (year, month) = self.model.month();
+            month_title(year, month)
+        } else {
+            week_title(self.model.shown().0)
+        };
+        let (previous, next) = if in_month {
+            (PREVIOUS_MONTH_LABEL, NEXT_MONTH_LABEL)
+        } else {
+            (PREVIOUS_WEEK_LABEL, NEXT_WEEK_LABEL)
+        };
         let weak = cx.entity().downgrade();
-        let button = |id: &'static str, label: &'static str, focus: &FocusHandle, forward| {
+        let button = |id: &'static str, label: &'static str, focus: &FocusHandle, press: Press| {
             let weak = weak.clone();
             Button::new(id)
                 .small()
                 .label(label)
                 .track_focus(focus)
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| match forward {
-                        Some(forward) => this.step(forward, cx),
-                        None => this.go_today(cx),
-                    });
+                    let _ = weak.update(cx, |this, cx| this.press(press, cx));
                 })
         };
         h_flex()
@@ -446,19 +477,41 @@ impl RoutinesCalendar {
                     .aria_label(title.clone())
                     .child(Label::new(title)),
             )
+            .child(button(WEEK_ID, WEEK_LABEL, &self.week_focus, Press::Week).selected(!in_month))
+            .child(
+                button(MONTH_ID, MONTH_LABEL, &self.month_focus, Press::Month).selected(in_month),
+            )
             .child(button(
                 PREVIOUS_ID,
-                PREVIOUS_WEEK_LABEL,
+                previous,
                 &self.previous_focus,
-                Some(false),
+                Press::Previous,
             ))
-            .child(button(TODAY_ID, TODAY_LABEL, &self.today_focus, None))
             .child(button(
-                NEXT_ID,
-                NEXT_WEEK_LABEL,
-                &self.next_focus,
-                Some(true),
+                TODAY_ID,
+                TODAY_LABEL,
+                &self.today_focus,
+                Press::Today,
             ))
+            .child(button(NEXT_ID, next, &self.next_focus, Press::Next))
+    }
+
+    /// A toolbar button.
+    fn press(&mut self, press: Press, cx: &mut Context<Self>) {
+        match press {
+            Press::Week | Press::Month => {
+                let mode = if press == Press::Week {
+                    CalendarMode::Week
+                } else {
+                    CalendarMode::Month
+                };
+                let changed = self.model.set_mode(mode);
+                self.changed_range(changed, cx);
+            }
+            Press::Previous => self.step(false, cx),
+            Press::Next => self.step(true, cx),
+            Press::Today => self.go_today(cx),
+        }
     }
 
     /// The status line, while nothing is drawn or the last read failed.
@@ -509,12 +562,15 @@ fn said(id: &'static str, text: String, color: gpui_kit::Hsla) -> impl IntoEleme
 /// never a label, a reason or a daemon's sentence.
 fn kept_answer(
     number: u64,
-    answer: Option<Result<ScheduleSpan, LinkError>>,
+    answer: Option<Result<CalendarAnswer, LinkError>>,
 ) -> Result<CalendarAnswer, String> {
     match answer {
-        Some(Ok(span)) => {
-            log_span(number, &span);
-            Ok(CalendarAnswer::Week(span))
+        Some(Ok(answer)) => {
+            match &answer {
+                CalendarAnswer::Week(span) => log_span(number, span),
+                CalendarAnswer::Month(days) => log_days(number, days),
+            }
+            Ok(answer)
         }
         Some(Err(error)) => {
             tracing::warn!(number, error = %error.logged(), "cannot read the calendar");
@@ -544,29 +600,51 @@ fn log_span(number: u64, span: &ScheduleSpan) {
     );
 }
 
+fn log_days(number: u64, days: &ScheduleDays) {
+    let counted: u32 = days
+        .days
+        .iter()
+        .fold(0, |sum, day| sum.saturating_add(day.counts.total()));
+    tracing::debug!(
+        number,
+        days = days.days.len(),
+        counted,
+        cut = days.cut.is_some(),
+        "the calendar's month read"
+    );
+}
+
 impl Render for RoutinesCalendar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status(cx);
         let week = self.week(cx);
         if let Some(week) = &week {
             self.scroll_first_show(week);
         }
+        let month = self.month_vm(cx);
         let paint = WeekPaint::of(&self.services, cx);
-        let empty = week
-            .as_ref()
-            .and_then(|week| week.empty)
-            .map(|text| said(EMPTY_ID, text.to_owned(), paint.muted));
-        let grid = week.as_ref().map(|week| {
-            let state = WeekState {
-                selected_day: self.model.selected_day(),
-                selected_block: self.model.selected_block(),
-                list_open: self.list_open.as_deref(),
-                list_row: self.list_row,
-                greyed: !self.connected(cx),
-            };
-            body(week, &state, &paint, &self.week_actions(cx))
-        });
-        let _ = window;
+        let (cut, empty) = match (&week, &month) {
+            (Some(week), _) => (week.cut.clone(), week.empty),
+            (None, Some(month)) => (month.cut.clone(), month.empty),
+            (None, None) => (None, None),
+        };
+        let grid = match (&week, &month) {
+            (Some(week), _) => {
+                let state = WeekState {
+                    selected_day: self.model.selected_day(),
+                    selected_block: self.model.selected_block(),
+                    list_open: self.list_open.as_deref(),
+                    list_row: self.list_row,
+                    greyed: !self.connected(cx),
+                };
+                Some(body(week, &state, &paint, &self.week_actions(cx)).into_any_element())
+            }
+            (None, Some(vm)) => Some(
+                month_grid(vm, self.model.selected_day(), &paint, &self.cell_click(cx))
+                    .into_any_element(),
+            ),
+            (None, None) => None,
+        };
         v_flex()
             .id(CALENDAR_ID)
             .test_support()
@@ -575,12 +653,8 @@ impl Render for RoutinesCalendar {
             .h_full()
             .child(self.toolbar(cx))
             .child(legend(&paint))
-            .children(
-                week.as_ref()
-                    .and_then(|week| week.cut.clone())
-                    .map(|cut| said(CUT_ID, cut, paint.token("status-warn"))),
-            )
-            .children(empty)
+            .children(cut.map(|cut| said(CUT_ID, cut, paint.token("status-warn"))))
+            .children(empty.map(|text| said(EMPTY_ID, text.to_owned(), paint.muted)))
             .children(week.as_ref().map(|week| headings(week, &paint)))
             .child(
                 v_flex()
@@ -602,6 +676,54 @@ impl Render for RoutinesCalendar {
                     .children(status)
                     .children(grid),
             )
+    }
+}
+
+/// The month: drawn from the daemon's days, and a day opens its week.
+impl RoutinesCalendar {
+    fn month_vm(&self, cx: &App) -> Option<MonthVm> {
+        let Some(CalendarAnswer::Month(days)) = self.model.answer() else {
+            return None;
+        };
+        let connection = self.services.connection.read(cx);
+        let listed = self
+            .services
+            .routines()
+            .read(cx)
+            .model()
+            .routines()
+            .is_some_and(|routines| !routines.is_empty());
+        let zone = connection.zone();
+        Some(month_vm(
+            days,
+            self.model.shown(),
+            self.model.month().1,
+            listed,
+            connection.now().date_naive(),
+            &*zone,
+        ))
+    }
+
+    fn cell_click(&self, cx: &mut Context<Self>) -> CellClick {
+        let weak = cx.entity().downgrade();
+        Rc::new(move |date, window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.body.focus(window, cx);
+                this.open_week(date, cx);
+            });
+        })
+    }
+
+    /// A day of the month opens its week, read at once.
+    fn open_week(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+        let shown = (self.model.mode(), self.model.shown());
+        self.model.open_week(date);
+        self.changed_range((self.model.mode(), self.model.shown()) != shown, cx);
+        cx.notify();
+    }
+
+    fn in_month(&self) -> bool {
+        self.model.mode() == CalendarMode::Month
     }
 }
 
@@ -713,6 +835,11 @@ impl RoutinesCalendar {
     /// Enter: a list's row or a single block opens its routine; a band or
     /// a More opens its list, or closes it when it is open.
     fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if self.in_month() {
+            let day = self.model.selected_day();
+            self.open_week(day, cx);
+            return;
+        }
         let Some(block) = self.selected_block_vm().cloned() else {
             return;
         };
@@ -745,6 +872,10 @@ impl RoutinesCalendar {
     }
 
     fn move_down(&mut self, down: bool, cx: &mut Context<Self>) {
+        if self.in_month() {
+            self.move_day(if down { 7 } else { -7 }, cx);
+            return;
+        }
         if let Some(open) = self.list_open.clone() {
             let rows = self
                 .selected_day_vm()

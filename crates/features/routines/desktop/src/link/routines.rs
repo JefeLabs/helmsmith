@@ -18,7 +18,7 @@ use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::{AgentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
     Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunPreview, SaveRoutine,
-    ScheduleCheck, ScheduleCheckRequest, ScheduleSpan,
+    ScheduleCheck, ScheduleCheckRequest, ScheduleDays, ScheduleSpan,
 };
 
 use super::{CommandSource, DaemonLink, LinkError};
@@ -91,6 +91,11 @@ pub trait RoutineCommands {
         &self,
         starts: Vec<DateTime<Utc>>,
     ) -> LocalBoxFuture<'static, Result<ScheduleSpan, LinkError>>;
+    /// The calendar's month: each day's facts between `starts`.
+    fn schedule_days(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleDays, LinkError>>;
 }
 
 /// The shell's access to [`RoutineCommands`]: what a connection, or the test
@@ -248,6 +253,15 @@ impl RoutineCommands for DaemonLink {
     ) -> LocalBoxFuture<'static, Result<ScheduleSpan, LinkError>> {
         // Until the client holds the week's route, the link answers that it
         // is not connected; the calendar says it could not read.
+        let _ = starts;
+        async { Err(LinkError::NotConnected) }.boxed_local()
+    }
+
+    fn schedule_days(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleDays, LinkError>> {
+        // As schedule_span, until the client holds the month's route.
         let _ = starts;
         async { Err(LinkError::NotConnected) }.boxed_local()
     }

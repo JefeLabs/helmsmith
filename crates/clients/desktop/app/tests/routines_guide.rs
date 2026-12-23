@@ -16,10 +16,11 @@ use helmsmith_desktop_app::app::install_vm::{
 use helmsmith_desktop_app::app::intent_vm::{FROM_ROUTINES_LABEL, ROUTINE_INTENTS_HIDDEN_TEXT};
 use helmsmith_desktop_model::words::NEWER_DAEMON_BANNER;
 use helmsmith_protocol::routine::{RoutineWork, RunReason, StartedBy, WorkRun};
+use helmsmith_routines_model::calendar_month_vm::EMPTY_MONTH_TEXT;
 use helmsmith_routines_model::calendar_vm::{
     CALENDAR_FAILED_TEXT, CALENDAR_LABEL, CALENDAR_READING_TEXT, EMPTY_WEEK_TEXT, INTRO_TEXT,
-    LEGEND, LIST_LABEL, NEXT_WEEK_LABEL, NOTE_TEXT, NO_ROUTINES_TEXT, PREVIOUS_WEEK_LABEL,
-    TODAY_LABEL,
+    LEGEND, LIST_LABEL, MONTH_LABEL, NEXT_MONTH_LABEL, NEXT_WEEK_LABEL, NOTE_TEXT,
+    NO_ROUTINES_TEXT, PREVIOUS_MONTH_LABEL, PREVIOUS_WEEK_LABEL, TODAY_LABEL, WEEK_LABEL,
 };
 use helmsmith_routines_model::form_vm::{
     ADVANCED_LABEL, AS_SEND_CHOOSES, CANCEL_LABEL, CHANGED_ELSEWHERE_TEXT, CREW_GOAL_ITEM,
@@ -223,6 +224,12 @@ const QUOTED: &[&str] = &[
     CALENDAR_FAILED_TEXT,
     NO_ROUTINES_TEXT,
     EMPTY_WEEK_TEXT,
+    WEEK_LABEL,
+    MONTH_LABEL,
+    PREVIOUS_MONTH_LABEL,
+    NEXT_MONTH_LABEL,
+    EMPTY_MONTH_TEXT,
+    "Too many times to count them all.",
 ];
 
 /// Every text the page quotes, as the app has it.

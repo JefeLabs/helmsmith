@@ -15,7 +15,8 @@ use helmsmith_protocol::ids::{AgentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::FlowTypeName;
 use helmsmith_protocol::routine::{
     ChangedBy, NewRoutine, Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunPreview,
-    RunState, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, ScheduleSpan, StartedBy,
+    RunState, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, ScheduleDays, ScheduleSpan,
+    StartedBy,
 };
 
 /// The time `text` (RFC 3339) names.
@@ -104,6 +105,7 @@ pub enum RoutineCommand {
     Work(RoutineId),
     RunAgent(AgentId),
     ScheduleSpan { starts: Vec<DateTime<Utc>> },
+    ScheduleDays { starts: Vec<DateTime<Utc>> },
 }
 
 type Q<T> = RefCell<VecDeque<Result<T, LinkError>>>;
@@ -131,6 +133,9 @@ struct Inner {
     /// What `schedule_span` answers when nothing is queued for it.
     span_now: RefCell<Option<ScheduleSpan>>,
     spans: Q<ScheduleSpan>,
+    /// What `schedule_days` answers when nothing is queued for it.
+    days_now: RefCell<Option<ScheduleDays>>,
+    days: Q<ScheduleDays>,
     held: Cell<bool>,
     pending: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
@@ -230,6 +235,15 @@ impl FakeRoutines {
 
     pub fn answer_span(&self, answer: Result<ScheduleSpan, LinkError>) {
         self.inner.spans.borrow_mut().push_back(answer);
+    }
+
+    /// What `schedule_days` answers from now on, when nothing is queued.
+    pub fn set_days(&self, days: ScheduleDays) {
+        *self.inner.days_now.borrow_mut() = Some(days);
+    }
+
+    pub fn answer_days(&self, answer: Result<ScheduleDays, LinkError>) {
+        self.inner.days.borrow_mut().push_back(answer);
     }
 
     /// Answers the command held at `index` (in the order held), and keeps
@@ -448,6 +462,33 @@ impl RoutineCommands for FakeRoutines {
                 Ok(span)
             })
         })
+    }
+
+    /// With nothing queued, the days set, or empty days, for the starts
+    /// asked.
+    fn schedule_days(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleDays, LinkError>> {
+        let asked = starts.clone();
+        self.reply(RoutineCommand::ScheduleDays { starts }, move |i| {
+            pop(&i.days).unwrap_or_else(|| {
+                Ok(i.days_now
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| empty_days(&asked)))
+            })
+        })
+    }
+}
+
+/// A month's answer for `starts` with nothing in it: every day counted.
+pub fn empty_days(starts: &[DateTime<Utc>]) -> ScheduleDays {
+    let span = empty_span(starts);
+    ScheduleDays {
+        starts: span.starts,
+        days: span.days,
+        cut: None,
     }
 }
 

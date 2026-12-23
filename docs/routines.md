@@ -86,6 +86,8 @@ Each block's name and tooltip say its routine, its time, its state and its reaso
 
 The keyboard, once the calendar has it: Left and Right move the day (past the week's edge, the week moves), Up and Down move through the day's blocks, Enter opens the selected block, and Escape closes an open list.
 
+**Week** and **Month** switch between the week and a month. The month shows each day of its whole weeks with its count of times, and small marks for a day with a run that did not start, a run waiting to start, a busy hour, or near the daily limit; days of the months around it are dimmed. **Previous month**, **Today** and **Next month** move it, and Left, Right, Up and Down move the selected day by a day or a week. A click on a day, or Enter, opens its week. A day's name says its count and its marks, for example "Mon, Jan 11: 5 times (3 due, 2 ran)". When a month holds too many times to count, the days past the point say a count with a "+", end "Too many times to count them all.", and a line says to show a week to see them. With nothing in the month it says "Nothing is due this month, and no routine ran."
+
 A run made up after a miss is drawn when it started, since that is when its work began; History lists it at the time it was due, so the two do not disagree. A run by hand is drawn when you pressed **Run now**.
 
 The busy hour and the daily limit marks are forecasts, counted by the runtime from the routines' times and runs. The 50 also counts automatic operations, which the calendar does not show, and it is counted over any 24 hours, where the mark counts a day.

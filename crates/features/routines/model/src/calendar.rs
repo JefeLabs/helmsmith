@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, TimeDelta, Utc, Weekday};
 use helmsmith_desktop_model::times::LocalZone;
-use helmsmith_protocol::routine::ScheduleSpan;
+use helmsmith_protocol::routine::{ScheduleDays, ScheduleSpan};
 
 /// The first day of a week when this Mac's own setting cannot be read.
 pub const WEEK_STARTS_FALLBACK: Weekday = Weekday::Mon;
@@ -109,6 +109,7 @@ pub enum CalendarMode {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CalendarAnswer {
     Week(ScheduleSpan),
+    Month(ScheduleDays),
 }
 
 impl CalendarAnswer {
@@ -119,6 +120,16 @@ impl CalendarAnswer {
                 span.runs.len(),
                 span.due.iter().map(|due| due.at.len()).sum(),
                 span.missed.len(),
+            ),
+            CalendarAnswer::Month(days) => (
+                0,
+                days.days
+                    .iter()
+                    .map(|day| day.counts.total())
+                    .fold(0usize, |sum, n| {
+                        sum.saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
+                    }),
+                0,
             ),
         }
     }
@@ -196,6 +207,11 @@ impl CalendarModel {
             CalendarMode::Week => (week_start(self.anchor, self.first), 7),
             CalendarMode::Month => month_grid(self.anchor.year(), self.anchor.month(), self.first),
         }
+    }
+
+    /// The month the grid is built from: its year and month.
+    pub fn month(&self) -> (i32, u32) {
+        (self.anchor.year(), self.anchor.month())
     }
 
     pub fn selected_day(&self) -> NaiveDate {

@@ -5,6 +5,7 @@
 //! ([`calendar`]).
 
 pub mod calendar;
+pub mod calendar_month_vm;
 pub mod calendar_vm;
 pub mod form_vm;
 pub mod history_vm;

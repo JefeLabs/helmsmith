@@ -14,6 +14,7 @@ use common::routines::{routine, run};
 use common::steps::{click, drawn, label_of, name_of};
 use gpui_kit::TestAppContext;
 use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::views::calendar_month::{MONTH_ID, WEEK_ID};
 use helmsmith_desktop_app::app::views::calendar_week::{
     block_id, busy_id, day_id, limit_id, list_row_id, LIST_ID, NOW_LINE_ID,
 };
@@ -383,6 +384,8 @@ fn tab_goes_from_the_switch_through_the_toolbar_to_the_grid(cx: &mut TestAppCont
         NEW_ROUTINE_ID,
         MODE_LIST_ID,
         MODE_CALENDAR_ID,
+        WEEK_ID,
+        MONTH_ID,
         PREVIOUS_ID,
         TODAY_ID,
         NEXT_ID,

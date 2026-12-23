@@ -128,7 +128,7 @@ fn next_twice_on_a_slow_daemon_shows_only_the_newest_week(cx: &mut TestAppContex
     let calendar = opened.calendar(cx);
     let first = calendar.read_with(cx, |calendar, _| match calendar.model().answer() {
         Some(CalendarAnswer::Week(span)) => span.starts.first().copied(),
-        None => None,
+        Some(CalendarAnswer::Month(_)) | None => None,
     });
     assert_eq!(first, midnights("2027-01-25", 1).first().copied());
 }

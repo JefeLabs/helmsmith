@@ -139,7 +139,9 @@ fn next_and_previous_move_a_week_or_a_month() {
     assert!(model.set_mode(CalendarMode::Month));
     assert_eq!(model.selected_day(), d("2027-01-31"));
     assert_eq!(model.shown(), (d("2026-12-28"), 35));
+    assert_eq!(model.month(), (2027, 1));
     assert!(model.step(true));
+    assert_eq!(model.month(), (2027, 2));
     assert_eq!(model.selected_day(), d("2027-02-28"));
     assert_eq!(model.shown(), (d("2027-02-01"), 28));
     assert!(model.step(false));
