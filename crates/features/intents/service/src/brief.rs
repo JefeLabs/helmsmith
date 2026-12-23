@@ -241,6 +241,63 @@ fn left_out_sentence(place: &Place, left_out: &[String]) -> String {
     )
 }
 
+/// Title of the section that tells a design or plan intent's agent where to
+/// write its document.
+pub const DOCUMENT_TITLE: &str = "The document";
+
+/// What an intent's start adds to its brief beyond the intent itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BriefExtras {
+    /// Where the agent writes the document its intent asks for, relative to
+    /// the folder it starts in (`../.artifacts/design.md`): for an intent
+    /// whose result is a document ([`files_document`]), in a set.
+    pub document: Option<String>,
+    /// META's copy name in the set, also when it is the intent's own
+    /// repository (the primary, which [`SetBrief::meta`] never names): a
+    /// design's journeys and ADRs are written there. `None`: the set's own
+    /// [`SetBrief::meta`].
+    pub meta_copy: Option<String>,
+}
+
+/// Whether `intent`'s result is one document, filed from its agent's
+/// `.artifacts/` folder: a design or a plan.
+#[must_use]
+pub fn files_document(intent: &Intent) -> bool {
+    intent.content.kind.is_document()
+}
+
+/// The system-prompt append of a design or plan intent's agent that works in
+/// `set`: [`set_opening`], then what to write and that no repository
+/// changes. A design's agent may change `meta`'s copy (META's, when it is in
+/// the set) for user journeys and ADRs.
+#[must_use]
+pub fn document_append(set: &SetBrief, kind: IntentKind, meta: Option<&str>) -> String {
+    let opening = set_opening(set);
+    match (kind, meta) {
+        (IntentKind::Design, Some(meta)) => format!(
+            "{opening} Write the design the intent asks for. Change no repository, except user journeys (`user-journeys/<name>.md`) and ADRs (`adr/NNNN-<name>.md`) in `{}`'s copy: commit those on its branch and open its pull request when you are done.",
+            name_text(meta)
+        ),
+        (IntentKind::Design, None) => {
+            format!("{opening} Write the design the intent asks for. Change no repository.")
+        }
+        _ => format!("{opening} Write the plan the intent asks for. Change no repository."),
+    }
+}
+
+/// The section that tells a design or plan intent's agent where to write
+/// its document, at `path` (relative to the folder it starts in).
+fn document_section(kind: IntentKind, path: &str) -> String {
+    let what = if kind == IntentKind::Design {
+        "design"
+    } else {
+        "plan"
+    };
+    format!(
+        "## {DOCUMENT_TITLE}\n\nWrite the {what} as one Markdown document at `{path}`. Its first `# ` heading is its title. It is filed when your turn ends; write it again to change it."
+    )
+}
+
 /// What the agent needs to know about an intent this one depends on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepSummary {
@@ -401,6 +458,19 @@ fn idea_section(intent: &Intent, primary: Option<&str>) -> Option<String> {
 /// of the other repositories the intent names, which an agent with no set
 /// is told it does not have.
 pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[String]) -> Brief {
+    compose_with(intent, deps, place, left_out, &BriefExtras::default())
+}
+
+/// [`compose`], with what the start adds (`extras`): a design or plan
+/// intent's agent in a set is told where to write its document, after the
+/// acceptance criteria, and gets [`document_append`] for its append.
+pub fn compose_with(
+    intent: &Intent,
+    deps: &[DepSummary],
+    place: Place,
+    left_out: &[String],
+    extras: &BriefExtras,
+) -> Brief {
     let c = &intent.content;
     // One line: a title polish made of a ticket could otherwise open a
     // section above the daemon's own.
@@ -430,6 +500,13 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
         .map(|(n, i)| format!("{}. {}", n + 1, i.text))
         .collect();
     parts.extend(section("Acceptance criteria", criteria));
+    let document = extras
+        .document
+        .as_deref()
+        .filter(|_| files_document(intent) && matches!(place, Place::Set(_)));
+    if let Some(path) = document {
+        parts.push(document_section(c.kind, path));
+    }
     parts.extend(section("User stories", bullets(&c.stories)));
 
     let steering = c
@@ -504,7 +581,13 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
     // commits, and a sandboxed idea agent keeps the idea's, which already
     // says to commit and not to push: each gets only what the sandbox
     // refuses added.
-    let mut system_append = system_append_of(intent, &place);
+    let mut system_append = match &place {
+        Place::Set(set) if files_document(intent) => {
+            let meta = extras.meta_copy.as_deref().or(set.meta.as_deref());
+            document_append(set, c.kind, meta)
+        }
+        _ => system_append_of(intent, &place),
+    };
     system_append.push_str(&left_out_sentence(&place, left_out));
     Brief {
         system_append,

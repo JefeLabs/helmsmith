@@ -60,7 +60,9 @@ fn kind_labels_and_choices() {
             "Bug",
             "Refactor",
             "Maintenance",
-            "Task"
+            "Task",
+            "Design",
+            "Plan"
         ]
     );
     let rows: Vec<_> = KIND_CHOICES

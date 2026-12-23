@@ -21,10 +21,28 @@ pub enum IntentKind {
     Refactor,
     Maintenance,
     Task,
+    /// A design document, filed from the agent's `.artifacts/design.md`.
+    Design,
+    /// A plan, filed from the agent's `.artifacts/plan.md`.
+    Plan,
 }
 
 impl IntentKind {
-    pub const ALL: [IntentKind; 6] = [
+    /// Every kind: the six work kinds, then the two whose result is a document.
+    pub const ALL: [IntentKind; 8] = [
+        IntentKind::NewFeature,
+        IntentKind::Enhancement,
+        IntentKind::Bug,
+        IntentKind::Refactor,
+        IntentKind::Maintenance,
+        IntentKind::Task,
+        IntentKind::Design,
+        IntentKind::Plan,
+    ];
+
+    /// The kinds whose result is work in the repositories, not a document: the
+    /// ones polish may choose.
+    pub const WORK_KINDS: [IntentKind; 6] = [
         IntentKind::NewFeature,
         IntentKind::Enhancement,
         IntentKind::Bug,
@@ -42,11 +60,28 @@ impl IntentKind {
             IntentKind::Refactor => "refactor",
             IntentKind::Maintenance => "maintenance",
             IntentKind::Task => "task",
+            IntentKind::Design => "design",
+            IntentKind::Plan => "plan",
         }
     }
 
     pub fn from_wire(name: &str) -> Option<IntentKind> {
         IntentKind::ALL.into_iter().find(|k| k.wire_name() == name)
+    }
+
+    /// Whether this kind's result is one document (a design or a plan).
+    pub fn is_document(self) -> bool {
+        matches!(self, IntentKind::Design | IntentKind::Plan)
+    }
+
+    /// The file a document kind's agent writes its document to, in its
+    /// `.artifacts/` folder; none for a work kind.
+    pub fn document_file(self) -> Option<&'static str> {
+        match self {
+            IntentKind::Design => Some("design.md"),
+            IntentKind::Plan => Some("plan.md"),
+            _ => None,
+        }
     }
 }
 
@@ -1082,13 +1117,51 @@ mod tests {
             "refactor",
             "maintenance",
             "task",
+            "design",
+            "plan",
         ];
+        assert_eq!(IntentKind::ALL.len(), names.len());
         for (k, name) in IntentKind::ALL.into_iter().zip(names) {
             assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{name}\""));
             assert_eq!(k.wire_name(), name);
             assert_eq!(IntentKind::from_wire(k.wire_name()), Some(k));
         }
         assert_eq!(IntentKind::from_wire("feature"), None);
+    }
+
+    #[test]
+    fn all_holds_eight_kinds_and_work_kinds_six() {
+        assert_eq!(IntentKind::ALL.len(), 8);
+        assert_eq!(IntentKind::WORK_KINDS.len(), 6);
+        assert_eq!(IntentKind::ALL[..6], IntentKind::WORK_KINDS);
+        assert_eq!(IntentKind::ALL[6..], [IntentKind::Design, IntentKind::Plan]);
+        for k in IntentKind::ALL {
+            assert_eq!(
+                k.is_document(),
+                matches!(k, IntentKind::Design | IntentKind::Plan),
+                "{k:?}"
+            );
+            assert_eq!(
+                k.is_document(),
+                !IntentKind::WORK_KINDS.contains(&k),
+                "{k:?}"
+            );
+        }
+        assert_eq!(IntentKind::Design.document_file(), Some("design.md"));
+        assert_eq!(IntentKind::Plan.document_file(), Some("plan.md"));
+        assert_eq!(IntentKind::Bug.document_file(), None);
+    }
+
+    #[test]
+    fn design_and_plan_round_trip_on_the_wire() {
+        for (k, name) in [(IntentKind::Design, "design"), (IntentKind::Plan, "plan")] {
+            assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{name}\""));
+            assert_eq!(
+                serde_json::from_str::<IntentKind>(&format!("\"{name}\"")).unwrap(),
+                k
+            );
+            assert_eq!(IntentKind::from_wire(name), Some(k));
+        }
     }
 
     #[test]

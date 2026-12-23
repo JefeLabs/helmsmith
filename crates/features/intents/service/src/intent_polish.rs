@@ -197,7 +197,7 @@ impl IntentService {
             *title = masker.mask_for_log(title);
         }
         let mut polished = intent.content.clone();
-        apply_pass1(&mut polished, &raw)?;
+        apply_pass1(&mut polished, &raw, intent.seed.kind)?;
 
         let reservation = self.reserve(id).await;
         // Nothing else changes an intent while it polishes; re-read anyway so

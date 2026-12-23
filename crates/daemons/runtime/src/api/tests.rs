@@ -39,6 +39,8 @@ fn variant(e: &IntentError) -> &'static str {
         IntentError::DependenciesUnresolved => "DependenciesUnresolved",
         IntentError::FlowNeedsSourceControl(_) => "FlowNeedsSourceControl",
         IntentError::FlowIsolation(_) => "FlowIsolation",
+        IntentError::FlowDocumentKind => "FlowDocumentKind",
+        IntentError::DocumentPlace => "DocumentPlace",
         IntentError::FlowRunning(_) => "FlowRunning",
         IntentError::MadeByFlow { .. } => "MadeByFlow",
         IntentError::Service(_) => "Service",
@@ -47,7 +49,7 @@ fn variant(e: &IntentError) -> &'static str {
     }
 }
 
-const VARIANTS: [&str; 28] = [
+const VARIANTS: [&str; 30] = [
     "NotFound",
     "RepoNotFound",
     "AgentNotFound",
@@ -71,6 +73,8 @@ const VARIANTS: [&str; 28] = [
     "DependenciesUnresolved",
     "FlowNeedsSourceControl",
     "FlowIsolation",
+    "FlowDocumentKind",
+    "DocumentPlace",
     "FlowRunning",
     "MadeByFlow",
     "Service",
@@ -245,6 +249,12 @@ fn refusal_cases_apart() -> Vec<(IntentError, StatusCode, &'static str)> {
             S::CONFLICT,
             "flow_isolation",
         ),
+        (
+            IntentError::FlowDocumentKind,
+            S::CONFLICT,
+            "flow_document_kind",
+        ),
+        (IntentError::DocumentPlace, S::CONFLICT, "document_place"),
         (
             IntentError::FlowRunning(
                 "This intent's flow is still running. Stop the run first.".into(),

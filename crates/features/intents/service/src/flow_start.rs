@@ -157,8 +157,8 @@ impl FlowStart {
         &self.intent
     }
 
-    /// The checks of the start that make nothing: the intent's accepted
-    /// dependencies resolved; each of its repositories with source control
+    /// The checks of the start that make nothing: the intent not a design or
+    /// a plan; its accepted dependencies resolved; each of its repositories with source control
     /// (the primary, then the others in order); no sandbox default, which
     /// would apply to a step's agent (a step intent starts from a branch of
     /// this computer, so as a worktree agent: any sandbox default applies);
@@ -166,11 +166,17 @@ impl FlowStart {
     ///
     /// # Errors
     ///
-    /// `DependenciesUnresolved`; `FlowNeedsSourceControl` with the
+    /// `FlowDocumentKind` for a design or a plan; `DependenciesUnresolved`;
+    /// `FlowNeedsSourceControl` with the
     /// repository's folder name; `FlowIsolation` with the sandbox's name;
     /// `Invalid` for a base branch that is not valid or is gone; the
     /// store's.
     pub async fn check_set(&self) -> Result<(), IntentError> {
+        // A design or a plan is one agent's document: a flow's steps file
+        // nothing as the intent's.
+        if crate::brief::files_document(&self.intent) {
+            return Err(IntentError::FlowDocumentKind);
+        }
         let service = &self.service;
         let store = &service.inner.store;
         let resolved = queue::resolved_ids(store).await?;

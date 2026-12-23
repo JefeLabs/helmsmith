@@ -49,6 +49,8 @@ pub fn kind_label(kind: IntentKind) -> &'static str {
         IntentKind::Refactor => "Refactor",
         IntentKind::Maintenance => "Maintenance",
         IntentKind::Task => "Task",
+        IntentKind::Design => "Design",
+        IntentKind::Plan => "Plan",
     }
 }
 

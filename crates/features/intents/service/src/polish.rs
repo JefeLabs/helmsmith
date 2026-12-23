@@ -240,14 +240,28 @@ fn string_array() -> Value {
     json!({"type": "array", "items": {"type": "string"}})
 }
 
-pub fn pass1_schema() -> Value {
+/// The kinds pass 1 may answer for a seed of `seed_kind`: the person's
+/// document kind alone, since a design or a plan is never another kind's
+/// work; else the work kinds, so polish never makes a request a document.
+fn pass1_kinds(seed_kind: Option<IntentKind>) -> Vec<IntentKind> {
+    match seed_kind {
+        Some(kind) if kind.is_document() => vec![kind],
+        _ => IntentKind::WORK_KINDS.to_vec(),
+    }
+}
+
+pub fn pass1_schema(seed_kind: Option<IntentKind>) -> Value {
+    let kinds: Vec<&str> = pass1_kinds(seed_kind)
+        .into_iter()
+        .map(IntentKind::wire_name)
+        .collect();
     json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["title", "kind", "current_behavior", "questions"],
         "properties": {
             "title": {"type": "string"},
-            "kind": {"type": "string", "enum": IntentKind::ALL.map(IntentKind::wire_name)},
+            "kind": {"type": "string", "enum": kinds},
             "current_behavior": {"type": "string"},
             "questions": {
                 "type": "array",
@@ -345,7 +359,7 @@ the code; return an empty list when nothing is unclear.",
         program,
         model,
         effort,
-        pass1_schema(),
+        pass1_schema(intent.seed.kind),
         env,
     )
 }
@@ -468,8 +482,13 @@ fn text_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// Validate pass-1 output and replace title, kind, current behavior and
-/// questions in `content`. On error `content` is left untouched.
-pub fn apply_pass1(content: &mut Content, raw: &Value) -> Result<(), PolishError> {
+/// questions in `content`. The kind must be one [`pass1_schema`] offers for
+/// `seed_kind`. On error `content` is left untouched.
+pub fn apply_pass1(
+    content: &mut Content,
+    raw: &Value,
+    seed_kind: Option<IntentKind>,
+) -> Result<(), PolishError> {
     let obj = raw
         .as_object()
         .ok_or_else(|| PolishError::Invalid("expected a JSON object".into()))?;
@@ -482,6 +501,7 @@ pub fn apply_pass1(content: &mut Content, raw: &Value) -> Result<(), PolishError
     }
     let kind = text_field(raw, "kind")
         .and_then(IntentKind::from_wire)
+        .filter(|kind| pass1_kinds(seed_kind).contains(kind))
         .ok_or_else(|| {
             PolishError::Invalid(format!("unknown kind {:?}", text_field(raw, "kind")))
         })?;

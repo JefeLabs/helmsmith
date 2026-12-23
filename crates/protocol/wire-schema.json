@@ -9865,15 +9865,29 @@
           "type": "string"
         },
         "IntentKind": {
-          "enum": [
-            "new_feature",
-            "enhancement",
-            "bug",
-            "refactor",
-            "maintenance",
-            "task"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "new_feature",
+                "enhancement",
+                "bug",
+                "refactor",
+                "maintenance",
+                "task"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "design",
+              "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+              "type": "string"
+            }
+          ]
         },
         "RepoId": {
           "description": "Identifies a registered repository.",
@@ -13771,15 +13785,29 @@
           "type": "string"
         },
         "IntentKind": {
-          "enum": [
-            "new_feature",
-            "enhancement",
-            "bug",
-            "refactor",
-            "maintenance",
-            "task"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "new_feature",
+                "enhancement",
+                "bug",
+                "refactor",
+                "maintenance",
+                "task"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "design",
+              "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+              "type": "string"
+            }
+          ]
         },
         "IntentOrigin": {
           "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
@@ -19061,15 +19089,29 @@
           "type": "string"
         },
         "IntentKind": {
-          "enum": [
-            "new_feature",
-            "enhancement",
-            "bug",
-            "refactor",
-            "maintenance",
-            "task"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "new_feature",
+                "enhancement",
+                "bug",
+                "refactor",
+                "maintenance",
+                "task"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "design",
+              "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+              "type": "string"
+            }
+          ]
         },
         "IntentOrigin": {
           "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
@@ -22618,15 +22660,29 @@
           "type": "string"
         },
         "IntentKind": {
-          "enum": [
-            "new_feature",
-            "enhancement",
-            "bug",
-            "refactor",
-            "maintenance",
-            "task"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "new_feature",
+                "enhancement",
+                "bug",
+                "refactor",
+                "maintenance",
+                "task"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "design",
+              "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+              "type": "string"
+            }
+          ]
         },
         "IntentOrigin": {
           "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
@@ -26178,15 +26234,29 @@
           "type": "string"
         },
         "IntentKind": {
-          "enum": [
-            "new_feature",
-            "enhancement",
-            "bug",
-            "refactor",
-            "maintenance",
-            "task"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "new_feature",
+                "enhancement",
+                "bug",
+                "refactor",
+                "maintenance",
+                "task"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "design",
+              "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+              "type": "string"
+            }
+          ]
         },
         "IntentOrigin": {
           "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`, `{\"operation\": {…}}` or\n`{\"flow_step\": {\"run_id\", \"node_id\"}}`.",
@@ -26713,16 +26783,30 @@
     },
     "IntentKind": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "enum": [
-        "new_feature",
-        "enhancement",
-        "bug",
-        "refactor",
-        "maintenance",
-        "task"
+      "oneOf": [
+        {
+          "enum": [
+            "new_feature",
+            "enhancement",
+            "bug",
+            "refactor",
+            "maintenance",
+            "task"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "design",
+          "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+          "type": "string"
+        },
+        {
+          "const": "plan",
+          "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+          "type": "string"
+        }
       ],
-      "title": "IntentKind",
-      "type": "string"
+      "title": "IntentKind"
     },
     "IntentState": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -26828,15 +26912,29 @@
           "type": "string"
         },
         "IntentKind": {
-          "enum": [
-            "new_feature",
-            "enhancement",
-            "bug",
-            "refactor",
-            "maintenance",
-            "task"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "new_feature",
+                "enhancement",
+                "bug",
+                "refactor",
+                "maintenance",
+                "task"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "design",
+              "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+              "type": "string"
+            }
+          ]
         },
         "Item": {
           "properties": {
@@ -31587,15 +31685,29 @@
     "Patch": {
       "$defs": {
         "IntentKind": {
-          "enum": [
-            "new_feature",
-            "enhancement",
-            "bug",
-            "refactor",
-            "maintenance",
-            "task"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "new_feature",
+                "enhancement",
+                "bug",
+                "refactor",
+                "maintenance",
+                "task"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "design",
+              "description": "A design document, filed from the agent's `.artifacts/design.md`.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "A plan, filed from the agent's `.artifacts/plan.md`.",
+              "type": "string"
+            }
+          ]
         },
         "RepoId": {
           "description": "Identifies a registered repository.",

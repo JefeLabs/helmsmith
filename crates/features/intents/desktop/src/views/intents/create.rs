@@ -119,7 +119,7 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
                 IntentKind::Refactor => KeyBinding::new(key, ChooseRefactor, context),
                 IntentKind::Maintenance => KeyBinding::new(key, ChooseMaintenance, context),
                 // Not offered.
-                IntentKind::Task => return None,
+                IntentKind::Task | IntentKind::Design | IntentKind::Plan => return None,
             })
         })
         .chain([KeyBinding::new("escape", Escape, context)])

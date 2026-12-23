@@ -4,11 +4,12 @@ use helmsmith_agents_service::{
     SANDBOX_SET_COMMIT,
 };
 use helmsmith_intents_service::brief::{
-    compose, idea_instructions, sandbox_copy_opening, set_append, DepSummary, Place,
-    CONTAINER_SYSTEM_APPEND, DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE,
-    DEPENDENCIES_IN_SANDBOX, EVIDENCE_TITLE, IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE,
-    OUTSIDE_TICKET_MARK, OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND, REBASE_IN_EACH,
-    SANDBOX_SENTENCE, SOURCE_TITLE, SYSTEM_APPEND, USER_REPORT_NOTE,
+    compose, compose_with, document_append, idea_instructions, sandbox_copy_opening, set_append,
+    set_opening, BriefExtras, DepSummary, Place, CONTAINER_SYSTEM_APPEND,
+    DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, DOCUMENT_TITLE,
+    EVIDENCE_TITLE, IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK,
+    OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND, REBASE_IN_EACH, SANDBOX_SENTENCE, SOURCE_TITLE,
+    SYSTEM_APPEND, USER_REPORT_NOTE,
 };
 use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
 use helmsmith_protocol::ids::{IntentId, ItemId, OperationCallId, QuestionId, RepoId};
@@ -1482,4 +1483,113 @@ fn a_strands_box_chat_agent_with_a_set_is_told_it_works_in_the_folder_that_holds
         ..three()
     })
     .contains("(branch intent/fix-login, from main). Each repository may"));
+}
+
+// ---- the design and plan kinds ----
+
+/// The fixture as an intent of `kind`.
+fn of_kind(kind: IntentKind) -> Intent {
+    let mut i = fixture();
+    i.content.kind = kind;
+    i
+}
+
+/// Extras naming the document at `path`.
+fn document_at(path: &str) -> BriefExtras {
+    BriefExtras {
+        document: Some(path.into()),
+        ..BriefExtras::default()
+    }
+}
+
+#[test]
+fn a_design_brief_names_its_document_relative_to_its_folder() {
+    let b = compose_with(
+        &of_kind(IntentKind::Design),
+        &[],
+        Place::Set(three()),
+        &[],
+        &document_at("../.artifacts/design.md"),
+    );
+    let section = format!("## {DOCUMENT_TITLE}\n\nWrite the design as one Markdown document at `../.artifacts/design.md`. Its first `# ` heading is its title. It is filed when your turn ends; write it again to change it.");
+    assert!(b.first_message.contains(&section), "{}", b.first_message);
+    // After the criteria, before the user stories.
+    let criteria = b.first_message.find("## Acceptance criteria").unwrap();
+    let document = b.first_message.find(&section).unwrap();
+    let stories = b.first_message.find("## User stories").unwrap();
+    assert!(
+        criteria < document && document < stories,
+        "{}",
+        b.first_message
+    );
+    // No absolute path: every path the message names is relative to the agent's folder.
+    assert!(!b.first_message.contains("`/"), "{}", b.first_message);
+    assert_eq!(
+        b.system_append,
+        document_append(&three(), IntentKind::Design, Some("shop-meta"))
+    );
+    assert!(!b
+        .system_append
+        .contains("Satisfy every acceptance criterion"));
+    // A plan's names its own file.
+    let p = compose_with(
+        &of_kind(IntentKind::Plan),
+        &[],
+        Place::Set(three()),
+        &[],
+        &document_at("../.artifacts/plan.md"),
+    );
+    assert!(p
+        .first_message
+        .contains("Write the plan as one Markdown document at `../.artifacts/plan.md`."));
+}
+
+#[test]
+fn a_plan_append_says_change_no_repository() {
+    let append = document_append(&three(), IntentKind::Plan, Some("shop-meta"));
+    assert_eq!(
+        append,
+        format!(
+            "{} Write the plan the intent asks for. Change no repository.",
+            set_opening(&three())
+        )
+    );
+    assert!(!append.contains("pull request"));
+    assert!(!append.contains("journeys"));
+}
+
+#[test]
+fn a_design_append_names_meta_only_when_meta_is_in_the_set() {
+    let opening = set_opening(&three());
+    assert_eq!(
+        document_append(&three(), IntentKind::Design, Some("shop-meta")),
+        format!("{opening} Write the design the intent asks for. Change no repository, except user journeys (`user-journeys/<name>.md`) and ADRs (`adr/NNNN-<name>.md`) in `shop-meta`'s copy: commit those on its branch and open its pull request when you are done.")
+    );
+    // META not in the set: no exception.
+    let no_meta = SetBrief {
+        meta: None,
+        ..three()
+    };
+    assert_eq!(
+        document_append(&no_meta, IntentKind::Design, None),
+        format!(
+            "{} Write the design the intent asks for. Change no repository.",
+            set_opening(&no_meta)
+        )
+    );
+    // META the intent's own repository (the primary): its copy is the primary's.
+    assert!(document_append(&no_meta, IntentKind::Design, Some("shop-web"))
+        .ends_with("in `shop-web`'s copy: commit those on its branch and open its pull request when you are done."));
+}
+
+#[test]
+fn a_task_brief_has_no_document_section() {
+    for kind in IntentKind::WORK_KINDS {
+        let extras = document_at("../.artifacts/design.md");
+        let b = compose_with(&of_kind(kind), &[], Place::Set(three()), &[], &extras);
+        assert!(!b.first_message.contains(DOCUMENT_TITLE), "{kind:?}");
+        assert!(!b.first_message.contains(".artifacts"), "{kind:?}");
+        assert_eq!(b.system_append, set_append(&three()), "{kind:?}");
+        assert_eq!(b, compose(&of_kind(kind), &[], Place::Set(three()), &[]));
+    }
 }

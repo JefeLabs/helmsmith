@@ -754,7 +754,7 @@ fn structured_req(env: &Env) -> StructuredRequest {
         program: AgentProgram::Agy,
         prompt: PROMPT.to_owned(),
         cwd: env.dir.path().to_path_buf(),
-        schema: pass1_schema(),
+        schema: pass1_schema(None),
         model: None,
         effort: None,
         system_prompt_append: None,
@@ -857,7 +857,11 @@ async fn a_structured_run_has_the_polish_flags_and_a_schema_file() {
     assert_eq!(settings_of(&args), polish_settings());
     let copy = std::fs::read_to_string(env.file("schema-copy")).unwrap_or_default();
     let copied: serde_json::Value = serde_json::from_str(&copy).unwrap_or_default();
-    assert_eq!(copied, pass1_schema(), "agy was given the request's schema");
+    assert_eq!(
+        copied,
+        pass1_schema(None),
+        "agy was given the request's schema"
+    );
     let stdin = std::fs::read_to_string(env.file("stdin")).unwrap_or_default();
     assert_eq!(stdin.lines().count(), 1, "{stdin}");
     let line: serde_json::Value = serde_json::from_str(stdin.trim_end()).unwrap_or_default();
