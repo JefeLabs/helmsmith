@@ -531,7 +531,9 @@ fn agents_toggle(
     foreground: Hsla,
     cx: &App,
 ) -> impl IntoElement {
-    let expanded = services.chrome.read(cx).left_pane_mode() == LeftPaneMode::Expanded;
+    let chrome = services.chrome.read(cx);
+    // A hidden menu shows the same icon as icons only: the toggle shows it.
+    let expanded = chrome.left_pane_mode() == LeftPaneMode::Expanded && !chrome.left_menu_hidden();
     let icon = if expanded {
         IconName::PanelLeft
     } else {

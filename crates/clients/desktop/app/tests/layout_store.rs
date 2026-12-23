@@ -8,9 +8,9 @@ use helmsmith_desktop_app::app::layout_store::{
     saved_bottom_pane, saved_dock, saved_left_pane, saved_window, with_bottom_pane, with_left_pane,
     BottomPaneLayout, LayoutStore, LeftPaneLayout, SavedDock, BOTTOM_PANE_PANEL,
     COMPACT_LEFT_PANE_WIDTH, DEFAULT_BOTTOM_PANE_HEIGHT, DEFAULT_LEFT_PANE_WIDTH,
-    DEFAULT_RIGHT_DOCK_SIZE, LAYOUT_FILE_NAME, LAYOUT_VERSION, MAX_BOTTOM_PANE_HEIGHT,
-    MAX_DOCK_SIZE, MAX_LEFT_PANE_WIDTH, MIN_BOTTOM_PANE_HEIGHT, MIN_CENTER_HEIGHT,
-    MIN_CENTER_WIDTH, MIN_DOCK_SIZE, MIN_LEFT_PANE_WIDTH, WINDOW_FILE_NAME,
+    DEFAULT_RIGHT_DOCK_SIZE, LAYOUT_FILE_NAME, LAYOUT_VERSION, LEFT_MENU_HANDLE_WIDTH,
+    MAX_BOTTOM_PANE_HEIGHT, MAX_DOCK_SIZE, MAX_LEFT_PANE_WIDTH, MIN_BOTTOM_PANE_HEIGHT,
+    MIN_CENTER_HEIGHT, MIN_CENTER_WIDTH, MIN_DOCK_SIZE, MIN_LEFT_PANE_WIDTH, WINDOW_FILE_NAME,
 };
 use helmsmith_desktop_app::app::view_models::LeftPaneMode;
 use helmsmith_desktop_app::app::views::rail::RAIL_WIDTH;
@@ -330,6 +330,7 @@ fn left(mode: LeftPaneMode, width: f32) -> LeftPaneLayout {
     LeftPaneLayout {
         mode,
         expanded_width: px(width),
+        hidden: false,
     }
 }
 
@@ -524,6 +525,22 @@ fn the_right_dock_fit_survives_non_finite_inputs() {
         fitted_right_width(px(f32::NAN), window(2000.), px(240.)),
         DEFAULT_RIGHT_DOCK_SIZE
     );
+}
+
+#[test]
+fn a_hidden_menu_s_extent_is_the_handle_s() {
+    for mode in [LeftPaneMode::Expanded, LeftPaneMode::Compact] {
+        let hidden = LeftPaneLayout {
+            hidden: true,
+            ..left(mode, 300.0)
+        };
+        assert_eq!(
+            left_pane_extent(hidden, px(300.), px(1200.)),
+            LEFT_MENU_HANDLE_WIDTH,
+            "{mode:?}"
+        );
+    }
+    assert_eq!(LEFT_MENU_HANDLE_WIDTH, px(12.));
 }
 
 #[test]

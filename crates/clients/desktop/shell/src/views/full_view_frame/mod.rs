@@ -135,6 +135,11 @@ pub struct FullViewFrame {
     switcher_at: usize,
     /// The grid's cursor: 0 is the add card, then the items in order.
     cursor: usize,
+    /// Whether the cursor stays where the view's opening put it: no key or
+    /// press has moved it since.
+    cursor_at_opening: bool,
+    /// How many items the listing had when the frame last looked.
+    listed: usize,
     /// The slim list's selection, by its place in the order; none follows
     /// the item shown.
     list_cursor: Option<usize>,
@@ -196,6 +201,8 @@ impl FullViewFrame {
             switcher_open: false,
             switcher_at: 0,
             cursor: 0,
+            cursor_at_opening: true,
+            listed: 0,
             list_cursor: None,
             width: Rc::new(Cell::new(None)),
             breadth: Breadth::Wide,
@@ -206,6 +213,7 @@ impl FullViewFrame {
         if frame.seen.is_some() {
             frame.cursor = frame.opening_cursor(cx);
         }
+        frame.listed = frame.items.listing(cx).items.len();
         frame
     }
 
@@ -282,8 +290,20 @@ impl FullViewFrame {
         if now != Some(FullViewAt::Page) {
             self.switcher_open = false;
         }
+        let listed = self.items.listing(cx).items.len();
+        let first_listed = std::mem::replace(&mut self.listed, listed) == 0 && listed > 0;
         match (before, now) {
-            (None, Some(_)) => self.cursor = self.opening_cursor(cx),
+            (None, Some(_)) => {
+                self.cursor = self.opening_cursor(cx);
+                self.cursor_at_opening = true;
+            }
+            // The items arrived after the view opened (read once it opens):
+            // the opening's place is taken again, unless the person moved.
+            (Some(FullViewAt::Cards), Some(FullViewAt::Cards))
+                if first_listed && self.cursor_at_opening =>
+            {
+                self.cursor = self.opening_cursor(cx);
+            }
             (Some(FullViewAt::Cards), Some(FullViewAt::Page)) => {
                 // The feature showed its page by itself.
                 let in_cards = self.cards_focus(cx).contains_focused(window, cx);
@@ -357,6 +377,7 @@ impl FullViewFrame {
     /// Back to the cards, the shown item's card under the cursor and the
     /// keyboard on the grid.
     fn back_to_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_at_opening = false;
         self.switcher_open = false;
         self.services
             .chrome
@@ -392,6 +413,7 @@ impl FullViewFrame {
 
     /// Moves the grid's cursor on `key`.
     fn move_cursor(&mut self, key: GridKey, cx: &mut Context<Self>) {
+        self.cursor_at_opening = false;
         let cards = self.items.listing(cx).items.len() + 1;
         let width = self.width.get().unwrap_or(f32::NAN);
         self.cursor = grid_move(self.cursor, cards, columns(width), key);
@@ -400,6 +422,7 @@ impl FullViewFrame {
 
     /// Presses the card under the cursor.
     fn press_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_at_opening = false;
         let Some(at) = self.cursor.checked_sub(1) else {
             self.add(window, cx);
             return;

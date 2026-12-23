@@ -30,6 +30,7 @@ mod web {
     use helmsmith_desktop::pages::{CenterPages, PageListener, PageView, PAGES_UNAVAILABLE};
     use helmsmith_desktop::shell::{
         CloseActiveTab, NextItem, NextTab, PreviousItem, PreviousTab, Quit, ToggleAgentsPane,
+        ToggleLeftMenu,
     };
     use helmsmith_web_host::host::{CenterContent, WebHost};
 
@@ -57,6 +58,7 @@ mod web {
                         view.reserve_action::<NextTab>();
                         view.reserve_action::<PreviousTab>();
                         view.reserve_action::<ToggleAgentsPane>();
+                        view.reserve_action::<ToggleLeftMenu>();
                         // A feature's page (a flow's): ⌘S saves it, and ⌘] and ⌘[
                         // step to the next and previous item of its full view. Such a
                         // page holds no text editor of its own; one that did would

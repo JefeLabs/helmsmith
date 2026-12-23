@@ -12,6 +12,7 @@ use super::ui::agent;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Root;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle,
@@ -58,8 +59,11 @@ pub struct Stand {
     pub tried: usize,
     pub landing: bool,
     pub end: bool,
+    /// The add card opens a dialog, as New flow's sheet does.
+    pub add_opens_dialog: bool,
+    /// The page may not step now (a form being filled in).
+    pub no_steps: bool,
     pub changed: Vec<Changed>,
-    pub page_focus: Option<FocusHandle>,
     pub landing_view: Option<(gpui_kit::AnyView, FocusHandle)>,
 }
 
@@ -137,9 +141,19 @@ impl FullViewItems for Items {
         })
     }
 
-    fn add(&self, _: &mut Window, _: &mut App) -> OpenAnswer {
-        stand(|stand| stand.added += 1);
+    fn add(&self, window: &mut Window, cx: &mut App) -> OpenAnswer {
+        let dialog = stand(|stand| {
+            stand.added += 1;
+            stand.add_opens_dialog
+        });
+        if dialog {
+            window.open_dialog(cx, |dialog, _, _| dialog.title("New list"));
+        }
         OpenAnswer::NoPage
+    }
+
+    fn steps(&self, _: &App) -> bool {
+        !stand(|stand| stand.no_steps)
     }
 
     fn can_add(&self, _: &App) -> bool {
@@ -238,7 +252,6 @@ pub fn lists_view(registry: &mut Registry, _: &ShellServices) {
             });
             let landing_focus = landing.read(cx).focus.clone();
             stand(|stand| {
-                stand.page_focus = Some(focus.clone());
                 stand.landing_view = Some((landing.into(), landing_focus));
             });
             PAGES.with(|pages| *pages.borrow_mut() = Some(page.clone()));
@@ -271,6 +284,16 @@ pub fn with_lists() -> Features {
 
 /// A shell `size` wide and high with the stand-in holding `items` (read).
 pub fn open(cx: &mut TestAppContext, items: Vec<ItemCard>, size: (f32, f32)) -> TabsShell {
+    open_with(cx, items, size, ShellOptions::default())
+}
+
+/// [`open`], from `options`.
+pub fn open_with(
+    cx: &mut TestAppContext,
+    items: Vec<ItemCard>,
+    size: (f32, f32),
+    options: ShellOptions,
+) -> TabsShell {
     stand(|stand| {
         *stand = Stand {
             items,
@@ -281,7 +304,7 @@ pub fn open(cx: &mut TestAppContext, items: Vec<ItemCard>, size: (f32, f32)) -> 
     let mercury = agent("Mercury");
     let options = ShellOptions {
         features: Some(with_lists()),
-        ..ShellOptions::default()
+        ..options
     };
     let shell = open_tabs_shell_with(cx, options, size, &[&mercury], &[&mercury]);
     frame(cx, shell.window);
