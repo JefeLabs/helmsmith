@@ -33,17 +33,32 @@ pub const WORK_READS_AT_ONCE: usize = 4;
 /// timeout.
 pub const WORK_READ_WITHIN: Duration = Duration::from_secs(10);
 
-/// The work read out for each routine, which a second caller joins.
-pub(crate) type WorkReadsOut =
-    Mutex<HashMap<RoutineId, Shared<BoxFuture<'static, Option<RoutineWork>>>>>;
+/// A work read out, which every caller joins: its answer, `None` when it
+/// ended without one.
+type SharedRead = Shared<BoxFuture<'static, Option<Option<RoutineWork>>>>;
 
-fn lock(
-    m: &WorkReadsOut,
-) -> MutexGuard<'_, HashMap<RoutineId, Shared<BoxFuture<'static, Option<RoutineWork>>>>> {
+/// The work read out for each routine, by the number it was given, and the
+/// next number.
+#[derive(Default)]
+pub(crate) struct ReadsOut {
+    next: u64,
+    out: HashMap<RoutineId, (u64, SharedRead)>,
+}
+
+/// The work reads out, which a second caller joins.
+pub(crate) type WorkReadsOut = Mutex<ReadsOut>;
+
+fn lock(m: &WorkReadsOut) -> MutexGuard<'_, ReadsOut> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl RoutineService {
+    /// How many routines have a work read out.
+    #[cfg(test)]
+    pub(crate) fn work_reads_waiting(&self) -> usize {
+        lock(self.work_reads_out()).out.len()
+    }
+
     /// Which of routine `id`'s runs have work not yet pushed or merged.
     ///
     /// # Errors
@@ -59,26 +74,45 @@ impl RoutineService {
         if exists.is_none() {
             return Err(RoutineError::NotFound);
         }
-        let out = self.work_reads_out();
-        let read = {
-            let mut reads = lock(out);
-            reads
-                .entry(id)
-                .or_insert_with(|| self.clone().read_work(id).boxed().shared())
-                .clone()
-        };
-        let answer = read.clone().await;
-        {
-            let mut reads = lock(out);
-            if reads.get(&id).is_some_and(|held| held.ptr_eq(&read)) {
-                reads.remove(&id);
-            }
-        }
+        let read = self.joined_read(id);
+        let answer = read.await.flatten();
         answer.ok_or_else(|| {
             RoutineError::Store(StoreError::Corrupt(
                 "a routine's runs could not be read".into(),
             ))
         })
+    }
+
+    /// The read out for routine `id`, or a new one. A new read runs on its
+    /// own, on the runs' task scope when they are wired, so a caller that
+    /// goes leaves it running to its deadline (its git killed with it there);
+    /// it takes its own entry away as it ends, so no caller ever joins a read
+    /// that ended.
+    fn joined_read(&self, id: RoutineId) -> SharedRead {
+        let mut reads = lock(self.work_reads_out());
+        if let Some((_, read)) = reads.out.get(&id) {
+            return read.clone();
+        }
+        let number = reads.next;
+        reads.next += 1;
+        let service = self.clone();
+        let work = async move {
+            let answer = service.clone().read_work(id).await;
+            let mut reads = lock(service.work_reads_out());
+            if reads.out.get(&id).is_some_and(|(held, _)| *held == number) {
+                reads.out.remove(&id);
+            }
+            answer
+        };
+        let read: SharedRead = match self.run_parts() {
+            Some(parts) => {
+                let handle = parts.tasks.spawn(work);
+                async move { handle.await.ok() }.boxed().shared()
+            }
+            None => async move { Some(work.await) }.boxed().shared(),
+        };
+        reads.out.insert(id, (number, read.clone()));
+        read
     }
 
     /// The read itself; `None` when the runs cannot be read.

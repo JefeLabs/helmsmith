@@ -2736,6 +2736,52 @@ mod work {
         assert_eq!(work.waiting.len(), 1, "the other was read in time");
     }
 
+    /// Steps the paused clock past the work read's deadline, letting the
+    /// store's thread answer between steps.
+    async fn past_the_deadline() {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            tokio::task::yield_now().await;
+            tokio::time::advance(std::time::Duration::from_millis(500)).await;
+        }
+    }
+
+    /// The review's I1: a caller dropped mid-read leaves no stale shared read
+    /// behind; the read ends by its deadline on its own, and the next caller
+    /// gets a fresh one.
+    #[tokio::test]
+    async fn a_dropped_caller_leaves_no_stale_read() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (slow_run, slow) = started(&w, id, w.web, 1).await;
+        w.work.hold(slow);
+        let service = w.service.clone();
+        let caller = tokio::spawn(async move { service.work(id).await });
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(w.work.calls(), 1, "the read is out");
+        caller.abort();
+        let _ = caller.await;
+        past_the_deadline().await;
+        assert_eq!(w.service.work_reads_waiting(), 0, "the read ended and left");
+        let service = w.service.clone();
+        let again = tokio::spawn(async move { service.work(id).await });
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(w.work.calls(), 2, "a fresh read, not the stale one");
+        past_the_deadline().await;
+        let work = again
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            work.unread.iter().map(|r| r.run).collect::<Vec<_>>(),
+            [slow_run]
+        );
+    }
+
     #[tokio::test]
     async fn two_callers_share_one_read() {
         let w = world().await;
