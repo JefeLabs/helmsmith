@@ -37,7 +37,9 @@ use helmsmith_desktop_app::app::shell::{CHANGES_PANE, LEFT_PANE_ID};
 use helmsmith_desktop_app::app::shell_state::{ChromeState, ShellServices};
 use helmsmith_desktop_app::app::view_models::LeftPaneMode;
 use helmsmith_desktop_app::app::views::agents::{agent_row_id, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID};
-use helmsmith_desktop_app::app::views::banner::BANNER_ID;
+use helmsmith_desktop_app::app::views::banner::{
+    BANNER_ID, BANNER_NOT_NOW_ID, BANNER_RESTART_ID, BANNER_RETRY_ID,
+};
 use helmsmith_desktop_app::app::views::center::CENTER_PANEL_ID;
 use helmsmith_desktop_app::app::views::rail::{RailEntry, RAIL_ID};
 use helmsmith_desktop_app::app::workspaces::{RuntimeId, WorkspaceId, WORKSPACES_FILE};
@@ -483,6 +485,50 @@ fn the_connection_banner_is_drawn_over_it(cx: &mut TestAppContext) {
     assert!(
         banner.bottom() <= body.top() + gpui_kit::px(0.5),
         "{banner:?} over {body:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_banner_s_buttons_work_over_it(cx: &mut TestAppContext) {
+    let reads = Rc::new(Cell::new(0));
+    let asked = LinkFailure::RestartAsked {
+        running_agents: 2,
+        busy: Some(0),
+        order: helmsmith_client::BuildOrder::Older,
+    };
+    let (window, _) = open_shell_options(cx, failing(asked, &reads), (1200., 800.));
+    frame(cx, window);
+    click(cx, window, button(ONE));
+    assert!(drawn(cx, window, BANNER_RESTART_ID));
+    assert!(drawn(cx, window, BANNER_NOT_NOW_ID));
+    click(cx, window, BANNER_NOT_NOW_ID);
+    assert!(
+        !drawn(cx, window, BANNER_NOT_NOW_ID),
+        "Not now leaves Restart alone"
+    );
+    assert!(drawn(cx, window, BANNER_RESTART_ID));
+    click(cx, window, BANNER_RESTART_ID);
+    assert!(
+        drawn(cx, window, BANNER_NOT_NOW_ID),
+        "Restart asks again: the question is back with Not now"
+    );
+    assert!(drawn(cx, window, ONE_BODY), "the view stays open");
+
+    let failed = LinkFailure::Stopped {
+        message: "The daemon could not be stopped.".into(),
+        kind: LinkErrorKind::RestartFailed,
+    };
+    let retries = Rc::new(Cell::new(0));
+    let (window, _) = open_shell_options(cx, failing(failed, &retries), (1200., 800.));
+    frame(cx, window);
+    click(cx, window, button(ONE));
+    assert!(drawn(cx, window, BANNER_RETRY_ID));
+    let before = retries.get();
+    click(cx, window, BANNER_RETRY_ID);
+    assert_eq!(
+        retries.get(),
+        before + 1,
+        "Retry read the link's failure again"
     );
 }
 
