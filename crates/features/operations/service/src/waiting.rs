@@ -3,7 +3,9 @@
 //! unmuted, at most [`ALERT_WAIT_WITHIN`] after it was written. Every check of
 //! an opened alert runs again (its own row is not its record's run of the
 //! day); the slot refusing again leaves it waiting and stops the walk, since
-//! every younger call would be refused alike.
+//! every younger call would be refused alike. An operation changed while its
+//! call waited (its outcome or label) ends the call: it never starts with
+//! what it was written with.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_protocol::event::EventKind;
@@ -21,6 +23,7 @@ use crate::rows::operations::OperationRows;
 pub const ALERT_WAIT_WITHIN: TimeDelta = TimeDelta::hours(24);
 const ALERT_ENDED: &str = "the alert recovered or was muted before a slot was free";
 const NO_SLOT_IN_TIME: &str = "no slot was free within 24 hours of the alert";
+const OPERATION_CHANGED: &str = "the operation changed while it waited";
 
 /// What a try of one waiting call came to.
 enum Tried {
@@ -111,6 +114,12 @@ impl AutomaticRuns {
             }
             other => other?,
         };
+        // The call was written with the operation as it was then: one
+        // changed since never starts with the old one's words or outcome.
+        if op.outcome != call.outcome || op.label != call.label {
+            let refused = Refused::new("operation_changed", OPERATION_CHANGED);
+            return self.end_waiting(call, refused).await;
+        }
         let record = alert.record.as_ref().map(|r| RecordRef {
             plugin_id: r.plugin_id.clone(),
             resource: r.resource.clone(),

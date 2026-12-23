@@ -2020,3 +2020,26 @@ async fn a_call_that_waited_counts_from_when_it_started() {
         "its record's run of the day"
     );
 }
+
+#[tokio::test]
+async fn a_waiting_call_whose_operation_changed_ends() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    let operation = fx.calls_of(&monitor).await[0].operation_id.clone();
+    fx.operations()
+        .update(&operation, row_op("Triage again", "{row.title}"))
+        .await
+        .unwrap();
+    free_one(&fx).await;
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!(
+        (call[0].id, call[0].state, call[0].reason.as_deref()),
+        (
+            waiting,
+            CallState::NotRun,
+            Some("not run: the operation changed while it waited")
+        )
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+}
