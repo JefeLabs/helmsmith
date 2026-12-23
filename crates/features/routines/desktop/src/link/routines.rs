@@ -247,22 +247,24 @@ impl RoutineCommands for DaemonLink {
             .boxed_local()
     }
 
+    /// The week's JSON is read on the link's runtime: only the typed answer
+    /// crosses to the UI thread.
     fn schedule_span(
         &self,
         starts: Vec<DateTime<Utc>>,
     ) -> LocalBoxFuture<'static, Result<ScheduleSpan, LinkError>> {
-        // Until the client holds the week's route, the link answers that it
-        // is not connected; the calendar says it could not read.
-        let _ = starts;
-        async { Err(LinkError::NotConnected) }.boxed_local()
+        self.runner()
+            .run(move |c, _| async move { Ok(c.routine_schedule(&starts).await?) })
+            .boxed_local()
     }
 
+    /// As [`RoutineCommands::schedule_span`], for the month's days.
     fn schedule_days(
         &self,
         starts: Vec<DateTime<Utc>>,
     ) -> LocalBoxFuture<'static, Result<ScheduleDays, LinkError>> {
-        // As schedule_span, until the client holds the month's route.
-        let _ = starts;
-        async { Err(LinkError::NotConnected) }.boxed_local()
+        self.runner()
+            .run(move |c, _| async move { Ok(c.routine_schedule_days(&starts).await?) })
+            .boxed_local()
     }
 }
