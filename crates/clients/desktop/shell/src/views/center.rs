@@ -24,6 +24,16 @@ use crate::views::banner::banner;
 use crate::views::tab_strip::empty_strip;
 use crate::views::tabs_area::{toggle_agents, TabsArea};
 
+/// The connection banner of `vm`: what the center draws over its tabs,
+/// and the shell over a full view.
+pub fn connection_banner(
+    _services: &ShellServices,
+    vm: &crate::view_models::BannerVm,
+    cx: &App,
+) -> impl IntoElement {
+    banner(vm, cx)
+}
+
 /// Element id of the center panel's root.
 pub const CENTER_PANEL_ID: &str = "center-panel";
 /// Element id of the tabs' area's place under the banner. With no tab open it holds the
@@ -283,7 +293,7 @@ impl Render for CenterPanel {
             // The banner is the center's only other child: once connected, the tabs' area has
             // all of the center.
             .on_prepaint(move |bounds, _, _| room.set(Some(bounds.size)))
-            .when_some(banner_vm, |this, vm| this.child(banner(&vm, cx)))
+            .children(banner_vm.map(|vm| connection_banner(&self.services, &vm, cx)))
             .map(|this| match area {
                 Some(area) => this.child(
                     div()

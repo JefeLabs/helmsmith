@@ -587,8 +587,8 @@ impl AgentsPane {
     }
 
     /// A click on an item, or Enter on the focused item, opens the agent's
-    /// tab (or makes it the active one); Space on the focused item only
-    /// selects.
+    /// tab (or makes it the active one), leaving a full view open over the
+    /// center; Space on the focused item only selects.
     fn on_item_click(&mut self, id: AgentId, event: &ClickEvent, cx: &mut Context<Self>) {
         let opens = match event {
             ClickEvent::Keyboard(KeyboardClickEvent { button, .. }) => {
@@ -598,6 +598,11 @@ impl AgentsPane {
         };
         if opens {
             tracing::debug!(agent = %id, keyboard = event.is_keyboard(), "open agent tab");
+            // The person's act leaves a full view open over the center;
+            // an `OpenTab` sent by itself never does.
+            self.services
+                .chrome
+                .update(cx, |chrome, cx| chrome.leave_full_view(cx));
             self.dispatch(Action::OpenTab(id), cx);
         } else {
             self.dispatch(Action::SelectAgent(id), cx);

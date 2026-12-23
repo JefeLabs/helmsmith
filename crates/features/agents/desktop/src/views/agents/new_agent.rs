@@ -207,6 +207,11 @@ impl AgentsPane {
             return;
         };
         tracing::debug!(%repo, ?program, making_copies, "creating an agent");
+        // The person asked for an agent: a full view open over the center
+        // leaves, and the agent's tab opens when it arrives.
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.leave_full_view(cx));
         // Read only while the create runs: a finished or given-up one needs no reset.
         self.making_copies = making_copies;
         self.create_slot.spawn_in(

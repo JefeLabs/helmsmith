@@ -1059,6 +1059,7 @@ pub struct ChromeState {
     connection: WeakEntity<ConnectionState>,
     right_reads: Option<Rc<dyn RightDockReads>>,
     compat: Option<WeakEntity<ShellState>>,
+    full_view: Option<&'static str>,
 }
 
 /// The record selection of the feature whose records the right dock shows,
@@ -1109,6 +1110,32 @@ impl ChromeState {
             connection: WeakEntity::new_invalid(),
             right_reads: None,
             compat: None,
+            full_view: None,
+        }
+    }
+
+    /// The full view open over the center, by its id: none while the center
+    /// is shown.
+    pub fn full_view(&self) -> Option<&'static str> {
+        self.full_view
+    }
+
+    /// Opens the full view `id` over the center, in place of one open.
+    pub fn show_full_view(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self.full_view == Some(id) {
+            return;
+        }
+        tracing::debug!(view = id, "full view shown");
+        self.full_view = Some(id);
+        cx.notify();
+    }
+
+    /// Leaves the full view: the center, the rail, the right dock and the
+    /// bottom pane are drawn again as they were. Nothing with none open.
+    pub fn leave_full_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.full_view.take() {
+            tracing::debug!(view = id, "full view left");
+            cx.notify();
         }
     }
 
