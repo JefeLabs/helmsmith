@@ -254,7 +254,7 @@ impl AutomaticGate {
     ///
     /// The store's.
     pub async fn alert_waiting(&self) -> Result<bool, StoreError> {
-        Ok(false)
+        self.svc.store.any_call_waiting().await
     }
 
     /// Operations' automatic calls of the 24 hours before `now`, plus the other feature's
@@ -454,6 +454,43 @@ pub(crate) mod tests {
         );
         other.started.store(1, Ordering::SeqCst);
         assert_eq!(code(gate.day_refusal(Utc::now()).await), None);
+    }
+
+    #[tokio::test]
+    async fn a_routine_never_takes_the_last_slot_while_an_alert_waits() {
+        let (_tmp, gate, other) = gate().await;
+        calls(&gate, 1, CallState::Waiting).await;
+        calls(&gate, 1, CallState::Starting).await;
+        other.in_slot.store(1, Ordering::SeqCst);
+        let refused = gate
+            .slot_refusal(Utc::now(), SlotUser::Routine)
+            .await
+            .unwrap_or_else(|e| panic!("the gate did not read: {e}"))
+            .unwrap_or_else(|| panic!("the last slot is the alert's"));
+        assert_eq!(
+            (refused.code, refused.sentence.as_str(), refused.daemon_wide),
+            (
+                "alert_waits",
+                "an alert's operation waits for the next free slot of the 3 automatic runs at \
+                 once",
+                true
+            )
+        );
+        assert_eq!(
+            code(gate.slot_refusal(Utc::now(), SlotUser::Alert).await),
+            None,
+            "an alert may take it"
+        );
+    }
+
+    #[tokio::test]
+    async fn routines_may_fill_all_three_when_no_alert_waits() {
+        let (_tmp, gate, other) = gate().await;
+        other.in_slot.store(2, Ordering::SeqCst);
+        assert_eq!(
+            code(gate.slot_refusal(Utc::now(), SlotUser::Routine).await),
+            None
+        );
     }
 
     #[tokio::test]

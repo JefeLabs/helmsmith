@@ -76,6 +76,13 @@ fn an_automatic_run_says_what_it_did() {
 }
 
 #[test]
+fn a_waiting_call_has_no_notice() {
+    let mut waiting = call(6, CallState::Waiting, automatic(6));
+    waiting.reason = Some("waits for a free slot: a made-up slot".into());
+    assert_eq!(automatic_notice(&waiting), None);
+}
+
+#[test]
 fn a_reason_is_one_clean_line() {
     let mut c = call(1, CallState::NotRun, automatic(1));
     c.reason = Some("not run:\nfirst\u{202e} second".into());

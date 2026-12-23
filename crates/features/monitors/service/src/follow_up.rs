@@ -13,4 +13,9 @@ pub trait AlertFollowUps: Send + Sync {
     /// evaluation lock: it decides whether the operation may run, records
     /// why not, and returns. It never calls the monitor service.
     async fn opened(&self, monitor: &Monitor, alert: &Alert, now: DateTime<Utc>);
+
+    /// Each minute, under the evaluation lock: the enabled monitors' open
+    /// alerts, as presented (muted or not), so a follow-up can try again what
+    /// waits on one of them. It never calls the monitor service.
+    async fn minute(&self, _open: &[(Monitor, Alert)], _now: DateTime<Utc>) {}
 }

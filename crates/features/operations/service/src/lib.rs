@@ -33,6 +33,7 @@ use helmsmith_intents_service::IntentError;
 use helmsmith_kernel::store::StoreError;
 use helmsmith_monitors_service::MonitorError;
 
+pub use automatic::waiting::ALERT_WAIT_WITHIN;
 pub use automatic::AutomaticRuns;
 pub use compose::{compose, record_text, Composed, RecordsFile, RecordsPlace};
 pub use files::{remove_call_dir, sweep_call_dirs, write_records, Swept};

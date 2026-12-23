@@ -23,6 +23,9 @@ use helmsmith_protocol::prompt_operation::{
     AUTOMATIC_AT_ONCE, MAX_CALL_RECORDS_SHOWN,
 };
 
+#[path = "waiting.rs"]
+pub(crate) mod waiting;
+
 use super::compose::handed_refs;
 use super::gate::{AutomaticGate, GateRefusal, SlotUser, REPO_DISK};
 use super::records::{gather_for_alert, Gather};
@@ -94,6 +97,12 @@ impl Refused {
         )
     }
 
+    /// The slot's refusal of a `chat` run: the call waits for a free slot
+    /// rather than ending `not_run`.
+    fn waits(&self) -> bool {
+        matches!(self.code, "automatic_at_once" | "queue_limit")
+    }
+
     /// The shared gate's refusal, by its own code and sentence.
     fn gate(refused: GateRefusal) -> Refused {
         Refused::new(refused.code, refused.sentence)
@@ -162,13 +171,18 @@ impl AlertFollowUps for AutomaticRuns {
                 other => other?,
             };
             let refused = match self
-                .refusal_before_claim(monitor, &op, record.as_ref(), now)
+                .refusal_before_claim(monitor, &op, record.as_ref(), now, None)
                 .await?
             {
                 Some(refused) => Some(refused),
                 None => self.cap_refusal(monitor, &on_alert, now).await?,
             };
             match refused {
+                // Refused by the slot alone: it waits, tried again each minute.
+                Some(refused) if op.outcome == OperationOutcome::Chat && refused.waits() => {
+                    self.waiting(monitor, alert, Called::of(&op), record, refused, now)
+                        .await
+                }
                 Some(refused) => {
                     self.not_run(monitor, alert, Called::of(&op), record, refused, now)
                         .await
@@ -185,6 +199,10 @@ impl AlertFollowUps for AutomaticRuns {
                 "a monitor's operation could not be recorded"
             );
         }
+    }
+
+    async fn minute(&self, open: &[(Monitor, Alert)], now: DateTime<Utc>) {
+        self.retry_waiting(open, now).await;
     }
 }
 
@@ -208,12 +226,16 @@ impl AutomaticRuns {
     /// operation's fit, automatic intents, the record's run of the day, the
     /// place, for an intent whether its program polishes, the program's
     /// hold, the limits, then the slot.
+    ///
+    /// `except` is a waiting call tried again: its own row is not the
+    /// record's run of the day.
     async fn refusal_before_claim(
         &self,
         monitor: &Monitor,
         op: &PromptOperation,
         record: Option<&RecordRef>,
         now: DateTime<Utc>,
+        except: Option<OperationCallId>,
     ) -> Result<Option<Refused>, OperationError> {
         let day_ago = now - TimeDelta::hours(24);
         let watched = self.svc.plugins.monitor_inputs().0;
@@ -230,7 +252,7 @@ impl AutomaticRuns {
             if self
                 .svc
                 .store
-                .automatic_run_on_record(&op.id, record, day_ago)
+                .automatic_run_on_record(&op.id, record, day_ago, except)
                 .await?
             {
                 return Ok(Some(Refused::new("record_ran_today", RAN_TODAY)));
@@ -396,7 +418,44 @@ impl AutomaticRuns {
         }
         let id = call.id;
         self.svc.bus.publish(EventKind::OperationCallUpdated(call));
-        logged_not_run(monitor, alert, id, refused.code);
+        logged_not_run(&monitor.id, alert.id, id, refused.code);
+        Ok(())
+    }
+
+    /// Writes the alert's automatic call `waiting` for a free slot, with
+    /// `refused`'s sentence after "waits for a free slot: ", then publishes
+    /// and logs it. It counts in no cap, day or slot while it waits, and only
+    /// the monitors' minute ends it. An automatic call of the alert stored
+    /// already is left as it is.
+    async fn waiting(
+        &self,
+        monitor: &Monitor,
+        alert: &Alert,
+        called: Called,
+        record: Option<RecordRef>,
+        refused: Refused,
+        now: DateTime<Utc>,
+    ) -> Result<(), OperationError> {
+        let mut call = automatic_call(monitor, alert, called, record, now);
+        call.state = CallState::Waiting;
+        call.reason = Some(format!("waits for a free slot: {}", refused.sentence));
+        if !self
+            .svc
+            .store
+            .insert_call(&call, &call.records, true)
+            .await?
+        {
+            return Ok(());
+        }
+        let id = call.id;
+        self.svc.bus.publish(EventKind::OperationCallUpdated(call));
+        tracing::info!(
+            monitor = %monitor.id,
+            alert = %alert.id,
+            call = %id,
+            reason = refused.code,
+            "a monitor's operation waits for a free slot"
+        );
         Ok(())
     }
 
@@ -432,18 +491,24 @@ impl AutomaticRuns {
             call = %call.id,
             "a monitor's operation started"
         );
-        let (monitor_id, alert_id, id) = (monitor.id.clone(), alert.id, call.id);
         let claimed = Claimed {
             monitor: monitor.clone(),
             alert: alert.clone(),
             op,
             now,
         };
-        let run = self.clone().run(claimed, call);
         drop(starts);
+        self.go_on(claimed, call);
+        Ok(())
+    }
+
+    /// The claimed `call`'s run goes on in the daemon's task scope, off the
+    /// evaluation lock, supervised.
+    fn go_on(&self, claimed: Claimed, call: OperationCall) {
+        let (monitor_id, alert_id, id) = (claimed.monitor.id.clone(), claimed.alert.id, call.id);
+        let run = self.clone().run(claimed, call);
         self.tasks
             .spawn(self.clone().supervise(monitor_id, alert_id, id, run));
-        Ok(())
     }
 
     /// Runs the claimed call `call`'s `run` in the daemon's task scope and
@@ -633,7 +698,7 @@ impl AutomaticRuns {
         self.svc.store.update_call(&call).await?;
         let id = call.id;
         self.svc.bus.publish(EventKind::OperationCallUpdated(call));
-        logged_not_run(&claimed.monitor, &claimed.alert, id, refused.code);
+        logged_not_run(&claimed.monitor.id, claimed.alert.id, id, refused.code);
         Ok(())
     }
 }
@@ -680,10 +745,10 @@ fn automatic_call(
 }
 
 /// Logs that the alert's call `call` was not run, by `code`.
-fn logged_not_run(monitor: &Monitor, alert: &Alert, call: OperationCallId, code: &'static str) {
+fn logged_not_run(monitor: &str, alert: AlertId, call: OperationCallId, code: &'static str) {
     tracing::info!(
-        monitor = %monitor.id,
-        alert = %alert.id,
+        monitor = %monitor,
+        alert = %alert,
         call = %call,
         reason = code,
         "a monitor's operation was not run"

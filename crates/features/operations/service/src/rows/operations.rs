@@ -1,5 +1,7 @@
 //! A person's prompt-based operations, the operation a monitor runs when it
-//! alerts, and each call of an operation (migration `0023`).
+//! alerts, and each call of an operation (migration `0023`). A call's state is
+//! `starting`, `started`, `not_run`, `failed`, or `waiting`: an alert's
+//! automatic call refused by the slot, tried again while its alert is open.
 //!
 //! A person's operation is kept whole as JSON beside its id and times, as a
 //! person's monitor is. A row that cannot be read (edited by hand, or written
@@ -17,8 +19,8 @@ use chrono::{DateTime, Utc};
 use helmsmith_protocol::ids::{AgentId, IntentId, OperationCallId, RepoId};
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_protocol::prompt_operation::{
-    CallStarter, NewPromptOperation, OnAlert, OperationCall, OperationCallsQuery, OperationOutcome,
-    MAX_CALL_RECORDS_KEPT, MAX_CALL_RECORDS_SHOWN,
+    CallStarter, CallState, NewPromptOperation, OnAlert, OperationCall, OperationCallsQuery,
+    OperationOutcome, MAX_CALL_RECORDS_KEPT, MAX_CALL_RECORDS_SHOWN,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -451,9 +453,9 @@ pub trait OperationRows {
     /// [`StoreError::Sqlx`] on a database failure.
     async fn calls(&self, q: &OperationCallsQuery) -> Result<Vec<OperationCall>, StoreError>;
 
-    /// Automatic calls made at or after `since` that are not `not_run`: of
-    /// `monitor_id`, or of every monitor for `None`. Calls still `starting`
-    /// and calls that `failed` count.
+    /// Automatic calls made at or after `since` that are neither `not_run`
+    /// nor `waiting`: of `monitor_id`, or of every monitor for `None`. Calls
+    /// still `starting` and calls that `failed` count.
     ///
     /// # Errors
     ///
@@ -465,8 +467,8 @@ pub trait OperationRows {
     ) -> Result<u32, StoreError>;
 
     /// Whether an automatic call of `operation_id` made at or after `since`,
-    /// not `not_run`, handed over `record` (through
-    /// `operation_call_records_item`).
+    /// not `not_run` (a `waiting` one counts), handed over `record` (through
+    /// `operation_call_records_item`), leaving out the call `except`.
     ///
     /// # Errors
     ///
@@ -476,7 +478,31 @@ pub trait OperationRows {
         operation_id: &str,
         record: &RecordRef,
         since: DateTime<Utc>,
+        except: Option<OperationCallId>,
     ) -> Result<bool, StoreError>;
+
+    /// The automatic calls `waiting` for a slot, oldest first, with their
+    /// records. A row that cannot be read is left out and warned about.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn waiting_calls(&self) -> Result<Vec<OperationCall>, StoreError>;
+
+    /// Whether any automatic call is `waiting` for a slot.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn any_call_waiting(&self) -> Result<bool, StoreError>;
+
+    /// Writes `call` (its state, reason and times, as [`Self::update_call`])
+    /// only while the stored row is still `waiting`; true when it was written.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    async fn update_waiting_call(&self, call: &OperationCall) -> Result<bool, StoreError>;
 
     /// What automatic calls hold now: those still `starting`, by outcome; the
     /// open agents of the `started` `chat` ones; the intents of the `started`
@@ -902,7 +928,8 @@ impl OperationRows for Store {
         since: DateTime<Utc>,
     ) -> Result<u32, StoreError> {
         let n: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM operation_calls WHERE automatic = 1 AND state <> 'not_run' \
+            "SELECT COUNT(*) FROM operation_calls WHERE automatic = 1 \
+             AND state NOT IN ('not_run', 'waiting') \
              AND created_at >= ?1 AND (?2 IS NULL OR monitor_id = ?2)",
         )
         .bind(ts(since))
@@ -917,22 +944,76 @@ impl OperationRows for Store {
         operation_id: &str,
         record: &RecordRef,
         since: DateTime<Utc>,
+        except: Option<OperationCallId>,
     ) -> Result<bool, StoreError> {
         let found: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM operation_call_records r \
              JOIN operation_calls c ON c.id = r.call_id \
              WHERE r.plugin_id = ? AND r.resource = ? AND r.item_id = ? \
              AND c.automatic = 1 AND c.operation_id = ? AND c.state <> 'not_run' \
-             AND c.created_at >= ?)",
+             AND c.created_at >= ? AND (? IS NULL OR c.id <> ?))",
         )
         .bind(&record.plugin_id)
         .bind(&record.resource)
         .bind(&record.id)
         .bind(operation_id)
         .bind(ts(since))
+        .bind(except.map(|id| id.to_string()))
+        .bind(except.map(|id| id.to_string()))
         .fetch_one(self.reader())
         .await?;
         Ok(found)
+    }
+
+    async fn waiting_calls(&self) -> Result<Vec<OperationCall>, StoreError> {
+        let rows = sqlx::query(select_call!(
+            "WHERE automatic = 1 AND state = 'waiting' ORDER BY created_at, rowid"
+        ))
+        .fetch_all(self.reader())
+        .await?;
+        let mut calls = Vec::with_capacity(rows.len());
+        for row in &rows {
+            match call_of(row) {
+                Some(mut call) => {
+                    call.records = shown_records(self, call.id).await?;
+                    calls.push(call);
+                }
+                None => {
+                    warn_unreadable_call(self, &row.try_get::<String, _>("id").unwrap_or_default());
+                }
+            }
+        }
+        Ok(calls)
+    }
+
+    async fn any_call_waiting(&self) -> Result<bool, StoreError> {
+        let found: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM operation_calls \
+             WHERE automatic = 1 AND state = 'waiting')",
+        )
+        .fetch_one(self.reader())
+        .await?;
+        Ok(found)
+    }
+
+    async fn update_waiting_call(&self, call: &OperationCall) -> Result<bool, StoreError> {
+        let done = sqlx::query(
+            "UPDATE operation_calls SET state = ?, agent_id = ?, intent_id = ?, \
+             record_count = ?, left_out = ?, reason = ?, updated_at = ? \
+             WHERE id = ? AND state = ?",
+        )
+        .bind(enum_to_str(&call.state)?)
+        .bind(call.agent_id.map(|id| id.to_string()))
+        .bind(call.intent_id.map(|id| id.to_string()))
+        .bind(stored_count(call.record_count))
+        .bind(stored_count(call.left_out))
+        .bind(call.reason.as_deref())
+        .bind(ts(call.updated_at))
+        .bind(call.id.to_string())
+        .bind(enum_to_str(&CallState::Waiting)?)
+        .execute(self.writer())
+        .await?;
+        Ok(done.rows_affected() == 1)
     }
 
     async fn automatic_in_flight(

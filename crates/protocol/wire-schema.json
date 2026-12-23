@@ -5153,6 +5153,11 @@
           "const": "failed",
           "description": "It was refused after it began, with its reason.",
           "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "An alert's automatic call refused by the slot, tried again while its\nalert is open.",
+          "type": "string"
         }
       ],
       "title": "CallState"
@@ -11935,6 +11940,11 @@
               "const": "failed",
               "description": "It was refused after it began, with its reason.",
               "type": "string"
+            },
+            {
+              "const": "waiting",
+              "description": "An alert's automatic call refused by the slot, tried again while its\nalert is open.",
+              "type": "string"
             }
           ]
         },
@@ -18028,6 +18038,11 @@
             {
               "const": "failed",
               "description": "It was refused after it began, with its reason.",
+              "type": "string"
+            },
+            {
+              "const": "waiting",
+              "description": "An alert's automatic call refused by the slot, tried again while its\nalert is open.",
               "type": "string"
             }
           ]
@@ -32382,6 +32397,11 @@
             {
               "const": "failed",
               "description": "It was refused after it began, with its reason.",
+              "type": "string"
+            },
+            {
+              "const": "waiting",
+              "description": "An alert's automatic call refused by the slot, tried again while its\nalert is open.",
               "type": "string"
             }
           ]
