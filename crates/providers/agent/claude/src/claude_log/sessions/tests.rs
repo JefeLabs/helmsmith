@@ -10,6 +10,7 @@ use super::read_cli_log;
 
 const PROMPT_REPLY: &str = include_str!("../../../tests/fixtures/cli/prompt-reply.jsonl");
 const CLEARED: &str = include_str!("../../../tests/fixtures/cli/cleared.jsonl");
+const HANG_UP: &str = include_str!("../../../tests/fixtures/cli/hang-up.jsonl");
 
 const S1: &str = "0b6c0000-0000-4000-8000-000000000001";
 const S2: &str = "0b6c0000-0000-4000-8000-000000000002";
@@ -231,4 +232,30 @@ fn a_sub_agent_s_log_counts_its_usage_and_is_never_read_as_rows() {
     assert_eq!(ids(&log), ["u-01", "a-01"]);
     assert_eq!(log.usage.input_tokens, 40, "the sub-agent's usage counts");
     assert_eq!(log.ended_on, S1);
+}
+
+fn cuts(log: &CliLog) -> usize {
+    log.entries
+        .iter()
+        .filter(|e| matches!(e.kind, CliEntryKind::Cut))
+        .count()
+}
+
+#[test]
+fn a_prompt_left_by_a_clear_is_no_cut() {
+    // The last prompt of the first session has no reply, and CLI went on after the clear.
+    let config = Config::with(&[(S1, HANG_UP, 10), (S2, CLEARED, 20)]);
+    let log = config.read();
+    assert_eq!(cuts(&log), 0, "{:?}", log.entries);
+    assert_eq!(log.ended_on, S2);
+}
+
+#[test]
+fn a_cut_is_told_in_the_session_cli_ended_on() {
+    let alone = Config::with(&[(S1, HANG_UP, 10)]).read();
+    assert_eq!(cuts(&alone), 1);
+    // A clear, then an in-CLI resume back, where the reply was cut.
+    let back = Config::with(&[(S1, HANG_UP, 30), (S2, CLEARED, 20)]).read();
+    assert_eq!(back.ended_on, S1);
+    assert_eq!(cuts(&back), 1);
 }

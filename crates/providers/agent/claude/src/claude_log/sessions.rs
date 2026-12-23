@@ -44,7 +44,7 @@ const UNREAD: &str = "the session's log could not be read";
 /// - **Usage** is every session's, and its sub-agents' from their own logs beside it, whose
 ///   lines are never entries.
 /// - **`ended_on`** is the session whose log was written last: the one CLI ended on, even
-///   after an in-CLI `/resume` back to an earlier one.
+///   after an in-CLI `/resume` back to an earlier one. Only its log tells a cut reply.
 /// - Each entry's session is the log's own, by its file's name.
 ///
 /// # Errors
@@ -217,6 +217,12 @@ fn read_logs(req: &CliLogRequest, logs: &[SessionLog]) -> Result<CliLog, Harness
         .as_ref()
         .and_then(|after| logs.iter().position(|log| log.session == after.session));
     let start = resumed.unwrap_or(0);
+    let ended_on = logs
+        .iter()
+        .enumerate()
+        .max_by_key(|(at, log)| (log.written, *at))
+        .map(|(_, log)| log.session.clone())
+        .unwrap_or_default();
     let mut read = CliLog::default();
     for (at, log) in logs.iter().enumerate() {
         let text = fs::read_to_string(&log.path).map_err(|e| {
@@ -242,18 +248,19 @@ fn read_logs(req: &CliLogRequest, logs: &[SessionLog]) -> Result<CliLog, Harness
                 kind: CliEntryKind::Cleared,
             });
         }
-        read.entries
-            .extend(one.entries.into_iter().map(|entry| CliEntry {
-                session: log.session.clone(),
-                ..entry
-            }));
+        // A prompt left unanswered in a session CLI went on from is no cut reply.
+        let ended_here = log.session == ended_on;
+        read.entries.extend(
+            one.entries
+                .into_iter()
+                .filter(|entry| ended_here || !matches!(entry.kind, CliEntryKind::Cut))
+                .map(|entry| CliEntry {
+                    session: log.session.clone(),
+                    ..entry
+                }),
+        );
     }
-    read.ended_on = logs
-        .iter()
-        .enumerate()
-        .max_by_key(|(at, log)| (log.written, *at))
-        .map(|(_, log)| log.session.clone())
-        .unwrap_or_default();
+    read.ended_on = ended_on;
     Ok(read)
 }
 
