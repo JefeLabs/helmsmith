@@ -715,6 +715,9 @@ fn an_answer_with_room_is_not_cut() {
     assert_eq!(case.days().cut, None);
 }
 
+/// A label's character at its most bytes: a label is counted in characters.
+const LONGEST_LABEL: &str = "\u{1F600}";
+
 /// The longest label and reason a run can carry, and every id it can hold.
 fn longest_run(routine: RoutineId, at: DateTime<Utc>) -> RoutineRun {
     let reason = RunReason::ALL
@@ -723,7 +726,7 @@ fn longest_run(routine: RoutineId, at: DateTime<Utc>) -> RoutineRun {
         .max_by_key(|s| s.len())
         .unwrap_or_default();
     RoutineRun {
-        label: "L".repeat(LABEL_MAX),
+        label: LONGEST_LABEL.repeat(LABEL_MAX),
         flow_type: FlowTypeName::Fleet,
         reason_code: Some(RunReason::LastRunNotResolved),
         reason: Some(reason.to_owned()),
@@ -744,7 +747,7 @@ fn a_week_at_both_caps_is_under_its_size() {
     case.routines = (0..15)
         .map(|k| {
             let mut r = routine("UTC", &[&format!("{k}-59/15 * * * *")]);
-            r.label = "L".repeat(LABEL_MAX);
+            r.label = LONGEST_LABEL.repeat(LABEL_MAX);
             r
         })
         .collect();
