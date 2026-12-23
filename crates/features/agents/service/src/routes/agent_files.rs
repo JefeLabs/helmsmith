@@ -17,14 +17,14 @@ use std::sync::Arc;
 
 use super::agents::AgentRoutes;
 use crate::agent_files::{
-    changes_of, diff_sides, invalid_path, list_folder_of, open_text, text_of, CopyToRead,
-    FilesRefusal, OpenedFile,
+    changes_of, copies_to_read, diff_sides, invalid_path, list_folder_of, open_text, text_of,
+    CopyToRead, FilesRefusal, OpenedFile,
 };
 use crate::ServiceError;
 use helmsmith_kernel::git;
 use helmsmith_kernel::http::{agent_id, once, query_pairs, ApiError, ApiPath};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use helmsmith_protocol::ids::RepoId;
 
@@ -293,39 +293,6 @@ async fn repositories_of(
     Ok(folders)
 }
 
-/// The copies of `rows`, the live copies of a unit whose agent's folder is `agent_folder`, to
-/// read: in their order, each opened from that folder by its name, against its own base, and
-/// with no row that has no folder of its own here. With `repositories` (the folder each
-/// repository is registered at), each is `Guarded` with its row's record; else `Trusted`.
-fn copies_to_read(
-    agent_folder: &Path,
-    rows: Vec<CopyRow>,
-    repositories: Option<&HashMap<RepoId, PathBuf>>,
-) -> Vec<CopyToRead> {
-    rows.into_iter()
-        .filter_map(|row| {
-            let folder = row.path?;
-            let content = match repositories {
-                Some(repositories) => ContentGit::Guarded(CopyRecord {
-                    repository: repositories.get(&row.repo_id).cloned(),
-                    entry: row.git_entry,
-                    work_tree: folder.clone(),
-                }),
-                None => ContentGit::Trusted,
-            };
-            Some(CopyToRead {
-                folder,
-                within: Some(agent_folder.to_path_buf()),
-                name: row.name,
-                repo_id: row.repo_id,
-                base: Some(row.base),
-                git: true,
-                content,
-            })
-        })
-        .collect()
-}
-
 /// The one copy of `agent`, which has no working copies: its folder, named as its
 /// `working_copies` names it, counted against its intent's base branch, else the
 /// repository's default branch; with no base and no git for a repository added without
@@ -405,6 +372,8 @@ fn folder_path(uri: &Uri) -> Result<String, ApiError> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use chrono::Utc;
     use helmsmith_protocol::ids::{WorkSessionId, WorkingCopyId};
 

@@ -21,15 +21,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_agents_service::CopiesChanged;
 use helmsmith_kernel::store::StoreError;
 use helmsmith_protocol::agent::{Agent, AgentState, Isolation};
+use helmsmith_protocol::artifacts::ArtifactUse;
 use helmsmith_protocol::artifacts::{
     check_manifest, clean_title, is_file_name, Artifact, ArtifactKind, ArtifactSource,
     CheckedManifest, FileRefusal, GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
-use helmsmith_protocol::skill_packs::RoleName;
+use helmsmith_protocol::skill_packs::{RoleName, WorkRole};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -141,6 +143,8 @@ struct Walking {
     owner: Owner,
     /// The agent's role, which each artifact's `made_by` names.
     role: Option<RoleName>,
+    /// The mark every artifact of this filing gets.
+    use_: ArtifactUse,
     folder: Arc<OwnedFd>,
     /// The bytes staged so far, against the filing's budget.
     spent: u64,
@@ -515,10 +519,26 @@ impl ArtifactsService {
         let Some(folder) = scan.folder else {
             return Vec::new();
         };
+        // A reviewer's or a checker's findings are used only when its copies
+        // changed nothing: asked once, before the candidates.
+        let reviews = matches!(
+            agent.role.as_ref().and_then(RoleName::work_role),
+            Some(WorkRole::Reviewer | WorkRole::Checker)
+        );
+        let use_ = if reviews {
+            match self.inner.changes.copies_changed(id).await {
+                CopiesChanged::Unchanged => ArtifactUse::Used,
+                CopiesChanged::Changed => ArtifactUse::ChangedFiles,
+                CopiesChanged::Unread => ArtifactUse::ChangesUnread,
+            }
+        } else {
+            ArtifactUse::Used
+        };
         let mut walk = Walking {
             id,
             owner,
             role: agent.role.clone(),
+            use_,
             folder: Arc::new(folder),
             spent: 0,
             folders: 0,
@@ -569,7 +589,10 @@ impl ArtifactsService {
         walk.folders += usize::from(is_folder);
         self.after_survey(&survey.key.stored());
         let remembered = (walk.owner, survey.key.stored());
-        if self.fingerprint_of(&remembered) == Some(survey.fingerprint) {
+        // The mark is part of what was filed: the same file marked otherwise
+        // is filed again.
+        let fingerprint = marked_fingerprint(survey.fingerprint, walk.use_);
+        if self.fingerprint_of(&remembered) == Some(fingerprint) {
             return true;
         }
         let budget = self.inner.limits.artifact_bytes;
@@ -580,7 +603,7 @@ impl ArtifactsService {
                 walk.id,
                 &Note::NotFiled("it is larger than an artifact may be"),
             );
-            self.remember(remembered, survey.fingerprint);
+            self.remember(remembered, fingerprint);
             return true;
         }
         if walk.spent.saturating_add(survey.bytes) > budget {
@@ -617,7 +640,7 @@ impl ArtifactsService {
             Err(NotStaged { why, for_content }) => {
                 log_note(walk.id, &Note::NotFiled(why));
                 if for_content {
-                    self.remember(remembered, survey.fingerprint);
+                    self.remember(remembered, fingerprint);
                 }
                 return true;
             }
@@ -627,14 +650,14 @@ impl ArtifactsService {
             role: walk.role.clone(),
         };
         match self
-            .commit_prepared(walk.id, walk.owner, made_by, prepared)
+            .commit_prepared(walk.id, walk.owner, (made_by, walk.use_), prepared)
             .await
         {
             Filed::Added(artifact) => {
-                self.remember(remembered, survey.fingerprint);
+                self.remember(remembered, fingerprint);
                 walk.added.push(*artifact);
             }
-            Filed::Unchanged | Filed::Refused => self.remember(remembered, survey.fingerprint),
+            Filed::Unchanged | Filed::Refused => self.remember(remembered, fingerprint),
             Filed::Failed => {}
         }
         true
@@ -733,7 +756,7 @@ impl ArtifactsService {
         &self,
         id: AgentId,
         owner: Owner,
-        made_by: MadeBy,
+        (made_by, use_): (MadeBy, ArtifactUse),
         prepared: Prepared,
     ) -> Filed {
         let header = ArtifactHeader::new(
@@ -747,7 +770,7 @@ impl ArtifactsService {
             Some(prepared.key),
         );
         let committed = match header {
-            Ok(header) => self.commit(prepared.staging, header).await,
+            Ok(header) => self.commit(prepared.staging, header.marked(use_)).await,
             Err(e) => Err(e),
         };
         match committed {
@@ -897,3 +920,15 @@ impl ArtifactsService {
 
 #[cfg(test)]
 mod tests;
+
+/// A survey's fingerprint with the filing's mark: unchanged for a filing
+/// whose findings may be used.
+fn marked_fingerprint(fingerprint: [u8; 32], use_: ArtifactUse) -> [u8; 32] {
+    if use_.is_used() {
+        return fingerprint;
+    }
+    let mut digest = Sha256::new();
+    digest.update(fingerprint);
+    digest.update(use_.word().as_bytes());
+    digest.finalize().into()
+}

@@ -127,9 +127,23 @@ async fn open(
         tasks: tasks.clone(),
         intents: groups,
         limits,
+        changes: Arc::new(NoReviewer),
     })
     .await
     .unwrap_or_else(|e| panic!("the artifacts: {e}"))
+}
+
+/// These tests file no reviewer's findings: never asked.
+struct NoReviewer;
+
+#[async_trait::async_trait]
+impl helmsmith_runtime::artifacts::ReviewChanges for NoReviewer {
+    async fn copies_changed(
+        &self,
+        _agent: helmsmith_protocol::ids::AgentId,
+    ) -> helmsmith_runtime::agents::CopiesChanged {
+        helmsmith_runtime::agents::CopiesChanged::Unread
+    }
 }
 
 impl Fx {

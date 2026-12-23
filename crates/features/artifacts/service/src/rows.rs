@@ -276,6 +276,7 @@ mod tests {
             supersedes: None,
             body: None,
             made_from: ArtifactSource::Folder,
+            use_: Default::default(),
         }
     }
 

@@ -24,7 +24,12 @@ use tempfile::TempDir;
 use tokio::sync::watch;
 
 use super::*;
-use crate::{ArtifactsConfig, ArtifactsService, IntentGroup, IntentGroups, Owner, StorageLimits};
+use crate::{
+    ArtifactsConfig, ArtifactsService, IntentGroup, IntentGroups, Owner, ReviewChanges,
+    StorageLimits,
+};
+use helmsmith_agents_service::CopiesChanged;
+use helmsmith_protocol::artifacts::ArtifactUse;
 
 /// How long any wait of these tests lasts at most.
 const WAIT: Duration = Duration::from_secs(10);
@@ -105,12 +110,45 @@ impl IntentGroups for Counting {
     }
 }
 
+/// What a reviewer's copies did, as the fake answers it, and how often it
+/// was asked.
+struct FakeChanges {
+    answer: Mutex<CopiesChanged>,
+    asked: AtomicUsize,
+}
+
+impl FakeChanges {
+    fn new() -> Arc<FakeChanges> {
+        Arc::new(FakeChanges {
+            answer: Mutex::new(CopiesChanged::Unchanged),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    fn answer(&self, answer: CopiesChanged) {
+        *self.answer.lock().unwrap() = answer;
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ReviewChanges for FakeChanges {
+    async fn copies_changed(&self, _agent: AgentId) -> CopiesChanged {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        *self.answer.lock().unwrap()
+    }
+}
+
 struct World {
     tmp: TempDir,
     store: Store,
     repo: Repo,
     bus: EventBus,
     groups: Arc<Counting>,
+    changes: Arc<FakeChanges>,
     service: ArtifactsService,
     tasks: TaskScope,
 }
@@ -135,6 +173,7 @@ impl World {
         let (store, repo) = store_with_repo().await;
         let bus = EventBus::new(capacity);
         let groups = Counting::new();
+        let changes = FakeChanges::new();
         let tasks = TaskScope::new();
         let service = ArtifactsService::open(ArtifactsConfig {
             store: store.clone(),
@@ -145,6 +184,7 @@ impl World {
             tasks: tasks.clone(),
             intents: groups.clone(),
             limits,
+            changes: changes.clone(),
         })
         .await
         .unwrap();
@@ -154,9 +194,36 @@ impl World {
             repo,
             bus,
             groups,
+            changes,
             service,
             tasks,
         }
+    }
+
+    /// The service opened again on the same store and folder, as after a
+    /// restart: nothing it remembered of earlier filings is kept.
+    async fn reopened(&self) -> ArtifactsService {
+        ArtifactsService::open(ArtifactsConfig {
+            store: self.store.clone(),
+            paths: Paths {
+                home: self.tmp.path().join("home"),
+            },
+            bus: self.bus.clone(),
+            tasks: self.tasks.clone(),
+            intents: self.groups.clone(),
+            limits: StorageLimits::default(),
+            changes: self.changes.clone(),
+        })
+        .await
+        .unwrap()
+    }
+
+    /// An idle agent of an intent with a set, of `role`, stored.
+    async fn with_role(&self, role: Option<&str>) -> Agent {
+        let mut agent = self.agent(AgentState::Idle);
+        agent.role = role.and_then(helmsmith_protocol::skill_packs::RoleName::new);
+        self.store.insert_agent(&agent).await.unwrap();
+        agent
     }
 
     /// An agent of an intent, with a set, on this computer, in `state`,
@@ -1043,4 +1110,84 @@ async fn made_by_names_the_agent_s_role() {
     assert_eq!(filed[0].made_by.role, agent.role);
     let other = w.until_filed(&plain, 1).await;
     assert_eq!(other[0].made_by.role, None);
+}
+
+// ---- a reviewer that changed files ----
+
+#[tokio::test]
+async fn a_reviewer_that_changed_files_is_marked() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Changed);
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed.len(), 1);
+    assert_eq!(filed[0].use_, ArtifactUse::ChangedFiles);
+    assert_eq!(w.changes.asked(), 1);
+    assert_eq!(
+        ArtifactUse::ChangedFiles.sentence(),
+        Some("This review changed files; its findings were not used.")
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_copy_marks_the_review() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("checker")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unread);
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed[0].use_, ArtifactUse::ChangesUnread);
+    assert_eq!(
+        ArtifactUse::ChangesUnread.sentence(),
+        Some("This review's working copies could not be read; its findings were not used.")
+    );
+    assert_eq!(ArtifactUse::Used.sentence(), None);
+}
+
+#[tokio::test]
+async fn a_builder_is_never_asked() {
+    let w = World::new().await;
+    w.changes.answer(CopiesChanged::Changed);
+    for role in [Some("builder"), None] {
+        let agent = w.with_role(role).await;
+        write(&folder(&agent).join("design.md"), "# Design\n");
+        let filed = w.service.file_from(&agent).await;
+        assert_eq!(filed[0].use_, ArtifactUse::Used, "{role:?}");
+    }
+    assert_eq!(w.changes.asked(), 0);
+}
+
+#[tokio::test]
+async fn a_change_after_an_unchanged_findings_file_still_marks_it() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let first = w.service.file_from(&agent).await;
+    assert_eq!(first[0].use_, ArtifactUse::Used);
+    w.changes.answer(CopiesChanged::Changed);
+    let second = w.service.file_from(&agent).await;
+    assert_eq!(
+        second.len(),
+        1,
+        "the same bytes, now marked, are a new artifact"
+    );
+    assert_eq!(second[0].use_, ArtifactUse::ChangedFiles);
+    assert_eq!(second[0].supersedes, Some(first[0].id));
+}
+
+#[tokio::test]
+async fn the_mark_survives_a_restart() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let first = w.service.file_from(&agent).await;
+    assert_eq!(first.len(), 1);
+    let restarted = w.reopened().await;
+    w.changes.answer(CopiesChanged::Changed);
+    let second = restarted.file_from(&agent).await;
+    assert_eq!(second.len(), 1, "the mark makes it new after a restart too");
+    assert_eq!(second[0].use_, ArtifactUse::ChangedFiles);
 }

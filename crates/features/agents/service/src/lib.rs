@@ -845,6 +845,7 @@ pub use helmsmith_isolation_service::sandbox::{SandboxCode, SandboxRefusal};
 use repos::discard_unsaved;
 // The tests' world (`fixtures::ServiceForTests`) hands a reservation out;
 // nothing else outside this crate sees one.
+pub use agent_files::CopiesChanged;
 pub use closing::CloseAnswer;
 pub use merges::MergeAnswer;
 pub use references::{

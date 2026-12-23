@@ -18,9 +18,9 @@ use helmsmith_protocol::agent_files::{
     FileText, FolderEntry, FolderListing,
 };
 use helmsmith_protocol::artifacts::{
-    AgentSpending, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, Artifacts,
-    ArtifactsQuery, CheckResult, Finding, GivenFile, GivenManifest, MadeBy, Media, NewArtifact,
-    RefusedFile, ReviewFindings, Severity, SpendingReport, Stored,
+    AgentSpending, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, ArtifactUse,
+    Artifacts, ArtifactsQuery, CheckResult, Finding, GivenFile, GivenManifest, MadeBy, Media,
+    NewArtifact, RefusedFile, ReviewFindings, Severity, SpendingReport, Stored,
 };
 use helmsmith_protocol::chat::{
     AgUiMessage, AgUiRunInput, ByeReason, CHAT_VERSION, ChatFrame, LiveKind, TurnError, TurnOutcome,
@@ -272,6 +272,7 @@ macro_rules! wire_types {
             ArtifactFile,
             ArtifactKind,
             ArtifactSource,
+            ArtifactUse,
             Artifacts,
             ArtifactsQuery,
             Ask,

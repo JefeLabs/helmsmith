@@ -22,13 +22,17 @@ use helmsmith_protocol::agent_files::{
     EntryKind, FileDiff, FileText, FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FILE_TEXT,
     MAX_FOLDER_ENTRIES,
 };
+use std::collections::HashMap;
+
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use tokio::io::AsyncReadExt;
 
-use crate::ServiceError;
-use helmsmith_kernel::git::{self, ContentGit, GitError};
+use crate::rows::agents::AgentRows;
+use crate::rows::working_copies::{unit_of, CopyRow, WorkingCopyRows};
+use crate::{AgentService, ServiceError};
+use helmsmith_kernel::git::{self, ContentGit, CopyRecord, GitError};
 use helmsmith_kernel::mask::Masker;
 
 /// Why the agent's folder is not read: answered with its code, and logged by it alone.
@@ -179,6 +183,39 @@ impl CopyToRead {
             None => (&self.folder, Vec::new()),
         }
     }
+}
+
+/// The copies of `rows`, the live copies of a unit whose agent's folder is `agent_folder`, to
+/// read: in their order, each opened from that folder by its name, against its own base, and
+/// with no row that has no folder of its own here. With `repositories` (the folder each
+/// repository is registered at), each is `Guarded` with its row's record; else `Trusted`.
+pub(crate) fn copies_to_read(
+    agent_folder: &Path,
+    rows: Vec<CopyRow>,
+    repositories: Option<&HashMap<RepoId, PathBuf>>,
+) -> Vec<CopyToRead> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let folder = row.path?;
+            let content = match repositories {
+                Some(repositories) => ContentGit::Guarded(CopyRecord {
+                    repository: repositories.get(&row.repo_id).cloned(),
+                    entry: row.git_entry,
+                    work_tree: folder.clone(),
+                }),
+                None => ContentGit::Trusted,
+            };
+            Some(CopyToRead {
+                folder,
+                within: Some(agent_folder.to_path_buf()),
+                name: row.name,
+                repo_id: row.repo_id,
+                base: Some(row.base),
+                git: true,
+                content,
+            })
+        })
+        .collect()
 }
 
 /// Each copy's changes of `agent`, all read at once in this task, each within
@@ -1238,5 +1275,59 @@ mod tests {
         let read = read.unwrap_or_else(|e| panic!("the whole answer failed: {e:?}"));
         assert_eq!(read.state, CopyState::TimedOut);
         assert!(read.files.is_empty());
+    }
+}
+
+/// What a reviewer's working copies did, read for what it files
+/// ([`AgentService::copies_changed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiesChanged {
+    /// No copy changes anything since it left its base.
+    Unchanged,
+    /// A copy changes a file: committed, edited or added.
+    Changed,
+    /// A copy could not be read, so nothing is known: taken as changed.
+    Unread,
+}
+
+impl AgentService {
+    /// Whether agent `id`'s working copies change anything since each left
+    /// its base, as the changes route reads them: `Changed` when any copy
+    /// lists a file; `Unread` when any copy timed out, is unreadable or gone,
+    /// is read with no git, or the agent has no working copies to read; else
+    /// `Unchanged`.
+    ///
+    /// # Errors
+    ///
+    /// `AgentNotFound`; the store's; a read that fails as a whole.
+    pub async fn copies_changed(&self, id: AgentId) -> Result<CopiesChanged, ServiceError> {
+        let agent = self
+            .inner
+            .store
+            .get_agent(id)
+            .await?
+            .ok_or(ServiceError::AgentNotFound)?;
+        let unit = match (agent.has_set, agent.sandbox.is_some(), unit_of(&agent)) {
+            (true, false, Some(unit)) => unit,
+            _ => return Ok(CopiesChanged::Unread),
+        };
+        let rows = self.inner.store.live_copies(unit).await?;
+        let copies = copies_to_read(&agent.worktree_path, rows, None);
+        if copies.is_empty() {
+            return Ok(CopiesChanged::Unread);
+        }
+        let changes = changes_of(id, copies).await?;
+        if changes.copies.iter().any(|c| !c.files.is_empty()) {
+            return Ok(CopiesChanged::Changed);
+        }
+        let unread = changes
+            .copies
+            .iter()
+            .any(|c| !c.git || c.state != CopyState::Read);
+        Ok(if unread {
+            CopiesChanged::Unread
+        } else {
+            CopiesChanged::Unchanged
+        })
     }
 }

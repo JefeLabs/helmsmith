@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use chrono::Utc;
+use helmsmith_agents_service::{AgentService, CopiesChanged};
 use helmsmith_kernel::events::EventBus;
 use helmsmith_kernel::http::{ApiError, MAX_LIST_LIMIT};
 use helmsmith_kernel::paths::{ensure_private_real_dir, Paths};
@@ -35,9 +36,9 @@ use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_protocol::artifacts::{
     check_code_tour, check_title_step_criterion, is_file_name, must_hold, parse_check_result,
-    parse_findings, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, Artifacts,
-    ArtifactsQuery, FileRefusal, MadeBy, MediaClass, RefusedFile, ARTIFACT_MAX_BYTES,
-    BODY_READ_MAX, FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
+    parse_findings, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource,
+    ArtifactUse, Artifacts, ArtifactsQuery, FileRefusal, MadeBy, MediaClass, RefusedFile,
+    ARTIFACT_MAX_BYTES, BODY_READ_MAX, FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
 };
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, ArtifactId, GroupId, IntentId};
@@ -105,6 +106,28 @@ pub trait IntentGroups: Send + Sync + 'static {
     async fn group_of(&self, intent: IntentId) -> Result<IntentGroup, StoreError>;
 }
 
+/// Answers whether a reviewer's working copies changed anything, so what it
+/// files can be marked (the agents' service; a fake in tests).
+#[async_trait]
+pub trait ReviewChanges: Send + Sync + 'static {
+    /// What agent `agent`'s copies did: an error of the read is `Unread`,
+    /// logged by its class.
+    async fn copies_changed(&self, agent: AgentId) -> CopiesChanged;
+}
+
+#[async_trait]
+impl ReviewChanges for AgentService {
+    async fn copies_changed(&self, agent: AgentId) -> CopiesChanged {
+        match AgentService::copies_changed(self, agent).await {
+            Ok(changed) => changed,
+            Err(e) => {
+                tracing::warn!(agent_id = %agent, "a reviewer's copies could not be read: {}", e.logged());
+                CopiesChanged::Unread
+            }
+        }
+    }
+}
+
 /// What the service is built from.
 pub struct ArtifactsConfig {
     pub store: Store,
@@ -113,6 +136,8 @@ pub struct ArtifactsConfig {
     pub tasks: TaskScope,
     pub intents: Arc<dyn IntentGroups>,
     pub limits: StorageLimits,
+    /// Asked once per filing of a reviewer or a checker.
+    pub changes: Arc<dyn ReviewChanges>,
 }
 
 /// The artifacts of this runtime. Cheap to clone.
@@ -126,6 +151,7 @@ struct Inner {
     bus: EventBus,
     tasks: TaskScope,
     intents: Arc<dyn IntentGroups>,
+    changes: Arc<dyn ReviewChanges>,
     /// `<home>/artifacts`.
     dir: PathBuf,
     limits: StorageLimits,
@@ -228,9 +254,19 @@ pub struct ArtifactHeader {
     owner: Owner,
     made_by: MadeBy,
     key: Option<SourceKey>,
+    /// Whether its findings may be used ([`ArtifactHeader::marked`]).
+    use_: ArtifactUse,
 }
 
 impl ArtifactHeader {
+    /// The header with the mark `use_`, which is part of its content: a
+    /// marked filing of the same bytes is a new artifact.
+    #[must_use]
+    pub fn marked(mut self, use_: ArtifactUse) -> ArtifactHeader {
+        self.use_ = use_;
+        self
+    }
+
     /// A header, its title, step, criterion, kind and key checked against
     /// the source it is made from.
     ///
@@ -268,6 +304,7 @@ impl ArtifactHeader {
             owner,
             made_by,
             key,
+            use_: ArtifactUse::Used,
         })
     }
 }
@@ -376,6 +413,11 @@ fn content_hash(header: &ArtifactHeader, staging: &Staging) -> String {
     for (file, digest) in staging.kept().iter().zip(staging.digests()) {
         part(file.name.as_bytes());
         part(digest);
+    }
+    // Only a mark is hashed, so every hash kept before the mark still
+    // matches.
+    if !header.use_.is_used() {
+        part(header.use_.word().as_bytes());
     }
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -605,6 +647,7 @@ impl ArtifactsService {
                 bus: config.bus,
                 tasks: config.tasks,
                 intents: config.intents,
+                changes: config.changes,
                 dir,
                 limits: config.limits,
                 filing: Mutex::new(HashMap::new()),
@@ -679,6 +722,7 @@ impl ArtifactsService {
             supersedes: None,
             body,
             made_from: header.made_from,
+            use_: header.use_,
         };
         // A first look on the reader: the same content answers unchanged
         // before a file moves, and the newest goes into the manifest.

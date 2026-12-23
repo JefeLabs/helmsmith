@@ -685,7 +685,7 @@ async fn run(
     let recovered = intents.recover().await?;
     tracing::info!(count = recovered, "recovered intents left polishing");
     // The artifacts sit below intents: the daemon answers an intent's group.
-    let artifacts = open_artifacts(&store, paths, &bus, &tasks).await;
+    let artifacts = open_artifacts(&store, paths, &bus, (&tasks, &service)).await;
     // An artifact a Reference names is copied from the artifacts kept here.
     intents.set_artifacts(artifacts.clone());
     // Calls of prompt-based operations the last daemon left starting are
@@ -937,7 +937,7 @@ async fn open_artifacts(
     store: &Store,
     paths: &Paths,
     bus: &EventBus,
-    tasks: &TaskScope,
+    (tasks, agents): (&TaskScope, &AgentService),
 ) -> Option<ArtifactsService> {
     let config = ArtifactsConfig {
         store: store.clone(),
@@ -948,6 +948,8 @@ async fn open_artifacts(
             store: store.clone(),
         }),
         limits: StorageLimits::default(),
+        // What a reviewer's copies did, read by the agents' service.
+        changes: Arc::new(agents.clone()),
     };
     match ArtifactsService::open(config).await {
         Ok(service) => Some(service),

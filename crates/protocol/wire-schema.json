@@ -3543,6 +3543,26 @@
             }
           ]
         },
+        "ArtifactUse": {
+          "description": "Whether an artifact's findings may be used.",
+          "oneOf": [
+            {
+              "const": "used",
+              "description": "They may be used.",
+              "type": "string"
+            },
+            {
+              "const": "changed_files",
+              "description": "The reviewer changed files before it filed them.",
+              "type": "string"
+            },
+            {
+              "const": "changes_unread",
+              "description": "The reviewer's working copies could not be read.",
+              "type": "string"
+            }
+          ]
+        },
         "CheckResult": {
           "description": "A check's command, its exit code and what it said.",
           "properties": {
@@ -3909,6 +3929,10 @@
         },
         "title": {
           "type": "string"
+        },
+        "use": {
+          "$ref": "#/$defs/ArtifactUse",
+          "description": "Whether what it holds may be used: a review filed after its agent\nchanged files, or whose agent's copies could not be read, is marked."
         }
       },
       "required": [
@@ -4298,6 +4322,28 @@
       ],
       "title": "ArtifactSource"
     },
+    "ArtifactUse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Whether an artifact's findings may be used.",
+      "oneOf": [
+        {
+          "const": "used",
+          "description": "They may be used.",
+          "type": "string"
+        },
+        {
+          "const": "changed_files",
+          "description": "The reviewer changed files before it filed them.",
+          "type": "string"
+        },
+        {
+          "const": "changes_unread",
+          "description": "The reviewer's working copies could not be read.",
+          "type": "string"
+        }
+      ],
+      "title": "ArtifactUse"
+    },
     "Artifacts": {
       "$defs": {
         "AgentId": {
@@ -4423,6 +4469,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "use": {
+              "$ref": "#/$defs/ArtifactUse",
+              "description": "Whether what it holds may be used: a review filed after its agent\nchanged files, or whose agent's copies could not be read, is marked."
             }
           },
           "required": [
@@ -4557,6 +4607,26 @@
             {
               "const": "daemon",
               "description": "Made by the daemon itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "ArtifactUse": {
+          "description": "Whether an artifact's findings may be used.",
+          "oneOf": [
+            {
+              "const": "used",
+              "description": "They may be used.",
+              "type": "string"
+            },
+            {
+              "const": "changed_files",
+              "description": "The reviewer changed files before it filed them.",
+              "type": "string"
+            },
+            {
+              "const": "changes_unread",
+              "description": "The reviewer's working copies could not be read.",
               "type": "string"
             }
           ]
@@ -11737,6 +11807,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "use": {
+              "$ref": "#/$defs/ArtifactUse",
+              "description": "Whether what it holds may be used: a review filed after its agent\nchanged files, or whose agent's copies could not be read, is marked."
             }
           },
           "required": [
@@ -11871,6 +11945,26 @@
             {
               "const": "daemon",
               "description": "Made by the daemon itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "ArtifactUse": {
+          "description": "Whether an artifact's findings may be used.",
+          "oneOf": [
+            {
+              "const": "used",
+              "description": "They may be used.",
+              "type": "string"
+            },
+            {
+              "const": "changed_files",
+              "description": "The reviewer changed files before it filed them.",
+              "type": "string"
+            },
+            {
+              "const": "changes_unread",
+              "description": "The reviewer's working copies could not be read.",
               "type": "string"
             }
           ]
@@ -17668,6 +17762,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "use": {
+              "$ref": "#/$defs/ArtifactUse",
+              "description": "Whether what it holds may be used: a review filed after its agent\nchanged files, or whose agent's copies could not be read, is marked."
             }
           },
           "required": [
@@ -17802,6 +17900,26 @@
             {
               "const": "daemon",
               "description": "Made by the daemon itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "ArtifactUse": {
+          "description": "Whether an artifact's findings may be used.",
+          "oneOf": [
+            {
+              "const": "used",
+              "description": "They may be used.",
+              "type": "string"
+            },
+            {
+              "const": "changed_files",
+              "description": "The reviewer changed files before it filed them.",
+              "type": "string"
+            },
+            {
+              "const": "changes_unread",
+              "description": "The reviewer's working copies could not be read.",
               "type": "string"
             }
           ]

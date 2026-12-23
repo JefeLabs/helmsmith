@@ -717,6 +717,7 @@ mod copies {
                 store: fx.store.clone(),
             }),
             limits: StorageLimits::default(),
+            changes: Arc::new(fx.agents.clone()),
         })
         .await
         .must();
@@ -1292,5 +1293,114 @@ mod copies {
             .must();
         assert!(!w.worktree(i.id).join(".references").exists());
         assert!(!w.worktree(i.id).exists(), "worktree/ is empty, and gone");
+    }
+}
+
+// ---- a reviewer that changed files ----
+
+mod review_mark {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use helmsmith_protocol::artifacts::ArtifactUse;
+    use helmsmith_protocol::intent::{IntentKind, IntentState};
+    use helmsmith_runtime::agents::CopiesChanged;
+    use helmsmith_runtime::artifacts::{ArtifactsConfig, ArtifactsService, StorageLimits};
+    use helmsmith_runtime::intent_groups::RuntimeIntentGroups;
+    use helmsmith_runtime::intents::CreateExtras;
+    use helmsmith_runtime::tasks::TaskScope;
+
+    use super::{intent_of, made_with, role, Must};
+    use crate::common::scratch_git;
+    use crate::common::sets::{write_file, SetFx};
+
+    /// Waits until no turn of `agent` runs.
+    async fn turn_over(fx: &SetFx, agent: helmsmith_protocol::ids::AgentId) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while fx.agents.turn_in_flight(agent) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .must();
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_s_commit_marks_its_findings_through_the_real_changes() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let tasks = TaskScope::new();
+        let artifacts = ArtifactsService::open(ArtifactsConfig {
+            store: fx.store.clone(),
+            paths: fx.paths.clone(),
+            bus: fx.bus.clone(),
+            tasks: tasks.clone(),
+            intents: Arc::new(RuntimeIntentGroups {
+                store: fx.store.clone(),
+            }),
+            limits: StorageLimits::default(),
+            changes: Arc::new(fx.agents.clone()),
+        })
+        .await
+        .must();
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let agent = fx.start(id).await;
+        turn_over(&fx, agent.id).await;
+        // The reviewer committed a file in its copy, then wrote its findings.
+        let copy = agent.worktree_path.join("shop-web");
+        write_file(&copy.join("fix.txt"), b"a fix\n");
+        scratch_git(&copy, &["add", "fix.txt"]);
+        scratch_git(&copy, &["commit", "-q", "-m", "a fix"]);
+        write_file(
+            &agent.worktree_path.join(".artifacts/findings.md"),
+            b"# Findings\n",
+        );
+
+        let filed = artifacts.file_from(&agent).await;
+
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].use_, ArtifactUse::ChangedFiles);
+        tasks.cancel();
+    }
+
+    #[tokio::test]
+    async fn copies_changed_says_unread_for_a_gone_copy() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let id = intent_of(&fx, &web, IntentKind::Bug, IntentState::Complete).await;
+        let agent = fx.start(id).await;
+        turn_over(&fx, agent.id).await;
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unchanged
+        );
+        std::fs::rename(
+            agent.worktree_path.join("shop-web"),
+            fx.tmp.path().join("moved-away"),
+        )
+        .must();
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unread
+        );
+    }
+
+    #[tokio::test]
+    async fn copies_changed_says_unread_for_a_copy_read_with_no_git() {
+        let fx = SetFx::new().await;
+        let folder = fx.plain("shop-notes").await;
+        let id = intent_of(&fx, &folder, IntentKind::Bug, IntentState::Complete).await;
+        let agent = fx.start(id).await;
+        turn_over(&fx, agent.id).await;
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unread
+        );
     }
 }

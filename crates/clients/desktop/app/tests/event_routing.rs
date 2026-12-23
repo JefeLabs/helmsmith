@@ -94,6 +94,7 @@ fn artifact() -> Artifact {
         supersedes: None,
         body: None,
         made_from: ArtifactSource::Route,
+        use_: Default::default(),
     }
 }
 

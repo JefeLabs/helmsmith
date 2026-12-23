@@ -27,6 +27,16 @@ pub(crate) const SMALL: StorageLimits = StorageLimits {
     total_bytes: 1024,
 };
 
+/// No reviewer's copies changed anything.
+pub(crate) struct NoChanges;
+
+#[async_trait]
+impl crate::ReviewChanges for NoChanges {
+    async fn copies_changed(&self, _agent: AgentId) -> helmsmith_agents_service::CopiesChanged {
+        helmsmith_agents_service::CopiesChanged::Unchanged
+    }
+}
+
 /// Every intent exists and has no group.
 pub(crate) struct NoGroups;
 
@@ -86,6 +96,7 @@ async fn open(store: &Store, paths: &Paths, limits: StorageLimits) -> ArtifactsS
         tasks: TaskScope::new(),
         intents: Arc::new(NoGroups),
         limits,
+        changes: Arc::new(NoChanges),
     })
     .await
     .unwrap()
@@ -801,4 +812,30 @@ async fn a_write_failure_on_the_daemon_s_side_keeps_nothing() {
         matches!(committed, Err(ArtifactsError::Io(_))),
         "{committed:?}"
     );
+}
+
+/// The content hash every artifact filed before the review mark was kept
+/// with: a filed design of one file, as today's code hashes it.
+const HASH_BEFORE_THE_MARK: &str =
+    "de280670b472d260e92ccb1c8d103ad8f5173a128e0c7f7a15fe9b52317d467f";
+
+#[tokio::test]
+async fn a_used_mark_leaves_the_hash_as_before() {
+    let fx = Fx::new(StorageLimits::default()).await;
+    let intent = IntentId("6f1c2b0a-7d3e-4a59-9b1e-2c8d4f6a0e13".parse().unwrap());
+    let agent = AgentId("1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5".parse().unwrap());
+    let header = filed_design(of_intent(intent), agent);
+    let Committed::Added(artifact) = fx
+        .commit(header, &[("design.md", b"# Flow list\n")])
+        .await
+        .unwrap()
+    else {
+        panic!("not added");
+    };
+    let stored: String = sqlx::query_scalar("SELECT content_hash FROM artifacts WHERE id = ?")
+        .bind(artifact.id.to_string())
+        .fetch_one(fx.store.reader())
+        .await
+        .unwrap();
+    assert_eq!(stored, HASH_BEFORE_THE_MARK);
 }

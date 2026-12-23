@@ -449,6 +449,7 @@ mod tests {
                 summary: "412 passed".into(),
             })),
             made_from: ArtifactSource::Folder,
+            use_: Default::default(),
         }
     }
 
