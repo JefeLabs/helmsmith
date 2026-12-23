@@ -31,9 +31,7 @@ use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
 use helmsmith_terminals_service::{Launch, TerminalEnd, TerminalError, TerminalService};
 
 use crate::error::{refusal_sentence, TerminalRefusal};
-use crate::reservation::Reservation;
-use crate::rows::agents::AgentRows;
-use crate::rows::cli::{CliClear, CliMark, CliRows};
+use crate::rows::cli::{CliMark, CliRows};
 use crate::turn::{SettingsUnwritten, TURN_SETTINGS_UNWRITTEN};
 use crate::{AgentService, ServiceError};
 
@@ -212,8 +210,11 @@ impl AgentService {
         let Some(session) = agent.harness_session_id.clone() else {
             return Err(refused(NO_SESSION_YET));
         };
-        // 4.: the end of the last CLI must be stored first.
-        if self.inner.store.cli_mark(agent.id).await?.is_some() {
+        // 4.: the end of the last CLI must be stored first: a give-up whose writes failed is
+        // written now.
+        if self.inner.store.cli_mark(agent.id).await?.is_some()
+            && self.give_up_cli(agent.id).await.is_err()
+        {
             return Err(refused(LAST_CLI_UNSETTLED));
         }
         // 5.: Claude Code's hold.
@@ -232,26 +233,6 @@ impl AgentService {
             }
         }
         Ok(session)
-    }
-
-    /// The end of agent `id`'s CLI: once it has ended, its mark is cleared and the agent let
-    /// go, told on the bus.
-    pub(crate) async fn finish_cli(&self, id: AgentId, end: CliEnd, reservation: Reservation) {
-        if let CliEnd::Live(end) = end {
-            end.ended().await;
-        }
-        if let Err(e) = self
-            .inner
-            .store
-            .clear_cli_mark(id, CliClear::default())
-            .await
-        {
-            tracing::warn!(agent_id = %id, "the CLI's mark was not cleared: {e}");
-        }
-        match self.inner.store.get_agent(id).await {
-            Ok(Some(agent)) => reservation.release_with(EventKind::AgentUpdated(agent)),
-            _ => drop(reservation),
-        }
     }
 }
 
@@ -277,4 +258,4 @@ fn unavailable(e: ServiceError) -> ServiceError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

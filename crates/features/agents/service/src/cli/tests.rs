@@ -27,27 +27,27 @@ use crate::rows::agents::AgentRows;
 use crate::rows::cli::CliRows;
 use crate::{AgentService, ServiceError};
 
-const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
+pub(crate) const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
 
 /// Answers `cli-ready`, then each line, and ends at `exit-marker`.
 const CLI: &str = "printf 'cli-ready\\n'; while IFS= read -r line; do \
                    [ \"$line\" = exit-marker ] && exit 0; printf 'got:%s\\n' \"$line\"; done";
 
-struct World {
-    fx: Fx,
-    svc: AgentService,
-    terminals: TerminalService,
-    agent: Agent,
-    program: PathBuf,
+pub(crate) struct World {
+    pub(crate) fx: Fx,
+    pub(crate) svc: AgentService,
+    pub(crate) terminals: TerminalService,
+    pub(crate) agent: Agent,
+    pub(crate) program: PathBuf,
 }
 
 impl World {
-    async fn new() -> World {
+    pub(crate) async fn new() -> World {
         Self::with_source(None).await
     }
 
     /// A world whose service asks `source` for the agents' environment.
-    async fn with_source(source: Option<Arc<dyn AgentEnvSource>>) -> World {
+    pub(crate) async fn with_source(source: Option<Arc<dyn AgentEnvSource>>) -> World {
         let fx = fixture_with(
             FakeHarness::scripted(vec![]),
             NEVER_QUIET,
@@ -86,7 +86,7 @@ impl World {
     }
 
     /// The next launch the harness answers: the stand-in.
-    fn script_launch(&self) {
+    pub(crate) fn script_launch(&self) {
         self.fx.harness.script_cli_launch(Ok(CliLaunch {
             file: self.program.clone(),
             args: vec!["--resume".into(), "0b6c-session".into()],
@@ -96,7 +96,9 @@ impl World {
         }));
     }
 
-    async fn open(&self) -> Result<helmsmith_protocol::terminal::Terminal, ServiceError> {
+    pub(crate) async fn open(
+        &self,
+    ) -> Result<helmsmith_protocol::terminal::Terminal, ServiceError> {
         self.open_of(&self.agent).await
     }
 
@@ -112,7 +114,7 @@ impl World {
     }
 
     /// Waits until the agent is let go.
-    async fn until_free(&self, id: helmsmith_protocol::ids::AgentId) {
+    pub(crate) async fn until_free(&self, id: helmsmith_protocol::ids::AgentId) {
         let free = tokio::time::timeout(TURN_TIMEOUT, async {
             while self.svc.in_cli(id) || self.svc.turn_in_flight(id) {
                 tokio::time::sleep(Duration::from_millis(20)).await;

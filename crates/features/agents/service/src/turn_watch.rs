@@ -97,6 +97,29 @@ impl AgentService {
 
     /// Sets the skill packs a Claude Code turn is given; `None` gives none.
     /// The daemon sets it right after it makes the service, before any turn.
+    /// What CLI's end calls to have Claude Code's sign-in checked again: a `/login` or a
+    /// `/logout` in CLI changes it for every agent of it.
+    pub fn set_sign_in_check(&self, check: Arc<dyn Fn() + Send + Sync>) {
+        *self
+            .inner
+            .sign_in_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(check);
+    }
+
+    /// Asks the sign-in service to check Claude Code's sign-in again, when one was set.
+    pub(crate) fn check_sign_in_again(&self) {
+        let check = self
+            .inner
+            .sign_in_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(check) = check {
+            check();
+        }
+    }
+
     pub fn set_skill_packs(&self, packs: Option<helmsmith_skill_packs_service::SkillPacksService>) {
         *self
             .inner

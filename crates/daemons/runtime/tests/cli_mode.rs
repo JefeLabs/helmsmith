@@ -273,6 +273,44 @@ async fn a_cli_terminal_runs_the_stand_in_with_the_line() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn switching_to_chat_ends_cli_and_frees_the_agent() {
+    let w = World::start().await;
+    let terminal = w.open_cli().await;
+    let (status, _) = w
+        .ask(
+            "DELETE",
+            &format!("{}/{}", w.terminals(), terminal.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, 204);
+    let deadline = Instant::now() + PATIENCE;
+    while w.agent_now().await.in_cli.is_some() {
+        assert!(Instant::now() < deadline, "the agent stayed in CLI");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The stand-in's log is not read yet: only the divider is in the chat.
+    let (status, body) = w
+        .ask("GET", &format!("/v1/agents/{}/messages", w.agent.id), None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let rows = body.as_array().cloned().unwrap_or_default();
+    let dividers = rows
+        .iter()
+        .filter(|row| row["from_cli"] == json!(true))
+        .count();
+    assert_eq!(dividers, 1, "{body}");
+    let (status, body) = w
+        .ask(
+            "POST",
+            &format!("/v1/agents/{}/messages", w.agent.id),
+            Some(json!({"text": "next"})),
+        )
+        .await;
+    assert!((200..300).contains(&status), "{status}: {body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sidekick_is_refused_while_cli_is_open() {
     let w = World::start().await;
     w.open_cli().await;

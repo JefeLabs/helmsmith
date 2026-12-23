@@ -373,6 +373,8 @@ impl AgentService {
         id: AgentId,
     ) -> Result<(Agent, Reservation), ServiceError> {
         let mut reservation = self.reserve(id, Slot::Turn)?;
+        // A CLI's given-up warning still owed is written before any turn runs.
+        self.settle_owed_warning(id).await?;
         let agent = self.open_agent(id).await?;
         // An agent made while its repository had source control keeps its
         // own worktree, so only one that works in place takes the folder.

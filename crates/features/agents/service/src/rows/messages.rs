@@ -783,11 +783,13 @@ pub(crate) async fn insert_new_in(
     agent_id: AgentId,
     new: &NewMessage,
 ) -> Result<Option<ChatMessage>, StoreError> {
+    // A tool row of kind text is a bare tool line, which is stored with no kind.
+    let line = new.role == Role::Tool && new.kind == PartKind::Text;
     let row = RowToStore {
         id: new.id,
         role: new.role,
         text: &new.text,
-        kind: Some(new.kind),
+        kind: (!line).then_some(new.kind),
         part: new.part.as_deref(),
         open: new.open,
         mode: None,

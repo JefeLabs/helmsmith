@@ -171,6 +171,11 @@ pub(crate) struct Inner {
     /// tasks hold two different locks for one agent. Never held across an
     /// `.await`.
     pub(crate) row_locks: std::sync::Mutex<HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>,
+    /// The agents whose CLI's given-up warning is owed ([`cli_import`]).
+    pub(crate) cli_owed: cli_import::OwedWarnings,
+    /// What asks the sign-in service to check Claude Code's sign-in again
+    /// ([`AgentService::set_sign_in_check`]).
+    pub(crate) sign_in_check: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// By agent, the masker of its latest turn, or the one a file read resolved before any turn:
@@ -611,6 +616,8 @@ impl AgentService {
                 git_lock_waits: std::sync::atomic::AtomicUsize::new(0),
                 maskers: KeptMaskers::default(),
                 row_locks: std::sync::Mutex::default(),
+                cli_owed: cli_import::OwedWarnings::default(),
+                sign_in_check: std::sync::Mutex::default(),
             }),
         }
     }
@@ -778,6 +785,7 @@ pub mod agent_files;
 mod agents;
 mod box_sets;
 mod cli;
+mod cli_import;
 mod closing;
 mod containers;
 pub mod copy_settings;

@@ -672,6 +672,15 @@ async fn run(
     });
     // Before anything can run a turn.
     service.set_skill_packs(skill_packs.clone());
+    // A CLI's end has Claude Code's sign-in checked again: a `/login` or a `/logout` in it
+    // changes the sign-in for every agent of it.
+    let checks = sign_ins.clone();
+    service.set_sign_in_check(Arc::new(move || {
+        let checks = checks.clone();
+        tokio::spawn(async move {
+            let _ = checks.request_check(Some("agents:claude_code")).await;
+        });
+    }));
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),
