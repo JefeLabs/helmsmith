@@ -1,0 +1,196 @@
+//! What the app logs of routines: ids, counts, states, reason codes and a
+//! refusal's class; never a label, a prompt, a schedule line, a zone, a
+//! repository's path, a preview's message, a run's reason or a daemon's
+//! sentence. One test per flow, over one shared helper that sets the
+//! routine up and reads the log.
+//!
+//! The capture is the process's global subscriber at TRACE, set once and
+//! shared by the tests of this binary: each reads the whole log, which every
+//! flow must keep clean. No failure message prints the log.
+
+mod common;
+
+use std::io;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use common::routines::{api_error, at, routine, spec, studio_with_laptop, FakeRoutines};
+use common::steps::{click, frame, with_window};
+use common::ui::{open_shell_options, show_runtime};
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{TestAppContext, WindowHandle};
+use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::views::routine_form::CANCEL_ID;
+use helmsmith_desktop_app::app::views::routines_view::{DETAIL_EDIT_ID, DETAIL_RUN_NOW_ID};
+use helmsmith_desktop_app::app::views::run_preview::{PREVIEW_CANCEL_ID, PREVIEW_RUN_ID};
+use helmsmith_desktop_app::app::views::schedule_fields::CUSTOM_ID;
+use helmsmith_desktop_app::ShellOptions;
+use helmsmith_protocol::agent::{Isolation, Repo, SourceControl};
+use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::routine::{
+    Routine, RoutineField, RoutineProblem, RunPreview, ScheduleCheck,
+};
+
+/// Words no log line may hold.
+const NEVER: [&str; 7] = [
+    "private-label",
+    "private-prompt",
+    "Chatham",
+    "private-path",
+    "private-message",
+    "private-sentence",
+    "private-reason",
+];
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Captured {
+    fn text(&self) -> String {
+        let bytes = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| panic!("the capture is poisoned: {e}"));
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|e| io::Error::other(e.to_string()))?
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The capture, set as the global subscriber once.
+fn capture() -> Captured {
+    static CAPTURED: OnceLock<Captured> = OnceLock::new();
+    CAPTURED
+        .get_or_init(|| {
+            let captured = Captured::default();
+            let writer = captured.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || writer.clone())
+                .finish();
+            tracing::subscriber::set_global_default(subscriber)
+                .unwrap_or_else(|e| panic!("the one subscriber: {e}"));
+            captured
+        })
+        .clone()
+}
+
+/// That the log holds none of the private words.
+fn assert_clean(captured: &Captured) {
+    let text = captured.text();
+    assert!(!text.is_empty(), "the capture heard the app");
+    for word in NEVER {
+        assert!(!text.contains(word), "a log line holds {word:?}");
+    }
+}
+
+/// The shell of the private routine: its label, prompt, zone and
+/// repository's path private words, shown in the Routines view.
+struct Private {
+    window: WindowHandle<Root>,
+    fake: FakeRoutines,
+    repo: Repo,
+    routine: Routine,
+}
+
+fn private(cx: &mut TestAppContext) -> Private {
+    let repo = Repo {
+        id: RepoId::new(),
+        path: "/src/private-path/shop-api".into(),
+        source_control: Some(SourceControl::Git {
+            default_branch: "main".into(),
+        }),
+        created_at: at("2027-01-10T08:00:00Z"),
+    };
+    let mut made = routine("private-label");
+    made.spec = spec(serde_json::json!({
+        "label": "private-label", "prompt": "private-prompt {\"a\": 1}",
+        "schedule": {"zone": "Pacific/Chatham", "times": ["0 9 * * *"]},
+        "repository": repo.id
+    }));
+    let fake = FakeRoutines::listing(vec![made.clone()], "2027-01-10T09:00:00Z");
+    let mut options = ShellOptions {
+        routine_commands: Some(Rc::new(fake.clone())),
+        command_timeout: Some(Duration::from_secs(5)),
+        ..Default::default()
+    };
+    options.model.apply(Action::Snapshot {
+        agents: Vec::new(),
+        repos: vec![repo.clone()],
+        latest_seq: 1,
+    });
+    options
+        .model
+        .apply(Action::ConnectionChanged(Connection::Connected));
+    let (window, shell) = open_shell_options(cx, options, (1200., 1400.));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let (list, studio, laptop, _) = studio_with_laptop();
+    show_runtime(cx, &state, &list, &studio, &laptop);
+    frame(cx, window);
+    click(cx, window, "full-view-routines");
+    Private {
+        window,
+        fake,
+        repo,
+        routine: made,
+    }
+}
+
+#[gpui_kit::test]
+fn the_log_holds_no_text_of_editing_or_run_now(cx: &mut TestAppContext) {
+    let captured = capture();
+    let opened = private(cx);
+    // Editing, with a check whose problem is the daemon's sentence.
+    opened.fake.answer_check(Ok(ScheduleCheck {
+        problem: Some(RoutineProblem {
+            field: RoutineField::Times,
+            message: "private-sentence".into(),
+        }),
+        preset: None,
+        next: Vec::new(),
+        runs_a_day: 1,
+        warnings: Vec::new(),
+    }));
+    opened
+        .fake
+        .answer_check(Err(api_error(422, "bad_routine", "private-sentence")));
+    click(cx, opened.window, DETAIL_EDIT_ID);
+    click(cx, opened.window, CUSTOM_ID);
+    with_window(cx, opened.window, |window, cx| {
+        window.input(" private-label", cx)
+    });
+    cx.executor().advance_clock(Duration::from_millis(400));
+    frame(cx, opened.window);
+    click(cx, opened.window, CANCEL_ID);
+    // Run now: a preview whose message is private, then a refused run.
+    opened.fake.answer_preview(Ok(RunPreview {
+        message: "private-message".into(),
+        repository: opened.repo.id,
+        more_repositories: Vec::new(),
+        place: Isolation::Worktree,
+        records: 0,
+        left_out: 0,
+    }));
+    opened
+        .fake
+        .answer_run(Err(api_error(409, "routine_working", "private-sentence")));
+    click(cx, opened.window, DETAIL_RUN_NOW_ID);
+    click(cx, opened.window, PREVIEW_RUN_ID);
+    click(cx, opened.window, PREVIEW_CANCEL_ID);
+    let _ = &opened.routine;
+    assert_clean(&captured);
+}

@@ -19,6 +19,7 @@ pub mod views {
     pub mod routine_row;
     pub mod routines_view;
     pub mod routines_watch;
+    pub mod run_preview;
     pub mod schedule_fields;
 }
 

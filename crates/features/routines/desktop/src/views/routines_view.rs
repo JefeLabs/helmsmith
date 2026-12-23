@@ -44,6 +44,7 @@ use crate::views::answered;
 use crate::views::question::{ask, Question};
 use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
 use crate::views::routine_row::{routine_row, RowActions};
+use crate::views::run_preview::{PreviewEvent, RunPreviewView};
 use helmsmith_routines_model::form_vm::{delete_title, DELETE_CONFIRM_LABEL, DELETE_TEXT};
 
 gpui_kit::actions!(
@@ -94,6 +95,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", RunSelectedRoutine, Some(LIST_CONTEXT)),
     ]);
     crate::views::routine_form::init(cx);
+    crate::views::run_preview::init(cx);
 }
 
 /// What opened a form: New routine, or a routine's Edit.
@@ -156,7 +158,16 @@ pub struct RoutinesView {
     /// Routines whose pause or resume waits for its answer.
     toggling: HashSet<RoutineId>,
     form: Option<KeptForm>,
+    /// Run now's preview, while it is open.
+    preview: Option<(Entity<RunPreviewView>, Subscription)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Which Run now opened a preview: the keyboard goes back to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunFrom {
+    Row,
+    Detail,
 }
 
 impl Focusable for RoutinesView {
@@ -189,6 +200,7 @@ impl RoutinesView {
             first_selected: false,
             toggling: HashSet::new(),
             form: None,
+            preview: None,
             _subscriptions: subscriptions,
         };
         view.keep_selection(cx);
@@ -284,7 +296,12 @@ impl RoutinesView {
         self.move_selection(true, cx);
     }
 
-    fn on_run_selected(&mut self, _: &RunSelectedRoutine, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_run_selected(
+        &mut self,
+        _: &RunSelectedRoutine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = self.selected else {
             return;
         };
@@ -293,25 +310,56 @@ impl RoutinesView {
             .iter()
             .any(|row| row.id == id && row.can_run_now);
         if can {
-            self.run_now(id, cx);
+            self.run_now(id, RunFrom::Row, window, cx);
         }
     }
 
-    /// Run now: asks the daemon what a run would be.
-    pub fn run_now(&mut self, id: RoutineId, cx: &mut Context<Self>) {
-        let preview = {
-            let conn = self.services.connection.read(cx);
-            conn.routine_commands()
-                .map(|commands| commands.preview_run(id))
-        };
-        let Some(preview) = preview else {
+    /// Run now: the preview opens in place of the detail and takes the
+    /// keyboard; it asks the daemon what a run would be. Nothing runs until
+    /// its own `Run now`.
+    pub fn run_now(
+        &mut self,
+        id: RoutineId,
+        from: RunFrom,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(label) = self
+            .services
+            .routines()
+            .read(cx)
+            .model()
+            .routine(id)
+            .map(|routine| shown_label(&routine.spec.label))
+        else {
             return;
         };
-        tracing::debug!(routine = %id, "run now: preview asked");
-        cx.spawn(async move |_, _| {
-            let _ = preview.await;
-        })
-        .detach();
+        let services = self.services.clone();
+        let preview = cx.new(|cx| RunPreviewView::new(services, id, &label, cx));
+        let events = cx.subscribe_in(
+            &preview,
+            window,
+            move |this, _, event: &PreviewEvent, window, cx| match event {
+                PreviewEvent::Closed => {
+                    this.preview = None;
+                    let focus = match from {
+                        RunFrom::Row => this.run_now_focus(id),
+                        RunFrom::Detail => this.detail_run_now.clone(),
+                    };
+                    focus.focus(window, cx);
+                    cx.notify();
+                }
+            },
+        );
+        let focus = preview.read(cx).run_focus().clone();
+        self.preview = Some((preview, events));
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The preview shown, if any.
+    pub fn preview(&self) -> Option<&Entity<RunPreviewView>> {
+        self.preview.as_ref().map(|(preview, _)| preview)
     }
 
     /// The switch, Pause and Resume: sends `enabled`, and keeps the switch
@@ -650,10 +698,10 @@ impl RoutinesView {
             },
             run_now: {
                 let weak = weak.clone();
-                Rc::new(move |id, _, cx| {
+                Rc::new(move |id, window, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.select(id, cx);
-                        this.run_now(id, cx);
+                        this.run_now(id, RunFrom::Row, window, cx);
                     });
                 })
             },
@@ -739,8 +787,10 @@ impl RoutinesView {
                                 .label(RUN_NOW_LABEL)
                                 .track_focus(&self.detail_run_now)
                                 .disabled(!row.can_run_now)
-                                .on_click(move |_, _, cx| {
-                                    let _ = run.update(cx, |this, cx| this.run_now(id, cx));
+                                .on_click(move |_, window, cx| {
+                                    let _ = run.update(cx, |this, cx| {
+                                        this.run_now(id, RunFrom::Detail, window, cx);
+                                    });
                                 }),
                         )
                         .child(
@@ -822,10 +872,17 @@ impl Render for RoutinesView {
                     .min_h_0()
                     .w_full()
                     .child(self.list(&rows, cx))
-                    .map(|this| match self.form().cloned() {
-                        Some(form) => this.child(div().flex_1().min_w_0().h_full().child(form)),
-                        None => this.child(self.detail(selected.as_ref(), cx)),
-                    }),
+                    .map(
+                        |this| match (self.preview().cloned(), self.form().cloned()) {
+                            (Some(preview), _) => {
+                                this.child(div().flex_1().min_w_0().h_full().child(preview))
+                            }
+                            (None, Some(form)) => {
+                                this.child(div().flex_1().min_w_0().h_full().child(form))
+                            }
+                            (None, None) => this.child(self.detail(selected.as_ref(), cx)),
+                        },
+                    ),
             )
     }
 }

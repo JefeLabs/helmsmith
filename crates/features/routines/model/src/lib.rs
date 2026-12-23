@@ -5,6 +5,7 @@
 
 pub mod form_vm;
 pub mod list_vm;
+pub mod preview_vm;
 pub mod routines;
 pub mod schedule_form;
 pub mod schedule_words;
