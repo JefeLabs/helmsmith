@@ -103,6 +103,15 @@ impl Schedule {
         &self.lines
     }
 
+    /// This schedule with only its line at `index`.
+    pub(crate) fn only_line(&self, index: usize) -> Schedule {
+        Schedule {
+            zone: self.zone.clone(),
+            zone_name: self.zone_name.clone(),
+            lines: self.lines.get(index).cloned().into_iter().collect(),
+        }
+    }
+
     /// The first due instant strictly after `after`, within
     /// `NEVER_RUNS_YEARS` of it; `None` past that.
     pub fn next_after(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
