@@ -16,6 +16,7 @@ use helmsmith_routines_model::routines;
 pub mod views {
     pub use helmsmith_desktop::views::*;
 
+    pub mod mention_menu;
     pub mod routine_form;
     pub mod routine_row;
     pub mod routine_work;

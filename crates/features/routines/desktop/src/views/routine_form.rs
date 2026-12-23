@@ -13,6 +13,9 @@
 //! The form's events tell the view to close it ([`FormEvent`]); Escape
 //! closes it and keeps the draft, Cancel drops it.
 
+use std::rc::Rc;
+
+use crate::views::mention_menu::{follow, mention_menu, MentionShown, OnPick};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
@@ -49,6 +52,7 @@ use helmsmith_routines_model::form_vm::{
 };
 use helmsmith_routines_model::list_vm::shown_label;
 use helmsmith_routines_model::list_vm::NEWER_TEXT;
+use helmsmith_routines_model::mention::pick;
 
 use crate::link::routines::RoutineCommandsOf;
 use crate::model::{Action, Connection};
@@ -161,6 +165,10 @@ pub struct RoutineForm {
     saving: Option<Task<()>>,
     changed_elsewhere: bool,
     deleted_elsewhere: bool,
+    /// The `@` mention's menu, while one is typed in the prompt.
+    mention: Option<MentionShown>,
+    /// The `@` whose menu Escape closed, until the caret leaves it.
+    mention_dismissed: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -190,9 +198,18 @@ impl RoutineForm {
         });
         let schedule = ScheduleParts::new(&draft.when, &draft.zone, zone_fallback, window, cx);
         let opens_scheduled = !matches!(draft.when, When::OnDemand);
-        let subscriptions = vec![cx.observe(&services.routines(), |this, _, cx| {
-            this.follow_the_routine(cx);
-        })];
+        let form_keys = cx.entity().downgrade();
+        let subscriptions = vec![
+            cx.observe(&services.routines(), |this, _, cx| {
+                this.follow_the_routine(cx);
+            }),
+            // The prompt's text or caret moved: the `@` mention's menu follows.
+            cx.observe(&prompt, |this, _, cx| this.follow_mention(cx)),
+            // Before any key binding: the menu's keys while it is shown.
+            cx.intercept_keystrokes(move |event, window, cx| {
+                let _ = form_keys.update(cx, |form, cx| form.mention_key(event, window, cx));
+            }),
+        ];
         let mut form = Self {
             services,
             draft,
@@ -208,6 +225,8 @@ impl RoutineForm {
             saving: None,
             changed_elsewhere: false,
             deleted_elsewhere: false,
+            mention: None,
+            mention_dismissed: None,
             _subscriptions: subscriptions,
         };
         // An edit of a scheduled routine checks it once, for Next runs and
@@ -226,6 +245,124 @@ impl RoutineForm {
     /// The Prompt box's focus.
     pub fn prompt_focus(&self, cx: &App) -> FocusHandle {
         self.prompt.read(cx).focus_handle(cx)
+    }
+
+    /// What the Prompt box holds.
+    pub fn prompt_text(&self, cx: &App) -> String {
+        self.prompt.read(cx).value().to_string()
+    }
+
+    /// How it's done, as the draft holds it.
+    pub fn flow_type(&self) -> &helmsmith_protocol::intent::FlowType {
+        &self.draft.flow_type
+    }
+
+    /// The `@` mention's menu, while it is shown.
+    pub fn mention(&self) -> Option<&MentionShown> {
+        self.mention.as_ref()
+    }
+
+    /// The menu follows the prompt's text and caret.
+    fn follow_mention(&mut self, cx: &mut Context<Self>) {
+        let (text, caret) = {
+            let prompt = self.prompt.read(cx);
+            (prompt.value().to_string(), prompt.cursor())
+        };
+        let shown = {
+            let model = self.services.routines().read(cx).model();
+            follow(
+                &text,
+                caret,
+                model.flow_types(),
+                self.mention.as_ref(),
+                &mut self.mention_dismissed,
+            )
+        };
+        if shown != self.mention {
+            self.mention = shown;
+            cx.notify();
+        }
+    }
+
+    /// A key while the menu is shown and the prompt has the keyboard: Up and
+    /// Down move the selection, Enter picks an item that is not greyed (with
+    /// every item greyed it types its line break), Escape closes the menu
+    /// and leaves the `@` as typed (the form stays open).
+    fn mention_key(
+        &mut self,
+        event: &gpui_kit::KeystrokeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        let plain = !keystroke.modifiers.modified();
+        if !plain || self.mention.is_none() {
+            return;
+        }
+        if !self.prompt.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let Some(shown) = self.mention.as_mut() else {
+            return;
+        };
+        match keystroke.key.as_str() {
+            "up" | "down" => {
+                shown.step(keystroke.key == "down");
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "enter" => {
+                let selected = shown.selected;
+                if shown.items.get(selected).is_some_and(|item| item.enabled) {
+                    cx.stop_propagation();
+                    self.pick_mention(selected, window, cx);
+                }
+            }
+            "escape" => {
+                self.mention_dismissed = Some(shown.query.start);
+                self.mention = None;
+                cx.stop_propagation();
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Picks the menu's item `n`: How it's done is set to what it names, and
+    /// the query in the prompt becomes the item's plain name.
+    fn pick_mention(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.mention.take() else {
+            return;
+        };
+        let Some(item) = shown.items.get(n).filter(|item| item.enabled) else {
+            self.mention = Some(shown);
+            return;
+        };
+        let text = self.prompt.read(cx).value().to_string();
+        let (picked, caret) = pick(&text, &shown.query, item);
+        self.draft.flow_type = item.sets.clone();
+        tracing::debug!(item = n, "a mention set How it's done");
+        let before = &picked[..caret];
+        let line = before.matches('\n').count();
+        let character = before
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .count();
+        self.prompt.update(cx, |prompt, cx| {
+            prompt.set_value(picked.clone(), window, cx);
+            prompt.set_cursor_position(
+                gpui_kit::base::input::Position {
+                    line: u32::try_from(line).unwrap_or(u32::MAX),
+                    character: u32::try_from(character).unwrap_or(u32::MAX),
+                },
+                window,
+                cx,
+            );
+        });
+        self.mention = None;
+        cx.notify();
     }
 
     /// What the Label box holds.
@@ -767,6 +904,13 @@ impl RoutineForm {
                 )
                 .w_full(),
             )
+            .children(self.mention.as_ref().map(|shown| {
+                let weak = cx.entity().downgrade();
+                let on_pick: OnPick = Rc::new(move |n, window, cx| {
+                    let _ = weak.update(cx, |form, cx| form.pick_mention(n, window, cx));
+                });
+                mention_menu(shown, &on_pick, cx)
+            }))
             .children(self.problem(RoutineField::Prompt, cx))
             .child(captioned(HOW_LABEL, self.how_menu(cx), muted))
             .children(self.problem(RoutineField::FlowType, cx))

@@ -6,6 +6,7 @@
 pub mod form_vm;
 pub mod history_vm;
 pub mod list_vm;
+pub mod mention;
 pub mod notice_vm;
 pub mod preview_vm;
 pub mod routines;

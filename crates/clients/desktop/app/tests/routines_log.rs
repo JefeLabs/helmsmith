@@ -337,3 +337,37 @@ fn the_log_holds_no_text_of_notices(cx: &mut TestAppContext) {
         .any(|notice| notice.body.contains("private-reason")));
     assert_clean(&captured);
 }
+
+#[gpui_kit::test]
+fn the_log_holds_no_text_of_the_mention(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::mention_menu::MENTION_MENU_ID;
+    use helmsmith_desktop_app::app::views::routines_view::NEW_ROUTINE_ID;
+    let captured = capture();
+    let opened = private(cx);
+    click(cx, opened.window, NEW_ROUTINE_ID);
+    // Tab from Label to Prompt, as the form's order has it.
+    with_window(cx, opened.window, |window, cx| window.press("tab", cx));
+    frame(cx, opened.window);
+    with_window(cx, opened.window, |window, cx| {
+        window.input("private-prompt @chiefprivate", cx)
+    });
+    frame(cx, opened.window);
+    with_window(cx, opened.window, |window, cx| {
+        window.press("backspace", cx);
+        for _ in 0.."private".len() - 1 {
+            window.press("backspace", cx);
+        }
+    });
+    frame(cx, opened.window);
+    let shown = with_window(cx, opened.window, |window, _| {
+        window.try_find(MENTION_MENU_ID).is_some()
+    });
+    assert!(shown, "the mention's menu was shown");
+    with_window(cx, opened.window, |window, cx| window.press("escape", cx));
+    frame(cx, opened.window);
+    assert_clean(&captured);
+    assert!(
+        !captured.text().contains("chiefpriv"),
+        "the typed query is not logged"
+    );
+}
