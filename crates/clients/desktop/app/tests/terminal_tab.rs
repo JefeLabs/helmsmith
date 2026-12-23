@@ -13,10 +13,12 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use common::intents::intent;
 use common::steps::{frame, with_window};
 use common::tab_groups::{open_tabs_shell_with, TabsShell};
 use common::terminals::{AttachAnswer, FakeTerminals};
 use common::ui::{agent, fake_connection, open_shell_options};
+use gpui_kit::base::Placement;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size, AppContext as _, Entity, Focusable as _, TestAppContext};
 use helmsmith_client::{ClientError, SentFrame, TerminalEvent};
@@ -35,7 +37,8 @@ use helmsmith_desktop_app::app::views::chat::{
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, Isolation};
-use helmsmith_protocol::ids::TerminalId;
+use helmsmith_protocol::ids::{FlowRunId, TerminalId};
+use helmsmith_protocol::intent::{FlowStepOrigin, Intent, IntentOrigin, IntentState, Phase};
 use helmsmith_protocol::terminal::TerminalKind;
 
 /// How long the shell waits after a change before it writes the layout.
@@ -1013,6 +1016,39 @@ fn the_chat_s_sidekick_button_opens_a_sidekick_for_its_agent(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn pressing_sidekick_puts_the_keyboard_in_the_new_terminal(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    scene.open_chat(cx, &scene.mercury);
+    // The person is in the chat's box, as the `+` menu's person is in a terminal's grid.
+    let id = scene.mercury.id;
+    let chat = cx
+        .read(|cx| common::panes::chat(scene.shell.shell.read(cx).center_panel().read(cx), id, cx));
+    let chat = chat.unwrap_or_else(|| panic!("Mercury's chat is open"));
+    let typing = cx.update_window(scene.shell.window.into(), |_, window, cx| {
+        window.activate_window();
+        chat.read(cx)
+            .composer()
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    if let Err(e) = typing {
+        panic!("the shell's window: {e}");
+    }
+    frame(cx, scene.shell.window);
+    scene.press_sidekick(cx);
+    let view = scene.view(cx, 0);
+    let focused = cx.update_window(scene.shell.window.into(), |_, window, cx| {
+        view.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert_eq!(
+        focused.ok(),
+        Some(true),
+        "the sidekick's grid takes the keys"
+    );
+}
+
+#[gpui_kit::test]
 fn the_button_and_the_menu_open_the_same_sidekick(cx: &mut TestAppContext) {
     // Slots 0 and 2 open: each way lands its sidekick in slot 1, the lowest free.
     fn by_the_menu(scene: &Scene, cx: &mut TestAppContext) {
@@ -1073,6 +1109,20 @@ fn the_chat_s_sidekick_button_comes_back_when_a_terminal_closes(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn the_button_follows_a_terminal_closed_in_another_group(cx: &mut TestAppContext) {
+    let scene = Scene::open(cx);
+    for slot in 0..4 {
+        scene.shell.dispatch(cx, scene.opens(slot));
+    }
+    scene.open_chat(cx, &scene.mercury);
+    scene.shell.split(cx, &scene.mercury, 0, Placement::Right);
+    assert!(scene.sidekick_disabled(cx));
+    // The chat stays shown in its own group while the terminal closes in the other.
+    scene.shell.dispatch(cx, Action::CloseTab(scene.tab(2)));
+    assert!(!scene.sidekick_disabled(cx));
+}
+
+#[gpui_kit::test]
 fn a_closed_agent_s_chat_has_no_sidekick_button(cx: &mut TestAppContext) {
     let scene = Scene::open(cx);
     scene.open_chat(cx, &scene.mercury);
@@ -1109,6 +1159,32 @@ fn the_chat_s_sidekick_button_is_off_for_an_agent_with_no_terminal(cx: &mut Test
     );
     scene.press_sidekick(cx);
     assert!(scene.fake.opens().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_chat_s_sidekick_button_is_off_for_a_flow_run_s_step_agent(cx: &mut TestAppContext) {
+    let step = Intent {
+        origin: Some(IntentOrigin::FlowStep(FlowStepOrigin {
+            run_id: FlowRunId::new(),
+            node_id: "build".into(),
+        })),
+        ..intent("a-step", IntentState::Sent, Phase::Review)
+    };
+    let stepping = Agent {
+        intent_id: Some(step.id),
+        ..agent("Mercury")
+    };
+    let scene = Scene::open_with(cx, stepping, &[]);
+    scene.open_chat(cx, &scene.mercury);
+    assert!(!scene.sidekick_disabled(cx), "its intent is not known yet");
+    // The intents come later: the chat follows them with no other change.
+    scene.shell.dispatch(cx, Action::IntentsLoaded(vec![step]));
+    assert!(scene.sidekick_disabled(cx));
+    assert_eq!(
+        scene.sidekick_button(cx),
+        Some((SIDEKICK.to_owned(), FLOW_STEP.to_owned())),
+        "the reason the rail's Terminal gives"
+    );
 }
 
 #[gpui_kit::test]
