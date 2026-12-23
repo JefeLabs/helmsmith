@@ -892,27 +892,44 @@ pub const LOCAL_RESTART_STEPS_TITLE: &str = "Restarting this computer's daemon";
 /// What runs on this computer's runtime's home, against this build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalRestartCase {
-    /// Nothing answers: Restart only starts this build's daemon.
+    /// Nothing holds the home: Restart only starts this build's daemon.
     NothingRuns,
     /// A newer build: never stopped, no Restart offered.
     Newer,
     /// This very build: restarted as a plain stop and start, when asked.
     SameBuild,
     Older,
-    /// This version and protocol with another schema hash, or a version
-    /// that does not read.
+    /// This version and protocol with another schema hash.
     OtherBuild,
+    /// A daemon holds the home and did not answer: asked about as such.
+    Silent,
+    /// A daemon whose version does not read: nothing is offered.
+    Unreadable,
 }
 
-/// The case of `health` (`None`: nothing answers) against this build.
+/// The local restart's question when the daemon did not answer.
+pub const NO_ANSWER_TEXT: &str = "The daemon didn't answer; restart it?";
+/// A daemon whose version does not read.
+pub const UNREADABLE_TEXT: &str =
+    "This computer's daemon says no version this Helmsmith can read, so it is not restarted.";
+/// What runs changed between the question and Restart: asked anew.
+pub const NOT_AS_ASKED_TEXT: &str =
+    "What runs changed since you were asked, so nothing was stopped. You are asked again.";
+
+/// The case of `health` against this build.
 pub fn local_restart_case(
-    health: Option<&helmsmith_protocol::daemon::Health>,
+    health: &helmsmith_client::LocalHealth,
     expected_version: &str,
 ) -> LocalRestartCase {
-    use helmsmith_client::BuildOrder;
-    let Some(health) = health else {
-        return LocalRestartCase::NothingRuns;
+    use helmsmith_client::{BuildOrder, LocalHealth};
+    let health = match health {
+        LocalHealth::Free => return LocalRestartCase::NothingRuns,
+        LocalHealth::Silent { .. } => return LocalRestartCase::Silent,
+        LocalHealth::Answers(health) => health,
     };
+    if !helmsmith_protocol::daemon::DaemonVersion::is_version(&health.version) {
+        return LocalRestartCase::Unreadable;
+    }
     match helmsmith_client::build_order(health, expected_version) {
         BuildOrder::Newer => LocalRestartCase::Newer,
         BuildOrder::Older => LocalRestartCase::Older,
@@ -920,6 +937,18 @@ pub fn local_restart_case(
             LocalRestartCase::SameBuild
         }
         BuildOrder::Unknown => LocalRestartCase::OtherBuild,
+    }
+}
+
+/// What a restart of `case` is asked with, when one is offered.
+pub fn local_ask(case: LocalRestartCase) -> Option<helmsmith_client::LocalAsk> {
+    use helmsmith_client::LocalAsk;
+    match case {
+        LocalRestartCase::NothingRuns => Some(LocalAsk::StartOnly),
+        LocalRestartCase::SameBuild => Some(LocalAsk::SameBuild),
+        LocalRestartCase::Older | LocalRestartCase::OtherBuild => Some(LocalAsk::OtherBuild),
+        LocalRestartCase::Silent => Some(LocalAsk::Silent),
+        LocalRestartCase::Newer | LocalRestartCase::Unreadable => None,
     }
 }
 
@@ -967,6 +996,10 @@ pub enum LocalRestartAnswer {
     StartFailed(String),
     /// After the restart, another build still runs.
     StillMismatched,
+    /// What runs differed from the question: nothing was stopped.
+    NotAsAsked,
+    /// Refused before anything was stopped: why.
+    NotStopped(String),
 }
 
 /// The local restart's steps: `Stop the daemon` when one runs, `Start the
@@ -1082,6 +1115,19 @@ impl StepsVm {
                     row.state = StepState::Failed(STILL_MISMATCHED_BANNER.to_owned());
                 }
             }
+            LocalRestartAnswer::NotAsAsked => {
+                self.ending = Some(NOT_AS_ASKED_TEXT.to_owned());
+            }
+            LocalRestartAnswer::NotStopped(text) => {
+                let first = if self.local_row(STOP_STEP).is_some() {
+                    STOP_STEP
+                } else {
+                    START_STEP
+                };
+                if let Some(row) = self.local_row(first) {
+                    row.state = StepState::Failed(text.clone());
+                }
+            }
         }
         self.ended = true;
     }
@@ -1104,8 +1150,17 @@ mod local_restart_tests {
     fn each_case_is_read_from_the_health() {
         use helmsmith_protocol::{PROTOCOL, WIRE_SCHEMA_HASH};
         let v = "0.4.0";
-        let case = |h: Health| local_restart_case(Some(&h), v);
-        assert_eq!(local_restart_case(None, v), LocalRestartCase::NothingRuns);
+        use helmsmith_client::LocalHealth;
+        let case = |h: Health| local_restart_case(&LocalHealth::Answers(h), v);
+        assert_eq!(
+            local_restart_case(&LocalHealth::Free, v),
+            LocalRestartCase::NothingRuns
+        );
+        assert_eq!(
+            local_restart_case(&LocalHealth::Silent { version: v.into() }, v),
+            LocalRestartCase::Silent,
+            "a daemon that did not answer is never nothing"
+        );
         assert_eq!(
             case(health(v, PROTOCOL + 1, WIRE_SCHEMA_HASH)),
             LocalRestartCase::Newer
@@ -1124,7 +1179,7 @@ mod local_restart_tests {
         );
         assert_eq!(
             case(health("not one", PROTOCOL, WIRE_SCHEMA_HASH)),
-            LocalRestartCase::OtherBuild
+            LocalRestartCase::Unreadable
         );
     }
 
@@ -1154,5 +1209,18 @@ mod local_restart_tests {
             local_restart_question(0, Some(0), true),
             "It is another build of Helmsmith. Nothing is working in it."
         );
+    }
+
+    #[test]
+    fn a_refusal_before_a_stop_never_says_the_daemon_stopped() {
+        let now = Instant::now();
+        let mut vm = local_steps_vm(true, false, now);
+        vm.local_answered(&LocalRestartAnswer::NotStopped("refused".into()));
+        assert_eq!(vm.rows[0].state, StepState::Failed("refused".into()));
+        assert_eq!(vm.rows[1].state, StepState::Pending);
+        let mut vm = local_steps_vm(true, false, now);
+        vm.local_answered(&LocalRestartAnswer::NotAsAsked);
+        assert_ne!(vm.rows[0].state, StepState::Done(None));
+        assert_eq!(vm.ending.as_deref(), Some(NOT_AS_ASKED_TEXT));
     }
 }

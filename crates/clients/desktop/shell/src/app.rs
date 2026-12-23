@@ -149,14 +149,21 @@ impl crate::app_root::LocalDaemon for SystemLocalDaemon {
     fn health(
         &self,
         home: &Path,
-    ) -> futures::future::BoxFuture<'static, Option<helmsmith_protocol::daemon::Health>> {
+    ) -> futures::future::BoxFuture<'static, helmsmith_client::LocalHealth> {
         let home = home.to_owned();
-        Box::pin(async move { helmsmith_client::running_health(&home).await.ok().flatten() })
+        Box::pin(async move {
+            helmsmith_client::local_health(&home).await.unwrap_or(
+                helmsmith_client::LocalHealth::Silent {
+                    version: String::new(),
+                },
+            )
+        })
     }
 
     fn restart(
         &self,
         home: &Path,
+        asked: helmsmith_client::LocalAsk,
     ) -> futures::future::BoxFuture<'static, Result<bool, helmsmith_client::EnsureError>> {
         let (home, bin, version) = (
             home.to_owned(),
@@ -174,6 +181,7 @@ impl crate::app_root::LocalDaemon for SystemLocalDaemon {
                 &version,
                 &helmsmith_client::SpawnOptions::default(),
                 parts,
+                asked,
             )
             .await
         })
