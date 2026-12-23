@@ -315,6 +315,7 @@ pub struct Store {
     unreadable_operations: WarnedOnce,
     unreadable_repos: WarnedOnce,
     unreadable_flow_runs: WarnedOnce,
+    unreadable_routines: WarnedOnce,
     usage_generation: Arc<AtomicU64>,
     /// The lock every change of the prompt-based operations runs under,
     /// shared by a store's clones, so two services over one store never
@@ -376,6 +377,7 @@ impl Store {
             unreadable_operations: WarnedOnce::default(),
             unreadable_repos: WarnedOnce::default(),
             unreadable_flow_runs: WarnedOnce::default(),
+            unreadable_routines: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
@@ -410,6 +412,7 @@ impl Store {
             unreadable_operations: WarnedOnce::default(),
             unreadable_repos: WarnedOnce::default(),
             unreadable_flow_runs: WarnedOnce::default(),
+            unreadable_routines: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
@@ -488,6 +491,12 @@ impl Store {
     /// The flow runs whose rows could not be read and were warned about.
     pub fn unreadable_flow_runs(&self) -> &WarnedOnce {
         &self.unreadable_flow_runs
+    }
+
+    /// The routines and their runs whose rows could not be read and were
+    /// warned about.
+    pub fn unreadable_routines(&self) -> &WarnedOnce {
+        &self.unreadable_routines
     }
 
     /// Bumps [`Store::usage_generation`]: `run_usage` rows were inserted or

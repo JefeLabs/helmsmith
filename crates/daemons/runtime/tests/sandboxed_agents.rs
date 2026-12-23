@@ -3137,6 +3137,7 @@ fn app_state(sx: &Sx) -> AppState {
         live: None,
         skill_packs: None,
         artifacts: None,
+        routines: None,
         tasks,
         token: Arc::from("test-token-123"),
         instance_id: Arc::from("0123456789abcdef"),

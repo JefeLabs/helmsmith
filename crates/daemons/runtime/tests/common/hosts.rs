@@ -681,6 +681,7 @@ pub fn api_with_env(
             live: None,
             skill_packs: None,
             artifacts: None,
+            routines: None,
             tasks,
             token: Arc::from(DAEMON_TOKEN),
             instance_id: Arc::from("0123456789abcdef"),

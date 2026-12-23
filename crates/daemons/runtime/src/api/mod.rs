@@ -43,6 +43,7 @@ use crate::live::LiveService;
 use crate::monitors::MonitorService;
 use crate::plugins::PluginManager;
 use crate::record_link_sources::StoreLinkSources;
+use crate::routines::RoutineService;
 use crate::secrets::SecretsService;
 use crate::service::{AgentService, AgentServiceSessions};
 use crate::sign_ins::SignInService;
@@ -89,6 +90,9 @@ pub struct AppState {
     /// The artifacts; routes answer `503 artifacts_unavailable` where it is
     /// `None`.
     pub artifacts: Option<ArtifactsService>,
+    /// The routines; routes answer `503 routines_unavailable` where it is
+    /// `None`.
+    pub routines: Option<RoutineService>,
     pub tasks: TaskScope,
     pub token: Arc<str>,
     /// Identifies this daemon process; see `lifecycle::generate_instance_id`.
@@ -142,6 +146,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router {
         .merge(sign_ins::routes(SignInRoutes::from_ref(state)))
         .merge(skill_packs::routes(SkillPackRoutes::from_ref(state)))
         .merge(artifacts::routes(ArtifactRoutes::from_ref(state)))
+        .merge(routines::routes(RoutineRoutes::from_ref(state)))
         .merge(monitors::routes(MonitorRoutes::from_ref(state)))
         .merge(flows::routes(FlowRoutes::from_ref(state)))
         .merge(flow_runs::routes(FlowRunRoutes::from_ref(state)))
@@ -225,6 +230,15 @@ impl FromRef<AppState> for ArtifactRoutes {
     fn from_ref(s: &AppState) -> Self {
         Self {
             artifacts: s.artifacts.clone(),
+            tasks: s.tasks.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for RoutineRoutes {
+    fn from_ref(s: &AppState) -> Self {
+        Self {
+            routines: s.routines.clone(),
             tasks: s.tasks.clone(),
         }
     }
@@ -501,6 +515,7 @@ use helmsmith_monitors_service::routes::monitors;
 use helmsmith_operations_service::routes::operations;
 use helmsmith_plugins_service::routes::{actions, plugins};
 use helmsmith_repositories_service::routes::{hosts, repos};
+use helmsmith_routines_service::routes::{self as routines, RoutineRoutes};
 use helmsmith_secrets_service::routes as secrets;
 use helmsmith_sign_ins_service::routes as sign_ins;
 use helmsmith_skill_packs_service::routes::{self as skill_packs, SkillPackRoutes};

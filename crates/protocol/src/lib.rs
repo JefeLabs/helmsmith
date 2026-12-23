@@ -115,7 +115,14 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// /v1/artifacts/{id} and /v1/artifacts/{id}/files/{name}, the errors bad_manifest, too_large,
 /// artifact_not_found, file_not_found and artifacts_unavailable, the event
 /// artifact_added.
-pub const PROTOCOL: u32 = 33;
+/// 34: routines: GET and POST /v1/routines, PUT and DELETE /v1/routines/{id},
+/// POST /v1/routines/{id}/enabled and /v1/routines/{id}/seen, GET
+/// /v1/routines/{id}/runs, POST /v1/routines/runs-seen and
+/// /v1/routines/check-schedule (a RoutineErrorBody with its field); FlowType;
+/// an intent's origin routine; the errors bad_routine, bad_schedule,
+/// routine_not_found, run_not_found, routine_newer, routines_full and
+/// routines_unavailable; the events routines_changed and routine_run_updated.
+pub const PROTOCOL: u32 = 34;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -146,6 +153,7 @@ pub mod parts;
 pub mod plugin;
 pub mod program;
 pub mod prompt_operation;
+pub mod routine;
 pub mod sandbox;
 pub mod secrets;
 pub mod sign_ins;

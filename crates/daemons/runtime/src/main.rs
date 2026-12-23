@@ -75,6 +75,8 @@ use helmsmith_runtime::queue::Scheduler;
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repo_lock::RepoLocks;
 use helmsmith_runtime::repositories::rows::repos::repo_folders;
+use helmsmith_runtime::routines::tick::{ClockParts, NotBuiltYet};
+use helmsmith_runtime::routines::{RoutineError, RoutineService, RoutinesConfig, SystemTickClock};
 use helmsmith_runtime::sandbox::lookup::sandbox_dirs;
 use helmsmith_runtime::sandbox::machine::Machine;
 use helmsmith_runtime::sandbox::record_store::spawn_pruning;
@@ -684,6 +686,7 @@ async fn run(
     tracing::info!(count = recovered, "recovered intents left polishing");
     // The artifacts sit below intents: the daemon answers an intent's group.
     let artifacts = open_artifacts(&store, paths, &bus, &tasks).await;
+    let routines = open_routines(&store, &bus).await;
     // Calls of prompt-based operations the last daemon left starting are
     // settled by what was made; then the records folders of finished calls
     // go, and each call's goes when its agent is closed.
@@ -707,6 +710,18 @@ async fn run(
         &tasks,
         AutomaticRuns::new(operations, tasks.clone()),
     );
+    // Runs a routine's stopped daemon left starting are settled by the
+    // intents made, before the clock's first tick and the scheduler's first
+    // pass.
+    if let Some(routines) = &routines {
+        if let Err(e) = routines.settle_at_start().await {
+            let kind = match &e {
+                RoutineError::Store(e) => e.class(),
+                _ => "other",
+            };
+            tracing::warn!(kind, "the routines' runs could not be settled at the start");
+        }
+    }
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.
     let scheduler = Scheduler::spawn(
@@ -716,6 +731,17 @@ async fn run(
         store.clone(),
         bus.clone(),
     );
+    // Runs are not built yet: the clock records each due time as not run.
+    // It is not one of the daemon's tasks, so it never keeps it up.
+    let routine_clock = routines.as_ref().map(|routines| {
+        routines.start_clock(
+            ClockParts {
+                due_runs: Arc::new(NotBuiltYet),
+                starts: None,
+            },
+            tasks.child_token(),
+        )
+    });
     let sampler = limits.spawn_sampler();
     let ws_clients = Arc::new(AtomicUsize::new(0));
     let feedback = FeedbackService::new(
@@ -797,6 +823,7 @@ async fn run(
         live: Some(live),
         skill_packs,
         artifacts: artifacts.clone(),
+        routines: routines.clone(),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),
@@ -882,6 +909,9 @@ async fn run(
     }
     program_handle.shutdown().await;
     monitor_engine.shutdown().await;
+    if let Some(routine_clock) = routine_clock {
+        routine_clock.shutdown().await;
+    }
     // A check in flight is dropped and its process group killed; none is
     // waited for, and none outlives the store.
     sign_in_handle.shutdown().await;
@@ -951,6 +981,27 @@ async fn open_artifacts(
             tracing::warn!(
                 kind = e.class(),
                 "the artifacts could not be read; the daemon runs without them"
+            );
+            None
+        }
+    }
+}
+
+/// The routines, over the computer's clocks. Where their rows cannot be
+/// read, the daemon starts without them: their routes answer 503. Only the
+/// failure's kind is logged.
+async fn open_routines(store: &Store, bus: &EventBus) -> Option<RoutineService> {
+    let config = RoutinesConfig {
+        store: store.clone(),
+        bus: bus.clone(),
+        clock: Arc::new(SystemTickClock::new()),
+    };
+    match RoutineService::open(config).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            tracing::warn!(
+                kind = e.class(),
+                "the routines could not be read; the daemon runs without them"
             );
             None
         }

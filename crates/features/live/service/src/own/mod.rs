@@ -21,6 +21,7 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::live::{EnumValue, LiveField, LiveFieldType, Tone, Unit};
+use helmsmith_protocol::routine::{RunReason, RunState};
 use serde::Serialize;
 
 use crate::source::Source;
@@ -69,16 +70,18 @@ pub enum ActivityKind {
     Action,
     Flow,
     Limits,
+    Routine,
 }
 
 impl ActivityKind {
-    pub const ALL: [ActivityKind; 6] = [
+    pub const ALL: [ActivityKind; 7] = [
         ActivityKind::Agent,
         ActivityKind::Intent,
         ActivityKind::Alert,
         ActivityKind::Action,
         ActivityKind::Flow,
         ActivityKind::Limits,
+        ActivityKind::Routine,
     ];
 
     /// The word on the wire.
@@ -90,6 +93,7 @@ impl ActivityKind {
             ActivityKind::Action => "action",
             ActivityKind::Flow => "flow",
             ActivityKind::Limits => "limits",
+            ActivityKind::Routine => "routine",
         }
     }
 }
@@ -118,7 +122,7 @@ impl Seen {
 /// The entry for `kind`, given what was seen before, and `seen` brought up to
 /// date; `None` for a kind not shown. Each sentence quotes only a value an
 /// existing route serves: an agent's name, an intent's title, an alert's
-/// message or a count. Pure.
+/// message, a routine's label or a count. Pure.
 pub fn activity_of(kind: &EventKind, seen: &mut Seen) -> Option<(ActivityKind, String, String)> {
     let (kind, subject, text) = match kind {
         EventKind::AgentCreated(a) => {
@@ -182,6 +186,25 @@ pub fn activity_of(kind: &EventKind, seen: &mut Seen) -> Option<(ActivityKind, S
                     ActivityKind::Limits,
                     "Limits".to_string(),
                     format!("Holds on: {count}"),
+                ),
+                _ => return None,
+            }
+        }
+        EventKind::RoutineRunUpdated(run) => {
+            let label = &run.label;
+            match (run.state, run.reason_code) {
+                (RunState::Started, _) => (
+                    ActivityKind::Routine,
+                    label.clone(),
+                    format!("Routine {label} started"),
+                ),
+                // Until runs are built, every due time is not run: the feed
+                // stays quiet about them.
+                (RunState::NotRun, Some(RunReason::RunsNotBuilt)) => return None,
+                (RunState::NotRun, _) => (
+                    ActivityKind::Routine,
+                    label.clone(),
+                    format!("{label}: not run"),
                 ),
                 _ => return None,
             }
