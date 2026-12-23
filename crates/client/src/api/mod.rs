@@ -18,6 +18,7 @@ pub mod monitors;
 pub mod operations;
 pub mod plugins;
 pub mod programs;
+pub mod routines;
 pub mod secrets;
 pub mod sign_ins;
 pub mod skill_packs;

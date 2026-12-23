@@ -75,6 +75,7 @@ use helmsmith_runtime::queue::Scheduler;
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repo_lock::RepoLocks;
 use helmsmith_runtime::repositories::rows::repos::repo_folders;
+use helmsmith_runtime::routines::{RoutineService, RoutinesConfig, SystemTickClock};
 use helmsmith_runtime::sandbox::lookup::sandbox_dirs;
 use helmsmith_runtime::sandbox::machine::Machine;
 use helmsmith_runtime::sandbox::record_store::spawn_pruning;
@@ -684,6 +685,7 @@ async fn run(
     tracing::info!(count = recovered, "recovered intents left polishing");
     // The artifacts sit below intents: the daemon answers an intent's group.
     let artifacts = open_artifacts(&store, paths, &bus, &tasks).await;
+    let routines = open_routines(&store, &bus).await;
     // Calls of prompt-based operations the last daemon left starting are
     // settled by what was made; then the records folders of finished calls
     // go, and each call's goes when its agent is closed.
@@ -797,6 +799,7 @@ async fn run(
         live: Some(live),
         skill_packs,
         artifacts: artifacts.clone(),
+        routines: routines.clone(),
         tasks: tasks.clone(),
         token: Arc::from(token.as_str()),
         instance_id: Arc::from(instance_id.as_str()),
@@ -951,6 +954,27 @@ async fn open_artifacts(
             tracing::warn!(
                 kind = e.class(),
                 "the artifacts could not be read; the daemon runs without them"
+            );
+            None
+        }
+    }
+}
+
+/// The routines, over the computer's clocks. Where their rows cannot be
+/// read, the daemon starts without them: their routes answer 503. Only the
+/// failure's kind is logged.
+async fn open_routines(store: &Store, bus: &EventBus) -> Option<RoutineService> {
+    let config = RoutinesConfig {
+        store: store.clone(),
+        bus: bus.clone(),
+        clock: Arc::new(SystemTickClock::new()),
+    };
+    match RoutineService::open(config).await {
+        Ok(service) => Some(service),
+        Err(e) => {
+            tracing::warn!(
+                kind = e.class(),
+                "the routines could not be read; the daemon runs without them"
             );
             None
         }

@@ -1,0 +1,151 @@
+//! Routine endpoints.
+
+use chrono::{DateTime, Utc};
+use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
+use helmsmith_protocol::routine::{
+    EnabledRequest, Routine, RoutineRunsPage, Routines, RunsSeenRequest, SaveRoutine,
+    ScheduleCheck, ScheduleCheckRequest,
+};
+
+use super::Client;
+use crate::error::ClientError;
+
+const ROUTINES: &str = "/v1/routines";
+
+/// A flow type a newer build wrote is read and shown, never sent: the
+/// client refuses it before any request.
+fn never_newer(save: &SaveRoutine) -> Result<(), ClientError> {
+    if save.routine.flow_type.is_newer() {
+        return Err(ClientError::Api {
+            status: 422,
+            code: "bad_routine".into(),
+            message: "an unknown flow type is never sent".into(),
+        });
+    }
+    Ok(())
+}
+
+impl Client {
+    /// Every routine of the runtime, and the flow types it accepts.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 503 `routines_unavailable`, or the
+    /// client's own.
+    pub async fn routines(&self) -> Result<Routines, ClientError> {
+        self.fetch_read(self.http.get(self.url(ROUTINES))).await
+    }
+
+    /// Makes a routine.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 422 `bad_routine` or `bad_schedule`
+    /// (with the field), 409 `routines_full`, 503 `routines_unavailable`, or
+    /// the client's own; a flow type a newer build wrote is refused here,
+    /// 422 `bad_routine`, before any request.
+    pub async fn create_routine(&self, save: &SaveRoutine) -> Result<Routine, ClientError> {
+        never_newer(save)?;
+        self.fetch_mutation(self.http.post(self.url(ROUTINES)).json(save))
+            .await
+    }
+
+    /// Changes a routine, the whole of it.
+    ///
+    /// # Errors
+    /// As [`Client::create_routine`], and 404 `routine_not_found`, 409
+    /// `routine_newer`.
+    pub async fn update_routine(
+        &self,
+        id: RoutineId,
+        save: &SaveRoutine,
+    ) -> Result<Routine, ClientError> {
+        never_newer(save)?;
+        let url = self.segments_url(ROUTINES, &[&id.to_string()], &[])?;
+        self.fetch_mutation(self.http.put(url).json(save)).await
+    }
+
+    /// Deletes a routine; its runs are kept for a while.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `routine_not_found`, 503
+    /// `routines_unavailable`, or the client's own.
+    pub async fn delete_routine(&self, id: RoutineId) -> Result<(), ClientError> {
+        let url = self.segments_url(ROUTINES, &[&id.to_string()], &[])?;
+        self.send_mutation(self.http.delete(url)).await
+    }
+
+    /// Pauses (false) or resumes (true) a routine.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `routine_not_found`, 503
+    /// `routines_unavailable`, or the client's own.
+    pub async fn set_routine_enabled(
+        &self,
+        id: RoutineId,
+        enabled: bool,
+    ) -> Result<Routine, ClientError> {
+        let url = self.segments_url(ROUTINES, &[&id.to_string(), "enabled"], &[])?;
+        self.fetch_mutation(self.http.post(url).json(&EnabledRequest { enabled }))
+            .await
+    }
+
+    /// A page of a routine's runs, newest first, older than its run
+    /// `before`; `limit` goes up as given.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `routine_not_found` or
+    /// `run_not_found`, 503 `routines_unavailable`, or the client's own.
+    pub async fn routine_runs(
+        &self,
+        id: RoutineId,
+        before: Option<RoutineRunId>,
+        limit: Option<u32>,
+    ) -> Result<RoutineRunsPage, ClientError> {
+        let before = before.map(|b| b.to_string());
+        let limit = limit.map(|l| l.to_string());
+        let mut params: Vec<(&str, &str)> = Vec::new();
+        if let Some(before) = &before {
+            params.push(("before", before));
+        }
+        if let Some(limit) = &limit {
+            params.push(("limit", limit));
+        }
+        let url = self.segments_url(ROUTINES, &[&id.to_string(), "runs"], &params)?;
+        self.fetch_read(self.http.get(url)).await
+    }
+
+    /// History was opened: runs up to `until` no longer need the person.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 503 `routines_unavailable`, or the
+    /// client's own.
+    pub async fn routine_runs_seen(&self, until: DateTime<Utc>) -> Result<(), ClientError> {
+        let url = self.segments_url(ROUTINES, &["runs-seen"], &[])?;
+        self.send_mutation(self.http.post(url).json(&RunsSeenRequest { until }))
+            .await
+    }
+
+    /// A person opened the routine.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 404 `routine_not_found`, 503
+    /// `routines_unavailable`, or the client's own.
+    pub async fn routine_seen(&self, id: RoutineId) -> Result<(), ClientError> {
+        let url = self.segments_url(ROUTINES, &[&id.to_string(), "seen"], &[])?;
+        self.send_mutation(self.http.post(url).json(&serde_json::json!({})))
+            .await
+    }
+
+    /// A schedule's check, as a save would make it: its problem is in the
+    /// answer, never an error.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 503 `routines_unavailable`, or the
+    /// client's own.
+    pub async fn check_routine_schedule(
+        &self,
+        req: &ScheduleCheckRequest,
+    ) -> Result<ScheduleCheck, ClientError> {
+        let url = self.segments_url(ROUTINES, &["check-schedule"], &[])?;
+        self.fetch_mutation(self.http.post(url).json(req)).await
+    }
+}

@@ -262,6 +262,7 @@ helmsmith-plugin-host = { path = "crates/providers/context/host" }
 helmsmith-plugins-service = { path = "crates/features/plugins/service" }
 helmsmith-programs-service = { path = "crates/features/programs/service" }
 helmsmith-repositories-service = { path = "crates/features/repositories/service" }
+helmsmith-routines-service = { path = "crates/features/routines/service" }
 helmsmith-runtime = { path = "crates/daemons/runtime" }
 helmsmith-secrets-service = { path = "crates/features/secrets/service" }
 helmsmith-sign-ins-service = { path = "crates/features/sign-ins/service" }

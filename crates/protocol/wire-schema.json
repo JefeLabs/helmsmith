@@ -511,6 +511,42 @@
     },
     {
       "method": "GET",
+      "path": "/v1/routines"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines/check-schedule"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines/runs-seen"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/routines/{id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/routines/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines/{id}/enabled"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/routines/{id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines/{id}/seen"
+    },
+    {
+      "method": "GET",
       "path": "/v1/secrets"
     },
     {

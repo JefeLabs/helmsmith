@@ -41,6 +41,7 @@ pub use helmsmith_plugins_service as plugins;
 pub use helmsmith_plugins_service::record_links;
 pub use helmsmith_repositories_service as repositories;
 pub use helmsmith_repositories_service::repo_coord;
+pub use helmsmith_routines_service as routines;
 pub use helmsmith_secrets_service as secrets;
 pub use helmsmith_sign_ins_service as sign_ins;
 pub use helmsmith_skill_packs_service as skill_packs;

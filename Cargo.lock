@@ -5644,6 +5644,7 @@ name = "helmsmith-routines-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "chrono",
  "helmsmith-kernel",
  "helmsmith-protocol",
@@ -5697,6 +5698,7 @@ dependencies = [
  "helmsmith-programs-service",
  "helmsmith-protocol",
  "helmsmith-repositories-service",
+ "helmsmith-routines-service",
  "helmsmith-runtime",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-service",

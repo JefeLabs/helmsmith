@@ -22,6 +22,7 @@ helmsmith-kernel.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-repositories-service.workspace = true
 async-trait.workspace = true
+axum.workspace = true
 chrono.workspace = true
 jiff.workspace = true
 serde.workspace = true

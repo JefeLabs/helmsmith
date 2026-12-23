@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod error;
+pub mod routes;
 pub mod rows;
 mod rules;
 pub mod schedule;
