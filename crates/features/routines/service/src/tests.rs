@@ -809,6 +809,37 @@ async fn keeping_up_counts_scheduled_enabled_routines_and_held_runs() {
 }
 
 #[tokio::test]
+async fn keeping_up_leaves_out_routines_that_can_never_start() {
+    let s = setup().await;
+    s.service
+        .create(api(weekdays("Runs", "UTC", s.web)))
+        .await
+        .unwrap();
+    // Its repository removed: every due time would be not run.
+    s.service
+        .create(api(weekdays("Gone", "UTC", s.docs)))
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM repos WHERE id = ?")
+        .bind(s.docs.to_string())
+        .execute(s.store.writer())
+        .await
+        .unwrap();
+    // A flow type this build does not run Solo (a later build's row).
+    insert_raw(
+        &s.store,
+        &format!(
+            r#"{{"label":"Crew","prompt":"x","flow_type":{{"type":"crew","as":"goal"}},"schedule":{{"zone":"UTC","times":["0 9 * * *"]}},"repository":"{}"}}"#,
+            s.web
+        ),
+    )
+    .await;
+    let on_demand = s.service.create(api(on_demand("Recount"))).await.unwrap();
+    s.service.seen(on_demand.id).await.unwrap();
+    assert_eq!(s.service.keeping_up(), 1);
+}
+
+#[tokio::test]
 async fn checking_a_schedule_counts_the_other_routines() {
     let s = setup().await;
     let mut hourly = weekdays("Hourly", "UTC", s.web);

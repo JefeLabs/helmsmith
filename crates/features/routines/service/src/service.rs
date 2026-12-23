@@ -15,7 +15,7 @@ use helmsmith_kernel::events::EventBus;
 use helmsmith_kernel::store::{enum_to_str, ts, Store, StoreError};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
-use helmsmith_protocol::intent::FlowTypeName;
+use helmsmith_protocol::intent::{FlowType, FlowTypeName};
 use helmsmith_protocol::routine::{
     ChangedBy, Routine, RoutineField, RoutineRun, RoutineRunsPage, Routines, RunReason, RunState,
     SaveRoutine, ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES, RUNS_PAGE_DEFAULT,
@@ -30,6 +30,7 @@ use crate::rows::{
 use crate::rules;
 use crate::run::RunParts;
 use crate::schedule::check::{check_schedule, counted_a_day, CheckInput};
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// What the routines service needs.
 pub struct RoutinesConfig {
@@ -446,21 +447,34 @@ impl RoutineService {
         }))
     }
 
-    /// The enabled, scheduled routines not made by a newer build, plus the
-    /// held runs, as last counted.
+    /// The enabled, scheduled routines not made by a newer build that can
+    /// start (run Solo, on a repository still added), plus the held runs, as
+    /// last counted.
     pub fn keeping_up(&self) -> usize {
         self.inner.keep_alive.load(Ordering::Relaxed)
     }
 
     async fn count_keeping_up(&self) -> Result<usize, StoreError> {
         let store = self.store();
-        let scheduled = store
-            .routines()
-            .await?
-            .iter()
-            .filter(|r| r.is_kept_by_the_clock())
-            .count();
+        let mut scheduled = 0;
+        for routine in store.routines().await? {
+            if routine.is_kept_by_the_clock() && self.can_start(&routine).await? {
+                scheduled += 1;
+            }
+        }
         Ok(scheduled + store.held_count().await?)
+    }
+
+    /// Whether a run of `routine` could ever start: it runs Solo, and its
+    /// repository is still added. One that cannot never keeps the daemon up.
+    async fn can_start(&self, routine: &StoredRoutine) -> Result<bool, StoreError> {
+        if routine.spec.flow_type != FlowType::Solo {
+            return Ok(false);
+        }
+        match routine.spec.repository {
+            Some(repo) => Ok(self.store().get_repo(repo).await?.is_some()),
+            None => Ok(false),
+        }
     }
 
     /// Counts what keeps the daemon up again.
