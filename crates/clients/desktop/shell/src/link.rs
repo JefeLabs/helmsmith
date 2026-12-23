@@ -841,7 +841,6 @@ impl DaemonLink {
         }
     }
 
-    /// The latest connect error, cleared once connected again.
     /// The person pressed Restart (or Retry): a link waiting on a restart's
     /// question tries again, with one stop allowed, and the question is
     /// gone meanwhile. A press while the link waits for nothing (a second
@@ -855,6 +854,7 @@ impl DaemonLink {
         }
     }
 
+    /// The latest connect error, cleared once connected again.
     pub fn last_failure(&self) -> Option<LinkFailure> {
         lock(&self.shared.last_error).clone()
     }

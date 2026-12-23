@@ -31,12 +31,6 @@ pub(super) async fn identify(
     }))
 }
 
-/// `latest_seq` and `instance_id` let a client tell whether its last seen
-/// event seq still means anything: seqs restart with every daemon. `git`
-/// says whether git could be run the last time something asked for it, or
-/// is `null` before that: nothing here runs git. `host` is the machine the
-/// daemon runs on, read at each request; its `user_home` goes to a client
-/// that holds the token, as every answer does, and is never logged.
 /// The daemon's work in flight besides agents' turns, as `main.rs` sums it
 /// for its idle exit; set once there.
 static WORK_IN_FLIGHT: std::sync::OnceLock<Box<dyn Fn() -> usize + Send + Sync>> =
@@ -54,6 +48,12 @@ fn work_in_flight(s: &AppState) -> usize {
         .map_or_else(|| s.tasks.active_count(), |sum| sum())
 }
 
+/// `latest_seq` and `instance_id` let a client tell whether its last seen
+/// event seq still means anything: seqs restart with every daemon. `git`
+/// says whether git could be run the last time something asked for it, or
+/// is `null` before that: nothing here runs git. `host` is the machine the
+/// daemon runs on, read at each request; its `user_home` goes to a client
+/// that holds the token, as every answer does, and is never logged.
 pub(super) async fn health(State(s): State<AppState>) -> Json<Health> {
     Json(Health {
         version: helmsmith_protocol::VERSION.to_owned(),
