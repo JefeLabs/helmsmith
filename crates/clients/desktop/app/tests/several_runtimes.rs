@@ -1485,11 +1485,13 @@ fn removing_a_runtime_asks_first_and_takes_it_out_of_the_list_only(cx: &mut Test
     );
     assert!(studio_folder.is_dir());
 
-    // Laptop's Remove… is disabled while it is shown.
+    // Laptop's Remove… is disabled while it is shown; this computer's
+    // runtime also has Restart daemon…, which a shown runtime may use (its
+    // restart holds the link off and opens it again).
     open_menu_of(cx, window, &studio(), STUDIO);
     assert_eq!(
         menu_lines(cx, window),
-        [SHOW_ANOTHER_FIRST, "Edit…", "Remove…"]
+        [SHOW_ANOTHER_FIRST, "Edit…", "Remove…", "Restart daemon…"]
     );
     choose_in_menu(cx, window, "Remove…");
     assert!(!dialog_open(cx, window), "disabled");
