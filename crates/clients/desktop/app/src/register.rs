@@ -633,6 +633,7 @@ fn register_watches(
     operations: Entity<OperationsWatch>,
     notifier: Option<Rc<dyn Notifier>>,
 ) {
+    let routines_told = notifier.clone();
     let runs: Rc<RefCell<Option<Entity<ActionRunsWatch>>>> = Rc::default();
     let alerts: Rc<RefCell<Option<Entity<AlertsWatch>>>> = Rc::default();
     let made = operations.clone();
@@ -660,10 +661,13 @@ fn register_watches(
         HOSTS_WATCH,
         Box::new(move |cx| cx.new(|cx| HostsWatch::new(s.clone(), cx)).into()),
     );
-    let s = services.clone();
+    let (s, told) = (services.clone(), routines_told);
     registry.watch(
         ROUTINES_WATCH,
-        Box::new(move |cx| cx.new(|cx| RoutinesWatch::new(s.clone(), cx)).into()),
+        Box::new(move |cx| {
+            cx.new(|cx| RoutinesWatch::new(s.clone(), told.clone(), cx))
+                .into()
+        }),
     );
     let told = runs.clone();
     registry.on_news(

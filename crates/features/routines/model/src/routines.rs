@@ -23,7 +23,9 @@ use helmsmith_desktop_model::shell_model::{FeatureAction, FeatureId};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::FlowTypeName;
-use helmsmith_protocol::routine::{Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines};
+use helmsmith_protocol::routine::{
+    Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunState,
+};
 
 /// The routines' feature, as its actions name it.
 pub const FEATURE: FeatureId = FeatureId("routines");
@@ -112,6 +114,10 @@ pub struct RoutinesModel {
     work: HashMap<RoutineId, RoutineWork>,
     /// How many runs of each routine changed since the model was made.
     run_changes: HashMap<RoutineId, u64>,
+    /// The runs live events brought, not yet taken, each once per state.
+    news: Vec<RoutineRun>,
+    /// The last state each run was news in.
+    news_states: HashMap<RoutineRunId, RunState>,
 }
 
 impl fmt::Debug for RoutinesModel {
@@ -127,6 +133,7 @@ impl fmt::Debug for RoutinesModel {
             .field("last_begun", &self.last_begun)
             .field("last_loaded", &self.last_loaded)
             .field("failed", &self.failure.is_some())
+            .field("news", &self.news.len())
             .finish()
     }
 }
@@ -240,9 +247,26 @@ impl RoutinesModel {
     pub fn apply_event(&mut self, kind: &EventKind) -> bool {
         match kind {
             EventKind::RoutinesChanged {} => !std::mem::replace(&mut self.reread, true),
-            EventKind::RoutineRunUpdated(run) => self.run_updated((**run).clone()),
+            EventKind::RoutineRunUpdated(run) => {
+                let news = self.news_states.insert(run.id, run.state) != Some(run.state);
+                if news {
+                    self.news.push((**run).clone());
+                }
+                self.run_updated((**run).clone()) || news
+            }
             _ => false,
         }
+    }
+
+    /// The runs live events brought since the last take, in the order they
+    /// came, each once per state: never a read's.
+    pub fn take_news(&mut self) -> Vec<RoutineRun> {
+        std::mem::take(&mut self.news)
+    }
+
+    /// Whether news waits to be taken.
+    pub fn has_news(&self) -> bool {
+        !self.news.is_empty()
     }
 
     /// Takes a read's answer. An answer numbered below the last loaded

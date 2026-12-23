@@ -113,6 +113,7 @@ struct Private {
     fake: FakeRoutines,
     repo: Repo,
     routine: Routine,
+    notifier: Rc<common::monitors::FakeNotifier>,
 }
 
 fn private(cx: &mut TestAppContext) -> Private {
@@ -138,7 +139,9 @@ fn private_with(cx: &mut TestAppContext, prepare: impl FnOnce(&Routine, &FakeRou
     }));
     let fake = FakeRoutines::listing(vec![made.clone()], "2027-01-10T09:00:00Z");
     prepare(&made, &fake);
+    let notifier = Rc::new(common::monitors::FakeNotifier::default());
     let mut options = ShellOptions {
+        notifier: Some(notifier.clone()),
         routine_commands: Some(Rc::new(fake.clone())),
         folder_show: Some(Rc::new(NoFolders)),
         command_timeout: Some(Duration::from_secs(5)),
@@ -164,6 +167,7 @@ fn private_with(cx: &mut TestAppContext, prepare: impl FnOnce(&Routine, &FakeRou
         fake,
         repo,
         routine: made,
+        notifier,
     }
 }
 
@@ -298,5 +302,38 @@ fn the_log_holds_no_worktree_path(cx: &mut TestAppContext) {
         1,
         "the worktree was shown"
     );
+    assert_clean(&captured);
+}
+
+#[gpui_kit::test]
+fn the_log_holds_no_text_of_notices(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::routines_watch::TELL_WINDOW;
+    use helmsmith_protocol::event::EventKind;
+    use helmsmith_protocol::routine::{RunReason, RunState};
+    let captured = capture();
+    let opened = private(cx);
+    let mut started =
+        common::routines::run(opened.routine.id, RunState::Started, "2027-01-10T08:50:00Z");
+    started.label = "private-label".into();
+    let mut failed =
+        common::routines::run(opened.routine.id, RunState::Failed, "2027-01-10T08:51:00Z");
+    failed.label = "private-label".into();
+    failed.reason_code = Some(RunReason::SendRefused);
+    failed.reason = Some("private-reason".into());
+    for (seq, run) in (2..).zip([started, failed]) {
+        opened.state.update(cx, |state, cx| {
+            state.dispatch(
+                common::monitors::event(seq, EventKind::RoutineRunUpdated(Box::new(run))),
+                cx,
+            );
+        });
+    }
+    cx.executor().advance_clock(TELL_WINDOW);
+    frame(cx, opened.window);
+    let posted = opened.notifier.posted();
+    assert_eq!(posted.len(), 2, "both were told");
+    assert!(posted
+        .iter()
+        .any(|notice| notice.body.contains("private-reason")));
     assert_clean(&captured);
 }

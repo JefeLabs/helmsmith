@@ -22,6 +22,11 @@ impl RoutinesState {
         &self.model
     }
 
+    /// The runs live events brought since the last take ([`RoutinesModel::take_news`]).
+    pub fn take_news(&mut self) -> Vec<helmsmith_protocol::routine::RoutineRun> {
+        self.model.take_news()
+    }
+
     /// Applies one of the feature's actions; notifies when it changed the
     /// model, and says whether it did.
     pub fn apply(&mut self, action: RoutinesAction, cx: &mut Context<Self>) -> bool {

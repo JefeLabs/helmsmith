@@ -24,10 +24,17 @@
 //! open sends it. Nothing else does: runs-seen itself publishes
 //! `routines_changed`, whose read must not send it again.
 //!
-//! The app's log holds the read's number and the routines' count, and a
-//! failure's status and code: never a routine's text nor a daemon's
-//! sentence.
+//! Notices: the model's news (live run updates only) is told through the
+//! notifier, by the badge's rule (`notice_of`). The first news waits
+//! [`TELL_WINDOW`] for the rest of its burst; then the newest
+//! [`MAX_RUN_NOTICES`] are posted, each tagged by its run, and the rest are
+//! one count. While the routines are not known, news is dropped untold.
+//!
+//! The app's log holds the read's number and the routines' count, a
+//! failure's status and code, and a tell's counts with each posted run's id
+//! and state: never a routine's text, a daemon's sentence or a notice's.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Subscription, Task};
@@ -42,7 +49,9 @@ use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::views::answered;
 use crate::views::routines_view::ROUTINES_VIEW;
+use helmsmith_desktop::notifier::{NoNotifier, Notifier, OsNotice};
 use helmsmith_desktop::view_models::{command_error_text, DAEMON_SILENT_TEXT};
+use helmsmith_routines_model::notice_vm::{more_notice, notice_of, NoticeVm, MAX_RUN_NOTICES};
 
 /// The routines' watch, as the shell registers it.
 pub const ROUTINES_WATCH: WatchId = WatchId("routines");
@@ -50,6 +59,10 @@ pub const ROUTINES_WATCH: WatchId = WatchId("routines");
 /// The least time between the starts of two reads: a burst of
 /// `routines_changed` is read once.
 pub const REREAD_GAP: Duration = Duration::from_secs(2);
+
+/// How long the first news waits for the rest of its burst (as the
+/// operations' and alerts' watches wait).
+pub const TELL_WINDOW: Duration = Duration::from_millis(250);
 
 /// Reads the shell's routines; made by the shell.
 pub struct RoutinesWatch {
@@ -64,13 +77,20 @@ pub struct RoutinesWatch {
     view_open: bool,
     /// Runs-seen waits to be sent: the view opened or was left.
     seen_due: bool,
+    notifier: Rc<dyn Notifier>,
+    /// The one timer that waits out [`TELL_WINDOW`].
+    tell_timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl RoutinesWatch {
     /// Watches `services.connection` and the routines' state, and reads at
     /// once when it is connected.
-    pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        services: ShellServices,
+        notifier: Option<Rc<dyn Notifier>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let subscriptions = vec![
             cx.subscribe(
@@ -83,6 +103,7 @@ impl RoutinesWatch {
             cx.observe(&services.routines(), |this, _, cx| {
                 this.wake(cx);
                 this.send_seen(cx);
+                this.watch_news(cx);
             }),
             cx.observe(&services.chrome, |this, _, cx| this.view_followed(cx)),
         ];
@@ -94,6 +115,8 @@ impl RoutinesWatch {
             number: 0,
             view_open: false,
             seen_due: false,
+            notifier: notifier.unwrap_or_else(|| Rc::new(NoNotifier)),
+            tell_timer: None,
             _subscriptions: subscriptions,
         };
         if connected {
@@ -287,5 +310,85 @@ impl RoutinesWatch {
         );
         cx.notify();
         self.wake(cx);
+    }
+
+    /// Follows the model's news: while the routines are not known it is
+    /// dropped untold; news starts the one timer that tells it.
+    fn watch_news(&mut self, cx: &mut Context<Self>) {
+        let (known, news) = {
+            let model = self.services.routines().read(cx).model();
+            (model.routines().is_some(), model.has_news())
+        };
+        if !news {
+            return;
+        }
+        if !known {
+            let dropped = self
+                .services
+                .routines()
+                .update(cx, |state, _| state.take_news());
+            tracing::debug!(
+                dropped = dropped.len(),
+                "run news dropped: the routines are not known"
+            );
+            return;
+        }
+        if self.tell_timer.is_none() {
+            let timer = cx.background_executor().timer(TELL_WINDOW);
+            self.tell_timer = Some(cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.tell_timer = None;
+                    this.tell(cx);
+                });
+            }));
+        }
+    }
+
+    /// Tells the news held: the newest [`MAX_RUN_NOTICES`] that say
+    /// something, each in its own notice, and the rest in one count.
+    fn tell(&mut self, cx: &mut Context<Self>) {
+        let known = self
+            .services
+            .routines()
+            .read(cx)
+            .model()
+            .routines()
+            .is_some();
+        let news = self
+            .services
+            .routines()
+            .update(cx, |state, _| state.take_news());
+        if !known {
+            return;
+        }
+        let told: Vec<_> = news
+            .iter()
+            .filter_map(|run| notice_of(run).map(|notice| (run.id, run.state, notice)))
+            .collect();
+        if told.is_empty() {
+            return;
+        }
+        let rest = told.len().saturating_sub(MAX_RUN_NOTICES);
+        // The ids and states of the ones posted, and the counts: all the log may say.
+        tracing::debug!(total = told.len(), rest, "routine runs told");
+        for (run, state, notice) in told.into_iter().skip(rest) {
+            tracing::debug!(run = %run, state = ?state, "a routine run told");
+            self.post(notice, cx);
+        }
+        if rest > 0 {
+            self.post(more_notice(rest), cx);
+        }
+    }
+
+    fn post(&self, notice: NoticeVm, cx: &mut Context<Self>) {
+        self.notifier.notify(
+            OsNotice {
+                tag: notice.tag,
+                title: notice.title,
+                body: notice.body,
+            },
+            cx,
+        );
     }
 }
