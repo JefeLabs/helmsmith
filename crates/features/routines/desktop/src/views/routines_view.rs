@@ -3,6 +3,10 @@
 //! New routine; under it, the list of the runtime's routines (360 px,
 //! scrolling) beside the selected routine's detail.
 //!
+//! A List | Calendar switch sits after New routine: Calendar shows the
+//! routines' calendar ([`RoutinesCalendar`]) in the list's and detail's
+//! place, and the view's one body focus goes with it.
+//!
 //! The keyboard: the button gives it to the list. Up and Down move the
 //! selection and the detail follows; Enter is the selected row's Run now
 //! (nothing where Run now is off). Tab goes New routine, the list, then the
@@ -15,7 +19,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
@@ -46,11 +50,13 @@ use crate::views::question::{ask, Question};
 use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
 use crate::views::routine_row::{routine_row, RowActions};
 use crate::views::routine_work::{work_part, work_rows, WorkActions, WorkWatch};
+use crate::views::routines_calendar::RoutinesCalendar;
 use crate::views::run_history::{history, HistoryActions};
 use crate::views::run_preview::{PreviewEvent, RunPreviewView};
 use helmsmith_agents_desktop::shell_state::agents::AgentsOf;
 use helmsmith_intents_desktop::shell_state::intents::IntentsOf;
 use helmsmith_protocol::ids::{IntentId, RoutineRunId};
+use helmsmith_routines_model::calendar_vm::{CALENDAR_LABEL, LIST_LABEL};
 use helmsmith_routines_model::form_vm::{delete_title, DELETE_CONFIRM_LABEL, DELETE_TEXT};
 use helmsmith_routines_model::history_vm::{run_rows, IntentSeen, RunRowVm};
 use helmsmith_routines_model::preview_vm::PREVIEW_SILENT_TEXT;
@@ -92,6 +98,16 @@ pub const DELETE_TITLE_ID: &str = "routine-delete-title";
 pub const DELETE_TEXT_ID: &str = "routine-delete-text";
 pub const DELETE_CANCEL_ID: &str = "routine-delete-cancel";
 pub const DELETE_CONFIRM_ID: &str = "routine-delete-confirm";
+/// The List | Calendar switch's buttons.
+pub const MODE_LIST_ID: &str = "routines-mode-list";
+pub const MODE_CALENDAR_ID: &str = "routines-mode-calendar";
+
+/// What the view shows: the list and the detail, or the calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    List,
+    Calendar,
+}
 /// The list's width.
 const LIST_WIDTH: f32 = 360.;
 
@@ -176,6 +192,11 @@ pub struct RoutinesView {
     preview: Option<(Entity<RunPreviewView>, Subscription)>,
     /// The selected routine's work read.
     work: Entity<WorkWatch>,
+    mode: ViewMode,
+    mode_list_focus: FocusHandle,
+    mode_calendar_focus: FocusHandle,
+    /// Made at the first press of Calendar, then kept.
+    calendar: Option<Entity<RoutinesCalendar>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -231,6 +252,10 @@ impl RoutinesView {
             form: None,
             preview: None,
             work,
+            mode: ViewMode::List,
+            mode_list_focus: cx.focus_handle(),
+            mode_calendar_focus: cx.focus_handle(),
+            calendar: None,
             _subscriptions: subscriptions,
         };
         view.keep_selection(cx);
@@ -253,6 +278,34 @@ impl RoutinesView {
     /// The selected routine.
     pub fn selected(&self) -> Option<RoutineId> {
         self.selected
+    }
+
+    /// What the view shows.
+    pub fn mode(&self) -> ViewMode {
+        self.mode
+    }
+
+    /// The calendar, once Calendar was pressed.
+    pub fn calendar(&self) -> Option<&Entity<RoutinesCalendar>> {
+        self.calendar.as_ref()
+    }
+
+    /// Shows `mode`; the body focus goes with it.
+    fn set_mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == ViewMode::Calendar && self.calendar.is_none() {
+            let services = self.services.clone();
+            let body = self.list_focus.clone();
+            self.calendar = Some(cx.new(|cx| RoutinesCalendar::new(services, body, cx)));
+        }
+        self.mode = mode;
+        tracing::debug!(?mode, "routines view mode");
+        if let Some(calendar) = self.calendar.clone() {
+            calendar.update(cx, |calendar, cx| {
+                calendar.set_in_calendar(mode == ViewMode::Calendar, cx);
+            });
+        }
+        self.list_focus.focus(window, cx);
+        cx.notify();
     }
 
     fn rows(&self, cx: &App) -> Vec<RoutineRowVm> {
@@ -646,6 +699,9 @@ impl RoutinesView {
     /// New routine or Edit: the kept form when the same button opened it,
     /// else a fresh one in its place; the keyboard on Label.
     fn open_form(&mut self, opener: Opener, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Calendar {
+            self.set_mode(ViewMode::List, window, cx);
+        }
         let kept = self.form.as_mut().filter(|kept| {
             kept.opener == opener
                 && kept
@@ -882,6 +938,25 @@ impl RoutinesView {
                         }
                     }),
             )
+            .child(self.mode_button(ViewMode::List, cx))
+            .child(self.mode_button(ViewMode::Calendar, cx))
+    }
+
+    /// One of the switch's buttons, selected when it is the mode.
+    fn mode_button(&self, mode: ViewMode, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, label, focus) = match mode {
+            ViewMode::List => (MODE_LIST_ID, LIST_LABEL, &self.mode_list_focus),
+            ViewMode::Calendar => (MODE_CALENDAR_ID, CALENDAR_LABEL, &self.mode_calendar_focus),
+        };
+        let weak = cx.entity().downgrade();
+        Button::new(id)
+            .small()
+            .label(label)
+            .selected(self.mode == mode)
+            .track_focus(focus)
+            .on_click(move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.set_mode(mode, window, cx));
+            })
     }
 
     /// What stands in the list's place while it holds no row.
@@ -1166,23 +1241,39 @@ impl Render for RoutinesView {
                         .child(Label::new(NOT_CONNECTED_TEXT)),
                 )
             })
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.list(&rows, cx))
-                    .map(
-                        |this| match (self.preview().cloned(), self.form().cloned()) {
-                            (Some(preview), _) => {
-                                this.child(div().flex_1().min_w_0().h_full().child(preview))
-                            }
-                            (None, Some(form)) => {
-                                this.child(div().flex_1().min_w_0().h_full().child(form))
-                            }
-                            (None, None) => this.child(self.detail(selected.as_ref(), cx)),
-                        },
-                    ),
+            .when_some(
+                self.calendar
+                    .clone()
+                    .filter(|_| self.mode == ViewMode::Calendar),
+                |this, calendar| this.child(h_flex().flex_1().min_h_0().w_full().child(calendar)),
+            )
+            .when(self.mode == ViewMode::List, |this| {
+                this.child(self.body(&rows, selected.as_ref(), cx))
+            })
+    }
+}
+
+impl RoutinesView {
+    /// The list beside the detail, the form or the preview.
+    fn body(
+        &self,
+        rows: &[RoutineRowVm],
+        selected: Option<&RoutineRowVm>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        h_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(self.list(rows, cx))
+            .map(
+                |this| match (self.preview().cloned(), self.form().cloned()) {
+                    (Some(preview), _) => {
+                        this.child(div().flex_1().min_w_0().h_full().child(preview))
+                    }
+                    (None, Some(form)) => this.child(div().flex_1().min_w_0().h_full().child(form)),
+                    (None, None) => this.child(self.detail(selected, cx)),
+                },
             )
     }
 }

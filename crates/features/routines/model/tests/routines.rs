@@ -298,3 +298,66 @@ fn debug_prints_no_label_or_prompt() {
     );
     let _ = TimeDelta::zero();
 }
+
+#[test]
+fn changes_counts_reloads_and_run_updates() {
+    let mut model = RoutinesModel::default();
+    let start = routine("Start of day", 0);
+    assert_eq!(model.changes(), 0);
+    model.apply(read(2, vec![start.clone()], "2027-01-11T09:00:00Z"));
+    assert_eq!(model.changes(), 1);
+    model.apply(failed(3));
+    assert_eq!(model.changes(), 1, "a failed read is no reload");
+    model.apply(read(1, vec![start.clone()], "2027-01-11T08:00:00Z"));
+    assert_eq!(model.changes(), 1, "an older answer is no reload");
+    let started = run(start.id, RunState::Started, "2027-01-12T13:50:00Z");
+    model.apply_event(&updated(&started));
+    assert_eq!(model.changes(), 2);
+    model.apply(RoutinesAction::RunChanged(Box::new(started)));
+    assert_eq!(model.changes(), 3);
+}
+
+#[test]
+fn changed_in_sees_runs_in_the_range_and_every_reload() {
+    let (from, to) = (t("2027-01-11T05:00:00Z"), t("2027-01-18T05:00:00Z"));
+    let mut model = RoutinesModel::default();
+    let start = routine("Start of day", 0);
+    model.apply(read(1, vec![start.clone()], "2027-01-11T09:00:00Z"));
+    let seen = model.changes();
+    assert!(!model.changed_in(seen, from, to));
+    model.apply_event(&updated(&run(
+        start.id,
+        RunState::Started,
+        "2027-02-12T13:50:00Z",
+    )));
+    assert!(!model.changed_in(seen, from, to), "a run next month");
+    let mut missed = run(start.id, RunState::Missed, "2027-01-20T13:50:00Z");
+    missed.first_missed = Some(t("2027-01-09T13:50:00Z"));
+    missed.missed_count = 12;
+    model.apply_event(&updated(&missed));
+    assert!(
+        model.changed_in(seen, from, to),
+        "a missed row across the week"
+    );
+    let seen = model.changes();
+    model.apply_event(&updated(&run(
+        start.id,
+        RunState::Skipped,
+        "2027-01-13T13:50:00Z",
+    )));
+    assert!(model.changed_in(seen, from, to));
+    assert!(!model.changed_in(model.changes(), from, to));
+    let seen = model.changes();
+    model.apply(read(2, vec![start.clone()], "2027-01-11T10:00:00Z"));
+    assert!(model.changed_in(seen, t("2030-01-01T00:00:00Z"), t("2030-01-08T00:00:00Z")));
+    // Past the last 64 changes, older is a change.
+    let seen = model.changes();
+    for i in 0..70 {
+        model.apply_event(&updated(&run(
+            start.id,
+            RunState::Started,
+            &format!("2027-03-01T{:02}:00:00Z", i % 24),
+        )));
+    }
+    assert!(model.changed_in(seen, from, to));
+}

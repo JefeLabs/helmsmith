@@ -20,6 +20,7 @@ pub mod views {
     pub mod routine_form;
     pub mod routine_row;
     pub mod routine_work;
+    pub mod routines_calendar;
     pub mod routines_paint;
     pub mod routines_view;
     pub mod routines_watch;

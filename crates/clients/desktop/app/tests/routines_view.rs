@@ -24,7 +24,8 @@ use helmsmith_desktop_app::app::views::agents::LEFT_PANE_CONTENT_ID;
 use helmsmith_desktop_app::app::views::routine_row::{row_next_id, row_switch_id};
 use helmsmith_desktop_app::app::views::routines_view::{
     DETAIL_DELETE_ID, DETAIL_EDIT_ID, DETAIL_LABEL_ID, DETAIL_PAUSE_ID, DETAIL_RUN_NOW_ID,
-    HEADER_TITLE_ID, LIST_ID, LIST_STATUS_ID, NEW_ROUTINE_ID, TRY_AGAIN_ID,
+    HEADER_TITLE_ID, LIST_ID, LIST_STATUS_ID, MODE_CALENDAR_ID, MODE_LIST_ID, NEW_ROUTINE_ID,
+    TRY_AGAIN_ID,
 };
 use helmsmith_desktop_app::app::views::routines_watch::REREAD_GAP;
 use helmsmith_desktop_app::app::views::workspaces::CARD_ID;
@@ -343,15 +344,19 @@ fn tab_goes_through_new_routine_the_list_and_the_detail_in_order(cx: &mut TestAp
     }
     press(cx, opened.window, "shift-tab");
     assert!(focused(cx, opened.window, LIST_ID), "back to the list");
-    press(cx, opened.window, "shift-tab");
-    assert!(
-        focused(cx, opened.window, NEW_ROUTINE_ID),
-        "then New routine"
-    );
+    let header = [MODE_CALENDAR_ID, MODE_LIST_ID, NEW_ROUTINE_ID];
+    for back in header {
+        press(cx, opened.window, "shift-tab");
+        assert!(focused(cx, opened.window, back), "then {back}");
+    }
+    for next in header.iter().rev().skip(1) {
+        press(cx, opened.window, "tab");
+        assert!(focused(cx, opened.window, *next), "Tab reaches {next}");
+    }
     press(cx, opened.window, "tab");
     assert!(
         focused(cx, opened.window, LIST_ID),
-        "New routine, then the list"
+        "the switch, then the list"
     );
 }
 
