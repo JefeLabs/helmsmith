@@ -280,6 +280,17 @@ pub trait RoutineRows {
     /// [`StoreError::Sqlx`] when the rows cannot be read.
     async fn held_runs(&self) -> Result<Vec<RoutineRun>, StoreError>;
 
+    /// The run `id` of `routine`, if it reads.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the row cannot be read.
+    async fn run(
+        &self,
+        routine: RoutineId,
+        id: RoutineRunId,
+    ) -> Result<Option<RoutineRun>, StoreError>;
+
     /// The newest `started_at` of `routine`'s runs, leaving out `except`.
     ///
     /// # Errors
@@ -631,6 +642,19 @@ impl RoutineRows for Store {
             .collect())
     }
 
+    async fn run(
+        &self,
+        routine: RoutineId,
+        id: RoutineRunId,
+    ) -> Result<Option<RoutineRun>, StoreError> {
+        let row = sqlx::query(select_run!("WHERE id = ? AND routine_id = ?"))
+            .bind(id.to_string())
+            .bind(routine.to_string())
+            .fetch_optional(self.reader())
+            .await?;
+        Ok(row.and_then(|row| readable_run(self, &row)))
+    }
+
     async fn last_started_at(
         &self,
         routine: RoutineId,
@@ -932,7 +956,6 @@ fn run_update(
 /// # Errors
 ///
 /// [`StoreError::Sqlx`] when it cannot be read or written.
-#[allow(dead_code)] // REMOVE-WHEN-WIRED
 pub(crate) async fn claim_held_in(
     conn: &mut SqliteConnection,
     run: RoutineRunId,

@@ -27,6 +27,20 @@ pub enum RoutineError {
     Newer,
     #[error("this runtime keeps no more routines")]
     Full,
+    /// Cancel of a run that is not waiting to start, or whose intent started
+    /// first.
+    #[error("only a run waiting to start can be cancelled")]
+    RunNotHeld,
+    /// Run now while a run of the routine is waiting or working, or another
+    /// routine's run works on its folder: the sentence says which.
+    #[error("the routine is working")]
+    Working(String),
+    /// Run now past a cap: the routine's own (`own`), or the day's 50.
+    #[error("a cap was reached")]
+    Cap { message: String, own: bool },
+    /// The routines' runs are not wired on this daemon.
+    #[error("routines' runs are not available")]
+    RunsUnavailable,
     #[error("store error")]
     Store(#[from] StoreError),
 }

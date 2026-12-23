@@ -166,8 +166,10 @@ mod runs {
 
     /// Writes `run`, its due time made unique.
     async fn insert(w: &World, mut run: RoutineRun) -> RoutineRun {
+        static NEXT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
         if run.automatic {
-            run.due_at = Some(now() - TimeDelta::seconds(rand_secs(&run.id)));
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            run.due_at = Some(now() - TimeDelta::seconds(n));
         }
         let mut conn = w
             .store
@@ -179,10 +181,6 @@ mod runs {
             .await
             .unwrap_or_else(|e| panic!("writes the run: {e}")));
         run
-    }
-
-    fn rand_secs(id: &RoutineRunId) -> i64 {
-        i64::from(id.to_string().as_bytes()[0]) * 3600 + i64::from(id.to_string().as_bytes()[1])
     }
 
     /// An intent of the world's repository in `state`, with an agent when `agent` (closed

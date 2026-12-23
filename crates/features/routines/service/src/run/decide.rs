@@ -4,6 +4,7 @@
 //! takes it or writes an intent.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -309,6 +310,10 @@ pub struct RoutineRuns {
     /// Each starting verdict's intent to free, by routine, from its decision
     /// to its commit.
     freeing: Mutex<HashMap<RoutineId, Option<IntentId>>>,
+    /// The monotonic time of the last release.
+    last_release: Mutex<Option<std::time::Duration>>,
+    /// Whether a held row was left after the last pass that read them.
+    pub(crate) held_left: AtomicBool,
 }
 
 impl RoutineRuns {
@@ -316,7 +321,27 @@ impl RoutineRuns {
         RoutineRuns {
             service,
             freeing: Mutex::new(HashMap::new()),
+            last_release: Mutex::new(None),
+            held_left: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn service(&self) -> &RoutineService {
+        &self.service
+    }
+
+    pub(crate) fn last_release(&self) -> Option<std::time::Duration> {
+        *self
+            .last_release
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_last_release(&self, mono: std::time::Duration) {
+        *self
+            .last_release
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mono);
     }
 
     /// The intent to free that `routine`'s starting verdict carried, taken.
@@ -356,6 +381,9 @@ impl DueRuns for RoutineRuns {
     /// Each `starting` row's carrier goes on in the daemon's task scope,
     /// never awaited here: one slow start never stalls the clock.
     async fn committed(&self, runs: &[RoutineRun]) {
+        if runs.iter().any(|r| r.state == RunState::Held) {
+            self.held_left.store(true, Ordering::Relaxed);
+        }
         let Some(parts) = self.service.run_parts() else {
             return;
         };
@@ -366,5 +394,20 @@ impl DueRuns for RoutineRuns {
                 carry(&svc, &parts, run, freeing).await;
             });
         }
+    }
+
+    async fn before_turns(&self, now: DateTime<Utc>) {
+        self.bounds(now).await;
+    }
+
+    async fn release(&self, now: DateTime<Utc>, mono: std::time::Duration) {
+        self.release_one(now, mono).await;
+    }
+
+    fn next_release(&self) -> Option<std::time::Duration> {
+        let held = self.held_left.load(Ordering::Relaxed);
+        self.last_release()
+            .filter(|_| held)
+            .map(|last| last + super::held::RELEASE_SPACING)
     }
 }

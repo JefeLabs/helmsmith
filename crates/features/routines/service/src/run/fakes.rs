@@ -44,6 +44,8 @@ pub fn refusal(code: &'static str, sentence: &str, daemon_wide: bool) -> GateRef
 pub struct FakeGate {
     starts: Arc<tokio::sync::Mutex<()>>,
     pub program: Mutex<Option<GateRefusal>>,
+    /// A hold of one program only.
+    pub program_only: Mutex<Option<(AgentProgram, GateRefusal)>>,
     pub limits: Mutex<Option<GateRefusal>>,
     pub slot: Mutex<Option<GateRefusal>>,
     pub day: Mutex<Option<GateRefusal>>,
@@ -58,6 +60,7 @@ impl FakeGate {
         Arc::new(FakeGate {
             starts: Arc::new(tokio::sync::Mutex::new(())),
             program: Mutex::new(None),
+            program_only: Mutex::new(None),
             limits: Mutex::new(None),
             slot: Mutex::new(None),
             day: Mutex::new(None),
@@ -129,9 +132,13 @@ impl RunGate for FakeGate {
         Ok(AgentProgram::ClaudeCode)
     }
 
-    fn program_refusal(&self, _program: AgentProgram) -> Option<GateRefusal> {
+    fn program_refusal(&self, program: AgentProgram) -> Option<GateRefusal> {
         self.asked();
-        lock(&self.program).clone()
+        let only = lock(&self.program_only)
+            .clone()
+            .filter(|(held, _)| *held == program)
+            .map(|(_, refused)| refused);
+        only.or_else(|| lock(&self.program).clone())
     }
 
     async fn limits_refusal(
@@ -242,6 +249,11 @@ pub struct FakeSolo {
     /// When set, a sent intent and its agent are written here too, so the
     /// store's joins see them.
     store: Mutex<Option<Store>>,
+    /// While set, a sent intent's agent has a turn in flight from the start.
+    pub new_turns: AtomicBool,
+    /// Run once in the next queue check, between a release's decision and its
+    /// claim: a statement on the store.
+    on_queue: Mutex<Option<(Store, &'static str)>>,
 }
 
 /// An answer a withdraw gives whatever the intent is.
@@ -269,12 +281,19 @@ impl FakeSolo {
             calls: Mutex::new(Vec::new()),
             lock_breaches: AtomicUsize::new(0),
             store: Mutex::new(None),
+            new_turns: AtomicBool::new(false),
+            on_queue: Mutex::new(None),
         })
     }
 
     /// Sent intents and their agents are written to `store` too.
     pub fn write_to(&self, store: Store) {
         *lock(&self.store) = Some(store);
+    }
+
+    /// Runs `sql` on `store` once, in the next queue check.
+    pub fn on_next_queue_check(&self, store: Store, sql: &'static str) {
+        *lock(&self.on_queue) = Some((store, sql));
     }
 
     /// Keeps `intent`, made elsewhere (in a store), as its own.
@@ -510,6 +529,10 @@ impl SoloRuns for FakeSolo {
         _routine: &StoredRoutine,
         _freeing: Option<IntentId>,
     ) -> Result<Option<GateRefusal>, StoreError> {
+        let hook = lock(&self.on_queue).take();
+        if let Some((store, sql)) = hook {
+            sqlx::query(sql).execute(store.writer()).await?;
+        }
         Ok(lock(&self.queue).clone())
     }
 
@@ -550,6 +573,9 @@ impl SoloRuns for FakeSolo {
             intent.last_start_error = Some("POISON: a made-up refusal".into());
         }
         lock(&self.intents).insert(id, intent.clone());
+        if let (true, Some(agent)) = (self.new_turns.load(Ordering::SeqCst), agent) {
+            lock(&self.turns).insert(agent);
+        }
         let store = lock(&self.store).clone();
         if let (Some(store), Some(agent)) = (store, agent) {
             write_sent(&store, &intent, agent).await;

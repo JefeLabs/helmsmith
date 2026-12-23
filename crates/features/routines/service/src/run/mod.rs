@@ -6,9 +6,11 @@ pub(crate) mod compose;
 pub(crate) mod decide;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fakes;
+pub mod held;
 pub mod ports;
 
 pub use decide::RoutineRuns;
+pub use held::RELEASE_SPACING;
 pub use ports::{FolderHolder, RunGate, RunIntent, RunParts, SoloRuns, SoloStart};
 
 #[cfg(test)]

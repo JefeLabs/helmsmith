@@ -20,8 +20,8 @@ use helmsmith_kernel::http::{
 use helmsmith_kernel::tasks::{DetachedError, TaskScope};
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
-    EnabledRequest, Routine, RoutineErrorBody, RoutineRunsPage, Routines, RunsSeenRequest,
-    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES,
+    EnabledRequest, Routine, RoutineErrorBody, RoutineField, RoutineRunsPage, Routines,
+    RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES,
 };
 use serde::de::DeserializeOwned;
 
@@ -37,6 +37,7 @@ const UNAVAILABLE: &str = "routines are not available on this runtime";
 const NEWER: &str = "This routine was made by a newer Helmsmith. Update this app to change it.";
 const STORE_FAILED: &str = "the routines could not be read or written";
 const UNKNOWN_QUERY_KEY: &str = "a routine's runs take only before and limit";
+const NOT_HELD: &str = "Only a run waiting to start can be cancelled.";
 
 /// What the routines' routes use.
 #[derive(Clone)]
@@ -137,6 +138,18 @@ impl From<RoutineError> for Refusal {
                 "routines_full",
                 format!("This runtime keeps at most {MAX_ROUTINES} routines."),
             ),
+            RoutineError::RunNotHeld => Refusal::new(S::CONFLICT, "run_not_held", NOT_HELD),
+            RoutineError::Working(message) => Refusal::new(S::CONFLICT, "routine_working", message),
+            RoutineError::Cap { message, own: true } => {
+                with_field(S::CONFLICT, "routine_cap", RoutineField::RunsADay, message)
+            }
+            RoutineError::Cap {
+                message,
+                own: false,
+            } => Refusal::new(S::CONFLICT, "routine_cap", message),
+            RoutineError::RunsUnavailable => {
+                Refusal::new(S::SERVICE_UNAVAILABLE, "routines_unavailable", UNAVAILABLE)
+            }
             RoutineError::Store(store) => {
                 tracing::error!(
                     reason = %store.class(),

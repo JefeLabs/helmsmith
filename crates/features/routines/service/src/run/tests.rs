@@ -1223,3 +1223,711 @@ async fn no_prompt_label_or_message_in_the_carrier_s_logs() {
     assert!(log.lines("POISON").is_empty(), "{:?}", log.lines("POISON"));
     assert!(!log.lines("a routine's run changed").is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Held runs
+
+use super::fakes::WithdrawAnswer;
+use crate::error::RoutineError;
+use helmsmith_protocol::agent::AgentProgram;
+use tokio_util::sync::CancellationToken;
+
+/// A held row of `routine` due `minutes` before the start, started by
+/// `by`, held for `reason` with `sentence` (else the reason's own).
+async fn held_row(
+    w: &World,
+    routine: RoutineId,
+    minutes: i64,
+    by: StartedBy,
+    reason: RunReason,
+    sentence: Option<&str>,
+) -> RoutineRun {
+    let mut run = run_row(routine, RunState::Held, by);
+    run.due_at = Some(t(START) - TimeDelta::minutes(minutes));
+    run.created_at = t(START) - TimeDelta::minutes(minutes);
+    run.reason_code = Some(reason);
+    run.reason = sentence.map_or_else(|| own(reason), |s| Some(s.to_owned()));
+    insert(w, &run).await;
+    run
+}
+
+async fn row(w: &World, routine: RoutineId, id: RoutineRunId) -> RoutineRun {
+    rows_of(w, routine)
+        .await
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap_or_else(|| panic!("the row {id}"))
+}
+
+/// Lets the spawned carriers run.
+async fn settle_tasks(w: &World) {
+    for _ in 0..10_000 {
+        if w.tasks.active_count() == 0 {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the carriers did not end");
+}
+
+fn updates_of(w: &World, id: RoutineRunId) -> usize {
+    w.bus
+        .subscribe(Some(0))
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .backlog
+        .into_iter()
+        .filter(|e| matches!(&e.kind, EventKind::RoutineRunUpdated(run) if run.id == id))
+        .count()
+}
+
+#[tokio::test]
+async fn a_held_run_ends_at_the_next_due_time() {
+    let mut w = world().await;
+    let id = make(
+        &w,
+        "Start of day",
+        w.web,
+        json!({"schedule": {"zone": "America/New_York", "times": ["0 */4 * * *"]}}),
+    )
+    .await;
+    let held = held_row(
+        &w,
+        id,
+        0,
+        StartedBy::Schedule,
+        RunReason::AtOnce,
+        Some(AT_ONCE),
+    )
+    .await;
+    w.gate.set(
+        &w.gate.slot,
+        Some(refusal("automatic_at_once", AT_ONCE, true)),
+    );
+    // 12:00:20 New York time: the 08:00 row's bound, and the next due time.
+    tokio::time::advance(Duration::from_secs(4 * 3600 + 20)).await;
+    tick(&mut w).await;
+    assert_eq!(
+        verdict_of(&row(&w, id, held.id).await),
+        (
+            RunState::NotRun,
+            Some(RunReason::HeldTooLong),
+            Some(AT_ONCE.into())
+        ),
+        "it keeps the hold's sentence"
+    );
+    let rows = rows_of(&w, id).await;
+    let held_now: Vec<_> = rows.iter().filter(|r| r.state == RunState::Held).collect();
+    assert_eq!(held_now.len(), 1, "one held row per routine");
+    assert_eq!(held_now[0].due_at, Some(t("2027-01-11T17:00:00Z")));
+}
+
+#[tokio::test]
+async fn a_night_asleep_releases_catch_ups_one_at_a_time() {
+    let mut w = world().await;
+    w.solo
+        .new_turns
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut held = Vec::new();
+    for (n, label) in ["A", "B", "C", "D", "E"].into_iter().enumerate() {
+        let id = make(&w, label, w.web, json!({})).await;
+        let minutes = 10 - i64::try_from(n).unwrap_or_default();
+        held.push((
+            id,
+            held_row(
+                &w,
+                id,
+                minutes,
+                StartedBy::CatchUp,
+                RunReason::CatchingUp,
+                None,
+            )
+            .await,
+        ));
+    }
+    let mut started = Vec::new();
+    for _ in 0..18 {
+        tick(&mut w).await;
+        settle_tasks(&w).await;
+        let mut going = 0;
+        for (id, run) in &held {
+            let read = row(&w, *id, run.id).await;
+            if matches!(read.state, RunState::Starting | RunState::Started) {
+                going += 1;
+                if !started.iter().any(|(r, _)| *r == run.id) {
+                    started.push((run.id, read.started_at.unwrap_or_default()));
+                }
+            }
+        }
+        assert!(going <= 3, "{going} going at once");
+        tokio::time::advance(Duration::from_secs(10)).await;
+    }
+    let order: Vec<_> = started.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        order,
+        held.iter().take(3).map(|(_, r)| r.id).collect::<Vec<_>>(),
+        "the three oldest, in due-time order"
+    );
+    for pair in started.windows(2) {
+        assert!(
+            pair[1].1 - pair[0].1 >= TimeDelta::seconds(30),
+            "{started:?}"
+        );
+    }
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn five_routines_held_by_a_window_start_three_when_it_lifts() {
+    let w = world().await;
+    w.solo
+        .new_turns
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let plan = "this daemon's limits hold new agents now: Claude Code's plan limit is reached";
+    w.gate
+        .set(&w.gate.limits, Some(refusal("limits_hold", plan, false)));
+    let mut ids = Vec::new();
+    for label in ["A", "B", "C", "D", "E"] {
+        ids.push(make(&w, label, w.web, json!({})).await);
+    }
+    let runs = Arc::new(RoutineRuns::new(w.service.clone()));
+    let handle = w.service.start_clock(
+        ClockParts {
+            due_runs: runs.clone(),
+            starts: Some(w.gate.starts_lock()),
+        },
+        CancellationToken::new(),
+    );
+    let mut ticks = handle.ticks();
+    // To 08:50:20: five due times, each held by the plan's window.
+    for _ in 0..200 {
+        tokio::time::advance(Duration::from_secs(30)).await;
+        settle_tasks(&w).await;
+        let held = rows_of_all(&w, &ids, RunState::Held).await;
+        if held == 5 {
+            break;
+        }
+    }
+    assert_eq!(rows_of_all(&w, &ids, RunState::Held).await, 5);
+    let seen = ticks.borrow_and_update().0;
+    // The window lifts: the update wakes the clock at once.
+    w.gate.set(&w.gate.limits, None);
+    w.bus.publish(EventKind::ProgramsUpdated {});
+    for _ in 0..2000 {
+        if ticks.borrow().0 > seen {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        ticks.borrow().0 > seen,
+        "the update woke the clock with no time passing"
+    );
+    settle_tasks(&w).await;
+    assert_eq!(rows_of_all(&w, &ids, RunState::Started).await, 1);
+    // The loop stops; the same runs are ticked by hand, so time moves only
+    // between ticks.
+    handle.shutdown().await;
+    let mut rc = RoutineClock::new(
+        w.service.clone(),
+        ClockParts {
+            due_runs: runs,
+            starts: Some(w.gate.starts_lock()),
+        },
+    );
+    // Over two minutes, at most three work, 30 s apart.
+    for _ in 0..12 {
+        tokio::time::advance(Duration::from_secs(10)).await;
+        rc.tick().await;
+        settle_tasks(&w).await;
+        assert!(rows_of_all(&w, &ids, RunState::Started).await <= 3);
+    }
+    let mut times = Vec::new();
+    for id in &ids {
+        for r in rows_of(&w, *id).await {
+            if r.state == RunState::Started {
+                times.push(r.started_at.unwrap_or_default());
+            }
+        }
+    }
+    times.sort();
+    assert_eq!(times.len(), 3);
+    for pair in times.windows(2) {
+        assert!(pair[1] - pair[0] >= TimeDelta::seconds(30), "{times:?}");
+    }
+}
+
+async fn rows_of_all(w: &World, ids: &[RoutineId], state: RunState) -> usize {
+    let mut n = 0;
+    for id in ids {
+        n += rows_of(w, *id)
+            .await
+            .iter()
+            .filter(|r| r.state == state)
+            .count();
+    }
+    n
+}
+
+#[tokio::test]
+async fn the_clock_wakes_for_the_next_release() {
+    let mut w = world().await;
+    w.solo
+        .new_turns
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let a = make(&w, "A", w.web, json!({})).await;
+    let b = make(&w, "B", w.web, json!({})).await;
+    held_row(&w, a, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    let second = held_row(&w, b, 9, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    tick(&mut w).await; // the first release, at 0 s
+    settle_tasks(&w).await;
+    tokio::time::advance(Duration::from_secs(10)).await;
+    let rc = w.rc.as_ref().unwrap_or_else(|| panic!("the clock"));
+    assert_eq!(
+        rc.sleep_after(TickKind::Normal).await,
+        Duration::from_secs(20),
+        "until the next release, not the next due time"
+    );
+    // The second is held by a limit for ten minutes: a release already due
+    // never makes the clock spin.
+    w.gate
+        .set(&w.gate.limits, Some(refusal("limits_hold", MEMORY, false)));
+    tokio::time::advance(Duration::from_secs(20)).await;
+    tick(&mut w).await;
+    assert_eq!(row(&w, b, second.id).await.state, RunState::Held);
+    tokio::time::advance(Duration::from_secs(5)).await;
+    let rc = w.rc.as_ref().unwrap_or_else(|| panic!("the clock"));
+    assert_eq!(
+        rc.sleep_after(TickKind::Normal).await,
+        Duration::from_secs(30)
+    );
+}
+
+#[tokio::test]
+async fn an_update_wakes_the_clock_only_with_a_held_row() {
+    let w = world().await;
+    make(&w, "Start of day", w.web, json!({})).await;
+    let handle = w.service.start_clock(
+        ClockParts {
+            due_runs: Arc::new(RoutineRuns::new(w.service.clone())),
+            starts: Some(w.gate.starts_lock()),
+        },
+        CancellationToken::new(),
+    );
+    let mut ticks = handle.ticks();
+    for _ in 0..2000 {
+        if ticks.borrow_and_update().0 > 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let seen = ticks.borrow().0;
+    w.bus.publish(EventKind::ProgramsUpdated {});
+    for _ in 0..2000 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(ticks.borrow().0, seen, "no held row: no tick");
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_release_comes_before_a_fresh_due_time() {
+    let mut w = world().await;
+    // A runs at noon: its catch-up's bound is past this tick.
+    let a = make(
+        &w,
+        "A",
+        w.web,
+        json!({"schedule": {"zone": "America/New_York", "times": ["0 12 * * *"]}}),
+    )
+    .await;
+    let b = make(&w, "B", w.web, json!({})).await;
+    let caught = held_row(&w, a, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    w.solo
+        .new_turns
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    w.gate
+        .operations
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    to_due(&mut w).await;
+    assert_ne!(
+        row(&w, a, caught.id).await.state,
+        RunState::Held,
+        "released"
+    );
+    let fresh = due_row(&w, b).await;
+    assert_eq!(
+        (fresh.state, fresh.reason_code),
+        (RunState::Held, Some(RunReason::AtOnce))
+    );
+}
+
+#[tokio::test]
+async fn a_held_run_s_program_becomes_probing() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let held = held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    let probing = "Claude Code is held on this runtime and is being tried again";
+    w.gate.set(
+        &w.gate.program,
+        Some(refusal("program_held", probing, false)),
+    );
+    tick(&mut w).await;
+    assert_eq!(
+        verdict_of(&row(&w, id, held.id).await),
+        (
+            RunState::Held,
+            Some(RunReason::ProgramHeld),
+            Some(probing.into())
+        )
+    );
+    settle_tasks(&w).await;
+    assert_eq!(w.solo.made(), 0);
+}
+
+#[tokio::test]
+async fn a_run_held_by_its_own_cause_does_not_block_the_others() {
+    let mut w = world().await;
+    let a = make(&w, "A", w.web, json!({"program": "codex"})).await;
+    let b = make(&w, "B", w.web, json!({})).await;
+    let codex = "Codex is held on this runtime";
+    let first = held_row(
+        &w,
+        a,
+        10,
+        StartedBy::CatchUp,
+        RunReason::ProgramHeld,
+        Some(codex),
+    )
+    .await;
+    let second = held_row(&w, b, 9, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    *w.gate
+        .program_only
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) =
+        Some((AgentProgram::Codex, refusal("program_held", codex, false)));
+    tick(&mut w).await;
+    settle_tasks(&w).await;
+    assert_eq!(row(&w, a, first.id).await.state, RunState::Held);
+    assert_eq!(updates_of(&w, first.id), 0, "not republished");
+    assert_eq!(row(&w, b, second.id).await.state, RunState::Started);
+}
+
+#[tokio::test]
+async fn a_slot_refusal_stops_the_walk() {
+    let mut w = world().await;
+    let a = make(&w, "A", w.web, json!({})).await;
+    let b = make(&w, "B", w.web, json!({})).await;
+    let first = held_row(&w, a, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    let second = held_row(&w, b, 9, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    w.gate.set(
+        &w.gate.slot,
+        Some(refusal("automatic_at_once", AT_ONCE, true)),
+    );
+    tick(&mut w).await;
+    assert_eq!(
+        row(&w, a, first.id).await.reason_code,
+        Some(RunReason::AtOnce)
+    );
+    assert_eq!(
+        row(&w, b, second.id).await.reason_code,
+        Some(RunReason::CatchingUp),
+        "the younger was not decided"
+    );
+}
+
+#[tokio::test]
+async fn the_day_s_fifty_stops_the_walk() {
+    let mut w = world().await;
+    let a = make(&w, "A", w.web, json!({})).await;
+    let b = make(&w, "B", w.web, json!({})).await;
+    let first = held_row(&w, a, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    let second = held_row(&w, b, 9, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    w.gate.set(
+        &w.gate.day,
+        Some(refusal("automatic_ceiling", "operations' ceiling", true)),
+    );
+    tick(&mut w).await;
+    assert_eq!(
+        verdict_of(&row(&w, a, first.id).await),
+        (
+            RunState::NotRun,
+            Some(RunReason::DaemonCeiling),
+            own(RunReason::DaemonCeiling)
+        )
+    );
+    assert_eq!(row(&w, b, second.id).await.state, RunState::Held);
+    assert_eq!(
+        row(&w, b, second.id).await.reason_code,
+        Some(RunReason::CatchingUp)
+    );
+}
+
+#[tokio::test]
+async fn a_paused_routine_s_held_run_never_starts() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let held = held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    w.service
+        .set_enabled(id, false)
+        .await
+        .unwrap_or_else(|e| panic!("pauses: {e:?}"));
+    // A routine gone between its delete and the tick.
+    let gone = RoutineId::new();
+    let orphan = held_row(&w, gone, 9, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    tick(&mut w).await;
+    settle_tasks(&w).await;
+    assert_eq!(
+        verdict_of(&row(&w, id, held.id).await),
+        (
+            RunState::NotRun,
+            Some(RunReason::RoutinePaused),
+            own(RunReason::RoutinePaused)
+        )
+    );
+    assert_eq!(
+        row(&w, gone, orphan.id).await.reason_code,
+        Some(RunReason::RoutineDeleted)
+    );
+    assert_eq!(w.solo.made(), 0, "no carrier ran");
+}
+
+#[tokio::test]
+async fn a_pause_between_the_bounds_and_the_claim_starts_nothing() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let held = held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    w.solo
+        .on_next_queue_check(w.store.clone(), "UPDATE routines SET enabled = 0");
+    tick(&mut w).await;
+    settle_tasks(&w).await;
+    assert_eq!(w.solo.made(), 0, "no carrier ran");
+    assert_eq!(row(&w, id, held.id).await.state, RunState::Held);
+}
+
+/// An automatic run `started` 13 hours ago, its stored intent in `state`.
+async fn queued_past_bound(
+    w: &World,
+    routine: RoutineId,
+    state: IntentState,
+) -> (RoutineRun, IntentId) {
+    let mut run = run_row(routine, RunState::Started, StartedBy::Schedule);
+    run.due_at = Some(t(START) - TimeDelta::hours(13));
+    run.started_at = run.due_at;
+    let (intent, _) = stored_intent(w, routine, Some(run.id), w.web, state, false).await;
+    run.intent_id = Some(intent);
+    insert(w, &run).await;
+    (run, intent)
+}
+
+#[tokio::test]
+async fn a_queued_run_is_withdrawn_at_its_bound() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let (run, intent) = queued_past_bound(&w, id, IntentState::Queued).await;
+    tick(&mut w).await;
+    assert!(w
+        .solo
+        .calls()
+        .contains(&SoloCall::WithdrawAndResolve(intent)));
+    assert_eq!(
+        verdict_of(&row(&w, id, run.id).await),
+        (
+            RunState::NotRun,
+            Some(RunReason::QueuedTooLong),
+            own(RunReason::QueuedTooLong)
+        )
+    );
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn a_queued_run_that_starts_at_its_bound_is_left_started() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let (run, _) = queued_past_bound(&w, id, IntentState::Queued).await;
+    *w.solo
+        .withdraw_answer
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(WithdrawAnswer::NotWaiting);
+    tick(&mut w).await;
+    assert_eq!(row(&w, id, run.id).await.state, RunState::Started);
+    assert!(!w
+        .solo
+        .calls()
+        .iter()
+        .any(|c| matches!(c, SoloCall::ResolveMade(_))));
+}
+
+#[tokio::test]
+async fn the_bounds_hold_no_starts_lock_while_they_withdraw() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let (_, intent) = queued_past_bound(&w, id, IntentState::Queued).await;
+    let withdraw = w.solo.hold_withdraw();
+    let mut rc = w.rc.take().unwrap_or_else(|| panic!("the clock"));
+    let ticking = tokio::spawn(async move {
+        rc.tick().await;
+        rc
+    });
+    for _ in 0..10_000 {
+        if w.solo
+            .calls()
+            .contains(&SoloCall::WithdrawAndResolve(intent))
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(w
+        .solo
+        .calls()
+        .contains(&SoloCall::WithdrawAndResolve(intent)));
+    let starts = w.gate.starts_lock();
+    assert!(
+        starts.try_lock().is_ok(),
+        "the starts lock is free while the withdraw waits"
+    );
+    withdraw.add_permits(1);
+    w.rc = Some(
+        ticking
+            .await
+            .unwrap_or_else(|e| panic!("the tick ran: {e}")),
+    );
+}
+
+#[tokio::test]
+async fn a_queued_intent_the_person_resolved_cancels_its_run() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let mut run = run_row(id, RunState::Started, StartedBy::Schedule);
+    let (intent, _) =
+        stored_intent(&w, id, Some(run.id), w.web, IntentState::Resolved, false).await;
+    run.intent_id = Some(intent);
+    insert(&w, &run).await;
+    tick(&mut w).await;
+    assert_eq!(
+        verdict_of(&row(&w, id, run.id).await),
+        (
+            RunState::NotRun,
+            Some(RunReason::Cancelled),
+            own(RunReason::Cancelled)
+        )
+    );
+}
+
+#[tokio::test]
+async fn cancel_ends_a_run_waiting_to_start() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    // A held run.
+    let held = held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    let cancelled = w
+        .service
+        .cancel_run(id, held.id)
+        .await
+        .unwrap_or_else(|e| panic!("cancels: {e:?}"));
+    assert_eq!(
+        verdict_of(&cancelled),
+        (
+            RunState::NotRun,
+            Some(RunReason::Cancelled),
+            own(RunReason::Cancelled)
+        )
+    );
+    assert_eq!(updates_of(&w, held.id), 1);
+    // A Run now whose intent waits in the queue.
+    let (queued, intent, _) = started_run(&w, id, w.web, IntentState::Queued, false).await;
+    let cancelled = w
+        .service
+        .cancel_run(id, queued.id)
+        .await
+        .unwrap_or_else(|e| panic!("cancels: {e:?}"));
+    assert_eq!(cancelled.reason_code, Some(RunReason::Cancelled));
+    assert!(w
+        .solo
+        .calls()
+        .contains(&SoloCall::WithdrawAndResolve(intent)));
+    // The same, its intent started first.
+    let (raced, _, _) = started_run(&w, id, w.web, IntentState::Queued, false).await;
+    *w.solo
+        .withdraw_answer
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(WithdrawAnswer::NotWaiting);
+    assert!(matches!(
+        w.service.cancel_run(id, raced.id).await,
+        Err(RoutineError::RunNotHeld)
+    ));
+    assert_eq!(row(&w, id, raced.id).await.state, RunState::Started);
+    // A run whose agent works.
+    let (working, _, _) = started_run(&w, id, w.web, IntentState::Sent, true).await;
+    assert!(matches!(
+        w.service.cancel_run(id, working.id).await,
+        Err(RoutineError::RunNotHeld)
+    ));
+}
+
+#[tokio::test]
+async fn a_release_that_loses_its_row_starts_nothing() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    w.solo.on_next_queue_check(
+        w.store.clone(),
+        "DELETE FROM routine_runs WHERE state = 'held'",
+    );
+    tick(&mut w).await;
+    settle_tasks(&w).await;
+    assert_eq!(w.solo.made(), 0, "no carrier ran");
+}
+
+#[tokio::test]
+async fn a_release_has_one_carrier() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    w.service.recount().await;
+    let before = w.service.keeping_up();
+    tick(&mut w).await;
+    assert_eq!(
+        w.service.keeping_up(),
+        before - 1,
+        "the held row is no longer kept"
+    );
+    for _ in 0..3 {
+        settle_tasks(&w).await;
+        tokio::time::advance(Duration::from_secs(30)).await;
+        tick(&mut w).await;
+    }
+    settle_tasks(&w).await;
+    assert_eq!(w.solo.made(), 1, "one carrier");
+}
+
+#[tokio::test]
+async fn a_wake_tick_releases_nothing() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let caught = held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    let other = make(&w, "Nightly deps", w.web, json!({})).await;
+    let past = held_row(
+        &w,
+        other,
+        13 * 60,
+        StartedBy::Schedule,
+        RunReason::AtOnce,
+        None,
+    )
+    .await;
+    w.clock.sleep_for(Duration::from_secs(600));
+    for _ in 0..3 {
+        assert_eq!(tick(&mut w).await.kind, TickKind::Wake);
+        settle_tasks(&w).await;
+        assert_eq!(row(&w, id, caught.id).await.state, RunState::Held);
+        assert_eq!(
+            row(&w, other, past.id).await.state,
+            RunState::Held,
+            "no bound pass"
+        );
+        tokio::time::advance(Duration::from_secs(5)).await;
+    }
+    assert_eq!(w.solo.made(), 0);
+}
