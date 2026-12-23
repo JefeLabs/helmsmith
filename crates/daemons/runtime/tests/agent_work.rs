@@ -35,7 +35,7 @@ impl AgentIntents for NoIntents {
 /// `agent/test` there; closed when `closed`.
 async fn agent_on_a_branch(world: &World, name: &str, closed: bool) -> (Agent, std::path::PathBuf) {
     let dir = world.folder(name);
-    write(&dir, "README.md", "shop\n");
+    write(&dir, "shop.txt", "shop\n");
     world.commit_all(&dir);
     world.git_in(&dir, &["checkout", "-q", "-b", "agent/test"]);
     let repo = world.repo(&dir, true).await;
@@ -87,7 +87,7 @@ async fn uncommitted_changes_are_work_not_pushed() {
     write(&dir, "notes.md", "an untracked file\n");
     assert_eq!(work(&world, &agent).await, AgentWork::Waiting, "untracked");
     std::fs::remove_file(dir.join("notes.md")).unwrap_or_else(|e| panic!("{e}"));
-    write(&dir, "README.md", "changed\n");
+    write(&dir, "shop.txt", "changed\n");
     assert_eq!(
         work(&world, &agent).await,
         AgentWork::Waiting,
