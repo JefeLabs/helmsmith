@@ -179,6 +179,8 @@ mod tests {
             not_run: 0,
             deleted: false,
             read_only: false,
+            steps: Vec::new(),
+            step_count: 0,
         }
     }
 

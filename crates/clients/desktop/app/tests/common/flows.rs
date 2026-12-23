@@ -209,7 +209,8 @@ pub fn flow(id: &str) -> Value {
     })
 }
 
-/// A valid flow `id` on META's main branch, at `revision`.
+/// A valid flow `id` on META's main branch, at `revision`, listed with
+/// [`flow`]'s one step.
 pub fn summary(id: &str, revision: &str) -> FlowSummary {
     FlowSummary {
         id: id.into(),
@@ -222,6 +223,8 @@ pub fn summary(id: &str, revision: &str) -> FlowSummary {
         not_run: 0,
         deleted: false,
         read_only: false,
+        steps: vec!["start".into()],
+        step_count: 1,
     }
 }
 

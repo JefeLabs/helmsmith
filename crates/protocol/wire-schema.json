@@ -1,5 +1,5 @@
 {
-  "protocol": 37,
+  "protocol": 38,
   "routes": [
     {
       "method": "POST",
@@ -25578,6 +25578,21 @@
             "revision": {
               "description": "The commit the flow was read from, or `runtime:` and a digest of a\nfile in the runtime's folder.",
               "type": "string"
+            },
+            "step_count": {
+              "default": 0,
+              "description": "How many steps it has.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "steps": {
+              "default": [],
+              "description": "The ids of its first [`LISTED_STEPS`] steps, in the file's order. A\nstep without an id is counted and not listed. An older daemon sends\nnone.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "valid": {
               "type": "boolean"

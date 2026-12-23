@@ -41,7 +41,7 @@ use helmsmith_kernel::store::Store;
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_protocol::agent::Repo;
 use helmsmith_protocol::flow::{
-    FlowList, FlowPlace, FlowRecord, FlowSummary, FlowsKept, UnreadableFlow,
+    FlowList, FlowPlace, FlowRecord, FlowSummary, FlowsKept, UnreadableFlow, LISTED_STEPS,
 };
 use helmsmith_repositories_service::rows::repos::RepoRows;
 use serde_json::Value;
@@ -647,6 +647,7 @@ async fn summaries(
 }
 
 fn summary(id: &FlowId, version: Version, assessed: &Assessed) -> FlowSummary {
+    let (steps, step_count) = listed_steps(&assessed.flow);
     FlowSummary {
         id: id.to_string(),
         description: assessed.description.clone(),
@@ -658,7 +659,25 @@ fn summary(id: &FlowId, version: Version, assessed: &Assessed) -> FlowSummary {
         not_run: u32::try_from(assessed.not_run.len()).unwrap_or(u32::MAX),
         deleted: false,
         read_only: assessed.read_only,
+        steps,
+        step_count,
     }
+}
+
+/// The ids of `flow`'s first [`LISTED_STEPS`] steps, in the file's order, and
+/// how many steps it has. A step without a string id is counted, not listed.
+fn listed_steps(flow: &Value) -> (Vec<String>, u32) {
+    let nodes = flow
+        .get("nodes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let steps = nodes
+        .iter()
+        .filter_map(|node| node.get("id").and_then(Value::as_str))
+        .take(LISTED_STEPS)
+        .map(str::to_owned)
+        .collect();
+    (steps, u32::try_from(nodes.len()).unwrap_or(u32::MAX))
 }
 
 fn deleted(id: &FlowId, version: Version) -> FlowSummary {
@@ -673,6 +692,8 @@ fn deleted(id: &FlowId, version: Version) -> FlowSummary {
         not_run: 0,
         deleted: true,
         read_only: false,
+        steps: Vec::new(),
+        step_count: 0,
     }
 }
 

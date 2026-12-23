@@ -302,7 +302,7 @@ A `push-and-open-pr` step delivers the run's work as [a run's pull request](#a-r
 
 | Route | Answer |
 | --- | --- |
-| `GET /v1/flows` | The list: `flows` (each with `id`, `description`, `where`, `branch`, `revision`, `valid`, `problem`, `not_run`, `deleted`, `read_only`), `left_out`, `unreadable` (`file`, `reason`) and `kept` (`meta` or `runtime`). |
+| `GET /v1/flows` | The list: `flows` (each with `id`, `description`, `where`, `branch`, `revision`, `valid`, `problem`, `not_run`, `deleted`, `read_only`, `steps`: the ids of its first six steps in the file's order, and `step_count`), `left_out`, `unreadable` (`file`, `reason`) and `kept` (`meta` or `runtime`). |
 | `POST /v1/flows/fetch` | Fetches, then answers the list. |
 | `GET /v1/flows/{id}` | The flow as its file holds it (`flow`), with `where`, `branch`, `revision`, `problem`, `not_run` and `read_only`. |
 | `PUT /v1/flows/{id}` | Saves `{"flow": …, "base_revision": <the revision read, or null for a new flow>}`; `"replace": true` replaces a saved version that is not valid, from its revision or from null. Answers the new record. |

@@ -59,6 +59,52 @@ async fn the_routes_list_read_save_and_delete() {
 }
 
 #[tokio::test]
+async fn the_list_names_each_flow_s_first_steps_and_counts_them() {
+    isolate_git_config();
+    let ids: Vec<String> = (1..=8).map(|n| format!("s{n}")).collect();
+    let mut nodes = vec![json!({"id": "s1", "kind": "trigger", "config": {"kind": "manual"}})];
+    nodes.extend(ids[1..].iter().map(|id| {
+        json!({"id": id, "kind": "transform",
+               "config": {"expression": {"kind": "literal", "value": 1}}})
+    }));
+    let edges: Vec<Value> = ids
+        .windows(2)
+        .map(|pair| json!({"from": pair[0], "to": pair[1], "type": "sequence"}))
+        .collect();
+    let long = json!({"id": "long", "nodes": nodes, "edges": edges});
+    let template =
+        include_str!("../../../features/flows/model/templates/implement-and-review.flow.json");
+    let (_meta, app) = holding(
+        Kept::Meta,
+        &[
+            ("long", pretty(&long)),
+            ("implement-and-review", template.to_owned()),
+        ],
+    )
+    .await;
+    let (status, list) = call(&app, Method::GET, "/v1/flows", None).await;
+    assert_eq!(status, 200, "{list}");
+    let steps = |id: &str| {
+        let flow = list["flows"]
+            .as_array()
+            .must()
+            .iter()
+            .find(|f| f["id"] == id)
+            .must()
+            .clone();
+        (flow["steps"].clone(), flow["step_count"].as_u64())
+    };
+    assert_eq!(
+        steps("long"),
+        (json!(["s1", "s2", "s3", "s4", "s5", "s6"]), Some(8))
+    );
+    assert_eq!(
+        steps("implement-and-review"),
+        (json!(["start", "implement", "review", "accepted"]), Some(4))
+    );
+}
+
+#[tokio::test]
 async fn an_invalid_flow_answers_its_problem_in_the_body() {
     isolate_git_config();
     let meta = Meta::new().await;
@@ -527,7 +573,7 @@ fn every_flow_wire_type_round_trips() {
     );
     let list = json!({"flows": [{"id": "a", "description": null, "where": "branch", "branch": "flows/a",
                       "revision": "0".repeat(40), "valid": true, "problem": null, "not_run": 0, "deleted": false,
-                      "read_only": false}],
+                      "read_only": false, "steps": ["t", "a"], "step_count": 2}],
                       "left_out": 0, "unreadable": [{"file": "flows", "reason": "r"}], "kept": "meta"});
     assert_eq!(
         serde_json::to_value(serde_json::from_value::<FlowList>(list.clone()).unwrap()).unwrap(),
