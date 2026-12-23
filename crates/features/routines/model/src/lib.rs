@@ -4,6 +4,7 @@
 //! ([`list_vm`]) and a schedule in words ([`schedule_words`]).
 
 pub mod form_vm;
+pub mod history_vm;
 pub mod list_vm;
 pub mod preview_vm;
 pub mod routines;

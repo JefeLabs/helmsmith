@@ -39,13 +39,20 @@ use crate::model::{Action, Connection};
 use crate::registry::{FullView, FullViewPane, ViewMark};
 use crate::routines::RoutinesAction;
 use crate::shell_state::routines::RoutinesOf;
+use crate::shell_state::ConnectionEvent;
 use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::answered;
 use crate::views::question::{ask, Question};
 use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
 use crate::views::routine_row::{routine_row, RowActions};
+use crate::views::run_history::{history, HistoryActions};
 use crate::views::run_preview::{PreviewEvent, RunPreviewView};
+use helmsmith_agents_desktop::shell_state::agents::AgentsOf;
+use helmsmith_intents_desktop::shell_state::intents::IntentsOf;
+use helmsmith_protocol::ids::{IntentId, RoutineRunId};
 use helmsmith_routines_model::form_vm::{delete_title, DELETE_CONFIRM_LABEL, DELETE_TEXT};
+use helmsmith_routines_model::history_vm::{run_rows, IntentSeen, RunRowVm};
+use helmsmith_routines_model::preview_vm::PREVIEW_SILENT_TEXT;
 
 gpui_kit::actions!(
     helmsmith_routines,
@@ -157,6 +164,12 @@ pub struct RoutinesView {
     first_selected: bool,
     /// Routines whose pause or resume waits for its answer.
     toggling: HashSet<RoutineId>,
+    /// The routine whose History was read last.
+    history_of: Option<RoutineId>,
+    /// What Cancel's refusals said, by run.
+    cancel_said: HashMap<RoutineRunId, String>,
+    /// The connection dropped since History was last read.
+    dropped: bool,
     form: Option<KeptForm>,
     /// Run now's preview, while it is open.
     preview: Option<(Entity<RunPreviewView>, Subscription)>,
@@ -184,6 +197,14 @@ impl RoutinesView {
                 cx.notify();
             }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
+            cx.subscribe(
+                &services.connection,
+                |this, _, event: &ConnectionEvent, cx| {
+                    this.on_connection(event, cx);
+                },
+            ),
+            cx.observe(&services.intents(), |_, _, cx| cx.notify()),
+            cx.observe(&services.agents(), |_, _, cx| cx.notify()),
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
         ];
@@ -199,6 +220,9 @@ impl RoutinesView {
             selected: None,
             first_selected: false,
             toggling: HashSet::new(),
+            history_of: None,
+            cancel_said: HashMap::new(),
+            dropped: false,
             form: None,
             preview: None,
             _subscriptions: subscriptions,
@@ -261,12 +285,204 @@ impl RoutinesView {
                 .entry(id)
                 .or_insert_with(|| cx.focus_handle().tab_stop(false));
         }
+        self.keep_history(cx);
+    }
+
+    /// Selecting a routine reads its History's first page.
+    fn keep_history(&mut self, cx: &mut Context<Self>) {
+        if self.selected != self.history_of {
+            self.history_of = self.selected;
+            if let Some(id) = self.selected {
+                self.read_runs(id, None, cx);
+            }
+        }
+    }
+
+    /// Reads a page of `id`'s runs: the first, or the one before `before`.
+    fn read_runs(&mut self, id: RoutineId, before: Option<RoutineRunId>, cx: &mut Context<Self>) {
+        let (command, timeout) = {
+            let conn = self.services.connection.read(cx);
+            if conn.connection() != Connection::Connected {
+                return;
+            }
+            (
+                conn.routine_commands()
+                    .map(|commands| commands.routine_runs(id, before)),
+                conn.command_timeout(),
+            )
+        };
+        let Some(command) = command else {
+            return;
+        };
+        let older = before.is_some();
+        tracing::debug!(routine = %id, older, "a routine's runs read");
+        let timer = cx.background_executor().timer(timeout);
+        cx.spawn(async move |this, cx| {
+            let answer = answered(command, timer).await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Some(Ok(page)) => ShellDispatcher::dispatch(
+                    &this.services,
+                    Action::feature(RoutinesAction::RunsRead {
+                        routine: id,
+                        page,
+                        older,
+                    }),
+                    cx,
+                ),
+                Some(Err(error)) => {
+                    tracing::warn!(routine = %id, error = %error.logged(), "a routine's runs not read");
+                }
+                None => tracing::warn!(routine = %id, "a routine's runs: no answer in time"),
+            });
+        })
+        .detach();
+    }
+
+    /// A reconnect replays no event: the History shown is read again, its
+    /// older pages dropped.
+    fn on_connection(&mut self, event: &ConnectionEvent, cx: &mut Context<Self>) {
+        match event {
+            ConnectionEvent::Dropped => self.dropped = true,
+            ConnectionEvent::Connected => {
+                if std::mem::take(&mut self.dropped) {
+                    if let Some(id) = self.selected {
+                        self.read_runs(id, None, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Show older: the page before the oldest run held.
+    fn read_older(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let oldest = self
+            .services
+            .routines()
+            .read(cx)
+            .model()
+            .runs(id)
+            .and_then(|held| held.runs.last().map(|run| run.id));
+        if let Some(oldest) = oldest {
+            self.read_runs(id, Some(oldest), cx);
+        }
+    }
+
+    /// Cancel of a run waiting to start: its answer is kept; a refusal is
+    /// said on its row.
+    fn cancel_run(&mut self, run: RoutineRunId, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let (command, timeout) = {
+            let conn = self.services.connection.read(cx);
+            (
+                conn.routine_commands()
+                    .map(|commands| commands.cancel_routine_run(id, run)),
+                conn.command_timeout(),
+            )
+        };
+        let Some(command) = command else {
+            return;
+        };
+        tracing::debug!(routine = %id, run = %run, "run cancel sent");
+        self.cancel_said.remove(&run);
+        let timer = cx.background_executor().timer(timeout);
+        cx.spawn(async move |this, cx| {
+            let answer = answered(command, timer).await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Some(Ok(changed)) => ShellDispatcher::dispatch(
+                        &this.services,
+                        Action::feature(RoutinesAction::RunChanged(Box::new(changed))),
+                        cx,
+                    ),
+                    Some(Err(error)) => {
+                        tracing::warn!(run = %run, error = %error.logged(), "run cancel refused");
+                        this.cancel_said.insert(
+                            run,
+                            helmsmith_desktop::view_models::command_error_text(&error),
+                        );
+                    }
+                    None => {
+                        tracing::warn!(run = %run, "run cancel: no answer in time");
+                        this.cancel_said.insert(run, PREVIEW_SILENT_TEXT.to_owned());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// History's rows of the selected routine, as the app knows their
+    /// intents and agents now.
+    fn history_rows(&self, id: RoutineId, cx: &App) -> (Vec<RunRowVm>, bool) {
+        let model = self.services.routines().read(cx).model();
+        let Some(held) = model.runs(id) else {
+            return (Vec::new(), false);
+        };
+        let intents = self.services.intents();
+        let agents = self.services.agents();
+        let seen = |intent: IntentId| {
+            let state = intents.read(cx).intent(intent)?.state;
+            let open_agent = agents
+                .read(cx)
+                .open_agents()
+                .iter()
+                .find(|agent| agent.intent_id == Some(intent))
+                .map(|agent| agent.id);
+            Some(IntentSeen { state, open_agent })
+        };
+        let connection = self.services.connection.read(cx);
+        let rows = run_rows(
+            &held.runs,
+            &seen,
+            connection.now().to_utc(),
+            &*connection.zone(),
+        );
+        (rows, held.more)
+    }
+
+    fn history_actions(&self, cx: &mut Context<Self>) -> HistoryActions {
+        let weak = cx.entity().downgrade();
+        let services = self.services.clone();
+        HistoryActions {
+            cancel: {
+                let weak = weak.clone();
+                Rc::new(move |run, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.cancel_run(run, cx));
+                })
+            },
+            chat: {
+                let services = services.clone();
+                Rc::new(move |agent, _, cx| {
+                    tracing::debug!(agent = %agent, "history: open chat");
+                    services
+                        .chrome
+                        .update(cx, |chrome, cx| chrome.leave_full_view(cx));
+                    ShellDispatcher::dispatch(&services, Action::OpenTab(agent), cx);
+                })
+            },
+            intent: Rc::new(move |intent, _, cx| {
+                tracing::debug!(intent = %intent, "history: open intent");
+                services
+                    .chrome
+                    .update(cx, |chrome, cx| chrome.open_intent(intent, cx));
+            }),
+            older: Rc::new(move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.read_older(cx));
+            }),
+        }
     }
 
     fn select(&mut self, id: RoutineId, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
             tracing::debug!(routine = %id, "routine selected");
             self.selected = Some(id);
+            self.keep_history(cx);
             cx.notify();
         }
     }
@@ -834,6 +1050,11 @@ impl RoutinesView {
                                 }),
                         ),
                 )
+                .child({
+                    let (rows, more) = self.history_rows(id, cx);
+                    let actions = self.history_actions(cx);
+                    history(&rows, more, &self.cancel_said, &actions, cx)
+                })
             })
     }
 }

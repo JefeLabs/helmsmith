@@ -17,6 +17,13 @@
 //! is marked `Stale`. A reconnect replays no event: the connect's read
 //! catches the list up. While disconnected the watch reads nothing.
 //!
+//! Runs-seen: when the Routines view opens, and again when it is left, the
+//! watch sends `routine_runs_seen` with the `read_at` of the newest list
+//! read held (the daemon's clock when it read), once per read. When the view
+//! opens before any list is held, the first read that lands while it is
+//! open sends it. Nothing else does: runs-seen itself publishes
+//! `routines_changed`, whose read must not send it again.
+//!
 //! The app's log holds the read's number and the routines' count, and a
 //! failure's status and code: never a routine's text nor a daemon's
 //! sentence.
@@ -34,6 +41,7 @@ use crate::routines::{RoutinesAction, RoutinesRead};
 use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::views::answered;
+use crate::views::routines_view::ROUTINES_VIEW;
 use helmsmith_desktop::view_models::{command_error_text, DAEMON_SILENT_TEXT};
 
 /// The routines' watch, as the shell registers it.
@@ -52,6 +60,10 @@ pub struct RoutinesWatch {
     last_start: Option<Instant>,
     /// The number of the last read begun; the first is 1.
     number: u64,
+    /// The Routines view is open.
+    view_open: bool,
+    /// Runs-seen waits to be sent: the view opened or was left.
+    seen_due: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -68,7 +80,11 @@ impl RoutinesWatch {
                     ConnectionEvent::Dropped => this.on_connection_dropped(cx),
                 },
             ),
-            cx.observe(&services.routines(), |this, _, cx| this.wake(cx)),
+            cx.observe(&services.routines(), |this, _, cx| {
+                this.wake(cx);
+                this.send_seen(cx);
+            }),
+            cx.observe(&services.chrome, |this, _, cx| this.view_followed(cx)),
         ];
         let mut watch = Self {
             services,
@@ -76,12 +92,69 @@ impl RoutinesWatch {
             gap: None,
             last_start: None,
             number: 0,
+            view_open: false,
+            seen_due: false,
             _subscriptions: subscriptions,
         };
         if connected {
             watch.read_again(cx);
         }
         watch
+    }
+
+    /// The view opened or was left: runs-seen is due.
+    fn view_followed(&mut self, cx: &mut Context<Self>) {
+        let open = self.services.chrome.read(cx).full_view() == Some(ROUTINES_VIEW);
+        if open == self.view_open {
+            return;
+        }
+        self.view_open = open;
+        self.seen_due = true;
+        self.send_seen(cx);
+    }
+
+    /// Sends runs-seen when it is due and a read's `read_at` was not sent
+    /// yet; while the view is open with no list held, it waits for the first.
+    fn send_seen(&mut self, cx: &mut Context<Self>) {
+        if !self.seen_due {
+            return;
+        }
+        let (until, held) = {
+            let model = self.services.routines().read(cx).model();
+            (model.seen_to_send(), model.read_at().is_some())
+        };
+        let Some(until) = until else {
+            if held || !self.view_open {
+                self.seen_due = false;
+            }
+            return;
+        };
+        let command = {
+            let conn = self.services.connection.read(cx);
+            if conn.connection() != Connection::Connected {
+                return;
+            }
+            conn.routine_commands()
+                .map(|commands| commands.routine_runs_seen(until))
+        };
+        let Some(command) = command else {
+            return;
+        };
+        self.seen_due = false;
+        tracing::debug!("runs seen sent");
+        cx.spawn(async move |this, cx| match command.await {
+            Ok(()) => {
+                let _ = this.update(cx, |this, cx| {
+                    ShellDispatcher::dispatch(
+                        &this.services,
+                        Action::feature(RoutinesAction::SeenSent(until)),
+                        cx,
+                    );
+                });
+            }
+            Err(error) => tracing::warn!(error = %error.logged(), "runs seen refused"),
+        })
+        .detach();
     }
 
     /// Whether a read is out.

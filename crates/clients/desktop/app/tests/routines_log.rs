@@ -102,12 +102,19 @@ fn assert_clean(captured: &Captured) {
 /// repository's path private words, shown in the Routines view.
 struct Private {
     window: WindowHandle<Root>,
+    state: gpui_kit::Entity<helmsmith_desktop_app::app::shell_state::ShellState>,
     fake: FakeRoutines,
     repo: Repo,
     routine: Routine,
 }
 
 fn private(cx: &mut TestAppContext) -> Private {
+    private_with(cx, |_, _| {})
+}
+
+/// [`private`], with `prepare` queueing the fake's answers before the view
+/// opens.
+fn private_with(cx: &mut TestAppContext, prepare: impl FnOnce(&Routine, &FakeRoutines)) -> Private {
     let repo = Repo {
         id: RepoId::new(),
         path: "/src/private-path/shop-api".into(),
@@ -123,6 +130,7 @@ fn private(cx: &mut TestAppContext) -> Private {
         "repository": repo.id
     }));
     let fake = FakeRoutines::listing(vec![made.clone()], "2027-01-10T09:00:00Z");
+    prepare(&made, &fake);
     let mut options = ShellOptions {
         routine_commands: Some(Rc::new(fake.clone())),
         command_timeout: Some(Duration::from_secs(5)),
@@ -144,6 +152,7 @@ fn private(cx: &mut TestAppContext) -> Private {
     click(cx, window, "full-view-routines");
     Private {
         window,
+        state,
         fake,
         repo,
         routine: made,
@@ -192,5 +201,53 @@ fn the_log_holds_no_text_of_editing_or_run_now(cx: &mut TestAppContext) {
     click(cx, opened.window, PREVIEW_RUN_ID);
     click(cx, opened.window, PREVIEW_CANCEL_ID);
     let _ = &opened.routine;
+    assert_clean(&captured);
+}
+
+#[gpui_kit::test]
+fn the_log_holds_no_text_of_history(cx: &mut TestAppContext) {
+    use helmsmith_protocol::routine::{RoutineRunsPage, RunState};
+    let captured = capture();
+    let fake_runs = |routine: &Routine| {
+        let mut ended = common::routines::run(routine.id, RunState::NotRun, "2027-01-10T08:50:00Z");
+        ended.reason = Some("private-reason".into());
+        let mut held = common::routines::run(routine.id, RunState::Held, "2027-01-10T09:50:00Z");
+        held.reason = Some("private-reason".into());
+        (ended, held)
+    };
+    let opened = private_with(cx, |made, fake| {
+        let (ended, held) = fake_runs(made);
+        fake.answer_runs(Ok(RoutineRunsPage {
+            runs: vec![held, ended],
+            more: false,
+        }));
+        fake.answer_cancel(Err(api_error(409, "run_not_held", "private-sentence")));
+    });
+    let held = opened
+        .fake
+        .sent()
+        .iter()
+        .any(|c| matches!(c, common::routines::RoutineCommand::Runs(..)));
+    assert!(held, "History was read");
+    let page_run = {
+        use helmsmith_desktop_app::accessors::RoutinesOf as _;
+        let _ = &opened.routine;
+        opened.state.read_with(cx, |state, cx| {
+            state
+                .services()
+                .routines()
+                .read(cx)
+                .model()
+                .runs(opened.routine.id)
+                .and_then(|held| held.runs.first().map(|run| run.id))
+        })
+    };
+    if let Some(run) = page_run {
+        click(
+            cx,
+            opened.window,
+            helmsmith_desktop_app::app::views::run_history::history_cancel_id(run),
+        );
+    }
     assert_clean(&captured);
 }
