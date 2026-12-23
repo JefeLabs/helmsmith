@@ -5612,7 +5612,11 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
-const KEPT: [(&str, &str); 14] = [
+const KEPT: [(&str, &str); 15] = [
+    (
+        "crates/daemons/runtime/tests/cli_mode.rs",
+        "the CLI's stand-in run alone, with no daemon of the build: its guard's own check",
+    ),
     (
         "crates/daemons/runtime/tests/move_home.rs",
         "move_home_command sets them; it runs the move-home subcommand, which starts no daemon",
