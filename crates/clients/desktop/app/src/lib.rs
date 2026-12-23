@@ -17,6 +17,7 @@ pub mod register;
 pub mod accessors {
     pub use crate::app::shell_state::agents::AgentsOf;
     pub use crate::app::shell_state::chats::ChatsOf;
+    pub use crate::app::shell_state::flows::FlowsOf;
     pub use crate::app::shell_state::hosts::HostsOf;
     pub use crate::app::shell_state::intents::IntentsOf;
     pub use crate::app::shell_state::monitors::MonitorsIn;

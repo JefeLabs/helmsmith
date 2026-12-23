@@ -11,7 +11,11 @@
     "isolatedModules": true,
     "allowImportingTsExtensions": true,
     "types": ["node", "vite/client"],
-    "paths": { "@/*": ["./src/*"] }
+    "paths": {
+      "@/*": ["./src/*"],
+      "@helmsmith/flow-designer": ["../platform/harness/flow-designer/dist-lib/types/lib.d.ts"],
+      "@helmsmith/flow-spec": ["../platform/harness/flow-spec/src/index.ts"]
+    }
   },
   "include": ["src", "live", "vite.config.ts", "vitest.config.ts"]
 }

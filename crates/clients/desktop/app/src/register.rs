@@ -57,6 +57,7 @@ use crate::app::shell_state::agents::{
     action_taker as agents_actions, center_watch as agents_center_watch,
     event_subscriber as agents_events, shell_watch as agents_shell_watch, AgentViewReads,
 };
+use crate::app::shell_state::flows::FlowsOf;
 use crate::app::shell_state::hosts::{
     action_taker as hosts_actions, batch_hook as hosts_batch, HostsOf,
 };
@@ -128,16 +129,31 @@ pub const FEATURES: Features = Features {
     actions: register_actions,
     center: register_center,
     all: register_all,
+    full_views: register_full_views,
     start_page_init: crate::app::views::workspaces::init,
     start_page: crate::app::views::workspaces::start_page,
     workspace_card: crate::app::views::workspaces::workspace_card,
     connect_reads,
-    given: crate::app::feedback::state::shell_given,
+    given,
     // The platform's capturer and file dialog are given by `main` alone
     // (`with_platform`), so no shell a test opens with these features gets
     // them.
     with_platform: |_| {},
 };
+
+/// What the features give the shell of runtime `runtime`, whose Workspace's
+/// folder on this computer is `folder`: feedback's draft store and the
+/// flows' files, in that folder.
+fn given(folder: &std::path::Path, runtime: &crate::app::workspaces::RuntimeId) -> Given {
+    let given = crate::app::feedback::state::shell_given(folder);
+    helmsmith_flows_desktop::shell_given(given, folder, runtime)
+}
+
+/// The full views, each a button on the left between the Workspace card and
+/// the agents, in the order drawn: Flows.
+pub fn register_full_views(registry: &mut Registry, services: &ShellServices) {
+    helmsmith_flows_desktop::register_full_view(registry, services);
+}
 
 /// What each feature's link reads besides what a connect needs, in the
 /// order the link sends them: the plugins', then the secrets', sign-ins'
@@ -176,12 +192,13 @@ pub type FeatureInit = fn(&mut App);
 
 /// Each feature's own setup of the app, by the feature's name, in the order
 /// [`init`] runs them.
-pub const FEATURE_INITS: [(&str, FeatureInit); 5] = [
+pub const FEATURE_INITS: [(&str, FeatureInit); 6] = [
     ("agents", crate::app::views::agents::init),
     ("settings", crate::app::views::settings::init),
     ("intents", crate::app::views::intents::init),
     ("feedback", crate::app::views::feedback::init),
     ("terminals", crate::app::terminals::init),
+    ("flows", helmsmith_flows_desktop::init),
 ];
 
 /// Sets the app up for the features, each in turn: the shell's own
@@ -297,6 +314,7 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     crate::app::shell_state::sign_ins::provide(parts, cx);
     crate::app::shell_state::skill_packs::provide(parts, cx);
     crate::app::shell_state::hosts::provide(parts, cx);
+    crate::app::shell_state::flows::provide(parts, cx);
     crate::app::shell_state::chats::provide(parts, cx);
 }
 
@@ -352,6 +370,9 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     registry.on_event(agents_events(&services.agents()));
     registry.on_event(intents_events(&services.intents()));
     registry.on_event(plugins_events(&services.plugins()));
+    registry.on_event(crate::app::shell_state::flows::event_subscriber(
+        &services.flows(),
+    ));
     registry.on_shell_actions(agents_actions(&services.agents()));
     registry.on_shell_actions(intents_actions(&services.intents()));
     registry.on_shell_actions(secrets_actions(&services.secrets()));

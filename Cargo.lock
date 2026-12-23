@@ -4740,6 +4740,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -4760,6 +4761,8 @@ dependencies = [
  "helmsmith-desktop-app",
  "helmsmith-desktop-model",
  "helmsmith-feedback-desktop",
+ "helmsmith-flows-desktop",
+ "helmsmith-flows-model",
  "helmsmith-intents-desktop",
  "helmsmith-intents-model",
  "helmsmith-isolation-desktop",
@@ -4904,6 +4907,38 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "helmsmith-flows-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-center-host",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-desktop-model",
+ "helmsmith-flows-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-flows-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "helmsmith-desktop-model",
+ "helmsmith-flow-spec",
+ "helmsmith-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

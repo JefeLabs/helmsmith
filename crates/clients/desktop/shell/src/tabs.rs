@@ -7,6 +7,10 @@
 //! The daemon token reaches the host only inside a [`PageBoot`]; nothing here
 //! formats it (a `PageBoot` prints redacted).
 //!
+//! Beside the tabs it keeps the pages features open for themselves ([`TabManager::open_page`]):
+//! no center tab, no agent and no connection. They get the theme like the tabs, keep their page
+//! over a new connection, and are closed with the tabs.
+//!
 //! [`PlaceholderHost`] is the host until a real web engine lands: it draws
 //! nothing and only logs. [`SharedHost`] lets a test keep a handle on the host
 //! it injects.
@@ -15,8 +19,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use helmsmith_center_host::{
-    external_target, page_boot, CenterTabHost, ExternalUrl, HostError, PageActivated, PageBoot,
-    PixelRect, TabEvent, TabId, TabKind, TabSpec,
+    external_target, feature_boot, page_boot, CenterTabHost, ExternalUrl, FeaturePage, HostError,
+    PageActivated, PageBoot, PixelRect, TabEvent, TabId, TabKind, TabSpec,
 };
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::agent_files::DocumentRef;
@@ -129,6 +133,8 @@ pub struct TabManager<H: CenterTabHost> {
     next_id: u64,
     /// In the order they were opened (a re-open keeps the place).
     open: Vec<OpenTab>,
+    /// The pages features opened for themselves, no center tab's: their kind and the host's id.
+    pages: Vec<(TabKind, TabId)>,
     shown: Option<CenterTab>,
     /// The host was shut down: it gets no further call.
     shut_down: bool,
@@ -145,6 +151,7 @@ impl<H: CenterTabHost> TabManager<H> {
             bounds: None,
             next_id: 1,
             open: Vec::new(),
+            pages: Vec::new(),
             shown: None,
             shut_down: false,
         }
@@ -196,13 +203,18 @@ impl<H: CenterTabHost> TabManager<H> {
     }
 
     /// Shuts the host down (the app quits or the window closes), once: a
-    /// second call does nothing. The open tabs are forgotten.
+    /// second call does nothing. The open tabs and pages are forgotten.
     pub fn shutdown(&mut self) {
         if std::mem::replace(&mut self.shut_down, true) {
             return;
         }
-        tracing::debug!(tabs = self.open.len(), "shutting the tab host down");
+        tracing::debug!(
+            tabs = self.open.len(),
+            pages = self.pages.len(),
+            "shutting the tab host down"
+        );
         self.open.clear();
+        self.pages.clear();
         self.shown = None;
         self.host.shutdown();
     }
@@ -250,15 +262,15 @@ impl<H: CenterTabHost> TabManager<H> {
     }
 
     /// Stores the theme in effect (later pages boot with it) and pushes it to
-    /// the host once, which applies it to every open tab. With no tab open,
-    /// or when `state` is the theme already in effect, the host is not
-    /// called.
+    /// the host once, which applies it to every open tab and page. With no tab
+    /// or page open, or when `state` is the theme already in effect, the host
+    /// is not called.
     pub fn set_theme(&mut self, state: ThemeState) {
         if state == self.theme {
             return;
         }
-        if !self.open.is_empty() {
-            tracing::debug!(theme = %state.theme, tabs = self.open.len(), "pushing the theme to the tabs");
+        if self.any_open() {
+            tracing::debug!(theme = %state.theme, tabs = self.open.len(), pages = self.pages.len(), "pushing the theme to the tabs");
             self.host.push_theme(&state);
         }
         self.theme = state;
@@ -268,7 +280,7 @@ impl<H: CenterTabHost> TabManager<H> {
     /// The rectangle is kept for tabs opened later.
     pub fn on_bounds(&mut self, rect: PixelRect) {
         self.bounds = Some(rect);
-        if !self.open.is_empty() {
+        if self.any_open() {
             self.host.set_bounds(rect);
         }
     }
@@ -346,6 +358,77 @@ impl<H: CenterTabHost> TabManager<H> {
         if let Some(id) = self.tab_id(tab) {
             self.host.push_event(id, event);
         }
+    }
+
+    /// Opens a page of `page` for a feature, no center tab's: its key a new UUID, booted with
+    /// the theme in effect ([`feature_boot`]), with no agent and no connection. It is not shown
+    /// (GPUI draws it where its view paints it) and makes no tab active. Returns its kind, by
+    /// which it is drawn, told to and closed.
+    ///
+    /// # Errors
+    ///
+    /// What the boot or the host refused with; nothing is then kept.
+    pub fn open_page(&mut self, page: FeaturePage) -> Result<TabKind, TabError> {
+        if self.shut_down {
+            return Err(HostError::Engine("the web engine has shut down".into()).into());
+        }
+        let kind = TabKind::Feature {
+            page,
+            key: uuid::Uuid::new_v4().to_string(),
+        };
+        let id = TabId(self.next_id);
+        self.next_id += 1;
+        let spec = TabSpec {
+            id,
+            kind: kind.clone(),
+            title: page.name().to_owned(),
+        };
+        let boot = feature_boot(&spec, &self.theme, &self.page_origin)?;
+        tracing::debug!(tab = id.0, kind = kind.name(), "opening a feature's page");
+        self.host.open(spec, boot)?;
+        if let Some(rect) = self.bounds {
+            self.host.set_bounds(rect);
+        }
+        self.pages.push((kind.clone(), id));
+        Ok(kind)
+    }
+
+    /// Tells the page of `kind` `event`; nothing for a page that is not open.
+    pub fn send_to_page(&mut self, kind: &TabKind, event: &TabEvent) {
+        if self.shut_down {
+            return;
+        }
+        if let Some(id) = self.page_id(kind) {
+            self.host.push_event(id, event);
+        }
+    }
+
+    /// Closes the page of `kind` and forgets it; nothing for one that is not open.
+    pub fn close_page(&mut self, kind: &TabKind) {
+        let Some(at) = self.pages.iter().position(|(of, _)| of == kind) else {
+            return;
+        };
+        let (_, id) = self.pages.remove(at);
+        tracing::debug!(tab = id.0, "closing a feature's page");
+        self.host.close(id);
+    }
+
+    /// The host's id for the page of `kind`, while it is open.
+    pub fn page_id(&self, kind: &TabKind) -> Option<TabId> {
+        self.pages
+            .iter()
+            .find(|(of, _)| of == kind)
+            .map(|(_, id)| *id)
+    }
+
+    /// The pages features opened, in the order they were opened.
+    pub fn open_pages(&self) -> Vec<TabKind> {
+        self.pages.iter().map(|(kind, _)| kind.clone()).collect()
+    }
+
+    /// Whether any tab or page is open on the host.
+    fn any_open(&self) -> bool {
+        !self.open.is_empty() || !self.pages.is_empty()
     }
 
     fn find(&self, tab: CenterTab) -> Option<&OpenTab> {
@@ -465,7 +548,7 @@ impl CenterTabHost for PlaceholderHost {
         tracing::debug!(
             tab = spec.id.0,
             kind = spec.kind.name(),
-            agent = %spec.kind.agent_id(),
+            agent = spec.kind.agent_id().unwrap_or("none"),
             page_url = boot.page_url(),
             host_script = boot.redacted_host_script(),
             "placeholder host: open"
@@ -505,6 +588,7 @@ impl CenterTabHost for PlaceholderHost {
             TabEvent::MessageAppended(_) => "message appended",
             TabEvent::AgentClosed { .. } => "agent closed",
             TabEvent::Document(_) => "document",
+            TabEvent::Flow(_) => "flow",
         };
         tracing::debug!(tab = id.0, kind, "placeholder host: push_event");
     }

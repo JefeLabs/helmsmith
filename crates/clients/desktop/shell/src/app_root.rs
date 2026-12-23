@@ -123,7 +123,7 @@ use crate::shell::{
     ActualTextSize, LargerText, Shell, ShellOptions, ShowSignIns, SmallerText, TabHostFactory,
 };
 use crate::shell_state::{
-    ConnectionEvent, Given, MakeStates, PushIsolation, PushSkillPacks, ShellServices,
+    ConnectionEvent, Given, HomeNotHeld, MakeStates, PushIsolation, PushSkillPacks, ShellServices,
     SkillPacksElsewhereVm,
 };
 use crate::tabs::PlaceholderHost;
@@ -164,6 +164,10 @@ pub struct Features {
     /// Everything else, registered once the Settings pane's focus and the
     /// shell's handle exist.
     pub all: fn(&mut Registry, &ShellServices, ShellParts, &mut App),
+    /// The full views, each a button on the left that takes over the center,
+    /// registered right after everything else, in the order their buttons
+    /// are drawn.
+    pub full_views: fn(&mut Registry, &ShellServices),
     /// The start page's key bindings, set up right after the root's own.
     pub start_page_init: fn(&mut App),
     /// The root's start page, made once with the root.
@@ -173,9 +177,10 @@ pub struct Features {
     /// What each feature's link reads besides what the connect needs, given
     /// to a shell's link whose config has none.
     pub connect_reads: fn() -> ConnectReads,
-    /// What the features give the shell of the runtime whose folder on this
-    /// computer is the one passed (feedback's draft store, in that folder).
-    pub given: fn(&Path) -> Given,
+    /// What the features give the shell of a runtime, whose Workspace's
+    /// folder on this computer is the one passed (feedback's draft store,
+    /// the flows' files of that runtime, in that folder).
+    pub given: fn(&Path, &RuntimeId) -> Given,
     /// What the app itself adds to a shell's `Given`, and a test never
     /// does: the screen capturer and the system's file dialog.
     pub with_platform: fn(&mut Given),
@@ -191,11 +196,12 @@ impl Features {
         actions: |_, _| {},
         center: |_, _| {},
         all: |_, _, _, _| {},
+        full_views: |_, _| {},
         start_page_init: |_| {},
         start_page: |_, _| panic!("a root was made with no start page"),
         workspace_card: |_, _, _, _, _| panic!("a root was made with no Workspace card"),
         connect_reads: ConnectReads::default,
-        given: |_| Given::default(),
+        given: |_, _| Given::default(),
         with_platform: |_| {},
     };
 }
@@ -477,7 +483,7 @@ impl AppRoot {
         let shell = build_shell(
             (&mut shells, features.workspace_card),
             &engine,
-            &app_home,
+            (&app_home, store.is_read_only()),
             &workspace,
             &runtime,
             window,
@@ -2643,7 +2649,7 @@ impl AppRoot {
         self.shell = build_shell(
             (&mut self.shells, self.workspace_card),
             &self.engine,
-            &self.app_home,
+            (&self.app_home, self.store.is_read_only()),
             workspace,
             runtime,
             window,
@@ -2728,11 +2734,13 @@ fn save_for_switch_async(
 /// machine and its name in a sentence, which its link starts with, and its
 /// Workspace card, made by `card`, which shows the runtime and which only
 /// the shell holds; its saves go through the app's persistence worker when
-/// there is one (the one the root holds). It takes the focus.
+/// there is one (the one the root holds). In a process that does not hold
+/// the app home's lock (`read_only`), the features keep their files in
+/// memory only ([`HomeNotHeld`]). It takes the focus.
 fn build_shell(
     (shells, card): (&mut ShellFactory, MakeWorkspaceCard),
     engine: &Engine,
-    app_home: &Path,
+    (app_home, read_only): (&Path, bool),
     workspace: &Workspace,
     runtime: &Runtime,
     window: &mut Window,
@@ -2772,6 +2780,9 @@ fn build_shell(
     }));
     // What the features keep on disk is written by the root's worker too.
     options.given.set(RootPersistence(persistence));
+    if read_only {
+        options.given.set(HomeNotHeld);
+    }
     let shell_host = engine.shell_host();
     options.engine = Some(engine.clone());
     options.tab_host = Some(Box::new(move |_: &mut App| {

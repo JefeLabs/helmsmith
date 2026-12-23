@@ -16,7 +16,15 @@ export interface ValidationState {
  * evaluator and schema checker the runtime routes with — the designer
  * previews what the router will do, not an approximation of it.
  */
-export function BottomPanel({ validation }: { validation: ValidationState }) {
+export function BottomPanel({
+  validation,
+  singleFlow = false,
+}: {
+  validation: ValidationState;
+  /** One flow kept by a host, whose runtime is not this package's: the
+   *  good line makes no claim about what a runtime executes. */
+  singleFlow?: boolean;
+}) {
   const [tab, setTab] = useState<'validation' | 'expression' | 'schema'>('validation');
   return (
     <div className="flex h-full flex-col">
@@ -43,7 +51,9 @@ export function BottomPanel({ validation }: { validation: ValidationState }) {
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3 font-mono text-xs">
-        {tab === 'validation' && <ValidationReport validation={validation} />}
+        {tab === 'validation' && (
+          <ValidationReport validation={validation} singleFlow={singleFlow} />
+        )}
         {tab === 'expression' && <ExpressionPlayground />}
         {tab === 'schema' && <SchemaPlayground />}
       </div>
@@ -51,11 +61,19 @@ export function BottomPanel({ validation }: { validation: ValidationState }) {
   );
 }
 
-function ValidationReport({ validation }: { validation: ValidationState }) {
+function ValidationReport({
+  validation,
+  singleFlow,
+}: {
+  validation: ValidationState;
+  singleFlow: boolean;
+}) {
   if (validation.errors.length === 0 && validation.warnings.length === 0) {
     return (
       <div style={{ color: 'var(--flow-ok)' }}>
-        ✓ catalog is valid — every declared feature is executed by the runtime
+        {singleFlow
+          ? '✓ flow is valid'
+          : '✓ catalog is valid — every declared feature is executed by the runtime'}
       </div>
     );
   }

@@ -1,5 +1,6 @@
 use helmsmith_center_host::*;
 use helmsmith_protocol::agent_files::{DiffSide, DocumentRef, FileText};
+use helmsmith_protocol::flow_page::FlowPageEvent;
 use helmsmith_test_support::node::node_program;
 use helmsmith_theme::state::ThemeState;
 use helmsmith_theme::tokens::Appearance;
@@ -57,9 +58,9 @@ fn boot_contains_theme_json_and_keeps_token_out_of_url() {
     let t = theme();
     let b = page_boot(&spec("a1"), 4000, "sekrit-token", &t, ORIGIN).unwrap();
     assert_eq!(b.page_url(), "helmsmith://app/index.html");
-    assert_eq!(b.daemon_port(), 4000);
-    assert_eq!(b.agent_id(), "a1");
-    assert_eq!(b.token().expose(), "sekrit-token");
+    assert_eq!(b.daemon_port(), Some(4000));
+    assert_eq!(b.agent_id(), Some("a1"));
+    assert_eq!(b.token().map(|t| t.expose()), Some("sekrit-token"));
     assert!(!b.page_url().contains("sekrit-token"));
     assert!(b.host_script().contains("sekrit-token"));
     assert!(!b.ipc_host_script().contains("sekrit-token"));
@@ -516,12 +517,12 @@ fn a_document_boot_loads_the_document_page() {
     let spec = document_spec("src/login.rs", "login.rs");
     let boot = page_boot(&spec, 4000, "tok", &theme(), ORIGIN).unwrap();
     assert_eq!(boot.page_url(), "helmsmith://app/document.html");
-    assert_eq!(boot.agent_id(), "agent-1");
+    assert_eq!(boot.agent_id(), Some("agent-1"));
     assert!(!boot.ipc_host_script().contains("login"));
     assert!(boot
         .ipc_host_script()
         .starts_with("window.__SMITH_THEME__="));
-    assert_eq!(spec.kind.agent_id(), "agent-1");
+    assert_eq!(spec.kind.agent_id(), Some("agent-1"));
     for printed in [format!("{spec:?}"), format!("{boot:?}")] {
         assert!(!printed.contains("login"), "{printed}");
     }
@@ -589,4 +590,51 @@ fn document_contents_match_the_page_fixture() {
         .map(|content| serde_json::to_value(content).unwrap())
         .collect();
     assert_eq!(ours, given);
+}
+
+fn flow_spec() -> TabSpec {
+    TabSpec {
+        id: TabId(9),
+        kind: TabKind::Feature {
+            page: FeaturePage::Flow,
+            key: "6d1f0d4e-27a4-4f3c-9c1e-0b8f1f8b2c11".into(),
+        },
+        title: "Flow: review-and-ship".into(),
+    }
+}
+
+#[test]
+fn a_feature_boot_has_no_port_and_no_token() {
+    let flow = flow_spec();
+    let boot = feature_boot(&flow, &theme(), ORIGIN).unwrap();
+    assert_eq!(boot.page_url(), "helmsmith://app/flow.html");
+    assert_eq!(boot.daemon_port(), None);
+    assert!(boot.token().is_none());
+    assert_eq!(boot.agent_id(), None);
+    assert_eq!(flow.kind.agent_id(), None);
+    assert_eq!(flow.kind.name(), "flow");
+    let script = boot.ipc_host_script();
+    assert!(script.starts_with("window.__SMITH_THEME__="));
+    assert!(!script.contains("__SMITH_HOST__"));
+    assert!(
+        !script.contains("6d1f0d4e"),
+        "the key stays out of the page"
+    );
+    assert_eq!(boot.host_script(), script);
+    assert!(boot
+        .content_security_policy("abc", false)
+        .contains("connect-src 'none'"));
+    // Only a feature's tab boots so, and only from an allowed origin.
+    assert!(feature_boot(&flow, &theme(), "https://example.com").is_err());
+    assert!(feature_boot(&spec("a1"), &theme(), ORIGIN).is_err());
+}
+
+#[test]
+fn a_flow_event_is_pushed_as_the_page_reads_it() {
+    let event = TabEvent::Flow(FlowPageEvent::Ask { round: 3, ask: 7 });
+    assert_eq!(
+        serde_json::to_value(&event).unwrap(),
+        serde_json::json!({ "type": "flow", "data": { "event": "ask", "round": 3, "ask": 7 } })
+    );
+    assert!(event_push_script(&event).contains(r#""type":"flow""#));
 }

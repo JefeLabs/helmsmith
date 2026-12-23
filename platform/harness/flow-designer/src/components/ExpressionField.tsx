@@ -38,15 +38,18 @@ export function CommitInput({
   onCommit,
   className,
   placeholder,
+  id,
 }: {
   value: string;
   onCommit: (text: string) => void;
   className?: string;
   placeholder?: string;
+  id?: string;
 }) {
   return (
     <input
       key={value}
+      id={id}
       className={className ?? 'input expr-mini'}
       defaultValue={value}
       placeholder={placeholder}

@@ -13,11 +13,13 @@ use crate::app::app_root::Features;
 use crate::app::app_state::AppStateStore;
 use crate::app::engine::Engine;
 use crate::app::feedback::state::FeedbackOptions;
+use crate::app::flows_keep::FlowFiles;
 use crate::app::layout_store::LayoutStore;
 use crate::app::link::{
-    AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, HostCommands, IntentCommands,
-    LinkConfig, MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands,
-    SecretCommands, SignInCommands, SkillPackCommands, ToolCommands, VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, FlowCommands, HostCommands,
+    IntentCommands, LinkConfig, MonitorCommands, OperationCommands, ProgramCommands,
+    SandboxCommands, SecretCommands, SignInCommands, SkillPackCommands, ToolCommands,
+    VocabularyCommands,
 };
 use crate::app::model::{Action, ShellModel};
 use crate::app::notifier::Notifier;
@@ -70,6 +72,13 @@ pub struct ShellOptions {
     pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     pub host_commands: Option<Rc<dyn HostCommands>>,
     pub sandbox_commands: Option<Rc<dyn SandboxCommands>>,
+    pub flow_commands: Option<Rc<dyn FlowCommands>>,
+    /// The flows' drafts and canvas positions on this computer; none: kept
+    /// in memory only.
+    pub flow_files: Option<FlowFiles>,
+    /// The flows' file dialogs, as `main` gives the system's; none: Import and Export do
+    /// nothing.
+    pub flow_dialogs: Option<helmsmith_flows_desktop::FlowFileDialogs>,
     pub skill_pack_commands: Option<Rc<dyn SkillPackCommands>>,
     /// A terminal tab's commands (open, attach, close).
     pub terminal_commands: Option<Rc<dyn TerminalCommands>>,
@@ -122,6 +131,9 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             agent_tool_commands,
             host_commands,
             sandbox_commands,
+            flow_commands,
+            flow_files,
+            flow_dialogs,
             skill_pack_commands,
             terminal_commands,
             notifier,
@@ -153,6 +165,9 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, agent_tool_commands);
         give(&mut given, host_commands);
         give(&mut given, sandbox_commands);
+        give(&mut given, flow_commands);
+        give(&mut given, flow_files);
+        give(&mut given, flow_dialogs);
         give(&mut given, skill_pack_commands);
         give(&mut given, terminal_commands);
         give(&mut given, feedback);
