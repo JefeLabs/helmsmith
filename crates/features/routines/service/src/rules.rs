@@ -130,7 +130,10 @@ pub(crate) async fn check(
             schedule.zone = spelled;
         }
         if spec.repository.is_none() {
-            return Err(RoutineError::bad(RoutineField::Repository, NEEDS_REPOSITORY));
+            return Err(RoutineError::bad(
+                RoutineField::Repository,
+                NEEDS_REPOSITORY,
+            ));
         }
     }
     if let Some(id) = spec.repository {

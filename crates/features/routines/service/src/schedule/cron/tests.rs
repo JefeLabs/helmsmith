@@ -57,9 +57,15 @@ fn out_of_range_is_named() {
     let cases = [
         ("60 * * * *", "The minute field: 60 is out of range (0-59)."),
         ("0 24 * * *", "The hour field: 24 is out of range (0-23)."),
-        ("0 0 0 * *", "The day of month field: 0 is out of range (1-31)."),
+        (
+            "0 0 0 * *",
+            "The day of month field: 0 is out of range (1-31).",
+        ),
         ("0 0 * 13 *", "The month field: 13 is out of range (1-12)."),
-        ("0 0 * * 8", "The day of week field: 8 is out of range (0-7)."),
+        (
+            "0 0 * * 8",
+            "The day of week field: 8 is out of range (0-7).",
+        ),
         (
             "1000000000000 * * * *",
             "The minute field: 1000000000000 is out of range (0-59).",
@@ -78,10 +84,7 @@ fn sunday_is_0_and_7() {
         line("0 0 * * 7").weekday_set(),
         line("0 0 * * 0").weekday_set()
     );
-    assert_eq!(
-        line("0 0 * * 5-7").weekday_set(),
-        (1 << 5) | (1 << 6) | 1
-    );
+    assert_eq!(line("0 0 * * 5-7").weekday_set(), (1 << 5) | (1 << 6) | 1);
 }
 
 #[test]

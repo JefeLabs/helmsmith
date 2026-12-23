@@ -726,11 +726,18 @@ fn routine_run_json(state: &str, reason_code: Option<&str>) -> String {
 fn a_routine_run_is_said_by_its_label() {
     let mut seen = Seen::default();
     let run = |state: &str, code: Option<&str>| {
-        EventKind::RoutineRunUpdated(Box::new(of(
-            serde_json::from_str(&routine_run_json(state, code)).unwrap_or_else(|e| panic!("{e}")),
-        )))
+        EventKind::RoutineRunUpdated(Box::new(of(serde_json::from_str(&routine_run_json(
+            state, code,
+        ))
+        .unwrap_or_else(|e| panic!("{e}")))))
     };
-    let said = |t: &str| Some((ActivityKind::Routine, "Start of day".to_string(), t.to_string()));
+    let said = |t: &str| {
+        Some((
+            ActivityKind::Routine,
+            "Start of day".to_string(),
+            t.to_string(),
+        ))
+    };
     assert_eq!(
         sentence(&run("started", None), &mut seen),
         said("Routine Start of day started")
@@ -744,7 +751,11 @@ fn a_routine_run_is_said_by_its_label() {
         None
     );
     for state in ["starting", "held", "skipped", "missed", "failed"] {
-        assert_eq!(sentence(&run(state, Some("late")), &mut seen), None, "{state}");
+        assert_eq!(
+            sentence(&run(state, Some("late")), &mut seen),
+            None,
+            "{state}"
+        );
     }
     assert_eq!(sentence(&EventKind::RoutinesChanged {}, &mut seen), None);
     assert_eq!(ActivityKind::Routine.word(), "routine");

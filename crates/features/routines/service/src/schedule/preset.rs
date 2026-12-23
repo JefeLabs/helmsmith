@@ -43,22 +43,20 @@ fn one_line(line: &CronLine) -> Option<SchedulePreset> {
     };
     match (days, hours.as_slice()) {
         (Days::Every, [hour]) => Some(SchedulePreset::Daily { at: one_hour(hour) }),
-        (Days::Weekdays(WEEKDAYS), [hour]) => {
-            Some(SchedulePreset::Weekdays { at: one_hour(hour) })
-        }
+        (Days::Weekdays(WEEKDAYS), [hour]) => Some(SchedulePreset::Weekdays { at: one_hour(hour) }),
         (Days::Weekdays(days), [hour]) if days.count_ones() == 1 => {
-            let day = DayOfWeek::ALL.into_iter().find(|d| days == 1 << d.number())?;
+            let day = DayOfWeek::ALL
+                .into_iter()
+                .find(|d| days == 1 << d.number())?;
             Some(SchedulePreset::Weekly {
                 day,
                 at: one_hour(hour),
             })
         }
-        (Days::MonthDay(day), [hour]) if day <= MONTHLY_LAST_DAY => {
-            Some(SchedulePreset::Monthly {
-                day,
-                at: one_hour(hour),
-            })
-        }
+        (Days::MonthDay(day), [hour]) if day <= MONTHLY_LAST_DAY => Some(SchedulePreset::Monthly {
+            day,
+            at: one_hour(hour),
+        }),
         (Days::Every, hours) => every_hours(hours, minute),
         _ => None,
     }

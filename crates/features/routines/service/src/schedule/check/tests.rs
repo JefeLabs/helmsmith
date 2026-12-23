@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::prompt_operation::CapSetting;
 use helmsmith_protocol::routine::{
-    ClockTime, DayOfWeek, MissedRuns, RoutineField, RoutineSchedule, ScheduleCheck,
-    SchedulePreset, WarningCode,
+    ClockTime, DayOfWeek, MissedRuns, RoutineField, RoutineSchedule, ScheduleCheck, SchedulePreset,
+    WarningCode,
 };
 
 use super::*;
@@ -199,7 +199,10 @@ fn runs_a_day_is_the_busiest_day() {
     assert_eq!(counted_a_day(&every, &CapSetting::Default), 24);
     assert_eq!(counted_a_day(&every, &CapSetting::Limit(10)), 10);
     assert_eq!(counted_a_day(&every, &CapSetting::NoLimit), 96);
-    assert_eq!(counted_a_day(&lines(&["0 9 * * *"]), &CapSetting::Default), 1);
+    assert_eq!(
+        counted_a_day(&lines(&["0 9 * * *"]), &CapSetting::Default),
+        1
+    );
 }
 
 #[test]
@@ -347,7 +350,10 @@ fn the_next_five_due_times() {
     assert_eq!(answer.next.len(), 5);
     assert_eq!(answer.next[0].at, t("2027-03-15T12:50:00Z"));
     assert_eq!(answer.next[0].local, "2027-03-15T08:50");
-    assert_eq!(answer.next[0].app_local.as_deref(), Some("2027-03-15T12:50"));
+    assert_eq!(
+        answer.next[0].app_local.as_deref(),
+        Some("2027-03-15T12:50")
+    );
     let rest: Vec<_> = answer.next[1..].iter().map(|d| d.at).collect();
     assert_eq!(
         rest,

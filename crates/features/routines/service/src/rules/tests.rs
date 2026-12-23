@@ -2,7 +2,10 @@ use super::*;
 
 #[test]
 fn only_a_data_name_is_a_placeholder() {
-    assert_eq!(data_placeholder("Plan from {data.my_tickets}"), Some("my_tickets"));
+    assert_eq!(
+        data_placeholder("Plan from {data.my_tickets}"),
+        Some("my_tickets")
+    );
     assert_eq!(data_placeholder("{data.a} and {data.b}"), Some("a"));
     for text in [
         "fmt.Println(\"{name}\")",

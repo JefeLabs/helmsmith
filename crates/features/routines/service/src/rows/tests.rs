@@ -5,9 +5,10 @@ use super::*;
 
 #[test]
 fn a_spec_this_build_reads_is_not_newer() {
-    let (spec, newer) =
-        read_spec(r#"{"label":"Triage","prompt":"x","schedule":{"zone":"UTC","times":["0 9 * * *"]}}"#)
-            .unwrap();
+    let (spec, newer) = read_spec(
+        r#"{"label":"Triage","prompt":"x","schedule":{"zone":"UTC","times":["0 9 * * *"]}}"#,
+    )
+    .unwrap();
     assert!(!newer);
     assert_eq!(spec.label, "Triage");
 }
@@ -29,7 +30,13 @@ fn a_key_that_does_not_read_takes_its_default() {
 
 #[test]
 fn a_spec_without_a_label_and_a_prompt_does_not_read() {
-    for json in ["[]", "{}", r#"{"label":"x"}"#, r#"{"label":1,"prompt":"x"}"#, "not json"] {
+    for json in [
+        "[]",
+        "{}",
+        r#"{"label":"x"}"#,
+        r#"{"label":1,"prompt":"x"}"#,
+        "not json",
+    ] {
         assert!(read_spec(json).is_none(), "{json}");
     }
 }

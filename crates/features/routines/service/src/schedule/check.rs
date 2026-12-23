@@ -434,9 +434,9 @@ fn window_spacing(schedule: &Schedule, now: DateTime<Utc>) -> Option<RoutineProb
             .collect();
         instants.sort_unstable();
         instants.dedup();
-        let close = instants.windows(2).find(|w| {
-            w[1].as_second() - w[0].as_second() < MIN_SPACING_MINUTES * 60
-        });
+        let close = instants
+            .windows(2)
+            .find(|w| w[1].as_second() - w[0].as_second() < MIN_SPACING_MINUTES * 60);
         if let Some(pair) = close {
             let minutes = (pair[1].as_second() - pair[0].as_second()) / 60;
             return Some(spacing_sentence(

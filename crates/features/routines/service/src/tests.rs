@@ -248,7 +248,10 @@ async fn labels_are_checked() {
     let (field, message) = bad(s.service.create(api(on_demand("start of day"))).await);
     assert_eq!(field, RoutineField::Label);
     assert_eq!(message, "Another routine is called start of day.");
-    s.service.create(api(on_demand(&"x".repeat(80)))).await.unwrap();
+    s.service
+        .create(api(on_demand(&"x".repeat(80))))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -265,11 +268,10 @@ async fn prompts_are_checked() {
         let (field, _) = bad(s.service.create(api(with_prompt(&prompt))).await);
         assert_eq!(field, RoutineField::Prompt, "{}", prompt.len());
     }
-    let (_, message) = bad(
-        s.service
-            .create(api(with_prompt("Plan from {data.my_tickets}")))
-            .await,
-    );
+    let (_, message) = bad(s
+        .service
+        .create(api(with_prompt("Plan from {data.my_tickets}")))
+        .await);
     assert_eq!(
         message,
         "The prompt names {data.my_tickets}, but this routine has no data reference called \
@@ -280,7 +282,9 @@ async fn prompts_are_checked() {
         .await
         .unwrap();
     s.service
-        .create(api(routine(json!({"label": "Lines", "prompt": "one\r\ntwo\tthree"}))))
+        .create(api(routine(
+            json!({"label": "Lines", "prompt": "one\r\ntwo\tthree"}),
+        )))
         .await
         .unwrap();
 }
@@ -295,7 +299,10 @@ async fn a_prompt_with_code_braces_is_kept() {
         .await
         .unwrap();
     assert_eq!(made.spec.prompt, prompt);
-    assert_eq!(s.service.list().await.unwrap().routines[0].spec.prompt, prompt);
+    assert_eq!(
+        s.service.list().await.unwrap().routines[0].spec.prompt,
+        prompt
+    );
 }
 
 #[tokio::test]
@@ -305,7 +312,10 @@ async fn only_solo_is_accepted() {
         routine(json!({"label": "Triage", "prompt": "x", "flow_type": flow_type}))
     };
     let cases = [
-        (json!({"type": "crew"}), "This runtime runs routines Solo for now."),
+        (
+            json!({"type": "crew"}),
+            "This runtime runs routines Solo for now.",
+        ),
         (
             json!({"type": "fleet", "flow_id": "upgrade-test-review"}),
             "Fleet routines need flows to run in the app first.",
@@ -433,7 +443,10 @@ async fn a_value_this_build_lacks_makes_a_row_newer() {
             r#"{"label":"Night","prompt":"x","program":"future_program"}"#,
             "program",
         ),
-        (r#"{"label":"Night","prompt":"x","effort":"extreme"}"#, "effort"),
+        (
+            r#"{"label":"Night","prompt":"x","effort":"extreme"}"#,
+            "effort",
+        ),
     ];
     for (spec_json, key) in rows {
         let id = insert_raw(&s.store, spec_json).await;
@@ -531,7 +544,10 @@ async fn a_reason_code_this_build_lacks_reads_as_none() {
         .unwrap();
     let page = s.service.runs(made.id, None, 10).await.unwrap();
     assert_eq!(page.runs[0].reason_code, None);
-    assert_eq!(page.runs[0].reason.as_deref(), Some("Over this month's budget."));
+    assert_eq!(
+        page.runs[0].reason.as_deref(),
+        Some("Over this month's budget.")
+    );
     let listed = s.service.list().await.unwrap();
     let last = listed.routines[0].last_run.as_ref().unwrap();
     assert_eq!(last.reason_code, None);
@@ -615,7 +631,10 @@ async fn saving_and_resuming_start_from_now() {
         .await
         .unwrap();
     assert_eq!(crate::clock::TickClock::wall(&*s.clock), t(START));
-    assert_eq!(considered_until(&s.store, made.id).await, Some(ts(t(START))));
+    assert_eq!(
+        considered_until(&s.store, made.id).await,
+        Some(ts(t(START)))
+    );
     let paused = s.service.set_enabled(made.id, false).await.unwrap();
     assert_eq!(paused.next_due_at, None);
     tokio::time::advance(Duration::from_secs(3 * 24 * 3600)).await;
@@ -656,10 +675,25 @@ async fn runs_need_you_leaves_out_runs_not_built() {
     let s = setup().await;
     let made = s.service.create(api(on_demand("Triage"))).await.unwrap();
     let rows = [
-        run(made.id, RunState::Failed, Some(RunReason::StoppedWhileStarting), START),
+        run(
+            made.id,
+            RunState::Failed,
+            Some(RunReason::StoppedWhileStarting),
+            START,
+        ),
         run(made.id, RunState::NotRun, Some(RunReason::Late), START),
-        run(made.id, RunState::NotRun, Some(RunReason::RunsNotBuilt), START),
-        run(made.id, RunState::Missed, Some(RunReason::NotRunning), START),
+        run(
+            made.id,
+            RunState::NotRun,
+            Some(RunReason::RunsNotBuilt),
+            START,
+        ),
+        run(
+            made.id,
+            RunState::Missed,
+            Some(RunReason::NotRunning),
+            START,
+        ),
     ];
     for row in &rows {
         insert_run(&s.store, row).await;
@@ -671,7 +705,10 @@ async fn runs_need_you_leaves_out_runs_not_built() {
     assert_eq!(need(&s).await, 2);
     s.service.runs_seen(t(START)).await.unwrap();
     assert_eq!(need(&s).await, 0);
-    s.service.runs_seen(t("2027-01-01T00:00:00Z")).await.unwrap();
+    s.service
+        .runs_seen(t("2027-01-01T00:00:00Z"))
+        .await
+        .unwrap();
     assert_eq!(need(&s).await, 0);
     let seen_until: Option<String> =
         sqlx::query_scalar("SELECT runs_seen_until FROM routines WHERE id = ?")
@@ -787,7 +824,11 @@ async fn checking_a_schedule_counts_the_other_routines() {
         .warnings
         .iter()
         .any(|w| w.message.contains("72 runs a day")));
-    let editing = s.service.check_schedule(request(Some(made.id))).await.unwrap();
+    let editing = s
+        .service
+        .check_schedule(request(Some(made.id)))
+        .await
+        .unwrap();
     assert!(editing.warnings.is_empty(), "{:?}", editing.warnings);
 }
 
@@ -822,7 +863,10 @@ async fn no_label_prompt_or_zone_in_logs() {
             routine: None,
         })
         .await;
-    let stored = RoutineRows::routine(&s.store, made.id).await.unwrap().unwrap();
+    let stored = RoutineRows::routine(&s.store, made.id)
+        .await
+        .unwrap()
+        .unwrap();
     let shown = format!("{stored:?} {:?}", marked());
     assert!(!shown.contains("POISON"), "{shown}");
     s.service.delete(made.id).await.unwrap();

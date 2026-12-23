@@ -553,16 +553,31 @@ pub const MONTHLY_LAST_DAY: u8 = 28;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "preset", rename_all = "snake_case")]
 pub enum SchedulePreset {
-    Daily { at: ClockTime },
-    Weekdays { at: ClockTime },
-    Weekly { day: DayOfWeek, at: ClockTime },
+    Daily {
+        at: ClockTime,
+    },
+    Weekdays {
+        at: ClockTime,
+    },
+    Weekly {
+        day: DayOfWeek,
+        at: ClockTime,
+    },
     /// Every `hours` hours (1, 2, 3, 4, 6, 8 or 12), counted in local hours,
     /// through `from`.
-    EveryHours { hours: u8, from: ClockTime },
+    EveryHours {
+        hours: u8,
+        from: ClockTime,
+    },
     /// On `day` (1 to 28) of every month.
-    Monthly { day: u8, at: ClockTime },
+    Monthly {
+        day: u8,
+        at: ClockTime,
+    },
     /// 2 to 8 times a day.
-    TimesOfDay { times: Vec<ClockTime> },
+    TimesOfDay {
+        times: Vec<ClockTime>,
+    },
 }
 
 impl SchedulePreset {
@@ -597,8 +612,8 @@ impl SchedulePreset {
                 let mut times = times.clone();
                 times.sort_unstable();
                 times.dedup();
-                let fits = (2..=MAX_TIMES).contains(&times.len())
-                    && times.iter().all(|t| t.is_valid());
+                let fits =
+                    (2..=MAX_TIMES).contains(&times.len()) && times.iter().all(|t| t.is_valid());
                 fits.then(|| times.into_iter().map(|t| daily(t, "*")).collect())
             }
         }
@@ -698,7 +713,10 @@ mod tests {
                 },
                 &["30 * * * *"],
             ),
-            (SchedulePreset::Weekdays { at: at(8, 50) }, &["50 8 * * 1-5"]),
+            (
+                SchedulePreset::Weekdays { at: at(8, 50) },
+                &["50 8 * * 1-5"],
+            ),
             (
                 SchedulePreset::Weekly {
                     day: DayOfWeek::Sunday,

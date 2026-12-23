@@ -118,7 +118,11 @@ fn a_half_hour_shift_gap_and_fold() {
 #[test]
 fn a_midnight_gap_fires_when_the_day_starts() {
     assert_eq!(
-        on_local_day("America/Santiago", &["0 0 * * *", "30 0 * * *"], "2027-09-05"),
+        on_local_day(
+            "America/Santiago",
+            &["0 0 * * *", "30 0 * * *"],
+            "2027-09-05"
+        ),
         [t("2027-09-05T04:00:00Z")]
     );
 }
@@ -126,10 +130,30 @@ fn a_midnight_gap_fires_when_the_day_starts() {
 #[test]
 fn the_first_minute_of_a_gap_is_never_lost() {
     let cases = [
-        ("America/New_York", "0 2 * * *", "2027-03-14", "2027-03-14T07:00:00Z"),
-        ("Europe/London", "0 1 * * *", "2027-03-28", "2027-03-28T01:00:00Z"),
-        ("America/Santiago", "0 0 * * *", "2027-09-05", "2027-09-05T04:00:00Z"),
-        ("Australia/Lord_Howe", "0 2 * * *", "2027-10-03", "2027-10-02T15:30:00Z"),
+        (
+            "America/New_York",
+            "0 2 * * *",
+            "2027-03-14",
+            "2027-03-14T07:00:00Z",
+        ),
+        (
+            "Europe/London",
+            "0 1 * * *",
+            "2027-03-28",
+            "2027-03-28T01:00:00Z",
+        ),
+        (
+            "America/Santiago",
+            "0 0 * * *",
+            "2027-09-05",
+            "2027-09-05T04:00:00Z",
+        ),
+        (
+            "Australia/Lord_Howe",
+            "0 2 * * *",
+            "2027-10-03",
+            "2027-10-02T15:30:00Z",
+        ),
     ];
     for (zone_name, line, date, due) in cases {
         assert_eq!(
@@ -200,7 +224,9 @@ fn a_zone_is_saved_as_the_data_spells_it() {
             times: vec!["0 9 * * *".to_owned()],
             missed: MissedRuns::Once,
         });
-        let problem = refused.err().unwrap_or_else(|| panic!("{name} was accepted"));
+        let problem = refused
+            .err()
+            .unwrap_or_else(|| panic!("{name} was accepted"));
         assert_eq!(problem.field, RoutineField::Zone, "{name}");
         assert_eq!(
             problem.message,

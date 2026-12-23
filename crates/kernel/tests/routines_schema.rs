@@ -42,7 +42,9 @@ async fn insert_run(store: &Store, id: &str, started_by: &str, automatic: i64) -
 
 #[tokio::test]
 async fn the_routines_schema_is_there() {
-    let store = Store::open_in_memory().await.unwrap_or_else(|e| panic!("store: {e}"));
+    let store = Store::open_in_memory()
+        .await
+        .unwrap_or_else(|e| panic!("store: {e}"));
     assert_the_columns(&store).await;
     assert_the_indexes(&store).await;
     assert_the_rows(&store).await;
@@ -91,7 +93,6 @@ async fn assert_the_columns(store: &Store) {
             col("updated_at", true, None),
         ]
     );
-
 }
 
 async fn assert_the_indexes(store: &Store) {
@@ -119,15 +120,19 @@ async fn assert_the_indexes(store: &Store) {
             .await
             .unwrap_or_else(|e| panic!("index list: {e}"));
     // The primary key's own index aside, only routine_runs_due is unique.
-    for (name, is_unique) in unique.iter().filter(|(n, _)| !n.starts_with("sqlite_autoindex_")) {
+    for (name, is_unique) in unique
+        .iter()
+        .filter(|(n, _)| !n.starts_with("sqlite_autoindex_"))
+    {
         assert_eq!(
             *is_unique == 1,
             name == "routine_runs_due",
             "only routine_runs_due is unique, and it is: {name}"
         );
     }
-    assert!(unique.iter().any(|(n, u)| n == "routine_runs_due" && *u == 1));
-
+    assert!(unique
+        .iter()
+        .any(|(n, u)| n == "routine_runs_due" && *u == 1));
 }
 
 async fn assert_the_rows(store: &Store) {

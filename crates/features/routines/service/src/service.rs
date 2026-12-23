@@ -188,7 +188,11 @@ impl RoutineService {
     /// routine, [`RoutineError::Newer`] for a newer build's.
     pub async fn update(&self, id: RoutineId, save: SaveRoutine) -> Result<Routine, RoutineError> {
         let now = self.now();
-        let stored = self.store().routine(id).await?.ok_or(RoutineError::NotFound)?;
+        let stored = self
+            .store()
+            .routine(id)
+            .await?
+            .ok_or(RoutineError::NotFound)?;
         if stored.newer {
             return Err(RoutineError::Newer);
         }
@@ -276,7 +280,8 @@ impl RoutineService {
             .collect();
         tx.commit().await.map_err(StoreError::from)?;
         for run in ended {
-            self.bus().publish(EventKind::RoutineRunUpdated(Box::new(run)));
+            self.bus()
+                .publish(EventKind::RoutineRunUpdated(Box::new(run)));
         }
         self.changed().await;
         Ok(())
