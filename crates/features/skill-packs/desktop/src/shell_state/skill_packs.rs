@@ -82,6 +82,7 @@ impl SkillPacksState {
     fn seed_from_model(&mut self, model: &ShellModel) {
         self.packs = model.skill_packs().cloned();
         self.older = model.skill_packs_older();
+        self.unknown = model.skill_packs_unknown();
         self.refused = model.skill_packs_refused().map(str::to_owned);
     }
 

@@ -217,6 +217,22 @@ fn a_list_that_never_came_offers_try_again(cx: &mut TestAppContext) {
     assert!(drawn(cx, shell.window, card(SHOP)), "the list came");
 }
 
+#[gpui_kit::test]
+fn a_shell_built_after_the_list_failed_offers_try_again(cx: &mut TestAppContext) {
+    let shell = open_seeded(
+        cx,
+        FakeSkills::default(),
+        Vec::new(),
+        vec![Action::SkillPacksUnknown],
+    );
+    show_skills(cx, &shell);
+    assert_eq!(texts(cx, &shell, notes_id(SKILLS_VIEW)), [LIST_FAILED_TEXT]);
+    assert!(drawn(cx, shell.window, try_again_id(SKILLS_VIEW)));
+    click(cx, shell.window, try_again_id(SKILLS_VIEW));
+    assert!(shell.fake.calls().contains(&Call::Refresh));
+    assert!(drawn(cx, shell.window, card(SHOP)), "the list came");
+}
+
 /// Whether Settings shows, at its Skill packs section, with the full view
 /// closed.
 fn settings_at_skill_packs(cx: &mut TestAppContext, shell: &SkillsShell) {

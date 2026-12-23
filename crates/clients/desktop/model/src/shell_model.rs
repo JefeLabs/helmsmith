@@ -52,6 +52,8 @@ pub struct ShellCore {
     skill_packs: Option<SkillPacks>,
     /// The daemon answered that it has no skill packs (it is older).
     skill_packs_older: bool,
+    /// The skill packs could not be read, and no read has answered since.
+    skill_packs_unknown: bool,
     /// Why the daemon refused the list last pushed, until a push is taken.
     skill_packs_refused: Option<String>,
     /// The queue's groups and caps, as the daemon holds them; empty for a daemon
@@ -183,6 +185,12 @@ impl ShellCore {
     /// Whether the daemon is older than skill packs.
     pub fn skill_packs_older(&self) -> bool {
         self.skill_packs_older
+    }
+
+    /// Whether the skill packs could not be read, with no read answered
+    /// since.
+    pub fn skill_packs_unknown(&self) -> bool {
+        self.skill_packs_unknown
     }
 
     /// Why the daemon refused the list last pushed, while no push since was
@@ -402,9 +410,12 @@ impl ShellCore {
     /// The runtime's skill packs as a read gives them: replaces the held
     /// list. A kept refusal stays: the daemon may still hold its old list.
     pub fn load_skill_packs(&mut self, packs: SkillPacks) -> bool {
-        let changed = self.skill_packs.as_ref() != Some(&packs) || self.skill_packs_older;
+        let changed = self.skill_packs.as_ref() != Some(&packs)
+            || self.skill_packs_older
+            || self.skill_packs_unknown;
         self.skill_packs = Some(packs);
         self.skill_packs_older = false;
+        self.skill_packs_unknown = false;
         changed
     }
 
@@ -429,15 +440,21 @@ impl ShellCore {
         self.load_queue_groups(QueueGroups::default())
     }
 
-    /// Drops the skill packs, which could not be read.
+    /// Drops the skill packs, which could not be read, and keeps that they
+    /// could not.
     pub fn forget_skill_packs(&mut self) -> bool {
-        self.skill_packs.take().is_some()
+        let changed = self.skill_packs.take().is_some() || !self.skill_packs_unknown;
+        self.skill_packs_unknown = true;
+        changed
     }
 
     /// The daemon is older than skill packs: drops the list.
     pub fn skill_packs_are_older(&mut self) -> bool {
-        let changed = self.skill_packs.take().is_some() || !self.skill_packs_older;
+        let changed = self.skill_packs.take().is_some()
+            || !self.skill_packs_older
+            || self.skill_packs_unknown;
         self.skill_packs_older = true;
+        self.skill_packs_unknown = false;
         changed
     }
 

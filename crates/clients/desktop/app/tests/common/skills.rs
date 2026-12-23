@@ -291,6 +291,19 @@ pub struct SkillsShell {
 
 /// A connected shell, 1200 by 800, holding `agents`, its list [`list`].
 pub fn open_with(cx: &mut TestAppContext, fake: FakeSkills, agents: Vec<Agent>) -> SkillsShell {
+    let shell = open_seeded(cx, fake, agents, Vec::new());
+    dispatch(cx, &shell, Action::SkillPacksLoaded(list()));
+    shell
+}
+
+/// A connected shell, 1200 by 800, holding `agents`, built from a model
+/// that took `actions` first; no list is sent after.
+pub fn open_seeded(
+    cx: &mut TestAppContext,
+    fake: FakeSkills,
+    agents: Vec<Agent>,
+    actions: Vec<Action>,
+) -> SkillsShell {
     let fake = Rc::new(fake);
     let mut model = ShellModel::new();
     model.apply(Action::Snapshot {
@@ -299,6 +312,9 @@ pub fn open_with(cx: &mut TestAppContext, fake: FakeSkills, agents: Vec<Agent>) 
         latest_seq: 1,
     });
     model.apply(Action::ConnectionChanged(Connection::Connected));
+    for action in actions {
+        model.apply(action);
+    }
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
@@ -310,14 +326,12 @@ pub fn open_with(cx: &mut TestAppContext, fake: FakeSkills, agents: Vec<Agent>) 
         (1200., 800.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
-    let shell = SkillsShell {
+    SkillsShell {
         window,
         shell,
         state,
         fake,
-    };
-    dispatch(cx, &shell, Action::SkillPacksLoaded(list()));
-    shell
+    }
 }
 
 /// [`open_with`] the default fake and no agents.
