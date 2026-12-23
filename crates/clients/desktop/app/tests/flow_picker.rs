@@ -324,7 +324,11 @@ fn a_failed_read_can_be_tried_again(cx: &mut TestAppContext) {
     let before = lists(&view);
     view.fake.queue_list(FlowReply::List(list(Vec::new())));
     click(cx, view.window(), FLOW_PICKER_TRY_AGAIN_ID);
-    assert_eq!(lists(&view), before + 1, "Try again reads the list once more");
+    assert_eq!(
+        lists(&view),
+        before + 1,
+        "Try again reads the list once more"
+    );
     assert_eq!(
         view.texts_in(cx, FLOW_STATE_ID)[0],
         helmsmith_flows_desktop::views::flow_panel::NO_FLOWS
