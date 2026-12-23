@@ -131,7 +131,14 @@ impl AutomaticRuns {
                 claimed.state = CallState::Starting;
                 claimed.reason = None;
                 claimed.updated_at = Utc::now();
-                if !self.svc.store.update_waiting_call(&claimed).await? {
+                // Claimed now, on the monitors' clock: the caps and the day
+                // count it from here, not from when it began to wait.
+                if !self
+                    .svc
+                    .store
+                    .update_waiting_call(&claimed, Some(now))
+                    .await?
+                {
                     return Ok(Tried::Done);
                 }
                 self.svc
@@ -166,7 +173,7 @@ impl AutomaticRuns {
         call.state = CallState::NotRun;
         call.reason = Some(format!("not run: {}", refused.sentence));
         call.updated_at = Utc::now();
-        if !self.svc.store.update_waiting_call(&call).await? {
+        if !self.svc.store.update_waiting_call(&call, None).await? {
             return Ok(Tried::Done);
         }
         let (id, started_by) = (call.id, call.started_by.clone());

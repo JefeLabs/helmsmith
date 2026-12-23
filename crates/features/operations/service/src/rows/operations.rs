@@ -453,9 +453,10 @@ pub trait OperationRows {
     /// [`StoreError::Sqlx`] on a database failure.
     async fn calls(&self, q: &OperationCallsQuery) -> Result<Vec<OperationCall>, StoreError>;
 
-    /// Automatic calls made at or after `since` that are neither `not_run`
-    /// nor `waiting`: of `monitor_id`, or of every monitor for `None`. Calls
-    /// still `starting` and calls that `failed` count.
+    /// Automatic calls claimed at or after `since` (a call with no claim
+    /// time, by when it was made) that are neither `not_run` nor `waiting`:
+    /// of `monitor_id`, or of every monitor for `None`. Calls still
+    /// `starting` and calls that `failed` count.
     ///
     /// # Errors
     ///
@@ -466,8 +467,8 @@ pub trait OperationRows {
         since: DateTime<Utc>,
     ) -> Result<u32, StoreError>;
 
-    /// Whether an automatic call of `operation_id` made at or after `since`,
-    /// not `not_run` (a `waiting` one counts), handed over `record` (through
+    /// Whether an automatic call of `operation_id` claimed (else made) at or
+    /// after `since`, not `not_run` (a `waiting` one counts), handed over `record` (through
     /// `operation_call_records_item`), leaving out the call `except`.
     ///
     /// # Errors
@@ -497,12 +498,17 @@ pub trait OperationRows {
     async fn any_call_waiting(&self) -> Result<bool, StoreError>;
 
     /// Writes `call` (its state, reason and times, as [`Self::update_call`])
-    /// only while the stored row is still `waiting`; true when it was written.
+    /// only while the stored row is still `waiting`, with `claimed_at` when
+    /// it starts; true when it was written.
     ///
     /// # Errors
     ///
     /// [`StoreError::Sqlx`] on a database failure.
-    async fn update_waiting_call(&self, call: &OperationCall) -> Result<bool, StoreError>;
+    async fn update_waiting_call(
+        &self,
+        call: &OperationCall,
+        claimed_at: Option<DateTime<Utc>>,
+    ) -> Result<bool, StoreError>;
 
     /// What automatic calls hold now: those still `starting`, by outcome; the
     /// open agents of the `started` `chat` ones; the intents of the `started`
@@ -799,8 +805,8 @@ impl OperationRows for Store {
                 concat!(
                     "INSERT INTO operation_calls (id, operation_id, label, started_by, \
                      alert_id, monitor_id, automatic, state, outcome, agent_id, intent_id, \
-                     record_count, left_out, reason, created_at, updated_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     record_count, left_out, reason, created_at, updated_at, claimed_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     $tail
                 )
             };
@@ -830,6 +836,9 @@ impl OperationRows for Store {
             .bind(call.reason.as_deref())
             .bind(ts(call.created_at))
             .bind(ts(call.updated_at))
+            // A call written `starting` is claimed as it is written; one
+            // waiting is claimed when it starts, and one not run never is.
+            .bind((call.state == CallState::Starting).then(|| ts(call.created_at)))
             .execute(&mut *tx)
             .await?;
         if done.rows_affected() == 0 {
@@ -930,7 +939,7 @@ impl OperationRows for Store {
         let n: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM operation_calls WHERE automatic = 1 \
              AND state NOT IN ('not_run', 'waiting') \
-             AND created_at >= ?1 AND (?2 IS NULL OR monitor_id = ?2)",
+             AND COALESCE(claimed_at, created_at) >= ?1 AND (?2 IS NULL OR monitor_id = ?2)",
         )
         .bind(ts(since))
         .bind(monitor_id)
@@ -951,7 +960,7 @@ impl OperationRows for Store {
              JOIN operation_calls c ON c.id = r.call_id \
              WHERE r.plugin_id = ? AND r.resource = ? AND r.item_id = ? \
              AND c.automatic = 1 AND c.operation_id = ? AND c.state <> 'not_run' \
-             AND c.created_at >= ? AND (? IS NULL OR c.id <> ?))",
+             AND COALESCE(c.claimed_at, c.created_at) >= ? AND (? IS NULL OR c.id <> ?))",
         )
         .bind(&record.plugin_id)
         .bind(&record.resource)
@@ -996,11 +1005,15 @@ impl OperationRows for Store {
         Ok(found)
     }
 
-    async fn update_waiting_call(&self, call: &OperationCall) -> Result<bool, StoreError> {
+    async fn update_waiting_call(
+        &self,
+        call: &OperationCall,
+        claimed_at: Option<DateTime<Utc>>,
+    ) -> Result<bool, StoreError> {
         let done = sqlx::query(
             "UPDATE operation_calls SET state = ?, agent_id = ?, intent_id = ?, \
-             record_count = ?, left_out = ?, reason = ?, updated_at = ? \
-             WHERE id = ? AND state = ?",
+             record_count = ?, left_out = ?, reason = ?, updated_at = ?, \
+             claimed_at = COALESCE(?, claimed_at) WHERE id = ? AND state = ?",
         )
         .bind(enum_to_str(&call.state)?)
         .bind(call.agent_id.map(|id| id.to_string()))
@@ -1009,6 +1022,7 @@ impl OperationRows for Store {
         .bind(stored_count(call.left_out))
         .bind(call.reason.as_deref())
         .bind(ts(call.updated_at))
+        .bind(claimed_at.map(ts))
         .bind(call.id.to_string())
         .bind(enum_to_str(&CallState::Waiting)?)
         .execute(self.writer())
@@ -1037,7 +1051,8 @@ impl OperationRows for Store {
         let intents: Vec<(String, String)> = sqlx::query_as(
             "SELECT id, intent_id FROM operation_calls \
              WHERE state = 'started' AND automatic = 1 AND outcome = 'intent' \
-             AND intent_id IS NOT NULL AND created_at >= ? ORDER BY created_at, rowid",
+             AND intent_id IS NOT NULL AND COALESCE(claimed_at, created_at) >= ? \
+             ORDER BY created_at, rowid",
         )
         .bind(ts(since))
         .fetch_all(&mut *tx)

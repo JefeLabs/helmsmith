@@ -1978,3 +1978,45 @@ async fn one_record_never_gets_two_calls() {
         )
     );
 }
+
+#[tokio::test]
+async fn a_call_that_waited_counts_from_when_it_started() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    let operation = fx.calls_of(&monitor).await[0].operation_id.clone();
+    // It waits 23 hours, then starts.
+    fx.clock.advance(TimeDelta::hours(23));
+    free_one(&fx).await;
+    fx.monitors().minute().await.unwrap();
+    let started = wait_until_calls(&fx, &monitor, 1, CallState::Started).await;
+    assert_eq!(started[0].id, waiting);
+    // Two hours later it was written 25 hours ago, and started 2 hours ago: it counts.
+    fx.clock.advance(TimeDelta::hours(2));
+    let day_ago = fx.monitors_now() - TimeDelta::hours(24);
+    let store = &fx.state.store;
+    assert_eq!(
+        store
+            .automatic_runs_since(Some(&monitor), day_ago)
+            .await
+            .unwrap(),
+        1,
+        "in the monitor's run cap"
+    );
+    assert_eq!(
+        store.automatic_runs_since(None, day_ago).await.unwrap(),
+        1,
+        "in the day's 50"
+    );
+    let t1 = helmsmith_protocol::plugin::RecordRef {
+        plugin_id: "tickets".into(),
+        resource: "ticket".into(),
+        id: "T1".into(),
+    };
+    assert!(
+        store
+            .automatic_run_on_record(&operation, &t1, day_ago, None)
+            .await
+            .unwrap(),
+        "its record's run of the day"
+    );
+}
