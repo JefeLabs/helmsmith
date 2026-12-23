@@ -538,6 +538,36 @@ async fn a_skill_s_description_is_its_front_matter_s() {
 }
 
 #[tokio::test]
+async fn a_long_skill_s_description_is_read_from_its_start() {
+    let fx = Fx::new().await;
+    let service = with_fetched(&fx, &[choice("shop-pack", '1')], &["shop-pack"]).await;
+    let folder = folder_of(&fx, "shop-pack", '1');
+    let body = "A line of a long skill.\n".repeat(1000);
+    skill(
+        &folder.join("skills/checkout"),
+        &format!("---\nname: checkout\ndescription: Use when taking a payment.\n---\n{body}"),
+    );
+    // A front matter that does not end within the read gives none.
+    skill(
+        &folder.join("skills/unended"),
+        &format!("---\nname: unended\ndescription: Never shown.\n{body}"),
+    );
+    let catalog = service.catalog(Some(&masker_of_nothing())).await;
+    let described: Vec<(&str, Option<&str>)> = catalog.packs[0]
+        .skills
+        .iter()
+        .map(|s| (s.name.as_str(), s.description.as_deref()))
+        .collect();
+    assert_eq!(
+        described,
+        [
+            ("checkout", Some("Use when taking a payment.")),
+            ("unended", None),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_pack_s_description_is_its_manifest_s() {
     let fx = Fx::new().await;
     let service = with_fetched(

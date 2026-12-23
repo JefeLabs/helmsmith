@@ -268,7 +268,7 @@ fn read_pack(dir: &Path, pack: &str, commit: &str) -> KeptPack {
         .into_iter()
         .filter_map(|skill| {
             let file = plain(skill.file.strip_prefix(&folder).ok()?)?;
-            let description = read_below(dir, &top, &file, FRONT_MATTER_MAX).and_then(|text| {
+            let description = read_start(dir, &top, &file, FRONT_MATTER_MAX).and_then(|text| {
                 front_matter_value(&String::from_utf8_lossy(&text), "description")
             });
             Some(KeptSkill {
@@ -301,12 +301,19 @@ pub(crate) fn plain(relative: &Path) -> Option<PathBuf> {
 /// At most `max` bytes of the file `file` names below `dir`'s folders
 /// `top`, opened by [`open_below`]; `None` for a longer file.
 fn read_below(dir: &Path, top: &[&OsStr], file: &Path, max: u64) -> Option<Vec<u8>> {
+    let read = read_start(dir, top, file, max + 1)?;
+    (read.len() as u64 <= max).then_some(read)
+}
+
+/// The first `max` bytes of the file `file` names below `dir`'s folders
+/// `top`, opened by [`open_below`].
+fn read_start(dir: &Path, top: &[&OsStr], file: &Path, max: u64) -> Option<Vec<u8>> {
     let mut read = Vec::new();
     open_below(dir, top, file)?
-        .take(max + 1)
+        .take(max)
         .read_to_end(&mut read)
         .ok()?;
-    (read.len() as u64 <= max).then_some(read)
+    Some(read)
 }
 
 /// The file `file` (plain names, relative) names below `dir`'s folders

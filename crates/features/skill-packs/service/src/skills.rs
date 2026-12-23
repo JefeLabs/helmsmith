@@ -145,8 +145,8 @@ fn skill_in(folder: &Path) -> Option<FoundSkill> {
         return None;
     }
     let text = read_prefix(&file, SKILL_FILE_MAX)?;
-    let name = front_matter_value(&text, "name")
-        .or_else(|| folder.file_name()?.to_str().map(str::to_owned))?;
+    let name =
+        front_matter_name(&text).or_else(|| folder.file_name()?.to_str().map(str::to_owned))?;
     Some(FoundSkill { name, file })
 }
 
@@ -207,11 +207,31 @@ pub(crate) fn read_prefix(file: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The value of `key` (`name`, `description`) in `text`'s YAML front
-/// matter: a plain value, its quotes taken off, or a `|`, `>`, `|-` or `>-`
-/// block whose indented lines are joined with one space. `None` when the
-/// key is absent or empty, and when the front matter does not end within
-/// `text`: a value read up to a cut could end inside something it holds.
+/// The `name:` of `text`'s YAML front matter, when it has one: the first
+/// `name:` line's value, its quotes taken off.
+fn front_matter_name(text: &str) -> Option<String> {
+    let rest = text.strip_prefix("---")?;
+    let rest = rest
+        .strip_prefix('\n')
+        .or_else(|| rest.strip_prefix("\r\n"))?;
+    for line in rest.lines() {
+        let line = line.trim_end();
+        if line == "---" {
+            return None;
+        }
+        if let Some(value) = line.strip_prefix("name:") {
+            let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+            return (!value.is_empty()).then(|| value.to_owned());
+        }
+    }
+    None
+}
+
+/// The value of `key` (`description`) in `text`'s YAML front matter: a
+/// plain value, its quotes taken off, or a `|`, `>`, `|-` or `>-` block
+/// whose indented lines are joined with one space. `None` when the key is
+/// absent or empty, and when the front matter does not end within `text`:
+/// a value read up to a cut could end inside something it holds.
 pub(crate) fn front_matter_value(text: &str, key: &str) -> Option<String> {
     let rest = text.strip_prefix("---")?;
     let rest = rest
@@ -440,7 +460,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_front_matter_name_is_read_and_a_folder_name_is_the_fallback() {
-        let name = |text: &str| front_matter_value(text, "name");
+        let name = front_matter_name;
         assert_eq!(
             name("---\nname: \"tdd\"\n---\n# x\n").as_deref(),
             Some("tdd")
