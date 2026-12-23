@@ -72,13 +72,21 @@ async fn the_list_names_each_flow_s_first_steps_and_counts_them() {
         .map(|pair| json!({"from": pair[0], "to": pair[1], "type": "sequence"}))
         .collect();
     let long = json!({"id": "long", "nodes": nodes, "edges": edges});
-    let template =
-        include_str!("../../../features/flows/model/templates/implement-and-review.flow.json");
+    let review = json!({"id": "implement-and-review", "nodes": [
+        {"id": "start", "kind": "trigger", "config": {"kind": "manual"}},
+        {"id": "implement", "kind": "transform", "config": {"expression": {"kind": "literal", "value": 1}}},
+        {"id": "review", "kind": "transform", "config": {"expression": {"kind": "literal", "value": 2}}},
+        {"id": "accepted", "kind": "transform", "config": {"expression": {"kind": "literal", "value": 3}}}
+    ], "edges": [
+        {"from": "start", "to": "implement", "type": "sequence"},
+        {"from": "implement", "to": "review", "type": "sequence"},
+        {"from": "review", "to": "accepted", "type": "sequence"}
+    ]});
     let (_meta, app) = holding(
         Kept::Meta,
         &[
             ("long", pretty(&long)),
-            ("implement-and-review", template.to_owned()),
+            ("implement-and-review", pretty(&review)),
         ],
     )
     .await;
