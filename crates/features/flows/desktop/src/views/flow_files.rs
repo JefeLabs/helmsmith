@@ -45,6 +45,11 @@ pub const NOT_ON_BRANCH: &str = "The flow is not on its own branch.";
 /// The daemon's code for a pull request of a public repository not yet confirmed.
 pub const PUBLIC_NOT_ACKNOWLEDGED: &str = "public_not_acknowledged";
 
+/// What the person is asked before a deletion's pull request pushes `branch`.
+pub fn push_sentence(branch: &str) -> String {
+    format!("This pushes branch {branch} and opens a pull request.")
+}
+
 /// The line of a flow left out of an import because a draft of it is kept here.
 pub fn kept_line(id: &str) -> String {
     format!("{id} has unsaved edits here, so the file's version was left out.")
@@ -104,6 +109,8 @@ pub fn with_platform(given: &mut Given) {
 /// The pull request's question or answer shown in the view.
 #[derive(Clone)]
 pub(crate) enum PullRequest {
+    /// Asked first: flow `id`'s pull request pushes `branch`.
+    Confirm { id: String, branch: String },
     /// The daemon's public question about flow `id`.
     Question { id: String, text: String },
     /// Opened, at `url`.
@@ -271,6 +278,20 @@ impl FlowPanel {
         cx.notify();
     }
 
+    /// Asks first whether `branch` may be pushed for flow `id`'s pull request: nothing is pushed
+    /// until the person confirms.
+    pub(crate) fn confirm_pull_request(
+        &mut self,
+        id: String,
+        branch: String,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.picker_mut().notice = None;
+        self.set_pull_request(Some(PullRequest::Confirm { id, branch }));
+        cx.notify();
+    }
+
     /// Opens the pull request's address, through the filter of external links.
     fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
         if let Some(target) = helmsmith_center_host::external_target(url) {
@@ -347,8 +368,17 @@ pub(crate) fn pull_request_view(
     cx: &mut Context<FlowPanel>,
 ) -> Option<impl IntoElement> {
     let state = panel.pull_request()?.clone();
-    Some(match state {
-        PullRequest::Question { id, text } => h_flex()
+    // Confirming the push asks the daemon as a first ask; the public question's answer says
+    // the person acknowledged it.
+    let (id, text, ok, acknowledged) = match state {
+        PullRequest::Confirm { id, branch } => {
+            (id, push_sentence(&branch), "Open pull request", false)
+        }
+        PullRequest::Question { id, text } => (id, text, "Open the pull request", true),
+        PullRequest::Opened { url } => return Some(opened_view(url, cx).into_any_element()),
+    };
+    Some(
+        h_flex()
             .id(FLOW_QUESTION_ID)
             .test_support()
             .px_3()
@@ -365,23 +395,28 @@ pub(crate) fn pull_request_view(
             )
             .child(
                 Button::new(FLOW_QUESTION_OK_ID)
-                    .label("Open the pull request")
+                    .label(ok)
                     .primary()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ask_pull_request(id.clone(), true, cx);
+                        this.ask_pull_request(id.clone(), acknowledged, cx);
                     })),
-            ),
-        PullRequest::Opened { url } => h_flex()
-            .id(FLOW_QUESTION_ID)
-            .test_support()
-            .px_3()
-            .py_2()
-            .gap_2()
-            .child(div().flex_1().child(Label::new(PULL_REQUEST_OPENED)))
-            .child(
-                Button::new(FLOW_OPEN_LINK_ID)
-                    .label(OPEN_ON_GITHUB)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx))),
-            ),
-    })
+            )
+            .into_any_element(),
+    )
+}
+
+/// The pull request opened, with its link.
+fn opened_view(url: String, cx: &mut Context<FlowPanel>) -> impl IntoElement {
+    h_flex()
+        .id(FLOW_QUESTION_ID)
+        .test_support()
+        .px_3()
+        .py_2()
+        .gap_2()
+        .child(div().flex_1().child(Label::new(PULL_REQUEST_OPENED)))
+        .child(
+            Button::new(FLOW_OPEN_LINK_ID)
+                .label(OPEN_ON_GITHUB)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx))),
+        )
 }

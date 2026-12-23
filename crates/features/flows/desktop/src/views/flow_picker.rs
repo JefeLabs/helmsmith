@@ -49,6 +49,8 @@ pub const NEW_FLOW: &str = "New flow…";
 pub const FETCHING: &str = "Fetching…";
 pub const NOT_READY: &str = "The flows are still being read.";
 pub const NO_FLOW_SHOWN: &str = "No flow is shown.";
+/// A deletion's row's act.
+pub const OPEN_PULL_REQUEST: &str = "Open pull request…";
 pub const NOT_DELETABLE: &str = "This flow's deletion is not merged yet.";
 
 /// The element id of a picker's row.
@@ -206,7 +208,15 @@ impl FlowPanel {
         if row.can_open {
             self.show_other(row.id.clone(), cx);
         } else if row.can_open_pull_request {
-            self.open_pull_request(row.id.clone(), window, cx);
+            // A deletion not merged: its pull request pushes its branch, so it is asked first.
+            let branch = self
+                .flows_state()
+                .read(cx)
+                .list()
+                .and_then(|list| list.flows.iter().find(|flow| flow.id == row.id))
+                .and_then(|flow| flow.branch.clone())
+                .unwrap_or_else(|| format!("flows/{}", row.id));
+            self.confirm_pull_request(row.id.clone(), branch, window, cx);
         }
     }
 
@@ -703,6 +713,9 @@ pub fn row_words(row: &FlowRow, listed: bool) -> Vec<String> {
     let mut words = vec![row.lamp.text(), row.id.clone()];
     if !row.place.is_empty() && row.lamp != Lamp::NotSaved {
         words.push(row.place.clone());
+    }
+    if !row.can_open && row.can_open_pull_request {
+        words.push(OPEN_PULL_REQUEST.to_owned());
     }
     if row.unsaved && row.lamp != Lamp::NotSaved {
         words.push(UNSAVED_CHANGES.to_owned());

@@ -9,8 +9,9 @@ use std::rc::Rc;
 
 use common::flow_view::*;
 use common::flows::{list, summary, FlowCall, FlowReply};
-use common::steps::{click, drawn};
+use common::steps::{click, drawn, with_window};
 use futures::FutureExt as _;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::TestAppContext;
 use helmsmith_flows_desktop::views::flow_files::{
     kept_line, FLOW_EXPORT_ID, FLOW_IMPORT_ID, FLOW_OPEN_LINK_ID, FLOW_PULL_REQUEST_ID,
@@ -231,12 +232,34 @@ fn a_deleted_flow_s_pull_request_is_offered_in_the_picker(cx: &mut TestAppContex
     let mut gone = on_branch("gone");
     gone.deleted = true;
     let view = opened_with(cx, dir.path(), None, vec![gone, summary(RS, "r1")], A());
+    click(cx, view.window(), FLOW_TITLE_ID);
+    let label = with_window(cx, view.window(), |window, _| {
+        window
+            .try_find(flow_row_id("gone"))
+            .and_then(|e| e.label().map(str::to_owned))
+    });
+    assert!(
+        label
+            .as_deref()
+            .is_some_and(|l| l.contains("Open pull request…")),
+        "the row says what it does: {label:?}"
+    );
+    click(cx, view.window(), flow_row_id("gone"));
+    assert!(
+        view.fake
+            .calls()
+            .iter()
+            .all(|c| !matches!(c, FlowCall::PullRequest(..))),
+        "nothing is pushed by the row alone"
+    );
+    assert!(view
+        .texts_in(cx, FLOW_QUESTION_ID)
+        .contains(&"This pushes branch flows/gone and opens a pull request.".to_owned()));
     view.fake
         .queue(FlowReply::PullRequest(FlowPullRequestAnswer {
             url: "https://github.com/octo/alpha/pull/8".into(),
         }));
-    click(cx, view.window(), FLOW_TITLE_ID);
-    click(cx, view.window(), flow_row_id("gone"));
+    click(cx, view.window(), FLOW_QUESTION_OK_ID);
     assert!(view
         .fake
         .calls()
