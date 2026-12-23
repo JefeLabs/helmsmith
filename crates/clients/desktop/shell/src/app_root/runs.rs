@@ -1829,12 +1829,22 @@ impl AppRoot {
     }
 
     /// Whether steps under way hold the machine and folder that `runtime`
-    /// may reach (S1): it is not shown meanwhile.
+    /// may reach (S1), or this computer's restart holds it: it is not shown
+    /// meanwhile.
     pub(super) fn runtime_held_by_a_run(&self, runtime: &Runtime) -> bool {
-        self.runs
+        let remote = self
+            .runs
             .steps
             .as_ref()
-            .is_some_and(|run| runtime_reaches(runtime, &run.context.ssh))
+            .is_some_and(|run| runtime_reaches(runtime, &run.context.ssh));
+        // This computer's restart holds its runtime of the open Workspace: a
+        // shell shown on it now would reach for the daemon mid-restart.
+        let local = self.runs.local.steps.as_ref().is_some_and(|run| {
+            run.workspace == self.open_id
+                && run.runtime == runtime.id
+                && runtime.place == Place::ThisComputer
+        });
+        remote || local
     }
 }
 

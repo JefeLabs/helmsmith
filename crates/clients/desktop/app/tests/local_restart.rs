@@ -198,6 +198,20 @@ fn open(
     (window, root)
 }
 
+/// Build box's runtime id, Local's second runtime in [`two_runtimes`].
+const BUILD_BOX: &str = "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0e";
+
+/// Local, open, with this computer's runtime and the build box (ssh).
+fn two_runtimes() -> Value {
+    let build_box = json!({"id": BUILD_BOX, "name": "build box", "kind": "ssh",
+        "destination": "build@box.example", "port": null, "home": "~/.helmsmith/runtime",
+        "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
+        "https_address": null});
+    json!({"version": 1, "last_opened": "local", "workspaces": [
+        {"id": "local", "name": "Local", "runtime": {"kind": "local"},
+            "more_runtimes": [build_box]}]})
+}
+
 /// Chooses Restart daemon… on Workspace `id`'s runtime and waits for its
 /// health to be read.
 fn restart_item(
@@ -596,4 +610,43 @@ fn a_start_only_run_with_a_daemon_answering_stops_nothing(cx: &mut TestAppContex
         "2 agents are working in it. Their turns stop as when Helmsmith quits."
     );
     assert_eq!(fake.restarts(), 1, "nothing more ran unasked");
+}
+
+/// The review's I3: while this computer's daemon restarts and the open
+/// Workspace shows another runtime, showing this computer's runtime makes
+/// no shell whose link would reach for that daemon.
+#[gpui_kit::test]
+fn showing_this_computer_s_runtime_waits_for_its_restart(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::workspaces::RuntimeId;
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let fake = FakeLocal::with(older(0, Some(0)));
+    let answer = fake.hold();
+    allow_link_threads(cx);
+    let mut remote = no_remote(home.path());
+    remote.local = Some(fake.clone());
+    let (shells, _) = offline_shells(home.path(), |_| vec![]);
+    let (window, root) = open_with(cx, home.path(), two_runtimes(), remote, shells, false);
+    let build_box = RuntimeId::parse(BUILD_BOX).unwrap_or_else(|| panic!("a runtime id"));
+    let this_computer = RuntimeId::of_workspace(&local());
+    let show = |cx: &mut TestAppContext, runtime: &RuntimeId| {
+        cx.update_window(window.into(), |_, window, cx| {
+            root.update(cx, |root, cx| root.show_runtime(runtime, window, cx));
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        cx.run_until_parked();
+    };
+    show(cx, &build_box);
+    press(cx, window, "cmd-shift-o");
+    restart_item(cx, window, &fake, &local());
+    click(cx, window, DAEMON_QUESTION_CONFIRM_ID);
+    until(cx, "the restart to begin", |_| fake.restarts() == 1);
+    let before = current_shell(cx, &root).entity_id();
+    show(cx, &this_computer);
+    assert_eq!(
+        current_shell(cx, &root).entity_id(),
+        before,
+        "no shell is made while its daemon restarts"
+    );
+    let _ = answer.send(Ok(true));
+    until_ended(cx, window);
 }
