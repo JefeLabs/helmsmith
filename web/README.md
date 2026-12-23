@@ -88,6 +88,8 @@ It asks for nothing but its own flow, and holds no port, no token and no route t
 - **Undo and Redo.** The canvas's own history: ⌘Z there reaches the designer's key handler. The engine's
   `helmsmith-edit` event (the Edit menu) is taken for the canvas and cancelled, except in a text field, which undoes
   its own text. The page draws its own right-click menu (`__helmsmithOwnMenu`).
+- **The programs.** The designer is given `agentPrograms`: Claude Code (`claude-code-cli`), then agy (`agy-cli`).
+  An agent step's form offers those two, and a new agent step takes the first.
 - **Both versions.** `compare` covers the designer, which stays mounted and inert, with two read-only canvases and
   each step, connection or field that differs; `end_compare` uncovers it.
 - **The theme.** `src/flow/flow.css` sets every `--flow-*` token of the designer, its fonts, the grid and the zoom
