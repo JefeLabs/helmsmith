@@ -19,8 +19,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::TestAppContext;
 use helmsmith_desktop_app::app::model::Action;
 use helmsmith_desktop_app::app::views::chat::{
-    CHAT_CLI_HINT_ID, CHAT_CLI_ID, CHAT_CLI_LOCK_ID, CHAT_CLI_TOGGLE_CHAT_ID,
-    CHAT_CLI_TOGGLE_CLI_ID, COMPOSER_ID,
+    CHAT_ACTIONS_ID, CHAT_CLI_HINT_ID, CHAT_CLI_ID, CHAT_CLI_LOCK_ID, CHAT_CLI_TOGGLE_CHAT_ID,
+    CHAT_CLI_TOGGLE_CLI_ID, CHAT_SIDEKICK_ID, COMPOSER_ID,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentState};
@@ -93,6 +93,28 @@ fn the_toggle_opens_cli_and_swaps_the_body(cx: &mut TestAppContext) {
         drawn(cx, &shell, CHAT_CLI_HINT_ID),
         "the hint that Claude Code may ask in the terminal"
     );
+}
+
+#[gpui_kit::test]
+fn the_toggle_sits_beside_the_sidekick_button_in_the_header_s_actions(cx: &mut TestAppContext) {
+    let mercury = mercury();
+    let fake = Rc::new(FakeTerminals::default());
+    let shell = shell_with(cx, &mercury, &fake);
+    let actions = shell.bounds(cx, CHAT_ACTIONS_ID);
+    let sidekick = shell.bounds(cx, CHAT_SIDEKICK_ID);
+    let chat = shell.bounds(cx, CHAT_CLI_TOGGLE_CHAT_ID);
+    let cli = shell.bounds(cx, CHAT_CLI_TOGGLE_CLI_ID);
+    for side in [chat, cli] {
+        assert!(
+            side.left() >= actions.left() && side.right() <= actions.right(),
+            "a side of the toggle outside the actions box"
+        );
+    }
+    assert!(
+        chat.left() >= sidekick.right(),
+        "the toggle after the Sidekick button"
+    );
+    assert!(cli.left() >= chat.right());
 }
 
 #[gpui_kit::test]
