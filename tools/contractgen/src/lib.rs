@@ -102,9 +102,9 @@ use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
 use helmsmith_protocol::skill_packs::{
-    FetchAnswer, FetchSkillPacksRequest, PackRef, PackTag, PackTags, PackTagsRequest,
-    PutSkillPacksRequest, RoleName, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
-    SkillPacks,
+    FetchAnswer, FetchSkillPacksRequest, PackRef, PackSkill, PackSkills, PackTag, PackTags,
+    PackTagsRequest, PutSkillPacksRequest, RoleName, SkillCatalog, SkillPackChoice, SkillPackPin,
+    SkillPackState, SkillPackStatus, SkillPacks,
 };
 use helmsmith_protocol::terminal::{
     OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalKind, TerminalList,
@@ -414,6 +414,8 @@ macro_rules! wire_types {
             OperationTarget,
             OrderKey,
             PackRef,
+            PackSkill,
+            PackSkills,
             PackTag,
             PackTags,
             PackTagsRequest,
@@ -499,6 +501,7 @@ macro_rules! wire_types {
             SignInCheckRequest,
             SignInSettingsRequest,
             SignInsOverview,
+            SkillCatalog,
             SkillPackChoice,
             SkillPackPin,
             SkillPackState,
