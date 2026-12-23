@@ -702,7 +702,9 @@ async fn runs_need_you_leaves_out_runs_not_built() {
         let service = s.service.clone();
         async move { service.list().await.unwrap().routines[0].runs_need_you }
     };
-    assert_eq!(need(&s).await, 2);
+    // The failed, the late and the missed rows; never the one of a build that did
+    // not run routines.
+    assert_eq!(need(&s).await, 3);
     s.service.runs_seen(t(START)).await.unwrap();
     assert_eq!(need(&s).await, 0);
     s.service

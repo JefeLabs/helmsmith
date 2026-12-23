@@ -16018,7 +16018,29 @@
             "late",
             "stopped_while_starting",
             "held_too_long",
-            "routine_deleted"
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed"
           ],
           "type": "string"
         },
@@ -21621,7 +21643,29 @@
             "late",
             "stopped_while_starting",
             "held_too_long",
-            "routine_deleted"
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed"
           ],
           "type": "string"
         },
@@ -36681,7 +36725,29 @@
             "late",
             "stopped_while_starting",
             "held_too_long",
-            "routine_deleted"
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed"
           ],
           "type": "string"
         },
@@ -36963,7 +37029,29 @@
             "late",
             "stopped_while_starting",
             "held_too_long",
-            "routine_deleted"
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed"
           ],
           "type": "string"
         },
@@ -37473,7 +37561,29 @@
             "late",
             "stopped_while_starting",
             "held_too_long",
-            "routine_deleted"
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed"
           ],
           "type": "string"
         },
@@ -38173,7 +38283,29 @@
             "late",
             "stopped_while_starting",
             "held_too_long",
-            "routine_deleted"
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed"
           ],
           "type": "string"
         },
@@ -38372,6 +38504,455 @@
       "title": "RunFilter",
       "type": "object"
     },
+    "RunNowAnswer": {
+      "$defs": {
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "Isolation": {
+          "description": "Where an agent's work is kept apart from the others' and from the\nrepository's own checkout.",
+          "oneOf": [
+            {
+              "const": "folder",
+              "description": "The repository's own folder, for a repository without source control.",
+              "type": "string"
+            },
+            {
+              "const": "worktree",
+              "description": "A git worktree of the repository.",
+              "type": "string"
+            },
+            {
+              "const": "container",
+              "description": "A clone of the repository in a volume of its own, worked on in a\ncontainer.",
+              "type": "string"
+            }
+          ]
+        },
+        "MessageId": {
+          "description": "Identifies a chat message.",
+          "type": "string"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRun": {
+          "description": "One run of a routine, or one row of its missed due times.",
+          "properties": {
+            "automatic": {
+              "description": "Started by the schedule, on time or as a catch-up.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "due_at": {
+              "description": "The due time; for a missed row, the last one missed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_missed": {
+              "description": "A missed row's first missed due time.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fleet: the flow run, and the flow's revision at its start."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowTypeName",
+              "description": "The routine's flow type when the run was made."
+            },
+            "goal_id": {
+              "description": "Crew: the goal or the message it made.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineRunId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo and Fleet: the intent it made."
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missed_count": {
+              "description": "A missed row's count of due times.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None also for a code a newer build wrote; `reason` still says it."
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_by": {
+              "$ref": "#/$defs/StartedBy"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "routine_id",
+            "label",
+            "flow_type",
+            "started_by",
+            "automatic",
+            "state",
+            "due_at",
+            "started_at",
+            "first_missed",
+            "missed_count",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RunPreview": {
+          "description": "What a run of a routine would be given now.",
+          "properties": {
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message": {
+              "description": "The composed message its intent would hold.",
+              "type": "string"
+            },
+            "more_repositories": {
+              "items": {
+                "$ref": "#/$defs/RepoId"
+              },
+              "type": "array"
+            },
+            "place": {
+              "$ref": "#/$defs/Isolation",
+              "description": "Where its agent would work."
+            },
+            "records": {
+              "description": "The records it would be given, and how many would be left out.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repository": {
+              "$ref": "#/$defs/RepoId"
+            }
+          },
+          "required": [
+            "message",
+            "repository",
+            "more_repositories",
+            "place",
+            "records",
+            "left_out"
+          ],
+          "type": "object"
+        },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed"
+          ],
+          "type": "string"
+        },
+        "RunState": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The answer of `POST /v1/routines/{id}/run`: the preview when one was\nasked for, else the run.",
+      "properties": {
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunPreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoutineRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "RunNowAnswer",
+      "type": "object"
+    },
+    "RunNowRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/routines/{id}/run`: run the routine now, or with `preview`,\nsay what a run would be given, starting nothing.",
+      "properties": {
+        "preview": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "title": "RunNowRequest",
+      "type": "object"
+    },
+    "RunPreview": {
+      "$defs": {
+        "Isolation": {
+          "description": "Where an agent's work is kept apart from the others' and from the\nrepository's own checkout.",
+          "oneOf": [
+            {
+              "const": "folder",
+              "description": "The repository's own folder, for a repository without source control.",
+              "type": "string"
+            },
+            {
+              "const": "worktree",
+              "description": "A git worktree of the repository.",
+              "type": "string"
+            },
+            {
+              "const": "container",
+              "description": "A clone of the repository in a volume of its own, worked on in a\ncontainer.",
+              "type": "string"
+            }
+          ]
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a run of a routine would be given now.",
+      "properties": {
+        "left_out": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "The composed message its intent would hold.",
+          "type": "string"
+        },
+        "more_repositories": {
+          "items": {
+            "$ref": "#/$defs/RepoId"
+          },
+          "type": "array"
+        },
+        "place": {
+          "$ref": "#/$defs/Isolation",
+          "description": "Where its agent would work."
+        },
+        "records": {
+          "description": "The records it would be given, and how many would be left out.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repository": {
+          "$ref": "#/$defs/RepoId"
+        }
+      },
+      "required": [
+        "message",
+        "repository",
+        "more_repositories",
+        "place",
+        "records",
+        "left_out"
+      ],
+      "title": "RunPreview",
+      "type": "object"
+    },
     "RunPullRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -38415,7 +38996,29 @@
         "late",
         "stopped_while_starting",
         "held_too_long",
-        "routine_deleted"
+        "routine_deleted",
+        "folder_yours",
+        "folder_routine",
+        "last_run_working",
+        "last_run_queued",
+        "last_run_waiting",
+        "routine_cap",
+        "daemon_ceiling",
+        "program_held",
+        "limits_hold",
+        "at_once",
+        "alert_waits",
+        "queue_limit",
+        "queue_waits",
+        "catching_up",
+        "cancelled",
+        "repository_gone",
+        "intent_not_made",
+        "send_refused",
+        "last_run_not_resolved",
+        "queued_too_long",
+        "routine_paused",
+        "routine_changed"
       ],
       "title": "RunReason",
       "type": "string"

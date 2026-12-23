@@ -84,8 +84,9 @@ use helmsmith_protocol::prompt_operation::{
 use helmsmith_protocol::routine::{
     ChangedBy, ClockTime, DayOfWeek, DueTime, EnabledRequest, MissedRuns, NewRoutine, Routine,
     RoutineErrorBody, RoutineField, RoutineProblem, RoutineRun, RoutineRunsPage, RoutineSchedule,
-    Routines, RunReason, RunState, RunsSeenRequest, SaveRoutine, ScheduleCheck,
-    ScheduleCheckRequest, SchedulePreset, ScheduleWarning, StartedBy, WarningCode,
+    Routines, RunNowAnswer, RunNowRequest, RunPreview, RunReason, RunState, RunsSeenRequest,
+    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, SchedulePreset, ScheduleWarning, StartedBy,
+    WarningCode,
 };
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
@@ -453,6 +454,9 @@ macro_rules! wire_types {
             RoutineSchedule,
             Routines,
             RunFilter,
+            RunNowAnswer,
+            RunNowRequest,
+            RunPreview,
             RunPullRequest,
             RunPullRequestAnswer,
             RunReason,

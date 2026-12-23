@@ -6,7 +6,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{AgentProgram, Effort};
+use crate::agent::{AgentProgram, Effort, Isolation};
 use crate::ids::{FlowRunId, IntentId, MessageId, RepoId, RoutineId, RoutineRunId};
 use crate::intent::{FlowType, FlowTypeName, IntentKind};
 use crate::prompt_operation::CapSetting;
@@ -247,11 +247,33 @@ pub enum RunReason {
     StoppedWhileStarting,
     HeldTooLong,
     RoutineDeleted,
+    FolderYours,
+    FolderRoutine,
+    LastRunWorking,
+    LastRunQueued,
+    LastRunWaiting,
+    RoutineCap,
+    DaemonCeiling,
+    ProgramHeld,
+    LimitsHold,
+    AtOnce,
+    AlertWaits,
+    QueueLimit,
+    QueueWaits,
+    CatchingUp,
+    Cancelled,
+    RepositoryGone,
+    IntentNotMade,
+    SendRefused,
+    LastRunNotResolved,
+    QueuedTooLong,
+    RoutinePaused,
+    RoutineChanged,
 }
 
 impl RunReason {
     /// Every reason.
-    pub const ALL: [RunReason; 7] = [
+    pub const ALL: [RunReason; 29] = [
         RunReason::RunsNotBuilt,
         RunReason::NotRunning,
         RunReason::Asleep,
@@ -259,6 +281,28 @@ impl RunReason {
         RunReason::StoppedWhileStarting,
         RunReason::HeldTooLong,
         RunReason::RoutineDeleted,
+        RunReason::FolderYours,
+        RunReason::FolderRoutine,
+        RunReason::LastRunWorking,
+        RunReason::LastRunQueued,
+        RunReason::LastRunWaiting,
+        RunReason::RoutineCap,
+        RunReason::DaemonCeiling,
+        RunReason::ProgramHeld,
+        RunReason::LimitsHold,
+        RunReason::AtOnce,
+        RunReason::AlertWaits,
+        RunReason::QueueLimit,
+        RunReason::QueueWaits,
+        RunReason::CatchingUp,
+        RunReason::Cancelled,
+        RunReason::RepositoryGone,
+        RunReason::IntentNotMade,
+        RunReason::SendRefused,
+        RunReason::LastRunNotResolved,
+        RunReason::QueuedTooLong,
+        RunReason::RoutinePaused,
+        RunReason::RoutineChanged,
     ];
 
     /// The code on the wire and in a log line.
@@ -271,6 +315,28 @@ impl RunReason {
             RunReason::StoppedWhileStarting => "stopped_while_starting",
             RunReason::HeldTooLong => "held_too_long",
             RunReason::RoutineDeleted => "routine_deleted",
+            RunReason::FolderYours => "folder_yours",
+            RunReason::FolderRoutine => "folder_routine",
+            RunReason::LastRunWorking => "last_run_working",
+            RunReason::LastRunQueued => "last_run_queued",
+            RunReason::LastRunWaiting => "last_run_waiting",
+            RunReason::RoutineCap => "routine_cap",
+            RunReason::DaemonCeiling => "daemon_ceiling",
+            RunReason::ProgramHeld => "program_held",
+            RunReason::LimitsHold => "limits_hold",
+            RunReason::AtOnce => "at_once",
+            RunReason::AlertWaits => "alert_waits",
+            RunReason::QueueLimit => "queue_limit",
+            RunReason::QueueWaits => "queue_waits",
+            RunReason::CatchingUp => "catching_up",
+            RunReason::Cancelled => "cancelled",
+            RunReason::RepositoryGone => "repository_gone",
+            RunReason::IntentNotMade => "intent_not_made",
+            RunReason::SendRefused => "send_refused",
+            RunReason::LastRunNotResolved => "last_run_not_resolved",
+            RunReason::QueuedTooLong => "queued_too_long",
+            RunReason::RoutinePaused => "routine_paused",
+            RunReason::RoutineChanged => "routine_changed",
         }
     }
 
@@ -281,7 +347,9 @@ impl RunReason {
     }
 
     /// The sentence a run's `reason` holds. A held run that waited too long
-    /// keeps its own sentence; this one is said only when it had none.
+    /// keeps its own sentence; this one is said only when it had none. For a
+    /// reason whose words are the check's own (a cap's count, a hold's
+    /// words), the row holds those, and this is said only when it has none.
     pub fn sentence(self) -> &'static str {
         match self {
             RunReason::RunsNotBuilt => {
@@ -293,8 +361,64 @@ impl RunReason {
             RunReason::StoppedWhileStarting => "the daemon stopped while this run was starting",
             RunReason::HeldTooLong => "it was held too long",
             RunReason::RoutineDeleted => "the routine was deleted",
+            RunReason::FolderYours => "your own intent on this folder is not resolved yet",
+            RunReason::FolderRoutine => "another routine's run is using this folder",
+            RunReason::LastRunWorking => "the last run is still working",
+            RunReason::LastRunQueued => "the last run is waiting to start",
+            RunReason::LastRunWaiting => "the last run is waiting for your answer",
+            RunReason::RoutineCap => "this routine has run as many times in the last 24 hours as its cap",
+            RunReason::DaemonCeiling => "this daemon has started 50 routine runs and automatic operations in the last 24 hours, its ceiling",
+            RunReason::ProgramHeld => "this routine's program is held on this runtime",
+            RunReason::LimitsHold => "this daemon's limits hold new agents now",
+            RunReason::AtOnce => "3 automatic runs are already starting or working on this daemon, the most it runs at once",
+            RunReason::AlertWaits => "an alert's operation waits for the next free slot of the 3 automatic runs at once",
+            RunReason::QueueLimit => "this daemon already has as many agents working as its limit on agents working at once",
+            RunReason::QueueWaits => "this daemon's queue starts other intents first",
+            RunReason::CatchingUp => "a missed run waits its turn to start",
+            RunReason::Cancelled => "cancelled by you",
+            RunReason::RepositoryGone => "this routine's repository is no longer added to this runtime",
+            RunReason::IntentNotMade => "the run's intent could not be made",
+            RunReason::SendRefused => "the run's intent could not start; the intent says why",
+            RunReason::LastRunNotResolved => "the last run on this folder could not be resolved",
+            RunReason::QueuedTooLong => "this run's intent waited in the queue past its bound",
+            RunReason::RoutinePaused => "the routine was paused before this run could start",
+            RunReason::RoutineChanged => "the routine was changed and no longer runs on a schedule",
         }
     }
+}
+
+/// `POST /v1/routines/{id}/run`: run the routine now, or with `preview`,
+/// say what a run would be given, starting nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RunNowRequest {
+    #[serde(default)]
+    pub preview: bool,
+}
+
+/// What a run of a routine would be given now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RunPreview {
+    /// The composed message its intent would hold.
+    pub message: String,
+    pub repository: RepoId,
+    pub more_repositories: Vec<RepoId>,
+    /// Where its agent would work.
+    pub place: Isolation,
+    /// The records it would be given, and how many would be left out.
+    pub records: u64,
+    pub left_out: u64,
+}
+
+/// The answer of `POST /v1/routines/{id}/run`: the preview when one was
+/// asked for, else the run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RunNowAnswer {
+    pub preview: Option<RunPreview>,
+    pub run: Option<RoutineRun>,
 }
 
 /// One run of a routine, or one row of its missed due times.
@@ -776,9 +900,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_run_reason_has_its_word_and_sentence() {
-        let table = [
+    /// The due times' reasons, then the first of the runs'.
+    fn reasons_of_due_times() -> Vec<(RunReason, &'static str, &'static str)> {
+        vec![
             (
                 RunReason::RunsNotBuilt,
                 "runs_not_built",
@@ -810,11 +934,159 @@ mod tests {
                 "routine_deleted",
                 "the routine was deleted",
             ),
-        ];
-        for (reason, word, sentence) in table {
+            (
+                RunReason::FolderYours,
+                "folder_yours",
+                "your own intent on this folder is not resolved yet",
+            ),
+            (
+                RunReason::FolderRoutine,
+                "folder_routine",
+                "another routine's run is using this folder",
+            ),
+            (
+                RunReason::LastRunWorking,
+                "last_run_working",
+                "the last run is still working",
+            ),
+        ]
+    }
+
+    /// The gate's reasons.
+    fn reasons_of_the_gate() -> Vec<(RunReason, &'static str, &'static str)> {
+        vec![
+            (
+                RunReason::LastRunQueued,
+                "last_run_queued",
+                "the last run is waiting to start",
+            ),
+            (
+                RunReason::LastRunWaiting,
+                "last_run_waiting",
+                "the last run is waiting for your answer",
+            ),
+            (
+                RunReason::RoutineCap,
+                "routine_cap",
+                "this routine has run as many times in the last 24 hours as its cap",
+            ),
+            (
+                RunReason::DaemonCeiling,
+                "daemon_ceiling",
+                "this daemon has started 50 routine runs and automatic operations in the last 24 \
+                 hours, its ceiling",
+            ),
+            (
+                RunReason::ProgramHeld,
+                "program_held",
+                "this routine's program is held on this runtime",
+            ),
+            (
+                RunReason::LimitsHold,
+                "limits_hold",
+                "this daemon's limits hold new agents now",
+            ),
+            (
+                RunReason::AtOnce,
+                "at_once",
+                "3 automatic runs are already starting or working on this daemon, the most it \
+                 runs at once",
+            ),
+            (
+                RunReason::AlertWaits,
+                "alert_waits",
+                "an alert's operation waits for the next free slot of the 3 automatic runs at \
+                 once",
+            ),
+            (
+                RunReason::QueueLimit,
+                "queue_limit",
+                "this daemon already has as many agents working as its limit on agents working \
+                 at once",
+            ),
+            (
+                RunReason::QueueWaits,
+                "queue_waits",
+                "this daemon's queue starts other intents first",
+            ),
+        ]
+    }
+
+    /// The runs' own reasons.
+    fn reasons_of_the_runs() -> Vec<(RunReason, &'static str, &'static str)> {
+        vec![
+            (
+                RunReason::CatchingUp,
+                "catching_up",
+                "a missed run waits its turn to start",
+            ),
+            (RunReason::Cancelled, "cancelled", "cancelled by you"),
+            (
+                RunReason::RepositoryGone,
+                "repository_gone",
+                "this routine's repository is no longer added to this runtime",
+            ),
+            (
+                RunReason::IntentNotMade,
+                "intent_not_made",
+                "the run's intent could not be made",
+            ),
+            (
+                RunReason::SendRefused,
+                "send_refused",
+                "the run's intent could not start; the intent says why",
+            ),
+            (
+                RunReason::LastRunNotResolved,
+                "last_run_not_resolved",
+                "the last run on this folder could not be resolved",
+            ),
+            (
+                RunReason::QueuedTooLong,
+                "queued_too_long",
+                "this run's intent waited in the queue past its bound",
+            ),
+            (
+                RunReason::RoutinePaused,
+                "routine_paused",
+                "the routine was paused before this run could start",
+            ),
+            (
+                RunReason::RoutineChanged,
+                "routine_changed",
+                "the routine was changed and no longer runs on a schedule",
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_run_reason_has_its_word_and_sentence() {
+        let table: Vec<_> = [
+            reasons_of_due_times(),
+            reasons_of_the_gate(),
+            reasons_of_the_runs(),
+        ]
+        .concat();
+        assert_eq!(table.len(), RunReason::ALL.len());
+        for ((reason, word, sentence), listed) in table.into_iter().zip(RunReason::ALL) {
+            assert_eq!(reason, listed, "ALL keeps the order");
             assert_eq!(reason.as_str(), word);
+            assert_eq!(RunReason::from_code(word), Some(reason));
             assert_eq!(serde_json::to_value(reason).unwrap(), json!(word));
             assert_eq!(reason.sentence(), sentence);
         }
+    }
+
+    #[test]
+    fn a_run_now_request_reads_with_preview_off() {
+        let read: RunNowRequest = serde_json::from_value(json!({})).unwrap();
+        assert!(!read.preview);
+        let read: RunNowRequest = serde_json::from_value(json!({"preview": true})).unwrap();
+        assert!(read.preview);
+    }
+
+    #[test]
+    fn a_run_now_request_refuses_an_unknown_key() {
+        assert!(serde_json::from_value::<RunNowRequest>(json!({"previw": true})).is_err());
     }
 }

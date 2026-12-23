@@ -17,9 +17,9 @@ use helmsmith_kernel::store::{
     enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError, WarnedOnce,
     MAX_WARNED_ROWS,
 };
-use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
+use helmsmith_protocol::ids::{IntentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
-    ChangedBy, NewRoutine, RoutineRun, RoutineRunsPage, RoutineSchedule, RunReason,
+    ChangedBy, NewRoutine, RoutineRun, RoutineRunsPage, RoutineSchedule, RunReason, RunState,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -50,6 +50,28 @@ macro_rules! select_run {
             $tail
         )
     };
+}
+
+/// [`select_run!`]'s columns of `r`, a run joined with its intent `i`.
+macro_rules! select_run_joined {
+    ($tail:literal) => {
+        concat!(
+            "SELECT r.id, r.routine_id, r.label, r.flow_type, r.started_by, r.automatic, \
+             r.state, r.due_at, r.started_at, r.first_missed, r.missed_count, r.intent_id, \
+             r.flow_run_id, r.flow_revision, r.goal_id, r.message_id, r.record_count, \
+             r.left_out, r.reason_code, r.reason, r.created_at, r.updated_at \
+             FROM routine_runs r JOIN intents i ON i.id = r.intent_id ",
+            $tail
+        )
+    };
+}
+
+/// A routine's live runs: the newest one starting, held or started, and the
+/// newest started one with an intent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LiveRuns {
+    pub newest: Option<RoutineRun>,
+    pub last_started: Option<RoutineRun>,
 }
 
 /// A routine as stored.
@@ -164,6 +186,110 @@ pub trait RoutineRows {
     ///
     /// [`StoreError::Sqlx`] when the count cannot be read.
     async fn held_count(&self) -> Result<usize, StoreError>;
+
+    /// The runs in a counted state whose `started_at` is at or after `since`:
+    /// of `routine`, or of every routine for `None`; runs by hand count.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the count cannot be read.
+    async fn started_since(
+        &self,
+        routine: Option<RoutineId>,
+        since: DateTime<Utc>,
+    ) -> Result<u32, StoreError>;
+
+    /// The automatic runs still `starting`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the count cannot be read.
+    async fn automatic_starting(&self) -> Result<u32, StoreError>;
+
+    /// The runs `starting`, by hand included.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the count cannot be read.
+    async fn runs_starting(&self) -> Result<u32, StoreError>;
+
+    /// The intents of the automatic runs `started` at or after `since`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn automatic_started_intents(
+        &self,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<IntentId>, StoreError>;
+
+    /// The newest run of `routine` starting, held or started, and its newest
+    /// started run with an intent, leaving out the run `except`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn live_runs(
+        &self,
+        routine: RoutineId,
+        except: Option<RoutineRunId>,
+    ) -> Result<LiveRuns, StoreError>;
+
+    /// The `started` runs of `routine` past its newest `keep` started ones,
+    /// newest first, whose intent is `sent` with an open agent, leaving out
+    /// `except` (the run just started).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn runs_past(
+        &self,
+        routine: RoutineId,
+        keep: u32,
+        except: RoutineRunId,
+    ) -> Result<Vec<RoutineRun>, StoreError>;
+
+    /// The `started` runs whose intent is still `queued`: the automatic ones
+    /// only when `automatic_only`, else runs by hand too.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn started_and_queued(&self, automatic_only: bool)
+        -> Result<Vec<RoutineRun>, StoreError>;
+
+    /// The `started` runs whose intent is `complete`: made and never sent.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn started_and_unsent(&self) -> Result<Vec<RoutineRun>, StoreError>;
+
+    /// The `started` runs whose intent is `resolved` with no agent ever
+    /// made: a person resolved it while it waited `queued`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn started_and_dropped(&self) -> Result<Vec<RoutineRun>, StoreError>;
+
+    /// Every held run, by due time, then by when it was made.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn held_runs(&self) -> Result<Vec<RoutineRun>, StoreError>;
+
+    /// The newest `started_at` of `routine`'s runs, leaving out `except`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn last_started_at(
+        &self,
+        routine: RoutineId,
+        except: Option<RoutineRunId>,
+    ) -> Result<Option<DateTime<Utc>>, StoreError>;
 }
 
 fn warn_unreadable_routine(warned: &WarnedOnce, id: &str) {
@@ -320,12 +446,18 @@ impl RoutineRows for Store {
     }
 
     async fn runs_need_you(&self) -> Result<HashMap<RoutineId, u32>, StoreError> {
+        // The person's own acts and the routine's own changes are left out,
+        // and a row counts by when it last changed: a held row made before
+        // History was opened that ends later counts.
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT r.routine_id, COUNT(*) FROM routine_runs r \
              JOIN routines t ON t.id = r.routine_id \
-             WHERE r.state IN ('not_run', 'failed') \
-             AND (r.reason_code IS NULL OR r.reason_code != 'runs_not_built') \
-             AND (t.runs_seen_until IS NULL OR r.created_at > t.runs_seen_until) \
+             WHERE (r.state IN ('not_run', 'failed', 'missed') \
+                    OR (r.state = 'skipped' AND r.reason_code = 'last_run_waiting')) \
+             AND (r.reason_code IS NULL OR r.reason_code NOT IN \
+                  ('runs_not_built', 'cancelled', 'routine_paused', 'routine_changed', \
+                   'routine_deleted')) \
+             AND (t.runs_seen_until IS NULL OR r.updated_at > t.runs_seen_until) \
              GROUP BY r.routine_id",
         )
         .fetch_all(self.reader())
@@ -342,6 +474,183 @@ impl RoutineRows for Store {
             .await?;
         Ok(usize::try_from(n).unwrap_or(0))
     }
+
+    async fn started_since(
+        &self,
+        routine: Option<RoutineId>,
+        since: DateTime<Utc>,
+    ) -> Result<u32, StoreError> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM routine_runs WHERE state IN ('starting', 'started', 'failed') \
+             AND started_at >= ?1 AND (?2 IS NULL OR routine_id = ?2)",
+        )
+        .bind(ts(since))
+        .bind(routine.map(|id| id.to_string()))
+        .fetch_one(self.reader())
+        .await?;
+        Ok(count_of(n))
+    }
+
+    async fn automatic_starting(&self) -> Result<u32, StoreError> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM routine_runs WHERE state = 'starting' AND automatic = 1",
+        )
+        .fetch_one(self.reader())
+        .await?;
+        Ok(count_of(n))
+    }
+
+    async fn runs_starting(&self) -> Result<u32, StoreError> {
+        let n: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM routine_runs WHERE state = 'starting'")
+                .fetch_one(self.reader())
+                .await?;
+        Ok(count_of(n))
+    }
+
+    async fn automatic_started_intents(
+        &self,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<IntentId>, StoreError> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT intent_id FROM routine_runs WHERE state = 'started' AND automatic = 1 \
+             AND intent_id IS NOT NULL AND started_at >= ? ORDER BY started_at, rowid",
+        )
+        .bind(ts(since))
+        .fetch_all(self.reader())
+        .await?;
+        Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
+    async fn live_runs(
+        &self,
+        routine: RoutineId,
+        except: Option<RoutineRunId>,
+    ) -> Result<LiveRuns, StoreError> {
+        let except = except.map(|id| id.to_string());
+        let newest = sqlx::query(select_run!(
+            "WHERE routine_id = ?1 AND state IN ('starting', 'held', 'started') \
+             AND (?2 IS NULL OR id <> ?2) ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ))
+        .bind(routine.to_string())
+        .bind(except.clone())
+        .fetch_optional(self.reader())
+        .await?;
+        let last_started = sqlx::query(select_run!(
+            "WHERE routine_id = ?1 AND state = 'started' AND intent_id IS NOT NULL \
+             AND (?2 IS NULL OR id <> ?2) ORDER BY started_at DESC, rowid DESC LIMIT 1"
+        ))
+        .bind(routine.to_string())
+        .bind(except)
+        .fetch_optional(self.reader())
+        .await?;
+        Ok(LiveRuns {
+            newest: newest.and_then(|row| readable_run(self, &row)),
+            last_started: last_started.and_then(|row| readable_run(self, &row)),
+        })
+    }
+
+    async fn runs_past(
+        &self,
+        routine: RoutineId,
+        keep: u32,
+        except: RoutineRunId,
+    ) -> Result<Vec<RoutineRun>, StoreError> {
+        let rows = sqlx::query(select_run_joined!(
+            "JOIN agents a ON a.id = i.agent_id \
+             WHERE r.routine_id = ?1 AND r.state = 'started' AND r.id <> ?2 \
+             AND i.state = 'sent' AND a.closed_at IS NULL \
+             AND r.id NOT IN (SELECT id FROM routine_runs WHERE routine_id = ?1 \
+                              AND state = 'started' ORDER BY started_at DESC, rowid DESC \
+                              LIMIT ?3) \
+             ORDER BY r.started_at DESC, r.rowid DESC"
+        ))
+        .bind(routine.to_string())
+        .bind(except.to_string())
+        .bind(i64::from(keep))
+        .fetch_all(self.reader())
+        .await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| readable_run(self, row))
+            .collect())
+    }
+
+    async fn started_and_queued(
+        &self,
+        automatic_only: bool,
+    ) -> Result<Vec<RoutineRun>, StoreError> {
+        let rows = sqlx::query(select_run_joined!(
+            "WHERE r.state = 'started' AND i.state = 'queued' AND (?1 = 0 OR r.automatic = 1) \
+             ORDER BY r.started_at, r.rowid"
+        ))
+        .bind(i64::from(automatic_only))
+        .fetch_all(self.reader())
+        .await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| readable_run(self, row))
+            .collect())
+    }
+
+    async fn started_and_unsent(&self) -> Result<Vec<RoutineRun>, StoreError> {
+        let rows = sqlx::query(select_run_joined!(
+            "WHERE r.state = 'started' AND i.state = 'complete' ORDER BY r.started_at, r.rowid"
+        ))
+        .fetch_all(self.reader())
+        .await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| readable_run(self, row))
+            .collect())
+    }
+
+    async fn started_and_dropped(&self) -> Result<Vec<RoutineRun>, StoreError> {
+        let rows = sqlx::query(select_run_joined!(
+            "WHERE r.state = 'started' AND i.state = 'resolved' AND i.agent_id IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.intent_id = i.id) \
+             ORDER BY r.started_at, r.rowid"
+        ))
+        .fetch_all(self.reader())
+        .await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| readable_run(self, row))
+            .collect())
+    }
+
+    async fn held_runs(&self) -> Result<Vec<RoutineRun>, StoreError> {
+        let rows = sqlx::query(select_run!(
+            "WHERE state = 'held' ORDER BY due_at, created_at, rowid"
+        ))
+        .fetch_all(self.reader())
+        .await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| readable_run(self, row))
+            .collect())
+    }
+
+    async fn last_started_at(
+        &self,
+        routine: RoutineId,
+        except: Option<RoutineRunId>,
+    ) -> Result<Option<DateTime<Utc>>, StoreError> {
+        let at: Option<String> = sqlx::query_scalar(
+            "SELECT MAX(started_at) FROM routine_runs WHERE routine_id = ?1 \
+             AND started_at IS NOT NULL AND (?2 IS NULL OR id <> ?2)",
+        )
+        .bind(routine.to_string())
+        .bind(except.map(|id| id.to_string()))
+        .fetch_one(self.reader())
+        .await?;
+        at.map(|text| parse_ts(&text)).transpose()
+    }
+}
+
+/// A count of the store's, held to `u32`.
+fn count_of(n: i64) -> u32 {
+    u32::try_from(n).unwrap_or(if n < 0 { 0 } else { u32::MAX })
 }
 
 /// A stored routine's spec as this build reads it, and whether a newer
@@ -574,6 +883,84 @@ pub(crate) async fn insert_run_in(
     .bind(&run.reason)
     .bind(ts(run.created_at))
     .bind(ts(run.updated_at))
+    .execute(&mut *conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Writes `run`'s state, `started_at`, intent, reason and `updated_at`, only
+/// while the stored row is still in `from`; true when it was written.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlx`] when it cannot be written.
+#[allow(dead_code)] // REMOVE-WHEN-WIRED
+pub(crate) async fn update_run_from_in(
+    conn: &mut SqliteConnection,
+    run: &RoutineRun,
+    from: RunState,
+) -> Result<bool, StoreError> {
+    let from = enum_to_str(&from)?;
+    let done = run_update(run, Some(from)).execute(&mut *conn).await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// The update of a run's changing columns, while its state is `from` when
+/// one is given.
+#[allow(dead_code)] // REMOVE-WHEN-WIRED
+fn run_update(
+    run: &RoutineRun,
+    from: Option<String>,
+) -> sqlx::query::Query<'static, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+    sqlx::query(
+        "UPDATE routine_runs SET state = ?, started_at = ?, intent_id = ?, reason_code = ?, \
+         reason = ?, updated_at = ? WHERE id = ? AND (? IS NULL OR state = ?)",
+    )
+    .bind(enum_to_str(&run.state).unwrap_or_default())
+    .bind(opt_ts(run.started_at))
+    .bind(run.intent_id.map(|id| id.to_string()))
+    .bind(run.reason_code.map(RunReason::as_str))
+    .bind(run.reason.clone())
+    .bind(ts(run.updated_at))
+    .bind(run.id.to_string())
+    .bind(from.clone())
+    .bind(from)
+}
+
+/// A held run `starting` from `now`, only while it is held and its routine is
+/// enabled and one this build reads (not newer): true when this call claimed
+/// it.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlx`] when it cannot be read or written.
+#[allow(dead_code)] // REMOVE-WHEN-WIRED
+pub(crate) async fn claim_held_in(
+    conn: &mut SqliteConnection,
+    run: RoutineRunId,
+    now: DateTime<Utc>,
+) -> Result<bool, StoreError> {
+    let routine: Option<String> =
+        sqlx::query_scalar("SELECT routine_id FROM routine_runs WHERE id = ? AND state = 'held'")
+            .bind(run.to_string())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(routine) = routine.and_then(|id| id.parse::<RoutineId>().ok()) else {
+        return Ok(false);
+    };
+    let runs = read_routine_in(conn, routine)
+        .await?
+        .is_some_and(|r| r.enabled && !r.newer);
+    if !runs {
+        return Ok(false);
+    }
+    let done = sqlx::query(
+        "UPDATE routine_runs SET state = 'starting', started_at = ?, updated_at = ? \
+         WHERE id = ? AND state = 'held'",
+    )
+    .bind(ts(now))
+    .bind(ts(now))
+    .bind(run.to_string())
     .execute(&mut *conn)
     .await?;
     Ok(done.rows_affected() == 1)
