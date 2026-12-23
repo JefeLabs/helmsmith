@@ -143,7 +143,9 @@ struct Walking {
     owner: Owner,
     /// The agent's role, which each artifact's `made_by` names.
     role: Option<RoleName>,
-    /// The mark every artifact of this filing gets.
+    /// The agent reviews ([`reviews`]): its copies are checked again before each commit.
+    reviews: bool,
+    /// The mark every artifact of this filing gets: the strictest its checks found.
     use_: ArtifactUse,
     folder: Arc<OwnedFd>,
     /// The bytes staged so far, against the filing's budget.
@@ -511,11 +513,7 @@ impl ArtifactsService {
         // what a turn saw is kept on the agent even when it filed nothing.
         let reviews = reviews(&agent);
         let use_ = if reviews {
-            match self.inner.changes.copies_changed(id).await {
-                CopiesChanged::Unchanged => ArtifactUse::Used,
-                CopiesChanged::Changed => ArtifactUse::ChangedFiles,
-                CopiesChanged::Unread => ArtifactUse::ChangesUnread,
-            }
+            use_of(self.inner.changes.copies_changed(id).await)
         } else {
             ArtifactUse::Used
         };
@@ -537,6 +535,7 @@ impl ArtifactsService {
             id,
             owner,
             role: agent.role.clone(),
+            reviews,
             use_,
             folder: Arc::new(folder),
             spent: 0,
@@ -626,7 +625,12 @@ impl ArtifactsService {
             artifact_bytes: room.min(self.inner.limits.artifact_bytes.saturating_sub(walk.spent)),
             ..self.inner.limits
         };
-        let Survey { key, plan, .. } = survey;
+        let Survey {
+            key,
+            plan,
+            fingerprint: content,
+            ..
+        } = survey;
         let staged =
             tokio::task::spawn_blocking(move || stage(&folder, key, plan, &dir, limits)).await;
         let Ok(Staged { prepared, read }) = staged else {
@@ -644,6 +648,12 @@ impl ArtifactsService {
                 return true;
             }
         };
+        // Checked again after the staging, just before the commit: the stricter mark wins,
+        // and an agent back at work leaves the filing for its next turn's end.
+        if !self.check_again(walk).await {
+            return false;
+        }
+        let fingerprint = marked_fingerprint(content, walk.use_);
         let made_by = MadeBy {
             agent: Some(walk.id),
             role: walk.role.clone(),
@@ -658,6 +668,23 @@ impl ArtifactsService {
             }
             Filed::Unchanged | Filed::Refused => self.remember(remembered, fingerprint),
             Filed::Failed => {}
+        }
+        true
+    }
+
+    /// A reviewer's copies checked again before a commit, its filing's mark made the stricter
+    /// of the two; then the agent read again. Answers whether the filing goes on: not when
+    /// the agent is back at work (or can no longer be read), whatever was staged dropped.
+    /// Anyone else's filing goes on unasked.
+    async fn check_again(&self, walk: &mut Walking) -> bool {
+        if !walk.reviews {
+            return true;
+        }
+        let now = use_of(self.inner.changes.copies_changed(walk.id).await);
+        walk.use_ = stricter(walk.use_, now);
+        if self.agent_to_read(walk.id).await.is_err() {
+            tracing::info!(agent_id = %walk.id, "a reviewer's filing was left: it is back at work");
+            return false;
         }
         true
     }
@@ -949,6 +976,30 @@ fn reviews(agent: &Agent) -> bool {
         agent.role.as_ref().and_then(RoleName::work_role),
         Some(WorkRole::Reviewer | WorkRole::Checker)
     )
+}
+
+/// The mark a reviewer's findings get for what its copies did.
+fn use_of(changed: CopiesChanged) -> ArtifactUse {
+    match changed {
+        CopiesChanged::Unchanged => ArtifactUse::Used,
+        CopiesChanged::Changed => ArtifactUse::ChangedFiles,
+        CopiesChanged::Unread => ArtifactUse::ChangesUnread,
+    }
+}
+
+/// The stricter of two marks, as the agents' service keeps them: changed files over
+/// unread copies, either over used.
+fn stricter(a: ArtifactUse, b: ArtifactUse) -> ArtifactUse {
+    let rank = |use_: ArtifactUse| match use_ {
+        ArtifactUse::Used => 0,
+        ArtifactUse::ChangesUnread => 1,
+        ArtifactUse::ChangedFiles => 2,
+    };
+    if rank(b) > rank(a) {
+        b
+    } else {
+        a
+    }
 }
 
 /// A survey's fingerprint with the filing's mark: unchanged for a filing

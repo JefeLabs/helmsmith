@@ -117,6 +117,8 @@ struct FakeChanges {
     asked: AtomicUsize,
     /// How often a skipped check was reported.
     skipped: AtomicUsize,
+    /// At the `n`th ask, the agent is put back to work in the store first.
+    busy_at: Mutex<Option<(Store, AgentId, usize)>>,
 }
 
 impl FakeChanges {
@@ -125,11 +127,17 @@ impl FakeChanges {
             answer: Mutex::new(CopiesChanged::Unchanged),
             asked: AtomicUsize::new(0),
             skipped: AtomicUsize::new(0),
+            busy_at: Mutex::new(None),
         })
     }
 
     fn skipped(&self) -> usize {
         self.skipped.load(Ordering::SeqCst)
+    }
+
+    /// At its `n`th ask (from 1), `agent` is put back to work in `store` first.
+    fn busy_at(&self, store: &Store, agent: AgentId, n: usize) {
+        *self.busy_at.lock().unwrap() = Some((store.clone(), agent, n));
     }
 
     fn answer(&self, answer: CopiesChanged) {
@@ -144,7 +152,16 @@ impl FakeChanges {
 #[async_trait]
 impl ReviewChanges for FakeChanges {
     async fn copies_changed(&self, _agent: AgentId) -> CopiesChanged {
-        self.asked.fetch_add(1, Ordering::SeqCst);
+        let n = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        let busy = self.busy_at.lock().unwrap().clone();
+        if let Some((store, agent, at)) = busy {
+            if at == n {
+                store
+                    .update_agent_state(agent, AgentState::Working)
+                    .await
+                    .unwrap();
+            }
+        }
         *self.answer.lock().unwrap()
     }
 
@@ -1136,7 +1153,8 @@ async fn a_reviewer_that_changed_files_is_marked() {
     let filed = w.service.file_from(&agent).await;
     assert_eq!(filed.len(), 1);
     assert_eq!(filed[0].use_, ArtifactUse::ChangedFiles);
-    assert_eq!(w.changes.asked(), 1);
+    // Once at the turn's end, and once more before the commit.
+    assert_eq!(w.changes.asked(), 2);
     assert_eq!(
         ArtifactUse::ChangedFiles.sentence(),
         Some("This review changed files; its findings were not used.")
@@ -1227,4 +1245,53 @@ async fn a_reviewer_back_at_work_before_its_check_keeps_unread() {
         .unwrap();
     assert!(w.service.file_from(&builder).await.is_empty());
     assert_eq!(w.changes.skipped(), 1);
+}
+
+#[tokio::test]
+async fn files_changed_between_staging_and_commit_mark_it_changed() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let changes = w.changes.clone();
+    // The copies change once the turn's end was checked, before the commit.
+    w.service
+        .set_after_survey(Box::new(move |_| changes.answer(CopiesChanged::Changed)));
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed.len(), 1);
+    assert_eq!(
+        filed[0].use_,
+        ArtifactUse::ChangedFiles,
+        "the stricter mark"
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_check_before_the_commit_never_lifts_the_first() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unread);
+    let changes = w.changes.clone();
+    w.service
+        .set_after_survey(Box::new(move |_| changes.answer(CopiesChanged::Unchanged)));
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed[0].use_, ArtifactUse::ChangesUnread);
+}
+
+#[tokio::test]
+async fn a_reviewer_at_work_again_before_the_commit_files_nothing() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    // Back at work while the check before the commit runs.
+    w.changes.busy_at(&w.store, agent.id, 2);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    assert!(w.of(&agent).await.is_empty(), "the filing was left");
+    // Its next turn's end files it.
+    w.store
+        .update_agent_state(agent.id, AgentState::Idle)
+        .await
+        .unwrap();
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
 }
