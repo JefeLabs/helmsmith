@@ -24,7 +24,7 @@ const TEST_COMPILE_TIMEOUT: Duration = Duration::from_secs(600);
 /// A WebAssembly engine with the tests' compile budget.
 fn engine() -> WasmEngine {
     WasmEngine::new(None)
-        .unwrap()
+        .unwrap_or_else(|e| panic!("the engine starts: {e}"))
         .with_compile_timeout(TEST_COMPILE_TIMEOUT)
 }
 
