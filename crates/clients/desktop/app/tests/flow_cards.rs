@@ -721,3 +721,22 @@ fn the_view_reopens_on_its_cards_with_the_last_flow_under_the_cursor(cx: &mut Te
     assert!(!view.on_page(cx), "the cards");
     assert_eq!(view.cursor(cx), 2, "review-and-ship's card");
 }
+
+#[gpui_kit::test]
+fn new_flow_from_the_cards_while_a_flow_is_held_gives_its_page_the_keyboard(
+    cx: &mut TestAppContext,
+) {
+    let view = on_two(cx);
+    click(cx, view.window(), crumb_id(FLOWS));
+    click(cx, view.window(), add_card_id(FLOWS));
+    view.fake.queue(not_found());
+    make_new(cx, &view, "made", None);
+    answer_last(cx, &view, version(IR, &["start"]));
+    view.ready(cx);
+    assert!(view.on_page(cx), "the new draft's page shows");
+    assert_eq!(view.title(cx).as_deref(), Some("Flow: made •"));
+    assert!(
+        focused(cx, &view, FLOW_VIEW_ID),
+        "the page has the keyboard"
+    );
+}

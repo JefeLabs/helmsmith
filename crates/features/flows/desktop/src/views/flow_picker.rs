@@ -477,8 +477,12 @@ impl FlowSheet {
         let (kind, start) = (self.kind.clone(), self.start);
         window.close_dialog(cx);
         panel.update(cx, |panel, cx| panel.confirmed(&kind, id, start, cx));
-        // A new flow or a copy shows on the page, which takes the keyboard from the dialog.
-        if !matches!(kind, SheetKind::Delete { .. }) {
+        // A new flow or a copy shown on the page at once takes the keyboard from the dialog.
+        // One that waits for the flow shown to close is shown later, from the cards, and the
+        // frame gives its page the keyboard then.
+        let on_page = panel.read(cx).services().chrome.read(cx).full_view_at()
+            == helmsmith_desktop::shell_state::FullViewAt::Page;
+        if on_page && !matches!(kind, SheetKind::Delete { .. }) {
             let focus = panel.read(cx).focus().clone();
             focus.focus(window, cx);
         }
