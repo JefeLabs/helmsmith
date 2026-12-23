@@ -37,3 +37,10 @@ pub(crate) fn opt_date(_gen: &mut SchemaGenerator) -> Schema {
         "format": "date"
     })
 }
+
+pub(crate) fn date_times(_gen: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "array",
+        "items": { "type": "string", "format": "date-time" }
+    })
+}
