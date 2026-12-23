@@ -1,4 +1,4 @@
-//! The routines' rows and their runs' (migration `0029`).
+//! The routines' rows and their runs' (the routines' migration).
 //!
 //! A routine is kept whole as JSON (`spec_json`, the wire's `NewRoutine`),
 //! written only by a save, so a newer build's routine is kept byte for
