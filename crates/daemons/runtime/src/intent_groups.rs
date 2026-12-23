@@ -7,8 +7,8 @@ use helmsmith_intents_service::rows::intents::IntentRows;
 use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_protocol::ids::IntentId;
 
-/// Reads an intent's group from the store's intents. No intent carries a
-/// group yet, so an intent that exists belongs to none.
+/// Reads an intent's group from the store's intents: the group it carries,
+/// else none.
 pub struct RuntimeIntentGroups {
     pub store: Store,
 }
@@ -17,7 +17,10 @@ pub struct RuntimeIntentGroups {
 impl IntentGroups for RuntimeIntentGroups {
     async fn group_of(&self, intent: IntentId) -> Result<IntentGroup, StoreError> {
         Ok(match self.store.get_intent(intent).await? {
-            Some(_) => IntentGroup::NoGroup,
+            Some(intent) => match intent.group_id {
+                Some(group) => IntentGroup::Group(group),
+                None => IntentGroup::NoGroup,
+            },
             None => IntentGroup::Missing,
         })
     }

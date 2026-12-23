@@ -470,6 +470,7 @@ mod tests {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            role: None,
         }
     }
 

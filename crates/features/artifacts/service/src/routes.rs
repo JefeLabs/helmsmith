@@ -292,7 +292,10 @@ async fn add_artifact(
         checked.step().map(str::to_owned),
         checked.criterion().map(str::to_owned),
         owner,
-        MadeBy { agent: None },
+        MadeBy {
+            agent: None,
+            role: None,
+        },
         None,
     )?;
     let mut staging = artifacts.staging().await?;

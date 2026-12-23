@@ -106,7 +106,10 @@ impl ArtifactsService {
             None,
             None,
             owner,
-            MadeBy { agent: None },
+            MadeBy {
+                agent: None,
+                role: None,
+            },
             Some(SourceKey::Daemon(format!("spending-{day}"))),
         )?;
         let file = serde_json::to_vec_pretty(&report)

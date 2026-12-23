@@ -325,6 +325,7 @@ pub struct ConnectReads {
     sign_ins: Option<OverviewReads>,
     programs: Option<OverviewReads>,
     skill_packs: Option<OverviewReads>,
+    queue_groups: Option<OverviewReads>,
 }
 
 impl ConnectReads {
@@ -343,6 +344,7 @@ impl ConnectReads {
             Known::SignIns => &mut self.sign_ins,
             Known::Programs => &mut self.programs,
             Known::SkillPacks => &mut self.skill_packs,
+            Known::QueueGroups => &mut self.queue_groups,
         };
         *slot = Some(reads);
         self
@@ -355,6 +357,7 @@ impl ConnectReads {
             && self.sign_ins.is_none()
             && self.programs.is_none()
             && self.skill_packs.is_none()
+            && self.queue_groups.is_none()
     }
 }
 
@@ -367,6 +370,7 @@ impl fmt::Debug for ConnectReads {
             ("sign-ins", self.sign_ins.is_some()),
             ("programs", self.programs.is_some()),
             ("skill packs", self.skill_packs.is_some()),
+            ("queue groups", self.queue_groups.is_some()),
         ];
         f.debug_list()
             .entries(filled.iter().filter(|(_, is)| *is).map(|(name, _)| name))
@@ -673,6 +677,7 @@ struct Live {
     sign_ins_known: Arc<AtomicBool>,
     programs_known: Arc<AtomicBool>,
     skill_packs_known: Arc<AtomicBool>,
+    queue_groups_known: Arc<AtomicBool>,
 }
 
 impl Live {
@@ -694,6 +699,11 @@ impl Live {
     /// The skill packs' reread, ticking on this connection's own flag.
     fn skill_packs_read<F>(&self, reread: F) -> OverviewRead<F> {
         OverviewRead::shared(reread, Arc::clone(&self.skill_packs_known))
+    }
+
+    /// The queue groups' reread, ticking on this connection's own flag.
+    fn queue_groups_read<F>(&self, reread: F) -> OverviewRead<F> {
+        OverviewRead::shared(reread, Arc::clone(&self.queue_groups_known))
     }
 }
 
@@ -737,8 +747,9 @@ impl DaemonLink {
     /// (`PluginsLoaded` while the plugins are not known), each
     /// `secrets_updated` by `SecretsLoaded`, each `sign_ins_updated` by
     /// `SignInsLoaded`, each `programs_updated` by `ProgramsLoaded` and each
-    /// `skill_packs_updated` by `SkillPacksLoaded` (or `SkillPacksOlder`), when
-    /// that read succeeds, with
+    /// `skill_packs_updated` by `SkillPacksLoaded` (or `SkillPacksOlder`) and
+    /// each `queue_groups_updated` by `QueueGroupsLoaded` (or `QueueGroupsOlder`),
+    /// when that read succeeds, with
     /// `LimitsLoaded` again [`LinkConfig::limits_first`] after
     /// connecting and then every [`LinkConfig::limits_interval`] (each
     /// followed by a read of the overview while the connect's read has not
@@ -922,6 +933,7 @@ pub enum Known {
     SignIns,
     Programs,
     SkillPacks,
+    QueueGroups,
 }
 
 impl Runner {
@@ -936,6 +948,7 @@ impl Runner {
                     Known::SignIns => &live.sign_ins_known,
                     Known::Programs => &live.programs_known,
                     Known::SkillPacks => &live.skill_packs_known,
+                    Known::QueueGroups => &live.queue_groups_known,
                 })
             })
     }
@@ -1559,12 +1572,17 @@ async fn connect_and_forward(
         let defaults = client.agent_defaults().await?;
         let feedback = client.feedback_settings().await?;
         let reads = config.reads;
-        let ((limits, plugins), secrets, sign_ins, programs, skill_packs) = tokio::join!(
+        let ((limits, plugins), secrets, sign_ins, programs, (skill_packs, queue_groups)) = tokio::join!(
             limits_and_plugins_at_connect(reads.plugins, &client),
             at_connect(reads.secrets.map(|read| read.at_connect), &client),
             at_connect(reads.sign_ins.map(|read| read.at_connect), &client),
             at_connect(reads.programs.map(|read| read.at_connect), &client),
-            at_connect(reads.skill_packs.map(|read| read.at_connect), &client),
+            async {
+                tokio::join!(
+                    at_connect(reads.skill_packs.map(|read| read.at_connect), &client),
+                    at_connect(reads.queue_groups.map(|read| read.at_connect), &client),
+                )
+            },
         );
         let events = if remote {
             client
@@ -1586,7 +1604,7 @@ async fn connect_and_forward(
             secrets,
             sign_ins,
             programs,
-            skill_packs,
+            (skill_packs, queue_groups),
             events,
         ))
     };
@@ -1603,7 +1621,7 @@ async fn connect_and_forward(
         secrets,
         sign_ins,
         programs,
-        skill_packs,
+        (skill_packs, queue_groups),
         events,
     ) = match tokio::time::timeout(config.snapshot_timeout, fetch).await {
         Ok(fetched) => fetched.map_err(unreachable)?,
@@ -1641,6 +1659,7 @@ async fn connect_and_forward(
     })
     .await?;
     let skill_packs_known = sent_at_connect(tx, skill_packs, skill_packs_answered).await?;
+    let queue_groups_known = sent_at_connect(tx, queue_groups, queue_groups_answered).await?;
     send(tx, Action::DaemonHostLoaded(host)).await?;
     send(tx, Action::DataPathChanged(path)).await?;
     // Commands work from here on; the UI sees `Connected` after this.
@@ -1654,11 +1673,13 @@ async fn connect_and_forward(
         sign_ins_known: Arc::new(AtomicBool::new(sign_ins_known)),
         programs_known: Arc::new(AtomicBool::new(programs_known)),
         skill_packs_known: Arc::new(AtomicBool::new(skill_packs_known)),
+        queue_groups_known: Arc::new(AtomicBool::new(queue_groups_known)),
     };
     let secrets = live.secrets_read(overview_reread(reads.secrets, &client));
     let sign_ins = live.sign_ins_read(overview_reread(reads.sign_ins, &client));
     let programs = live.programs_read(overview_reread(reads.programs, &client));
     let skill_packs = live.skill_packs_read(overview_reread(reads.skill_packs, &client));
+    let queue_groups = live.queue_groups_read(overview_reread(reads.queue_groups, &client));
     *lock(&shared.connected) = Some(live);
     *lock(&shared.last_error) = None;
     send(tx, Action::ConnectionChanged(Connection::Connected)).await?;
@@ -1702,7 +1723,7 @@ async fn connect_and_forward(
             secrets,
             sign_ins,
             programs,
-            skill_packs,
+            (skill_packs, queue_groups),
             tx,
         ) => forwarded,
         () = lost_connection => {
@@ -1762,6 +1783,15 @@ fn skill_packs_answered(action: &Action) -> bool {
     matches!(
         action,
         Action::SkillPacksLoaded(_) | Action::SkillPacksOlder
+    )
+}
+
+/// Whether a queue groups read answered: with them, or with the daemon saying it has
+/// none (it is older).
+fn queue_groups_answered(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::QueueGroupsLoaded(_) | Action::QueueGroupsOlder
     )
 }
 
@@ -1952,11 +1982,12 @@ where
 /// 3. secrets rereads (woken on `SecretsUpdated` or by limits ticks while unknown),
 /// 4. sign-ins rereads (woken on `SignInsUpdated` or by limits ticks while unknown),
 /// 5. programs rereads (woken on `ProgramsUpdated` or by limits ticks while unknown),
-/// 6. skill packs rereads (woken on `SkillPacksUpdated` or by limits ticks while unknown).
+/// 6. skill packs rereads (woken on `SkillPacksUpdated` or by limits ticks while unknown),
+/// 7. queue groups rereads (woken on `QueueGroupsUpdated` or by limits ticks while unknown).
 ///
-/// All six tasks cancel and join when `forward` ends.
+/// All seven tasks cancel and join when `forward` ends.
 #[allow(clippy::too_many_arguments)]
-async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut, K, KFut>(
+async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut, K, KFut, L, LFut>(
     mut events: impl Stream<Item = Result<Event, EventStreamError>> + Unpin,
     first: Duration,
     every: Duration,
@@ -1967,7 +1998,7 @@ async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut, K, KFut>(
     secrets: OverviewRead<S>,
     sign_ins: OverviewRead<G>,
     programs: OverviewRead<Q>,
-    skill_packs: OverviewRead<K>,
+    (skill_packs, queue_groups): (OverviewRead<K>, OverviewRead<L>),
     tx: &mpsc::Sender<Action>,
 ) -> Result<(), Exit>
 where
@@ -1983,6 +2014,8 @@ where
     QFut: Future<Output = Option<Action>> + Send + 'static,
     K: FnMut() -> KFut + Send + 'static,
     KFut: Future<Output = Option<Action>> + Send + 'static,
+    L: FnMut() -> LFut + Send + 'static,
+    LFut: Future<Output = Option<Action>> + Send + 'static,
 {
     let shortest = Duration::from_millis(1);
     let (first, every) = (first.max(shortest), every.max(shortest));
@@ -1993,6 +2026,7 @@ where
     let sign_ins_wake = Wake::new(Arc::clone(&sign_ins.known));
     let programs_wake = Wake::new(Arc::clone(&programs.known));
     let skill_packs_wake = Wake::new(Arc::clone(&skill_packs.known));
+    let queue_groups_wake = Wake::new(Arc::clone(&queue_groups.known));
 
     let limits_dirty = Arc::new(AtomicBool::new(false));
     let limits_notify = Arc::new(Notify::new());
@@ -2017,6 +2051,7 @@ where
         let sign_ins_wake = sign_ins_wake.clone();
         let programs_wake = programs_wake.clone();
         let skill_packs_wake = skill_packs_wake.clone();
+        let queue_groups_wake = queue_groups_wake.clone();
         async move {
             let mut ticks = tokio::time::interval_at(Instant::now() + first, every);
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -2060,6 +2095,7 @@ where
                 sign_ins_wake.mark_if_unknown();
                 programs_wake.mark_if_unknown();
                 skill_packs_wake.mark_if_unknown();
+                queue_groups_wake.mark_if_unknown();
             }
         }
     });
@@ -2138,8 +2174,17 @@ where
         skill_packs.reread,
         skill_packs_wake.clone(),
         tx.clone(),
-        cancel_rx,
+        cancel_rx.clone(),
         skill_packs_answered,
+    );
+    // 7. And for the queue's groups.
+    let queue_groups_task = spawn_overview_reread(
+        "queue groups",
+        queue_groups.reread,
+        queue_groups_wake.clone(),
+        tx.clone(),
+        cancel_rx,
+        queue_groups_answered,
     );
 
     let result = loop {
@@ -2153,6 +2198,7 @@ where
                 let sign_ins_event = matches!(event.kind, EventKind::SignInsUpdated {});
                 let programs_event = matches!(event.kind, EventKind::ProgramsUpdated {});
                 let skill_packs_event = matches!(event.kind, EventKind::SkillPacksUpdated {});
+                let queue_groups_event = matches!(event.kind, EventKind::QueueGroupsUpdated {});
                 if let Err(e) = send(tx, Action::Event(event)).await {
                     break Err(e);
                 }
@@ -2173,6 +2219,9 @@ where
                 if skill_packs_event {
                     skill_packs_wake.mark();
                 }
+                if queue_groups_event {
+                    queue_groups_wake.mark();
+                }
             }
             Some(Err(err)) => {
                 log_stream_error(&err);
@@ -2188,7 +2237,8 @@ where
         secrets_task,
         sign_ins_task,
         programs_task,
-        skill_packs_task
+        skill_packs_task,
+        queue_groups_task
     );
     result
 }
@@ -2331,6 +2381,7 @@ pub mod test_support {
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
             skill_packs_known: Arc::new(AtomicBool::new(false)),
+            queue_groups_known: Arc::new(AtomicBool::new(false)),
         });
         let link = DaemonLink {
             cmd: Runner {
@@ -2532,6 +2583,7 @@ mod tests {
             Action::SignInsLoaded(_) => "sign-ins".to_owned(),
             Action::ProgramsLoaded(_) => "programs".to_owned(),
             Action::ProgramsUnknown => "programs unknown".to_owned(),
+            Action::QueueGroupsLoaded(_) => "queue groups".to_owned(),
             other => panic!("forward sent {other:?}"),
         }
     }
@@ -2619,7 +2671,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -2704,7 +2756,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -2927,7 +2979,7 @@ mod tests {
                     secrets,
                     sign_ins,
                     programs,
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3230,7 +3282,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3285,7 +3337,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3416,7 +3468,7 @@ mod tests {
                     secrets,
                     sign_ins,
                     programs,
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3732,6 +3784,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queue_groups_are_read_at_connect_and_on_their_event() {
+        use helmsmith_protocol::queue::QueueGroups;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // At connect: the read's answer is sent, and an answer (or an older daemon's)
+        // is known; a failed read is not, and the ticks read it again.
+        let at_connect = read_at_connect(
+            Duration::from_millis(20),
+            async { Ok::<_, ClientError>(QueueGroups::default()) },
+            Action::QueueGroupsLoaded,
+            Action::QueueGroupsUnknown,
+        )
+        .await;
+        assert_eq!(
+            at_connect,
+            Action::QueueGroupsLoaded(QueueGroups::default())
+        );
+        assert!(queue_groups_answered(&at_connect));
+        assert!(queue_groups_answered(&Action::QueueGroupsOlder));
+        assert!(!queue_groups_answered(&Action::QueueGroupsUnknown));
+        // Each `queue_groups_updated` reads them again.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reread = {
+            let calls = calls.clone();
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Some(Action::QueueGroupsLoaded(QueueGroups::default())))
+            }
+        };
+        let event = Event {
+            seq: 1,
+            at: "2026-12-22T10:00:00Z".parse().unwrap(),
+            kind: EventKind::QueueGroupsUpdated {},
+        };
+        let (tx, mut rx) = mpsc::channel(16);
+        let (events_tx, events) =
+            futures::channel::mpsc::unbounded::<Result<Event, EventStreamError>>();
+        events_tx.unbounded_send(Ok(event)).unwrap();
+        let ui = async {
+            let mut seen = Vec::new();
+            while seen.len() < 2 {
+                seen.push(short(&rx.recv().await.expect("the link goes on")));
+            }
+            drop(events_tx);
+            seen
+        };
+        let hour = Duration::from_secs(3600);
+        let both = async {
+            tokio::join!(
+                forward(
+                    events,
+                    hour,
+                    hour,
+                    || async { Ok(status(1.0)) },
+                    true,
+                    |_, _| async { Reread::default() },
+                    lists_stand_in,
+                    no_overview(),
+                    no_overview(),
+                    no_overview(),
+                    (no_overview(), OverviewRead::new(reread, true)),
+                    &tx,
+                ),
+                ui
+            )
+        };
+        let (forwarded, seen) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("the forwarding ends with the stream");
+        assert!(matches!(forwarded, Ok(())));
+        assert_eq!(seen, ["event 1", "queue groups"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn a_programs_event_reads_the_status_again_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -3877,6 +4004,7 @@ mod tests {
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
             skill_packs_known: Arc::new(AtomicBool::new(false)),
+            queue_groups_known: Arc::new(AtomicBool::new(false)),
         };
         let secrets = live.secrets_read(|| std::future::ready(None::<Action>));
         let sign_ins = live.sign_ins_read(|| std::future::ready(None::<Action>));
@@ -3920,6 +4048,7 @@ mod tests {
                 sign_ins_known: Arc::new(AtomicBool::new(sign_ins_known)),
                 programs_known: Arc::new(AtomicBool::new(programs_known)),
                 skill_packs_known: Arc::new(AtomicBool::new(false)),
+                queue_groups_known: Arc::new(AtomicBool::new(false)),
             });
         };
         // A command starts on connection A and holds its read.

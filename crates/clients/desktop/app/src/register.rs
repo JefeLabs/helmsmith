@@ -157,7 +157,7 @@ pub fn register_full_views(registry: &mut Registry, services: &ShellServices) {
 
 /// What each feature's link reads besides what a connect needs, in the
 /// order the link sends them: the plugins', then the secrets', sign-ins'
-/// and programs' overviews.
+/// and programs' overviews, the skill packs and the queue's groups.
 pub fn connect_reads() -> ConnectReads {
     ConnectReads::default()
         .with_plugins(crate::app::link::tools::connect_reads())
@@ -167,6 +167,10 @@ pub fn connect_reads() -> ConnectReads {
         .with_overview(
             Known::SkillPacks,
             crate::app::link::skill_packs::connect_reads(),
+        )
+        .with_overview(
+            Known::QueueGroups,
+            crate::app::link::intents::queue_groups_connect_reads(),
         )
 }
 use crate::app::shell_state::agents::AgentsOf;

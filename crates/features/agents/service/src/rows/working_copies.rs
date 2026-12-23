@@ -42,6 +42,15 @@ pub struct NewCopy {
     ///
     /// [`git::Checkout::FromSandbox`]: helmsmith_kernel::git::Checkout::FromSandbox
     pub from_sandbox: bool,
+    /// The commit its branch was cut from, when this making cut it: what a reviewer's changes
+    /// are counted from, which no agent can move.
+    pub start_commit: Option<String>,
+    /// The hash of the local settings the daemon copied into it, when it copied them
+    /// ([`crate::copy_settings::settings_hash`]).
+    pub settings_hash: Option<String>,
+    /// A reviewer's or checker's copy as recorded right after this making checked it out,
+    /// kept with the row; `None` for any other.
+    pub review_baseline: Option<Vec<u8>>,
 }
 
 /// A stored copy.
@@ -70,6 +79,11 @@ pub struct CopyRow {
     pub kept: Option<String>,
     /// The commit its branch was cut from, when Helmsmith cut it.
     pub start_commit: Option<String>,
+    /// The hash of the local settings the daemon copied into it; `None` when it copied none.
+    pub settings_hash: Option<String>,
+    /// A reviewer's or checker's copy as the daemon recorded it right after its checkout
+    /// ([`helmsmith_kernel::git::record_baseline`]); `None` when none was recorded.
+    pub review_baseline: Option<Vec<u8>>,
 }
 
 /// What `working_copies.kept_json` holds: the last refusal of a copy's
@@ -84,7 +98,8 @@ struct Kept {
 macro_rules! copy_columns {
     () => {
         "id, intent_id, work_session_id, repo_id, name, path, branch, base, ord, created_at, \
-         last_used_at, git_entry, removed_at, kept_json, start_commit"
+         last_used_at, git_entry, removed_at, kept_json, start_commit, settings_hash, \
+         review_baseline"
     };
 }
 
@@ -254,6 +269,8 @@ fn copy_from_row(r: &SqliteRow) -> Result<CopyRow, StoreError> {
             .and_then(|json| serde_json::from_str::<Kept>(&json).ok())
             .map(|kept| kept.sentence),
         start_commit: r.try_get("start_commit")?,
+        settings_hash: r.try_get("settings_hash")?,
+        review_baseline: r.try_get("review_baseline")?,
     })
 }
 
@@ -302,8 +319,9 @@ pub(crate) async fn insert_copies_in(
     for copy in copies {
         sqlx::query(
             "INSERT INTO working_copies (id, intent_id, work_session_id, repo_id, name, path, \
-             branch, base, ord, created_at, last_used_at, git_entry, from_sandbox) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             branch, base, ord, created_at, last_used_at, git_entry, from_sandbox, start_commit, \
+             settings_hash, review_baseline) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(copy.id.to_string())
         .bind(intent_id.as_deref())
@@ -322,6 +340,9 @@ pub(crate) async fn insert_copies_in(
         .bind(&at)
         .bind(copy.git_entry.as_deref())
         .bind(copy.from_sandbox)
+        .bind(copy.start_commit.as_deref())
+        .bind(copy.settings_hash.as_deref())
+        .bind(copy.review_baseline.as_deref())
         .execute(&mut *conn)
         .await?;
     }

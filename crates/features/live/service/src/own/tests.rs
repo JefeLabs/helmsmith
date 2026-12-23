@@ -17,6 +17,8 @@ use helmsmith_protocol::ids::{IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentState};
 use helmsmith_protocol::limits::{DiskReading, LimitsStatus, MemoryReading};
 use helmsmith_protocol::live::{LiveFieldType, Shape};
+use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
+use helmsmith_protocol::skill_packs::RoleName;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -634,7 +636,20 @@ fn every_kind_poisoned() -> Vec<EventKind> {
         "records": [{"plugin_id": "github", "resource": "pulls", "id": POISON}],
         "record_count": 1, "model": POISON
     }});
-    let intent: Intent = of(intent);
+    let mut intent: Intent = of(intent);
+    // What an intent carries for coordinated work, poisoned too.
+    intent.references = vec![Reference {
+        kind: ReferenceKind::Design,
+        at: ReferenceAt::Repo {
+            repo_id: intent.repo_id,
+            path: POISON.into(),
+            commit: None,
+        },
+        anchor: Some(POISON.into()),
+        label: Some(POISON.into()),
+    }];
+    intent.skills = vec![format!("{POISON}:skill")];
+    intent.role = RoleName::new("reviewer");
     let mut queued = intent.clone();
     queued.state = IntentState::Queued;
     let message: ChatMessage = of(json!({
@@ -704,6 +719,7 @@ fn every_kind_poisoned() -> Vec<EventKind> {
         )))),
         EventKind::LimitsUpdated(limits(3, 0, 0, 0)),
         EventKind::AgentClosed { agent_id: agent.id },
+        EventKind::QueueGroupsUpdated {},
     ]
 }
 

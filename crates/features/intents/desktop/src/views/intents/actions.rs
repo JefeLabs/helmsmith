@@ -262,6 +262,7 @@ impl IntentsPane {
                     programs: intents_state.programs(),
                     default_program: agents_state.default_program(),
                     warnings: &programs.warnings,
+                    groups: intents_state.queue_groups(),
                 };
                 let reason = queued_reason_for(
                     &intents_state.intents(),

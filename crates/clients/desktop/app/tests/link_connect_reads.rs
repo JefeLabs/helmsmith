@@ -91,6 +91,9 @@ fn name(action: &Action) -> String {
         Action::SkillPacksLoaded(_) => "skill packs",
         Action::SkillPacksUnknown => "skill packs unknown",
         Action::SkillPacksOlder => "skill packs older",
+        Action::QueueGroupsLoaded(_) => "queue groups",
+        Action::QueueGroupsUnknown => "queue groups unknown",
+        Action::QueueGroupsOlder => "queue groups older",
         Action::DaemonHostLoaded(_) => "host",
         Action::DataPathChanged(_) => "path",
         Action::ConnectionChanged(Connection::Connected) => "connected",
@@ -142,7 +145,7 @@ async fn until(rx: &mut Receiver<Action>, wanted: &str) {
 }
 
 /// The connect's order with every read answered.
-const ANSWERED: [&str; 13] = [
+const ANSWERED: [&str; 14] = [
     "snapshot",
     "intents",
     "defaults",
@@ -153,6 +156,7 @@ const ANSWERED: [&str; 13] = [
     "sign-ins",
     "programs",
     "skill packs",
+    "queue groups",
     "host",
     "path",
     "connected",
@@ -284,6 +288,23 @@ async fn a_failed_programs_read_sends_them_unknown_and_a_tick_reads_them() {
         "programs",
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_queue_groups_are_among_the_connect_reads() {
+    // Answered, they come after the skill packs (`every_read_answered_…` pins the order).
+    assert!(ANSWERED.contains(&"queue groups"));
+    // A daemon that does not know the route answers 404, as one older than the groups
+    // would: the read says so in their place, and the link still connects.
+    let runs = TestHome::new();
+    let info = local_daemon(&runs).await;
+    let breaker = Breaker::start(info.port, &["queue-groups"]).await;
+    let (_home, cfg) = config_through(&breaker, &info, &runs, config);
+    let (_link, mut rx) = DaemonLink::start(cfg).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        connect(&mut rx).await,
+        with_failed("queue groups", "queue groups older")
+    );
 }
 
 /// Whether the link of a shell opened with `features` on a config with no
