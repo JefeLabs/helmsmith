@@ -169,9 +169,9 @@ struct Inner {
     /// The agents being filed, each with whether a turn's end came during
     /// its filing.
     filing: Mutex<HashMap<AgentId, bool>>,
-    /// What each owner's key was last filed from, so an unchanged artifact
-    /// is not copied again.
-    fingerprints: Mutex<HashMap<(Owner, String), [u8; 32]>>,
+    /// What each owner's key was last filed from by each agent, so an artifact that agent
+    /// filed unchanged is not copied again.
+    fingerprints: Mutex<HashMap<Remembered, [u8; 32]>>,
     /// How many artifacts filing has staged, for the tests.
     #[cfg(test)]
     staged: std::sync::atomic::AtomicUsize,
@@ -184,6 +184,10 @@ struct Inner {
 /// A test's hook between a candidate's survey and its staging.
 #[cfg(test)]
 type AfterSurvey = Box<dyn Fn(&str) + Send + Sync>;
+
+/// What a filing remembers a candidate by: its owner, its key and the agent that filed it, so
+/// another maker's same content is never taken for unchanged.
+pub(crate) type Remembered = (Owner, String, AgentId);
 
 /// Whom an artifact belongs to: an intent, a group, or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -841,19 +841,26 @@ async fn a_sweep_skips_an_agent_mid_turn() {
 }
 
 #[tokio::test]
-async fn a_second_agent_on_the_same_intent_does_not_refile_the_first_s_documents() {
+async fn a_second_agent_on_the_same_intent_files_the_same_document_as_its_own() {
     let w = World::new().await;
     let first = w.stored(AgentState::Idle).await;
     write(&folder(&first).join("design.md"), "# Flow\n");
-    assert_eq!(w.service.file_from(&first).await.len(), 1);
+    let firsts = w.service.file_from(&first).await;
+    assert_eq!(firsts.len(), 1);
     let mut second = w.agent(AgentState::Idle);
     second.intent_id = first.intent_id;
     second.worktree_path = first.worktree_path.clone();
     w.store.insert_agent(&second).await.unwrap();
+    // The same document, in the same folder, read for another maker: its own artifact,
+    // which supersedes the first's, while the daemon runs as after a restart.
+    let seconds = w.service.file_from(&second).await;
+    assert_eq!(seconds.len(), 1);
+    assert_eq!(seconds[0].made_by.agent, Some(second.id));
+    assert_eq!(seconds[0].supersedes, Some(firsts[0].id));
+    // Each maker files it once.
     assert!(w.service.file_from(&second).await.is_empty());
-    let filed = w.of(&first).await;
-    assert_eq!(filed.len(), 1);
-    assert_eq!(filed[0].made_by.agent, Some(first.id));
+    assert!(w.service.file_from(&first).await.is_empty());
+    assert_eq!(w.of(&first).await.len(), 2);
 }
 
 #[tokio::test]

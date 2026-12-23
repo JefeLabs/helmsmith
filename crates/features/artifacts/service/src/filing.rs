@@ -41,7 +41,7 @@ use crate::rows::total_bytes_in;
 use crate::staging::{open_dir_no_follow, Staging};
 use crate::{
     mark_rank, ArtifactHeader, ArtifactsError, ArtifactsService, Committed, IntentGroup, Owner,
-    SourceKey, StorageLimits, RUNTIME_FULL,
+    Remembered, SourceKey, StorageLimits, RUNTIME_FULL,
 };
 
 /// The folder an agent leaves its artifacts in, in its unit's `worktree/`.
@@ -632,7 +632,7 @@ impl ArtifactsService {
         };
         walk.folders += usize::from(is_folder);
         self.after_survey(&survey.key.stored());
-        let remembered = (walk.owner, survey.key.stored());
+        let remembered = (walk.owner, survey.key.stored(), walk.id);
         // The mark is not part of what is remembered: the same file is never filed again
         // for a mark, which raises the artifact kept instead.
         let fingerprint = survey.fingerprint;
@@ -754,7 +754,7 @@ impl ArtifactsService {
     }
 
     /// The fingerprint `key` was last filed with.
-    fn fingerprint_of(&self, key: &(Owner, String)) -> Option<[u8; 32]> {
+    fn fingerprint_of(&self, key: &Remembered) -> Option<[u8; 32]> {
         self.inner
             .fingerprints
             .lock()
@@ -763,7 +763,7 @@ impl ArtifactsService {
             .copied()
     }
 
-    fn remember(&self, key: (Owner, String), fingerprint: [u8; 32]) {
+    fn remember(&self, key: Remembered, fingerprint: [u8; 32]) {
         self.inner
             .fingerprints
             .lock()
