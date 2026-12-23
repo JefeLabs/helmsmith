@@ -2,10 +2,13 @@
 //! tried again at each monitors' minute while its alert stays open and
 //! unmuted, at most [`ALERT_WAIT_WITHIN`] after it was written. Every check of
 //! an opened alert runs again (its own row is not its record's run of the
-//! day); the slot refusing again leaves it waiting and stops the walk, since
-//! every younger call would be refused alike. An operation changed while its
-//! call waited (its outcome or label) ends the call: it never starts with
-//! what it was written with.
+//! day); the slot refusing again leaves it waiting, and no younger call is
+//! started after it, since every one would be refused alike. The walk still
+//! goes on through the younger calls to end those that can never start: an
+//! alert that ended, a window that passed, an operation gone, changed or no
+//! longer the monitor's. An operation changed while its call waited (its
+//! outcome or label) ends the call: it never starts with what it was written
+//! with.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_protocol::event::EventKind;
@@ -52,9 +55,10 @@ fn ended<'a>(
 }
 
 impl AutomaticRuns {
-    /// Each waiting call, oldest first, under the shared lock, until the
-    /// slot refuses one again. `open` is the enabled monitors' open alerts,
-    /// as presented.
+    /// Each waiting call, oldest first, under the shared lock. Once the slot
+    /// refuses one again, the younger ones are only ended when they can
+    /// never start, never claimed. `open` is the enabled monitors' open
+    /// alerts, as presented.
     pub(super) async fn retry_waiting(&self, open: &[(Monitor, Alert)], now: DateTime<Utc>) {
         let waiting = match self.svc.store.waiting_calls().await {
             Ok(waiting) => waiting,
@@ -66,6 +70,7 @@ impl AutomaticRuns {
                 return;
             }
         };
+        let mut slot_full = false;
         for call in waiting {
             let CallStarter::Alert { alert_id, .. } = &call.started_by else {
                 continue;
@@ -74,12 +79,15 @@ impl AutomaticRuns {
             let starts = self.gate.starts().mutex().lock_owned().await;
             let id = call.id;
             let tried = match ended(open, alert_id, &call, now) {
-                Ok((monitor, alert)) => self.retry(monitor, alert, call, now, starts).await,
+                Ok((monitor, alert)) => {
+                    self.retry(monitor, alert, call, now, starts, slot_full)
+                        .await
+                }
                 Err(refused) => self.end_waiting(call, refused).await,
             };
             match tried {
                 Ok(Tried::Done) => {}
-                Ok(Tried::StillWaits) => break,
+                Ok(Tried::StillWaits) => slot_full = true,
                 Err(e) => tracing::warn!(
                     call = %id,
                     reason = e.reason(),
@@ -91,7 +99,10 @@ impl AutomaticRuns {
 
     /// Every check of `opened` again for the waiting `call` of `alert`:
     /// the slot refusing again leaves it waiting; another refusal ends it
-    /// `not_run`; none claims it, the same row, and its run goes on.
+    /// `not_run`; none claims it, the same row, and its run goes on. With
+    /// `slot_full` (an older call found the slot full this minute), only the
+    /// operation is checked: one gone, changed or no longer the monitor's
+    /// ends the call; else it waits on.
     async fn retry(
         &self,
         monitor: &Monitor,
@@ -99,6 +110,7 @@ impl AutomaticRuns {
         call: OperationCall,
         now: DateTime<Utc>,
         starts: OwnedMutexGuard<()>,
+        slot_full: bool,
     ) -> Result<Tried, OperationError> {
         let on_alert = match self.follow_up_of(monitor).await? {
             Some(on_alert) if on_alert.operation_id == call.operation_id => on_alert,
@@ -119,6 +131,9 @@ impl AutomaticRuns {
         if op.outcome != call.outcome || op.label != call.label {
             let refused = Refused::new("operation_changed", OPERATION_CHANGED);
             return self.end_waiting(call, refused).await;
+        }
+        if slot_full {
+            return Ok(Tried::StillWaits);
         }
         let record = alert.record.as_ref().map(|r| RecordRef {
             plugin_id: r.plugin_id.clone(),

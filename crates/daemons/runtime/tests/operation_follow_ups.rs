@@ -2104,3 +2104,36 @@ async fn other_refusals_never_wait() {
     assert_eq!((call[0].id, call[0].state), (waiting, CallState::NotRun));
     assert!(!fx.gate().alert_waiting().await.unwrap());
 }
+
+#[tokio::test]
+async fn a_younger_waiting_call_whose_alert_recovered_ends_behind_a_full_slot() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(3).await; // T1, T3 open
+    busy(&fx, 3).await;
+    let monitor = triage_on_each(&fx).await;
+    fx.monitors()
+        .evaluate_one(&monitor)
+        .await
+        .unwrap_or_else(|e| panic!("the monitor was not evaluated: {e:?}"));
+    wait_until_calls(&fx, &monitor, 2, CallState::Waiting).await;
+    // The walk's order: oldest first. The younger call's ticket closes.
+    let waiting = fx.state.store.waiting_calls().await.unwrap();
+    let (older, younger) = (waiting[0].clone(), waiting[1].clone());
+    let ticket = younger.records[0].id.clone();
+    fx.close_tickets(&[ticket.as_str()]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    // The slot is still full: the older waits on, the younger ends.
+    fx.monitors().minute().await.unwrap();
+    let calls = fx.calls_of(&monitor).await;
+    let state_of = |id| {
+        calls
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| (c.state, c.reason.clone()))
+            .unwrap_or_else(|| panic!("the call {id}"))
+    };
+    assert_eq!(state_of(older.id).0, CallState::Waiting);
+    assert_eq!(
+        state_of(younger.id),
+        (CallState::NotRun, Some(ALERT_ENDED.to_owned()))
+    );
+}
