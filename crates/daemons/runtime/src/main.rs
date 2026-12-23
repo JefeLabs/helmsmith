@@ -1403,10 +1403,52 @@ async fn start_plugins(
     Ok((manager, secrets))
 }
 
+/// A test daemon's compile budget for WebAssembly plugins, in whole seconds.
+/// Read only when the test guard (HELMSMITH_NO_PROGRAM_LOOKUP) is `1`: a debug
+/// build's unoptimised compiler can take longer than the product's 30 s on a
+/// loaded machine. Without the guard the product's budget always holds.
+const TEST_COMPILE_SECS: &str = "HELMSMITH_TEST_WASM_COMPILE_SECS";
+
+/// The compile budget [`TEST_COMPILE_SECS`] gives, when `guard` (the value of
+/// HELMSMITH_NO_PROGRAM_LOOKUP) is `1` and `secs` is a whole number of seconds
+/// above zero; else `None`, and the engine keeps the product's budget.
+fn test_compile_timeout(guard: Option<&OsStr>, secs: Option<&OsStr>) -> Option<Duration> {
+    if !helmsmith_protocol::env::guard_is_on(guard) {
+        return None;
+    }
+    let secs: u64 = secs?.to_str()?.parse().ok()?;
+    (secs > 0).then(|| Duration::from_secs(secs))
+}
+
 /// One engine for every wasm plugin, caching compiled code in a directory
 /// only this user can write (it holds native code). Without a safe cache
 /// directory the engine runs uncached; `None` if it cannot start at all.
+/// A test daemon may get a longer compile budget ([`test_compile_timeout`]).
 fn start_wasm_engine(paths: &Paths) -> Option<Arc<WasmEngine>> {
+    let engine = open_wasm_engine(paths)?;
+    Some(Arc::new(match test_daemon_compile_timeout() {
+        Some(budget) => engine.with_compile_timeout(budget),
+        None => engine,
+    }))
+}
+
+/// [`test_compile_timeout`] from this process's environment, logged when it
+/// is given.
+fn test_daemon_compile_timeout() -> Option<Duration> {
+    let budget = test_compile_timeout(
+        read_guard(NO_PROGRAM_LOOKUP).as_deref(),
+        std::env::var_os(TEST_COMPILE_SECS).as_deref(),
+    )?;
+    tracing::info!(
+        secs = budget.as_secs(),
+        "a test daemon's WebAssembly compile budget"
+    );
+    Some(budget)
+}
+
+/// The engine, with its compile cache when the cache directory is safe;
+/// `None` if it cannot start at all.
+fn open_wasm_engine(paths: &Paths) -> Option<WasmEngine> {
     let cache = paths.wasm_cache_dir();
     let cache = match ensure_private_real_dir(&cache) {
         Ok(()) => Some(cache),
@@ -1416,10 +1458,10 @@ fn start_wasm_engine(paths: &Paths) -> Option<Arc<WasmEngine>> {
         }
     };
     match WasmEngine::new(cache.as_deref()) {
-        Ok(engine) => Some(Arc::new(engine)),
+        Ok(engine) => Some(engine),
         Err(e) if cache.is_some() => {
             tracing::warn!("the compile cache could not be used ({e}); running without it");
-            WasmEngine::new(None).ok().map(Arc::new)
+            WasmEngine::new(None).ok()
         }
         Err(e) => {
             tracing::error!(
@@ -2121,6 +2163,26 @@ mod tests {
         );
         assert!(SANDBOX_GUARD_NOTICE.starts_with(NO_SANDBOX_LOOKUP));
         assert!(!SANDBOX_GUARD_NOTICE.contains('/'), "no path");
+    }
+
+    #[test]
+    fn a_test_compile_budget_is_read_only_under_the_test_guard() {
+        fn os(v: &str) -> Option<&OsStr> {
+            Some(OsStr::new(v))
+        }
+        // Without the guard, or with it off, the variable changes nothing.
+        for guard in [None, os(""), os("0"), os("true"), os(" 1")] {
+            assert_eq!(test_compile_timeout(guard, os("600")), None, "{guard:?}");
+        }
+        // Under the guard: whole seconds above zero, else nothing.
+        assert_eq!(
+            test_compile_timeout(os("1"), os("600")),
+            Some(Duration::from_secs(600))
+        );
+        for secs in [None, os(""), os("0"), os("-5"), os("1.5"), os("ten")] {
+            assert_eq!(test_compile_timeout(os("1"), secs), None, "{secs:?}");
+        }
+        assert_eq!(TEST_COMPILE_SECS, "HELMSMITH_TEST_WASM_COMPILE_SECS");
     }
 
     #[test]
