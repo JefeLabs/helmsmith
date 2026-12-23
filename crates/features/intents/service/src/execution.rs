@@ -554,16 +554,7 @@ impl IntentService {
         } else {
             self.checked_base_branch(intent, &repo).await?
         };
-        let place = match (isolation, sandbox) {
-            (Isolation::Folder, None) => Place::Folder,
-            (Isolation::Folder, Some(_)) => Place::SandboxedFolder,
-            (Isolation::Worktree, None) => Place::Worktree,
-            (Isolation::Worktree, Some(SandboxKind::StrandsBox)) => Place::SandboxedWorktree,
-            (Isolation::Worktree, Some(SandboxKind::DockerSandboxes)) => Place::SandboxCopy {
-                repository: repo.path.display().to_string(),
-            },
-            (Isolation::Container, _) => Place::Container,
-        };
+        let place = place_of(isolation, sandbox, &repo);
         let set = gets_set(!in_place, isolation, sandbox);
         // The role and the skills the brief names, for this program.
         let skills = self.inner.agents.skills_of(
@@ -1434,6 +1425,21 @@ pub(super) fn state_text(actual: &IntentState, phase: &Option<Phase>) -> String 
         Some(Phase::Questions) => "in the questions phase".into(),
         Some(Phase::Review) => "in the review phase".into(),
         Some(Phase::Failed { pass, .. }) => format!("in the failed phase (pass {pass})"),
+    }
+}
+
+/// Where an agent of `isolation` and `sandbox` works, for its brief: `repository`'s folder
+/// is named for a Docker Sandboxes copy.
+fn place_of(isolation: Isolation, sandbox: Option<SandboxKind>, repository: &Repo) -> Place {
+    match (isolation, sandbox) {
+        (Isolation::Folder, None) => Place::Folder,
+        (Isolation::Folder, Some(_)) => Place::SandboxedFolder,
+        (Isolation::Worktree, None) => Place::Worktree,
+        (Isolation::Worktree, Some(SandboxKind::StrandsBox)) => Place::SandboxedWorktree,
+        (Isolation::Worktree, Some(SandboxKind::DockerSandboxes)) => Place::SandboxCopy {
+            repository: repository.path.display().to_string(),
+        },
+        (Isolation::Container, _) => Place::Container,
     }
 }
 
