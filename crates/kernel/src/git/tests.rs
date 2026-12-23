@@ -972,17 +972,14 @@ async fn a_process_a_hook_left_holding_the_pipes_does_not_hold_up_the_checkout()
         tmp.path(),
         &repo,
         "post-checkout",
-        &format!("sleep 30 &\necho $! > '{}'", pid_file.display()),
+        &format!("sleep 120 &\necho $! > '{}'", pid_file.display()),
     );
     let wts = tmp.path().join("wts");
 
+    // With the checkout's own time: how soon a loaded machine gets git to
+    // its hook is not what is proved.
     let started = std::time::Instant::now();
-    let made = TIMEOUT_OVERRIDE
-        .scope(
-            Duration::from_secs(12),
-            create_worktree(&repo, &wts, "agent/x", "main"),
-        )
-        .await;
+    let made = create_worktree(&repo, &wts, "agent/x", "main").await;
     let took = started.elapsed();
     let left = pid_in(&pid_file).await;
     // What git left running is left alone; the test stops it itself.
@@ -990,7 +987,8 @@ async fn a_process_a_hook_left_holding_the_pipes_does_not_hold_up_the_checkout()
     let _ = std::process::Command::new("kill").arg(&left).status();
 
     let dir = made.expect("git itself had finished");
-    assert!(took < Duration::from_secs(8), "{took:?}");
+    // Far less than the 120 s of what the hook left: it was not waited for.
+    assert!(took < Duration::from_secs(60), "{took:?}");
     assert_eq!(g(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]), "agent/x");
     assert!(was_alive, "the process git left was stopped");
 }
