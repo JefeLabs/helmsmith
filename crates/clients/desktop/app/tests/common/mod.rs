@@ -25,6 +25,7 @@ pub mod chat;
 pub mod documents;
 pub mod feedback;
 pub mod feedback_submit;
+pub mod flow_view;
 pub mod flows;
 pub mod hosts;
 pub mod impostor;

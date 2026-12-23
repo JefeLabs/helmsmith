@@ -76,6 +76,9 @@ pub struct ShellOptions {
     /// The flows' drafts and canvas positions on this computer; none: kept
     /// in memory only.
     pub flow_files: Option<FlowFiles>,
+    /// The flows' file dialogs, as `main` gives the system's; none: Import and Export do
+    /// nothing.
+    pub flow_dialogs: Option<helmsmith_flows_desktop::FlowFileDialogs>,
     pub skill_pack_commands: Option<Rc<dyn SkillPackCommands>>,
     /// A terminal tab's commands (open, attach, close).
     pub terminal_commands: Option<Rc<dyn TerminalCommands>>,
@@ -130,6 +133,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             sandbox_commands,
             flow_commands,
             flow_files,
+            flow_dialogs,
             skill_pack_commands,
             terminal_commands,
             notifier,
@@ -163,6 +167,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, sandbox_commands);
         give(&mut given, flow_commands);
         give(&mut given, flow_files);
+        give(&mut given, flow_dialogs);
         give(&mut given, skill_pack_commands);
         give(&mut given, terminal_commands);
         give(&mut given, feedback);

@@ -117,7 +117,8 @@ fn listed_row(summary: &FlowSummary, unsaved: bool) -> FlowRow {
         place: place_text(&summary.id, summary.place),
         lamp,
         unsaved,
-        can_open: !summary.deleted,
+        // A deleted flow with a draft opens: its edits are never out of reach.
+        can_open: !summary.deleted || unsaved,
         can_delete: !summary.deleted,
         can_open_pull_request: summary.place == FlowPlace::Branch,
     }
@@ -196,6 +197,19 @@ mod tests {
             json!({ "description": "Made here.\nMore." }),
             Utc::now(),
         )
+    }
+
+    #[test]
+    fn a_deleted_flow_with_edits_can_be_opened() {
+        let mut deleted = summary("gone", FlowPlace::Branch);
+        deleted.deleted = true;
+        let none = flows_vm(&list(vec![deleted.clone()]), &BTreeMap::new());
+        assert!(!none.rows[0].can_open, "with no draft it does not open");
+        let drafts: BTreeMap<String, Draft> = [("gone".to_owned(), draft())].into();
+        let vm = flows_vm(&list(vec![deleted]), &drafts);
+        assert!(vm.rows[0].can_open, "its edits are never out of reach");
+        assert!(vm.rows[0].unsaved);
+        assert!(!vm.rows[0].can_delete);
     }
 
     #[test]

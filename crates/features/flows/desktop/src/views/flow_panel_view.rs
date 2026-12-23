@@ -19,7 +19,7 @@ use helmsmith_flows_model::editor::{Banner, EditorVm};
 use super::flow_panel::{
     banner_action_label, banner_button_id, FlowPanel, SaveFlow, CANNOT_RUN_HERE, FLOW_BANNER_ID,
     FLOW_DESCRIPTION_ID, FLOW_DISCARD_ID, FLOW_IN_MEMORY_ID, FLOW_LIST_TRY_AGAIN_ID,
-    FLOW_NOT_RUN_ID, FLOW_PLACE_ID, FLOW_PROBLEM_ID, FLOW_SAVE_ID, FLOW_STATE_ID, FLOW_TITLE_ID,
+    FLOW_NOT_RUN_ID, FLOW_PLACE_ID, FLOW_PROBLEM_ID, FLOW_SAVE_ID, FLOW_STATE_ID,
     FLOW_TYPED_COPY_ID, FLOW_TYPED_DISMISS_ID, FLOW_TYPED_ID, FLOW_VIEW_ID, IN_MEMORY, KEY_CONTEXT,
     LIST_FAILED, NO_FLOWS, READING, TRY_AGAIN, TYPED_TEXT,
 };
@@ -55,22 +55,39 @@ impl Render for FlowPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::of(self, cx);
         let not_held = self.flows_state().read(cx).not_held();
-        let body = match self.shown_vm(cx) {
+        let vm = self.shown_vm(cx);
+        let title = vm
+            .as_ref()
+            .map_or_else(|| "Flows".to_owned(), |vm| vm.title.clone());
+        let bar = super::flow_picker::bar(self, title, paint.border, cx);
+        let notice = super::flow_picker::notice(self);
+        let pull_request = super::flow_files::pull_request_view(self, cx);
+        let body = match &vm {
             Some(vm) => {
-                self.sync_description(&vm, window, cx);
-                self.shown_view(&vm, paint, window, cx).into_any_element()
+                self.sync_description(vm, window, cx);
+                self.shown_view(vm, paint, window, cx).into_any_element()
             }
             None => self.list_state(cx).into_any_element(),
         };
+        let picker = self
+            .picker()
+            .open
+            .then(|| super::flow_picker::picker_list(self, cx));
+        let more = self
+            .picker()
+            .more_open
+            .then(|| super::flow_picker::more_list(self, cx));
         v_flex()
             .id(FLOW_VIEW_ID)
             .test_support()
             .key_context(KEY_CONTEXT)
             .track_focus(self.focus())
             .on_action(cx.listener(|this, _: &SaveFlow, _, cx| this.save(cx)))
+            .relative()
             .size_full()
             .bg(paint.background)
             .text_color(paint.foreground)
+            .child(bar)
             .when(not_held, |this| {
                 this.child(
                     div()
@@ -82,7 +99,11 @@ impl Render for FlowPanel {
                         .child(Label::new(IN_MEMORY)),
                 )
             })
+            .children(notice)
+            .children(pull_request)
             .child(body)
+            .children(picker)
+            .children(more)
     }
 }
 
@@ -96,6 +117,7 @@ impl FlowPanel {
             Some(_) if state.kept().is_some() => NO_FLOWS,
             _ => READING,
         };
+        let none = text == NO_FLOWS;
         v_flex()
             .id(FLOW_STATE_ID)
             .test_support()
@@ -109,6 +131,7 @@ impl FlowPanel {
                         .on_click(cx.listener(|this, _, _, cx| this.try_again(cx))),
                 )
             })
+            .when(none, |this| this.child(super::flow_picker::starts(cx)))
     }
 
     /// The description field follows the flow while it does not have the keyboard.
@@ -131,14 +154,6 @@ impl FlowPanel {
             .gap_3()
             .border_b_1()
             .border_color(paint.border)
-            .child(
-                div()
-                    .id(FLOW_TITLE_ID)
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label(vm.title.clone())
-                    .child(Label::new(vm.title.clone())),
-            )
             .child(
                 div()
                     .id(FLOW_PLACE_ID)

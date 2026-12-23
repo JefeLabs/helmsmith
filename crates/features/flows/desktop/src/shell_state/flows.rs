@@ -134,6 +134,14 @@ impl FlowsState {
         }));
     }
 
+    /// Takes `list` as the list read, as a fetch answers it.
+    pub fn set_list(&mut self, list: FlowList, cx: &mut Context<Self>) {
+        self.list_reads += 1;
+        self.list = Some(list);
+        self.list_failed = false;
+        cx.notify();
+    }
+
     /// What this computer keeps for the runtime; `None` until it is loaded.
     pub fn kept(&self) -> Option<&Kept> {
         self.kept.as_ref()

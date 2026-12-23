@@ -24,7 +24,8 @@ use gpui_kit::{
 use helmsmith_center_host::{PageMessage, PageNews, TabEvent, TabKind as HostTabKind};
 use helmsmith_client::ClientError;
 use helmsmith_desktop::pages::{listen_to_page, PageListener};
-use helmsmith_desktop::registry::{FullView, FullViewPane, Registry};
+use helmsmith_desktop::registry::{FullView, FullViewPane, MarkSource, Registry, ViewMark};
+use helmsmith_desktop::shell::Shell;
 use helmsmith_desktop::shell_state::ShellServices;
 use helmsmith_desktop::view_models::tab_error_text;
 use helmsmith_desktop_model::connection::Connection;
@@ -33,6 +34,7 @@ use helmsmith_protocol::flow::FlowRecord;
 use helmsmith_protocol::flow_page::FlowLayout;
 use helmsmith_protocol::pages::FeaturePage;
 use serde_json::Value;
+use std::rc::Rc;
 
 use crate::link::{FlowCommandsOf as _, LinkError};
 use crate::shell_state::flows::{FlowsOf as _, FlowsState};
@@ -127,14 +129,34 @@ pub fn banner_action_label(action: BannerAction) -> &'static str {
     }
 }
 
-/// Registers the Flows view: one button on the left, its view made at the first opening.
+/// The Flows button's mark's words while a flow has unsaved edits.
+pub const UNSAVED_MARK: &str = "unsaved changes";
+
+/// Registers the Flows view: one button on the left, its view made at the first opening, and
+/// its mark while any flow has unsaved edits. The shell observes no feature's state, so the
+/// flows draw the shell again when theirs changes, also while the view is closed.
 pub fn register(registry: &mut Registry, services: &ShellServices) {
+    let flows = services.flows();
+    let mark: MarkSource = Rc::new(move |cx: &App| {
+        let unsaved = flows
+            .read(cx)
+            .kept()
+            .is_some_and(|kept| !kept.drafts.is_empty());
+        unsaved.then(|| ViewMark {
+            count: None,
+            token: "status-warn",
+            words: UNSAVED_MARK.into(),
+        })
+    });
+    registry.on_view_watch::<Shell>(Box::new(|services, _, cx| {
+        vec![cx.observe(&services.flows(), |_, _, cx| cx.notify())]
+    }));
     let services = services.clone();
     registry.full_view(FullView {
         id: FLOWS_VIEW,
         name: FLOWS_NAME,
         icon: IconName::Workflow,
-        mark: None,
+        mark: Some(mark),
         view: Box::new(move |window, cx| {
             let services = services.clone();
             let panel = cx.new(|cx| FlowPanel::new(services, window, cx));
@@ -196,6 +218,10 @@ pub struct FlowPanel {
     /// The connection's count of connects, and the flows' count of changes, last seen.
     connects: u64,
     changes: u64,
+    /// The bar's picker, More, and what Delete, Fetch or Import said.
+    picker: super::flow_picker::Picker,
+    /// The pull request's question or answer.
+    pull_request: Option<super::flow_files::PullRequest>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -242,6 +268,8 @@ impl FlowPanel {
             open: false,
             connects,
             changes,
+            picker: super::flow_picker::Picker::new(cx),
+            pull_request: None,
             _subscriptions: subscriptions,
         };
         panel.choose(cx);
@@ -701,6 +729,26 @@ pub fn close_flow(id: &str, services: &ShellServices, cx: &mut App) {
 }
 
 impl FlowPanel {
+    pub(crate) fn picker(&self) -> &super::flow_picker::Picker {
+        &self.picker
+    }
+
+    pub(crate) fn picker_mut(&mut self) -> &mut super::flow_picker::Picker {
+        &mut self.picker
+    }
+
+    pub(crate) fn pull_request(&self) -> Option<&super::flow_files::PullRequest> {
+        self.pull_request.as_ref()
+    }
+
+    pub(crate) fn set_pull_request(&mut self, state: Option<super::flow_files::PullRequest>) {
+        self.pull_request = state;
+    }
+
+    pub(crate) fn now_utc(&self, cx: &App) -> DateTime<Utc> {
+        self.now(cx)
+    }
+
     pub(crate) fn services(&self) -> &ShellServices {
         &self.services
     }

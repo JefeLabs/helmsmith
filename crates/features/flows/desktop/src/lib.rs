@@ -30,9 +30,13 @@ pub mod link {
 
 /// The feature's views: the Flows view.
 pub mod views {
+    pub mod flow_files;
     pub mod flow_panel;
     mod flow_panel_view;
+    pub mod flow_picker;
 }
+
+pub use views::flow_files::{with_platform, FlowFileDialogs};
 
 pub use views::flow_panel::{
     close_flow, flow_on_screen, init, open_flow, register as register_full_view, FlowPanel,
