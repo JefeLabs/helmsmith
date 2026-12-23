@@ -195,6 +195,10 @@ pub struct Routine {
         schemars(schema_with = "crate::schema_helpers::date_time")
     )]
     pub updated_at: DateTime<Utc>,
+    /// The form's preset the daemon reads in `spec.schedule`'s lines, as a
+    /// schedule check reads them; None for lines no preset says, for none,
+    /// and for a newer routine's.
+    pub preset: Option<SchedulePreset>,
 }
 
 /// `GET /v1/routines`: every routine, and the flow types this daemon accepts.
@@ -203,6 +207,14 @@ pub struct Routine {
 pub struct Routines {
     pub routines: Vec<Routine>,
     pub flow_types: Vec<FlowTypeName>,
+    /// The daemon's clock just before it read the routines.
+    /// `POST /v1/routines/runs-seen` with this `until` clears what this
+    /// answer counted, and nothing that changed after it.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub read_at: DateTime<Utc>,
 }
 
 /// Where a run of a routine is.

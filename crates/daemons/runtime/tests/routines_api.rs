@@ -576,7 +576,8 @@ async fn a_newer_row_is_listed_as_it_is() {
             "last_run": null,
             "runs_need_you": 0,
             "created_at": START,
-            "updated_at": START
+            "updated_at": START,
+            "preset": null
         })
     );
 }

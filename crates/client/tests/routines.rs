@@ -332,3 +332,49 @@ async fn keep_alive_is_not_work_in_flight() {
         .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", home.log()));
     assert_eq!(health.busy, Some(0), "{health:?}");
 }
+
+#[tokio::test]
+async fn the_list_carries_read_at_and_preset() {
+    use helmsmith_protocol::routine::{ClockTime, SchedulePreset};
+    let home = TestHome::new();
+    fs::create_dir_all(home.path()).unwrap_or_else(|e| panic!("the home was not made: {e}"));
+    let client = ensure_ready(&home, daemon_bin(), &options(home.path())).await;
+    let scratch = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let docs = scratch.path().join("shop-docs");
+    fs::create_dir_all(&docs).unwrap_or_else(|e| panic!("shop-docs was not made: {e}"));
+    let log = || home.log();
+    let repo = client
+        .add_repo(&docs, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    let mut routine = triage();
+    routine.repository = Some(repo.id);
+    routine.schedule = Some(RoutineSchedule {
+        zone: "UTC".into(),
+        times: vec!["0 9 * * 1-5".into()],
+        missed: MissedRuns::Once,
+    });
+    let made = client
+        .create_routine(&by_app(routine))
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    // Paused at once, so it is never due while the test runs.
+    client
+        .set_routine_enabled(made.id, false)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    let before = Utc::now();
+    let listed = client.routines().await.unwrap_or_else(|e| panic!("{e}"));
+    let after = Utc::now();
+    assert!(
+        before - chrono::TimeDelta::seconds(5) <= listed.read_at && listed.read_at <= after,
+        "read_at is the daemon's clock at the read: {}",
+        listed.read_at
+    );
+    assert_eq!(
+        listed.routines[0].preset,
+        Some(SchedulePreset::Weekdays {
+            at: ClockTime { hour: 9, minute: 0 }
+        })
+    );
+}

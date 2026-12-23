@@ -909,3 +909,157 @@ async fn no_label_prompt_or_zone_in_logs() {
         assert!(!text.contains(marker), "{text}");
     }
 }
+
+/// Sets run `id`'s state, reason and `updated_at` as an ending writes them.
+async fn end_run(
+    store: &Store,
+    id: RoutineRunId,
+    state: RunState,
+    reason: RunReason,
+    at: DateTime<Utc>,
+) {
+    sqlx::query(
+        "UPDATE routine_runs SET state = ?, reason_code = ?, reason = ?, updated_at = ? \
+         WHERE id = ?",
+    )
+    .bind(enum_text(&state))
+    .bind(enum_text(&reason))
+    .bind(reason.sentence())
+    .bind(ts(at))
+    .bind(id.to_string())
+    .execute(store.writer())
+    .await
+    .unwrap();
+}
+
+/// `value`'s name on the wire, as the rows keep it.
+fn enum_text<T: serde::Serialize>(value: &T) -> String {
+    match serde_json::to_value(value).unwrap() {
+        Value::String(text) => text,
+        other => panic!("not a plain name: {other}"),
+    }
+}
+
+#[tokio::test]
+async fn the_list_says_when_it_was_read() {
+    let s = setup().await;
+    let year_on = t("2028-01-10T12:00:00Z");
+    s.clock.set_wall(year_on);
+    s.service.create(api(on_demand("Triage"))).await.unwrap();
+    assert_eq!(s.service.list().await.unwrap().read_at, year_on);
+}
+
+#[tokio::test]
+async fn a_run_that_changes_after_the_read_still_counts() {
+    let s = setup().await;
+    let made = s.service.create(api(on_demand("Triage"))).await.unwrap();
+    let shown = run(
+        made.id,
+        RunState::Failed,
+        Some(RunReason::IntentNotMade),
+        START,
+    );
+    insert_run(&s.store, &shown).await;
+    let held = run(made.id, RunState::Held, None, START);
+    insert_run(&s.store, &held).await;
+    let read = s.service.list().await.unwrap();
+    assert_eq!(
+        read.routines[0].runs_need_you, 1,
+        "the failed run; a held run needs no one yet"
+    );
+    let a_minute_on = read.read_at + chrono::TimeDelta::minutes(1);
+    s.clock.set_wall(a_minute_on);
+    end_run(
+        &s.store,
+        held.id,
+        RunState::NotRun,
+        RunReason::HeldTooLong,
+        a_minute_on,
+    )
+    .await;
+    s.service.runs_seen(read.read_at).await.unwrap();
+    let again = s.service.list().await.unwrap();
+    assert_eq!(
+        again.routines[0].runs_need_you, 1,
+        "the run shown is cleared; the one that ended after the look still counts"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_ended_after_a_newer_one_is_cleared_by_read_at() {
+    let s = setup().await;
+    let made = s.service.create(api(on_demand("Triage"))).await.unwrap();
+    let r1 = run(made.id, RunState::Held, None, "2027-01-11T08:00:00Z");
+    let mut r2 = run(
+        made.id,
+        RunState::Failed,
+        Some(RunReason::IntentNotMade),
+        "2027-01-11T09:00:00Z",
+    );
+    r2.updated_at = t("2027-01-11T09:05:00Z");
+    insert_run(&s.store, &r1).await;
+    insert_run(&s.store, &r2).await;
+    end_run(
+        &s.store,
+        r1.id,
+        RunState::NotRun,
+        RunReason::HeldTooLong,
+        t("2027-01-11T20:00:00Z"),
+    )
+    .await;
+    s.clock.set_wall(t("2027-01-11T20:05:00Z"));
+    let read = s.service.list().await.unwrap();
+    assert_eq!(read.routines[0].runs_need_you, 2);
+    assert_eq!(read.read_at, t("2027-01-11T20:05:00Z"));
+    s.service.runs_seen(read.read_at).await.unwrap();
+    assert_eq!(s.service.list().await.unwrap().routines[0].runs_need_you, 0);
+}
+
+#[tokio::test]
+async fn the_preset_is_the_daemon_s_reading() {
+    use helmsmith_protocol::routine::{ClockTime, SchedulePreset};
+    let s = setup().await;
+    let scheduled = |label: &str, times: Value| {
+        routine(json!({
+            "label": label, "prompt": "Plan the day",
+            "schedule": {"zone": "UTC", "times": times},
+            "repository": s.web
+        }))
+    };
+    let weekdays = s
+        .service
+        .create(api(scheduled("Start of day", json!(["0 9 * * MON-FRI"]))))
+        .await
+        .unwrap();
+    let half_hours = s
+        .service
+        .create(api(scheduled("Nightly deps", json!(["*/30 * * * *"]))))
+        .await
+        .unwrap();
+    let unrelated = s
+        .service
+        .create(api(scheduled(
+            "Triage",
+            json!(["0 9 * * 1", "30 17 15 * *"]),
+        )))
+        .await
+        .unwrap();
+    let on_demand = s.service.create(api(on_demand("Review"))).await.unwrap();
+    let listed = s.service.list().await.unwrap();
+    let preset = |id: RoutineId| {
+        listed
+            .routines
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.preset.clone())
+    };
+    assert_eq!(
+        preset(weekdays.id),
+        Some(SchedulePreset::Weekdays {
+            at: ClockTime { hour: 9, minute: 0 }
+        })
+    );
+    assert_eq!(preset(half_hours.id), None);
+    assert_eq!(preset(unrelated.id), None);
+    assert_eq!(preset(on_demand.id), None);
+}
