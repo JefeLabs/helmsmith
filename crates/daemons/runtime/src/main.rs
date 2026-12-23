@@ -893,17 +893,26 @@ async fn run(
     let scheduler_passing = scheduler.busy_flag();
     // A monitor that is on keeps the daemon up: it never needs a client open.
     let watching = monitors;
+    // The work in flight besides agents' turns: what `/v1/health` says as
+    // `busy`, so an update restarts a daemon with none and no agent working
+    // without asking. What survives a restart or is no work (the monitors'
+    // watching, intents waiting on a limit or a held program) is not in it.
+    let in_flight: Arc<dyn Fn() -> usize + Send + Sync> = Arc::new(move || {
+        running_submissions.running_submissions()
+            + running_actions.busy_runs()
+            + usize::from(installs.installing())
+            + usize::from(scheduler_passing.load(Ordering::Acquire))
+            + active_tasks.active_count()
+    });
+    let reported = Arc::clone(&in_flight);
+    helmsmith_runtime::api::report_work_in_flight(move || reported());
     let idle = opts.idle_exit.then(|| {
         IdleMonitor::new(opts.idle_timeout, ws_clients, move || {
             watching.watching()
                 + service.running_agent_count()
-                + running_submissions.running_submissions()
                 + limits.waiting()
                 + held_programs.waiting()
-                + running_actions.busy_runs()
-                + usize::from(installs.installing())
-                + usize::from(scheduler_passing.load(Ordering::Acquire))
-                + active_tasks.active_count()
+                + in_flight()
         })
     });
     // With `--no-idle-exit` only a signal stops the daemon.

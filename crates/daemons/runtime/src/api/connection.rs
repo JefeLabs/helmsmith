@@ -37,6 +37,23 @@ pub(super) async fn identify(
 /// is `null` before that: nothing here runs git. `host` is the machine the
 /// daemon runs on, read at each request; its `user_home` goes to a client
 /// that holds the token, as every answer does, and is never logged.
+/// The daemon's work in flight besides agents' turns, as `main.rs` sums it
+/// for its idle exit; set once there.
+static WORK_IN_FLIGHT: std::sync::OnceLock<Box<dyn Fn() -> usize + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// Sets what `/v1/health` reports as `busy`, once; a second call is ignored.
+/// With none set, the task scope's tasks are counted.
+pub fn report_work_in_flight(sum: impl Fn() -> usize + Send + Sync + 'static) {
+    let _ = WORK_IN_FLIGHT.set(Box::new(sum));
+}
+
+fn work_in_flight(s: &AppState) -> usize {
+    WORK_IN_FLIGHT
+        .get()
+        .map_or_else(|| s.tasks.active_count(), |sum| sum())
+}
+
 pub(super) async fn health(State(s): State<AppState>) -> Json<Health> {
     Json(Health {
         version: helmsmith_protocol::VERSION.to_owned(),
@@ -46,6 +63,7 @@ pub(super) async fn health(State(s): State<AppState>) -> Json<Health> {
         instance_id: (*s.instance_id).to_owned(),
         latest_seq: s.bus.latest_seq(),
         running_agents: s.service.running_agent_count(),
+        busy: Some(work_in_flight(&s)),
         ws_clients: s.ws_clients.load(Ordering::SeqCst),
         git: git::installed_as_last_found(),
         host: Some(HostInfo::this_machine()),

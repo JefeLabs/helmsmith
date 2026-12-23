@@ -120,6 +120,34 @@ pub enum EnsureError {
         status: ExitStatus,
         log: PathBuf,
     },
+    /// A newer build's daemon runs on this home: it is never stopped.
+    #[error("A newer helmsmithd {running} is running this home. Update this app to connect.")]
+    NewerDaemon { running: String },
+    /// An older (or other) build's daemon runs and may be working: the
+    /// person is asked before it is restarted.
+    #[error("helmsmithd {running} is from another build of Helmsmith; restart it?")]
+    RestartAsked {
+        running: String,
+        running_agents: usize,
+        busy: Option<usize>,
+        order: crate::restart::BuildOrder,
+    },
+    /// The older daemon was asked to stop and did not: nothing more is tried.
+    #[error(
+        "Couldn't restart Helmsmith's background service: {}",
+        crate::restart::stop_cause(source)
+    )]
+    RestartStopFailed { source: Box<EnsureError> },
+    /// The older daemon stopped, and this build's could not start.
+    #[error(
+        "Helmsmith stopped its older background service but could not start this one: {source}"
+    )]
+    RestartStartFailed { source: Box<EnsureError> },
+    /// After a restart, the daemon still reports another build.
+    #[error(
+        "Helmsmith restarted helmsmithd, but {running} still runs where {expected} is expected"
+    )]
+    StillMismatched { running: String, expected: String },
 }
 
 /// For `map_err`: the [`EnsureError::Io`] of `what` failing on `path`.
@@ -207,6 +235,34 @@ pub async fn running_daemon(
         return Ok(None);
     }
     connect(&info, expected_version, &http).await
+}
+
+/// The health of the daemon that holds `home`, its identity proved, if one
+/// does: what a mismatch is decided on. It never starts or stops one.
+///
+/// # Errors
+/// [`EnsureError::Io`] when the home's lock or lockfile cannot be read.
+pub(crate) async fn running_health(
+    home: &Path,
+) -> Result<Option<helmsmith_protocol::daemon::Health>, EnsureError> {
+    let http = Client::build_http(Duration::from_secs(5));
+    if probe_instance_lock(home).await? == LockProbe::Free {
+        return Ok(None);
+    }
+    let Some(info) = lockfile_async(home).await? else {
+        return Ok(None);
+    };
+    if runs_the_old_program(info.pid).await || !daemon_process_alive(info.pid).await {
+        return Ok(None);
+    }
+    if !verify_identity(&info, &http).await {
+        return Ok(None);
+    }
+    let client = Client::with_http(&info, http);
+    match client.health_within(HEALTH_TIMEOUT).await {
+        Ok(health) if health.pid == info.pid => Ok(Some(health)),
+        _ => Ok(None),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

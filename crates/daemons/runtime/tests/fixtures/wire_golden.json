@@ -374,6 +374,7 @@
     }
   ],
   "health": {
+    "busy": 0,
     "git": true,
     "host": {
       "arch": "aarch64",
@@ -385,7 +386,7 @@
     "pid": 4242,
     "protocol": 34,
     "running_agents": 1,
-    "schema_hash": "733051c9ef339b3b",
+    "schema_hash": "936ab270b42dcd76",
     "version": "0.1.0",
     "ws_clients": 0
   },

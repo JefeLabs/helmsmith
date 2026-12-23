@@ -26002,6 +26002,15 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`GET /v1/health`.\n\nFields added after the first version are defaulted when absent, so the\nanswer of a daemon of another version still decodes and is reported as a\nversion mismatch.",
       "properties": {
+        "busy": {
+          "description": "Work in flight besides agents' turns: running submissions, action\nruns, installs, the scheduler's pass and the task scope's tasks\n(polish passes, operations' runs, routine carriers, an agent being\nmade under Send). `None` from a daemon before this field.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "git": {
           "default": null,
           "description": "Whether the daemon could run git the last time something asked for\ngit (adding or switching a repository); `None` until then, since the\ndaemon runs no git before it is asked to.",

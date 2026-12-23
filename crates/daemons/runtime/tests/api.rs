@@ -516,6 +516,22 @@ async fn health_returns_version_and_counts() {
 }
 
 #[tokio::test]
+async fn health_reports_work_in_flight() {
+    let fx = default_fx().await;
+    let (_, body) = fx.call(Method::GET, "/v1/health", None).await;
+    assert_eq!(body["busy"], 0, "{body}");
+    // A task held open in the daemon's task scope is work in flight.
+    let (release, held) = tokio::sync::oneshot::channel::<()>();
+    let task = fx.state.tasks.spawn(async move {
+        let _ = held.await;
+    });
+    let (_, body) = fx.call(Method::GET, "/v1/health", None).await;
+    assert!(body["busy"].as_u64().unwrap_or(0) >= 1, "{body}");
+    let _ = release.send(());
+    let _ = task.await;
+}
+
+#[tokio::test]
 async fn add_repo_rejects_non_git_dir() {
     let fx = default_fx().await;
     let dir = fx.tmp.path().join("plain");
