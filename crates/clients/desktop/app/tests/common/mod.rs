@@ -15,6 +15,7 @@
 //! [`documents`] opens document tabs on a stand-in panel.
 //! [`terminals`] opens terminal tabs on a stand-in panel.
 //! [`pages`] stands in for the app's web pages, so a test can speak as a page.
+//! [`full_view_lists`] is a stand-in full view that opens on cards.
 #![allow(dead_code)]
 
 pub mod action_runs;
@@ -27,6 +28,7 @@ pub mod feedback;
 pub mod feedback_submit;
 pub mod flow_view;
 pub mod flows;
+pub mod full_view_lists;
 pub mod hosts;
 pub mod impostor;
 pub mod intents;

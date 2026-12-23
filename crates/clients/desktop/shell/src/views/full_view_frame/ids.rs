@@ -8,6 +8,11 @@ fn part_id(view: &str, part: &str) -> ElementId {
     ElementId::Name(format!("full-view-{view}-{part}").into())
 }
 
+/// `full-view-{view}-frame`: the whole frame.
+pub fn frame_id(view: &str) -> ElementId {
+    part_id(view, "frame")
+}
+
 /// `full-view-{view}-cards`: the grid of cards.
 pub fn cards_id(view: &str) -> ElementId {
     part_id(view, "cards")
@@ -49,6 +54,11 @@ pub fn header_id(view: &str) -> ElementId {
     part_id(view, "header")
 }
 
+/// `full-view-{view}-heading`: the cards' heading.
+pub fn heading_id(view: &str) -> ElementId {
+    part_id(view, "heading")
+}
+
 /// `full-view-{view}-crumb`: the breadcrumb's first part on a wide page,
 /// back to the cards.
 pub fn crumb_id(view: &str) -> ElementId {
@@ -68,6 +78,12 @@ pub fn switcher_id(view: &str) -> ElementId {
 /// `full-view-{view}-switcher-list`: the switcher's open list.
 pub fn switcher_list_id(view: &str) -> ElementId {
     part_id(view, "switcher-list")
+}
+
+/// `full-view-{view}-switcher-backdrop`: the press-catcher behind the
+/// switcher's open list.
+pub fn switcher_backdrop_id(view: &str) -> ElementId {
+    part_id(view, "switcher-backdrop")
 }
 
 /// `full-view-{view}-switcher-search`: the switcher's search field.

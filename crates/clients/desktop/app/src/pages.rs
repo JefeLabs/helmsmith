@@ -28,7 +28,9 @@ mod web {
     use gpui_kit::{App, Hsla, Window};
     use helmsmith_center_host::TabKind;
     use helmsmith_desktop::pages::{CenterPages, PageListener, PageView, PAGES_UNAVAILABLE};
-    use helmsmith_desktop::shell::{CloseActiveTab, NextTab, PreviousTab, Quit, ToggleAgentsPane};
+    use helmsmith_desktop::shell::{
+        CloseActiveTab, NextItem, NextTab, PreviousItem, PreviousTab, Quit, ToggleAgentsPane,
+    };
     use helmsmith_web_host::host::{CenterContent, WebHost};
 
     /// The app's pages: each document tab's page, and each page a feature opens, from the web
@@ -55,9 +57,14 @@ mod web {
                         view.reserve_action::<NextTab>();
                         view.reserve_action::<PreviousTab>();
                         view.reserve_action::<ToggleAgentsPane>();
-                        // A flow's page: ⌘S saves it.
+                        // A feature's page (a flow's): ⌘S saves it, and ⌘] and ⌘[
+                        // step to the next and previous item of its full view. Such a
+                        // page holds no text editor of its own; one that did would
+                        // lose its indent keys here.
                         if matches!(kind, TabKind::Feature { .. }) {
                             view.reserve_action::<helmsmith_flows_desktop::SaveFlow>();
+                            view.reserve_action::<NextItem>();
+                            view.reserve_action::<PreviousItem>();
                         }
                     }
                     page.set_background(background, cx);
