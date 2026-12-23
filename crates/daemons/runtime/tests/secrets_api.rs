@@ -181,10 +181,12 @@ fn without_pasted(text: &str) -> String {
         .replace(PASTED_REFERENCE, "")
 }
 
-/// Writes an executable shell script at `path`.
+/// Writes an executable shell script at `path`, run once as a warm-up
+/// ([`helmsmith_test_support::shell_script`]): macOS looks at a program the
+/// first time it runs, seconds under load, and a check or a secret's command
+/// gets 10 s in all.
 fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    helmsmith_test_support::shell_script(path, body);
 }
 
 /// The lines of a file, none when it is missing.
