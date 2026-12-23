@@ -461,6 +461,7 @@ impl AgentService {
                 // agent's own row marks the unit.
                 from_sandbox: false,
                 start_commit: None,
+                settings_hash: None,
             })
             .collect();
         let removed: Vec<WorkingCopyId> = plan

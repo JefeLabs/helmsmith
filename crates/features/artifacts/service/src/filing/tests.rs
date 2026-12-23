@@ -482,6 +482,7 @@ async fn a_copy_named_like_the_artifacts_folder_is_never_read() {
         ord: 0,
         from_sandbox: false,
         start_commit: None,
+        settings_hash: None,
     };
     // A copy's row names its intent's row; this feature reads no intent, so
     // the row is the least the table takes.

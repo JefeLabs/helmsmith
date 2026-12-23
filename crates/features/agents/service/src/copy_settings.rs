@@ -31,10 +31,11 @@ const LOCAL_NAME: &str = "settings.local.json";
 /// [`PROJECT_SETTINGS`]'s name in [`CLAUDE_FOLDER`].
 const PROJECT_NAME: &str = "settings.json";
 
-/// What copying the local settings into a new copy did. `Left` carries a fixed class.
+/// What copying the local settings into a new copy did. `Copied` carries the SHA-256 of
+/// what was written ([`settings_hash`]); `Left` carries a fixed class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalCopy {
-    Copied,
+    Copied([u8; 32]),
     NotThere,
     Left(&'static str),
 }
@@ -67,10 +68,41 @@ pub async fn copy_local_settings(repository: &Path, copy: &Path) -> LocalCopy {
         return LocalCopy::Left(class);
     }
     let to = copy.to_owned();
+    let hash = sha256(&text);
     match off_thread(move || write_new(&to, folder_there, &text), "write_failed").await {
-        Ok(()) => LocalCopy::Copied,
+        Ok(()) => LocalCopy::Copied(hash),
         Err(class) => LocalCopy::Left(class),
     }
+}
+
+/// The SHA-256 of `bytes`.
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).into()
+}
+
+/// A settings file's hash as a working copy's row records it: lowercase hex.
+pub fn settings_hash(hash: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    hash.iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+/// Whether the local settings file in `copy` is still the one the daemon copied there, whose
+/// recorded hash is `recorded` ([`settings_hash`]): a regular file reached through no link
+/// (nor a linked `.claude`), of at most [`SETTINGS_FILE_MAX`] bytes, with that hash. A file
+/// that is gone, replaced by anything else, or unreadable is not.
+pub async fn settings_copy_is_intact(copy: &Path, recorded: &str) -> bool {
+    let copy = copy.to_owned();
+    let read = off_thread(
+        move || read_settings(&copy, LOCAL_NAME),
+        "source_unreadable",
+    )
+    .await;
+    matches!(read, Ok(Some(text)) if settings_hash(&sha256(&text)) == recorded)
 }
 
 /// `work` run on a thread that may block; `lost` when that thread did not finish.

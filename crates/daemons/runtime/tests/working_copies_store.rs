@@ -121,6 +121,7 @@ fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
         ord,
         from_sandbox: false,
         start_commit: None,
+        settings_hash: None,
     }
 }
 
@@ -154,6 +155,7 @@ fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
         removed_at: None,
         kept: None,
         start_commit: None,
+        settings_hash: None,
     }
 }
 

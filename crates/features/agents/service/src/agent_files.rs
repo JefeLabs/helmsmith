@@ -176,6 +176,9 @@ pub(crate) struct CopyToRead {
     /// The commit the copy's branch was cut from, as the daemon recorded it when it made the
     /// copy; `None` when it did not cut it.
     pub start_commit: Option<String>,
+    /// The hash of the local settings the daemon copied into the copy; `None` when it copied
+    /// none ([`crate::copy_settings::settings_hash`]).
+    pub settings_hash: Option<String>,
     pub git: bool,
     /// How the daemon's git treats the copy ([`ContentGit`]).
     pub content: ContentGit,
@@ -286,6 +289,7 @@ fn copies_to_read(
                 repo_id: row.repo_id,
                 base: Some(row.base),
                 start_commit: row.start_commit,
+                settings_hash: row.settings_hash,
                 git: true,
                 content,
             })
@@ -1199,6 +1203,7 @@ mod tests {
             removed_at: None,
             kept: None,
             start_commit: None,
+            settings_hash: None,
         }
     }
 
@@ -1433,6 +1438,7 @@ mod tests {
             git: true,
             content: ContentGit::Trusted,
             start_commit: None,
+            settings_hash: None,
         };
 
         let read = git::with_git_program(
@@ -1451,10 +1457,12 @@ mod tests {
 }
 
 /// What `copy` did since the commit recorded when it was cut ([`git::review_changes`]),
-/// within `time`, its folder opened from the agent's by name and never through a link; the
-/// daemon's own settings copy is not the reviewer's. `None` when it cannot be checked: no
-/// commit recorded, no source control, a folder not there, git failing or past its time
-/// (logged by class).
+/// within `time`, its folder opened from the agent's by name and never through a link. The
+/// daemon's own settings copy is not the reviewer's: it is left out only when the daemon
+/// recorded copying it and it is still that file
+/// ([`crate::copy_settings::settings_copy_is_intact`]); one that is not is a change. `None`
+/// when it cannot be checked: no commit recorded, no source control, a folder not there, git
+/// failing or past its time (logged by class).
 async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewChange> {
     let start = copy.start_commit.as_deref()?;
     if !copy.git {
@@ -1462,12 +1470,16 @@ async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewCha
     }
     let (from, segments) = copy.opened_as();
     let folder = open_folder(from, &segments).await.ok()?;
-    let checked = git::review_changes(
-        &folder.path,
-        start,
-        &[crate::copy_settings::LOCAL_SETTINGS],
-        &copy.content,
-    );
+    let daemon_files: &[&str] = match copy.settings_hash.as_deref() {
+        None => &[],
+        Some(recorded) => {
+            if !crate::copy_settings::settings_copy_is_intact(&folder.path, recorded).await {
+                return Some(git::ReviewChange::Changed);
+            }
+            &[crate::copy_settings::LOCAL_SETTINGS]
+        }
+    };
+    let checked = git::review_changes(&folder.path, start, daemon_files, &copy.content);
     match tokio::time::timeout(time, checked).await {
         Ok(Ok(change)) => Some(change),
         Ok(Err(e)) => {

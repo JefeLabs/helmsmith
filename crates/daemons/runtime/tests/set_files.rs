@@ -212,6 +212,7 @@ async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo,
         ord,
         from_sandbox: false,
         start_commit: None,
+        settings_hash: None,
     };
     (repo, row)
 }
@@ -656,10 +657,10 @@ async fn a_copied_local_settings_file_is_no_change() {
         "settings.local.json",
         r#"{"permissions":{"deny":[]}}"#,
     );
-    assert_eq!(
+    assert!(matches!(
         copy_local_settings(&web_repo, &fx.web_copy).await,
-        LocalCopy::Copied
-    );
+        LocalCopy::Copied(_)
+    ));
     let (world, agent) = (&fx.world, &fx.agent);
     let (status, body) = world.get(&changes(agent.id)).await;
     assert_eq!(status, 200);

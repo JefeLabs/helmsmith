@@ -15,7 +15,7 @@ use super::agents::{agent_branch, boxed_branch};
 use super::containers::Making;
 use super::set_brief::{session_append, SetBrief};
 use super::*;
-use crate::copy_settings::{copy_local_settings, LocalCopy};
+use crate::copy_settings::{copy_local_settings, settings_hash, LocalCopy};
 use crate::references::ReferenceCopies;
 use crate::rows::agents::AgentRows;
 use crate::rows::working_copies::{CopyRow, NewCopy, WorkingCopyRows};
@@ -235,6 +235,9 @@ pub(super) struct Made {
     /// It was checked out with [`git::Checkout::FromSandbox`], or adopted where this start
     /// would have checked it out so ([`AgentService::adopt_copy`]): its row is marked so.
     from_sandbox: bool,
+    /// The hash of the local settings this creation copied into it
+    /// ([`crate::copy_settings::settings_hash`]); `None` when none was copied.
+    settings_hash: Option<String>,
 }
 
 impl AgentService {
@@ -777,13 +780,22 @@ impl AgentService {
             made_at: made_at.flatten(),
             made_here: true,
             from_sandbox: checkout == git::Checkout::FromSandbox,
+            settings_hash: None,
         });
         if let Some(e) = unread {
             return Err(copy_refused(member, held, e));
         }
         if let Some(own) = own {
-            if let LocalCopy::Left(class) = copy_local_settings(repo, &own).await {
-                tracing::warn!(agent_id = %held.agent_id(), class, "the local settings were not copied into the agent's own working copy");
+            match copy_local_settings(repo, &own).await {
+                LocalCopy::Copied(hash) => {
+                    if let Some(copy) = made.last_mut() {
+                        copy.settings_hash = Some(settings_hash(&hash));
+                    }
+                }
+                LocalCopy::NotThere => {}
+                LocalCopy::Left(class) => {
+                    tracing::warn!(agent_id = %held.agent_id(), class, "the local settings were not copied into the agent's own working copy");
+                }
             }
         }
         Ok(())
@@ -845,6 +857,7 @@ impl AgentService {
             made_at: None,
             made_here: false,
             from_sandbox: [member.checkout, how.on_branch].contains(&git::Checkout::FromSandbox),
+            settings_hash: None,
         });
         Ok(())
     }
@@ -2021,6 +2034,7 @@ pub(super) fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCop
         ord: member.ord,
         from_sandbox: copy.from_sandbox,
         start_commit: copy.made_at.clone(),
+        settings_hash: copy.settings_hash.clone(),
     })
 }
 

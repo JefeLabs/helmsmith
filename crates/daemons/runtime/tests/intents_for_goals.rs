@@ -1576,15 +1576,94 @@ mod review_mark {
         );
     }
 
+    /// A reviewer's started agent on shop-web whose repository has local settings git
+    /// ignores, so the daemon copies them into its copy; its first turn over.
+    async fn reviewer_with_settings(
+        fx: &SetFx,
+    ) -> (
+        helmsmith_protocol::agent::Repo,
+        helmsmith_protocol::agent::Agent,
+    ) {
+        let web = fx.repo("shop-web").await;
+        std::fs::write(
+            web.path.join(".git/info/exclude"),
+            ".claude/settings.local.json\n",
+        )
+        .must();
+        write_file(
+            &web.path.join(".claude/settings.local.json"),
+            b"{\"a\":1}\n",
+        );
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let agent = fx.start(id).await;
+        turn_over(fx, agent.id).await;
+        let copied = agent
+            .worktree_path
+            .join("shop-web/.claude/settings.local.json");
+        assert_eq!(
+            std::fs::read(&copied).must(),
+            b"{\"a\":1}\n",
+            "copied at the start"
+        );
+        (web, agent)
+    }
+
     #[tokio::test]
     async fn the_daemon_s_own_settings_copy_is_not_a_change() {
+        let fx = SetFx::new().await;
+        let (_, agent) = reviewer_with_settings(&fx).await;
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unchanged
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tampered_settings_file_is_a_change() {
+        let fx = SetFx::new().await;
+        let (_, agent) = reviewer_with_settings(&fx).await;
+        let copied = agent
+            .worktree_path
+            .join("shop-web/.claude/settings.local.json");
+        write_file(&copied, b"{\"a\":2}\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_settings_file_turned_into_a_link_is_a_change() {
+        let fx = SetFx::new().await;
+        let (_, agent) = reviewer_with_settings(&fx).await;
+        let copy = agent.worktree_path.join("shop-web");
+        // The same bytes, reached through a link to a file outside the copy: never read
+        // through it.
+        let outside = agent.worktree_path.join("outside.json");
+        std::fs::write(&outside, b"{\"a\":1}\n").must();
+        std::fs::remove_file(copy.join(".claude/settings.local.json")).must();
+        std::os::unix::fs::symlink(&outside, copy.join(".claude/settings.local.json")).must();
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_settings_file_the_daemon_did_not_copy_is_a_change() {
         let fx = SetFx::new().await;
         let (_, agent) = reviewer(&fx).await;
         let copy = agent.worktree_path.join("shop-web");
         write_file(&copy.join(".claude/settings.local.json"), b"{}");
         assert_eq!(
             fx.agents.copies_changed(agent.id).await.must(),
-            CopiesChanged::Unchanged
+            CopiesChanged::Changed
         );
     }
 
