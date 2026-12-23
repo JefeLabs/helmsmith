@@ -3,6 +3,7 @@
 
 pub mod claude;
 pub mod claude_cards;
+pub mod claude_log;
 pub mod claude_parser;
 mod plugin_data;
 #[cfg(feature = "test-util")]
