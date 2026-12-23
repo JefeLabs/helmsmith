@@ -74,6 +74,13 @@ pub const CONTAINER_SYSTEM_APPEND: &str = "Work only in this folder, /work, a cl
 /// container.
 pub const DEPENDENCIES_IN_CONTAINER: &str = "This folder is a clone of the repository's default branch as it was when you started. The work of these dependencies is here only if it was merged before then.";
 
+/// What a routine's agent is told in place of acceptance criteria.
+pub const ROUTINE_ASK: &str = "Carry out the request in the intent you are given";
+
+/// A routine's run never asks for a pull request: its work waits for the person.
+pub const ROUTINE_NO_DELIVERY: &str =
+    "Do not push and do not open a pull request: the person delivers this run's work.";
+
 /// How much of a dependency's current behavior is quoted, on one line.
 const DEP_BEHAVIOR_CHARS: usize = 300;
 
@@ -667,6 +674,11 @@ pub fn compose_with(
         parts.push(format!("## {SOURCE_TITLE}\n\n{OPERATION_SOURCE_NOTE}"));
     }
 
+    // A routine's run: its composed message is the request, in the seed.
+    if intent.routine_origin().is_some() {
+        parts.push(format!("## Request\n\n{}", intent.seed.text.trim()));
+    }
+
     let behavior = c.current_behavior.trim();
     if !behavior.is_empty() {
         parts.push(format!("## Current behavior\n\n{behavior}"));
@@ -810,9 +822,32 @@ fn depends_section(
     })
 }
 
+/// The criteria's sentence of every append, which a routine's agent is told
+/// as [`ROUTINE_ASK`] instead.
+const CRITERIA_ASK: &str = "Satisfy every acceptance criterion in the intent you are given";
+
 /// The system-prompt append of an intent's agent in `place`, before the
-/// sentence of the repositories it was left without.
+/// sentence of the repositories it was left without. A routine's run has no
+/// criteria and delivers nothing itself: its agent is asked to carry out its
+/// request, and in a worktree or a set to commit and never push.
 fn system_append_of(intent: &Intent, place: &Place) -> String {
+    if intent.routine_origin().is_none() {
+        return person_append_of(intent, place);
+    }
+    match place {
+        Place::Worktree => format!(
+            "Work only in this worktree. {ROUTINE_ASK}. If you change files, commit your work on your branch. {ROUTINE_NO_DELIVERY}"
+        ),
+        Place::Set(set) => format!(
+            "{} {ROUTINE_ASK}. In each repository you change, commit your work on its branch. {ROUTINE_NO_DELIVERY}",
+            set_opening(set)
+        ),
+        _ => person_append_of(intent, place).replace(CRITERIA_ASK, ROUTINE_ASK),
+    }
+}
+
+/// [`system_append_of`] for an intent no routine made.
+fn person_append_of(intent: &Intent, place: &Place) -> String {
     match place {
     Place::Folder => PLAIN_SYSTEM_APPEND.to_owned(),
     Place::Container => CONTAINER_SYSTEM_APPEND.to_owned(),
@@ -838,4 +873,177 @@ fn system_append_of(intent: &Intent, place: &Place) -> String {
     Place::SandboxSet { repository, set } => sandbox_set_append(intent, repository, set),
     Place::FlowRun => String::new(),
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use helmsmith_protocol::ids::{IntentId, RepoId, RoutineId, RoutineRunId};
+    use helmsmith_protocol::intent::{
+        Content, CopyLine, IntentOrigin, IntentState, Phase, RoutineRunOrigin, Seed, SeedSource,
+    };
+
+    use super::*;
+
+    const CRITERIA: &str = "Satisfy every acceptance criterion in the intent you are given";
+
+    fn intent(routine: bool, seed: &str) -> Intent {
+        let at = Utc::now();
+        Intent {
+            id: IntentId::new(),
+            repo_id: RepoId::new(),
+            more_repo_ids: vec![],
+            slug: "routine-20270111-6f1c2a".into(),
+            state: IntentState::Complete,
+            phase: Phase::Review,
+            seed: Seed {
+                source: SeedSource::Text,
+                text: seed.into(),
+                kind: Some(IntentKind::Task),
+            },
+            content: Content {
+                title: "Start of day · Jan 11".into(),
+                kind: IntentKind::Task,
+                current_behavior: String::new(),
+                questions: vec![],
+                preconditions: vec![],
+                criteria: vec![],
+                stories: vec![],
+                depends_on: vec![],
+            },
+            agent_id: None,
+            created_at: at,
+            updated_at: at,
+            queued_at: None,
+            sent_at: None,
+            resolved_at: None,
+            last_start_error: None,
+            base_branch: None,
+            origin: routine.then(|| {
+                IntentOrigin::Routine(RoutineRunOrigin {
+                    run_id: RoutineRunId::new(),
+                    routine_id: RoutineId::new(),
+                    label: "Start of day".into(),
+                    automatic: true,
+                    records: vec![],
+                    record_count: 0,
+                    model: None,
+                    effort: None,
+                })
+            }),
+            program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
+        }
+    }
+
+    fn set() -> SetBrief {
+        SetBrief {
+            copies: vec![
+                CopyLine {
+                    name: "shop-web".into(),
+                    branch: "intent/routine-20270111-6f1c2a".into(),
+                    base: "main".into(),
+                },
+                CopyLine {
+                    name: "shop-api".into(),
+                    branch: "intent/routine-20270111-6f1c2a".into(),
+                    base: "main".into(),
+                },
+            ],
+            meta: None,
+            left_out: 0,
+            unshared: vec![],
+        }
+    }
+
+    /// Every place a routine's agent may work in (a flow's run is never a routine's).
+    fn places() -> Vec<Place> {
+        vec![
+            Place::Folder,
+            Place::Worktree,
+            Place::Container,
+            Place::SandboxedFolder,
+            Place::SandboxedWorktree,
+            Place::SandboxCopy {
+                repository: "/home/agent/shop-web".into(),
+            },
+            Place::Set(set()),
+            Place::SandboxSet {
+                repository: "/home/agent/shop-web".into(),
+                set: set(),
+            },
+            Place::BoxSet(set()),
+        ]
+    }
+
+    #[test]
+    fn a_routine_s_brief_holds_its_request() {
+        let brief = compose(&intent(true, "  Plan my day\n"), &[], Place::Worktree, &[]);
+        assert!(
+            brief.first_message.contains("## Request\n\nPlan my day"),
+            "{}",
+            brief.first_message
+        );
+        assert!(!brief.first_message.contains("Current behavior"));
+        assert!(!brief.first_message.contains("Acceptance criteria"));
+        let person = compose(&intent(false, "Plan my day"), &[], Place::Worktree, &[]);
+        assert!(!person.first_message.contains("## Request"));
+    }
+
+    #[test]
+    fn a_routine_s_append_never_asks_for_a_pull_request() {
+        let routine = intent(true, "Plan my day");
+        for place in places() {
+            let append = compose(&routine, &[], place.clone(), &[]).system_append;
+            assert!(append.contains(ROUTINE_ASK), "{place:?}: {append}");
+            for never in [
+                "acceptance criterion",
+                "open the pull request",
+                "open its pull request",
+            ] {
+                assert!(
+                    !append.contains(never),
+                    "{place:?} says {never:?}: {append}"
+                );
+            }
+        }
+        let worktree = compose(&routine, &[], Place::Worktree, &[]).system_append;
+        assert_eq!(
+            worktree,
+            format!("Work only in this worktree. {ROUTINE_ASK}. If you change files, commit your work on your branch. {ROUTINE_NO_DELIVERY}")
+        );
+        let in_set = compose(&routine, &[], Place::Set(set()), &[]).system_append;
+        assert_eq!(
+            in_set,
+            format!("{} {ROUTINE_ASK}. In each repository you change, commit your work on its branch. {ROUTINE_NO_DELIVERY}", set_opening(&set()))
+        );
+    }
+
+    #[test]
+    fn a_person_s_brief_is_unchanged() {
+        let person = intent(false, "Make checkout faster");
+        let append = |place: Place| compose(&person, &[], place, &[]).system_append;
+        assert_eq!(append(Place::Folder), PLAIN_SYSTEM_APPEND);
+        assert_eq!(append(Place::Worktree), SYSTEM_APPEND);
+        assert_eq!(append(Place::Container), CONTAINER_SYSTEM_APPEND);
+        assert_eq!(
+            append(Place::SandboxedFolder),
+            format!("{PLAIN_SYSTEM_APPEND} {SANDBOX_REFUSALS}")
+        );
+        assert_eq!(
+            append(Place::SandboxedWorktree),
+            format!("Work only in this worktree. {CRITERIA}. {SANDBOX_SENTENCE}")
+        );
+        assert_eq!(append(Place::Set(set())), set_append(&set()));
+        for place in places() {
+            let text = append(place.clone());
+            assert!(text.contains(CRITERIA), "{place:?}: {text}");
+            assert!(!text.contains(ROUTINE_ASK), "{place:?}: {text}");
+        }
+    }
 }

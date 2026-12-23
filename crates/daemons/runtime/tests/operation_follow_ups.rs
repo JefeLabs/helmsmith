@@ -42,6 +42,12 @@ use operations_support::{
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use tokio_util::sync::CancellationToken;
 
+/// What a call refused by the slot of 3 says while it waits.
+const WAITS_AT_ONCE: &str = "waits for a free slot: 3 automatic runs are already starting or \
+                             working on this daemon, the most it runs at once";
+/// What a waiting call says when its alert ended first.
+const ALERT_ENDED: &str = "not run: the alert recovered or was muted before a slot was free";
+
 fn gib(free: u64, total: u64) -> MemoryReading {
     MemoryReading {
         available_bytes: free * GIB,
@@ -290,8 +296,8 @@ async fn three_automatic_chat_runs_starting_hold_a_fourth() {
     fx.monitors().evaluate_one(&monitor).await.unwrap();
     let calls = wait_until_settled(&fx, &monitor, 1).await;
     assert_eq!(
-        calls[0].reason.as_deref(),
-        Some("not run: 3 automatic runs are already starting or working on this daemon, the most it runs at once")
+        (calls[0].state, calls[0].reason.as_deref()),
+        (CallState::Waiting, Some(WAITS_AT_ONCE))
     );
 }
 
@@ -320,9 +326,13 @@ async fn the_limit_on_agents_working_at_once_holds_an_automatic_run() {
     fx.monitors().evaluate_one(&monitor).await.unwrap();
     let calls = wait_until_settled(&fx, &monitor, 1).await;
     assert_eq!(
-        calls[0].reason.as_deref(),
-        Some(
-            "not run: this daemon already has 2 agents working, its limit on agents working at once"
+        (calls[0].state, calls[0].reason.as_deref()),
+        (
+            CallState::Waiting,
+            Some(
+                "waits for a free slot: this daemon already has 2 agents working, its limit on \
+                 agents working at once"
+            )
         )
     );
 }
@@ -1109,12 +1119,14 @@ async fn at_most_three_automatic_chat_runs_at_once_with_no_queue_limit() {
             .count(),
         3
     );
-    let refused: Vec<_> = calls
+    let waiting: Vec<_> = calls
         .iter()
-        .filter(|c| c.state == CallState::NotRun)
+        .filter(|c| c.state == CallState::Waiting)
         .collect();
-    assert_eq!(refused.len(), 2);
-    assert!(refused.iter().all(|c| c.reason.as_deref() == Some("not run: 3 automatic runs are already starting or working on this daemon, the most it runs at once")));
+    assert_eq!(waiting.len(), 2);
+    assert!(waiting
+        .iter()
+        .all(|c| c.reason.as_deref() == Some(WAITS_AT_ONCE)));
     drop(held);
     assert_eq!(
         wait_until_calls(&fx, &monitor, 3, CallState::Started)
@@ -1152,8 +1164,8 @@ async fn three_started_automatic_chat_runs_hold_a_fourth() {
     let calls = wait_until_settled(&fx, &monitor, 4).await;
     assert_eq!(calls[0].records[0].id, "T2");
     assert_eq!(
-        calls[0].reason.as_deref(),
-        Some("not run: 3 automatic runs are already starting or working on this daemon, the most it runs at once")
+        (calls[0].state, calls[0].reason.as_deref()),
+        (CallState::Waiting, Some(WAITS_AT_ONCE))
     );
 }
 
@@ -1191,14 +1203,16 @@ async fn the_limit_on_agents_working_at_once_holds_automatic_runs() {
     assert_eq!(
         calls
             .iter()
-            .filter(|c| c.reason.as_deref()
-                == Some(
-                    "not run: this daemon already has 2 agents working, its limit on agents working at once"
-                ))
+            .filter(|c| c.state == CallState::Waiting
+                && c.reason.as_deref()
+                    == Some(
+                        "waits for a free slot: this daemon already has 2 agents working, its \
+                         limit on agents working at once"
+                    ))
             .count(),
         3
     );
-    // Nothing queued, nothing retried.
+    // Nothing queued, nothing retried before the monitors' next minute.
     assert_eq!(fx.queue_len().await, 0);
 }
 
@@ -1720,4 +1734,407 @@ async fn follow_ups_on_a_file(
         .await
         .unwrap_or_else(|e| panic!("the second pool did not open: {e}"));
     (dir, ops_fixture_with_follow_ups_on(store, n).await, raw)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alert_waits_for_the_automatic_starts_lock() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    let starts = fx.gate().starts().mutex();
+    let held = starts.lock().await;
+    let monitors = fx.monitors();
+    let evaluated = monitor.clone();
+    let pass = tokio::spawn(async move { monitors.evaluate_one(&evaluated).await });
+    // The store answers from its own thread: yields alone would not give the pass time to
+    // write, so it is given half a second as well.
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        fx.calls_of(&monitor).await.is_empty(),
+        "a call was written with the lock held"
+    );
+    drop(held);
+    tokio::time::timeout(WAIT, pass)
+        .await
+        .unwrap_or_else(|_| panic!("the pass ended once the lock was free"))
+        .unwrap_or_else(|e| panic!("the pass ran: {e}"))
+        .unwrap_or_else(|e| panic!("the pass evaluated: {e}"));
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls.len(), 1);
+}
+
+/// `n` automatic chat calls of the made-up monitor "busy", `starting`: each holds a slot.
+async fn busy(fx: &operations_support::OpsFx, n: usize) {
+    for _ in 0..n {
+        fx.insert_automatic_call_of("busy", CallState::Starting, 0)
+            .await;
+    }
+}
+
+/// One of the "busy" calls ends `failed`: its slot is free.
+async fn free_one(fx: &operations_support::OpsFx) {
+    let mut call = fx
+        .calls_of("busy")
+        .await
+        .into_iter()
+        .find(|c| c.state == CallState::Starting)
+        .unwrap_or_else(|| panic!("a busy call"));
+    call.state = CallState::Failed;
+    call.reason = Some("a made-up end".into());
+    fx.state
+        .store
+        .update_call(&call)
+        .await
+        .unwrap_or_else(|e| panic!("the call was not written: {e}"));
+}
+
+/// An `each` monitor over the open tickets, running a row operation with no cap.
+async fn triage_on_each(fx: &operations_support::OpsFx) -> String {
+    triage_on_each_capped(fx, CapSetting::NoLimit).await
+}
+
+/// An `each` monitor over the open tickets, running a row operation with
+/// the run cap `run_cap`.
+async fn triage_on_each_capped(fx: &operations_support::OpsFx, run_cap: CapSetting) -> String {
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("the operation was not made: {e:?}"));
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the follow-up was not set: {e:?}"));
+    monitor
+}
+
+/// T1's alert opened with the slot full: its call waits.
+async fn waiting_on_t1(fx: &operations_support::OpsFx) -> (String, OperationCallId) {
+    busy(fx, 3).await;
+    let monitor = triage_on_each(fx).await;
+    fx.monitors()
+        .evaluate_one(&monitor)
+        .await
+        .unwrap_or_else(|e| panic!("the monitor was not evaluated: {e:?}"));
+    let calls = wait_until_settled(fx, &monitor, 1).await;
+    assert_eq!(
+        (calls[0].state, calls[0].reason.as_deref()),
+        (CallState::Waiting, Some(WAITS_AT_ONCE))
+    );
+    (monitor, calls[0].id)
+}
+
+#[tokio::test]
+async fn a_call_refused_by_the_slot_waits() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, _) = waiting_on_t1(&fx).await;
+    let day_ago = fx.monitors_now() - TimeDelta::hours(24);
+    let store = &fx.state.store;
+    assert_eq!(
+        store
+            .automatic_runs_since(Some(&monitor), day_ago)
+            .await
+            .unwrap(),
+        0,
+        "not in the run cap"
+    );
+    assert_eq!(
+        store.automatic_runs_since(None, day_ago).await.unwrap(),
+        3,
+        "not in the day's 50"
+    );
+    assert_eq!(
+        store
+            .automatic_in_flight(day_ago)
+            .await
+            .unwrap()
+            .starting_chat,
+        3,
+        "not in the slot"
+    );
+    assert!(fx.gate().alert_waiting().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_waiting_call_starts_at_the_next_minute_with_a_free_slot() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    // Still full: the minute leaves it waiting.
+    fx.monitors().minute().await.unwrap();
+    assert_eq!(fx.calls_of(&monitor).await[0].state, CallState::Waiting);
+    free_one(&fx).await;
+    fx.monitors().minute().await.unwrap();
+    let started = wait_until_calls(&fx, &monitor, 1, CallState::Started).await;
+    assert_eq!(started[0].id, waiting, "the same row");
+    assert!(started[0].agent_id.is_some(), "its agent was made");
+    assert_eq!(fx.calls_of(&monitor).await.len(), 1);
+    assert!(!fx.gate().alert_waiting().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_waiting_call_ends_when_its_alert_recovers_or_is_muted() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    fx.close_tickets(&["T1"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!(
+        (call[0].id, call[0].state, call[0].reason.as_deref()),
+        (waiting, CallState::NotRun, Some(ALERT_ENDED))
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    fx.monitors().mute(&monitor, None).await.unwrap();
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!(
+        (call[0].id, call[0].state, call[0].reason.as_deref()),
+        (waiting, CallState::NotRun, Some(ALERT_ENDED))
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_call_ends_after_its_window() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    fx.clock
+        .advance(TimeDelta::hours(24) + TimeDelta::minutes(1));
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!(
+        (call[0].id, call[0].state, call[0].reason.as_deref()),
+        (
+            waiting,
+            CallState::NotRun,
+            Some("not run: no slot was free within 24 hours of the alert")
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_retry_runs_every_check_again() {
+    let fx = ops_fixture_with_follow_ups_and_programs(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    fx.programs()
+        .set_hold(
+            AgentProgram::ClaudeCode,
+            HoldReason::Failing,
+            Some(Utc::now() + TimeDelta::hours(1)),
+            None,
+        )
+        .await
+        .unwrap();
+    free_one(&fx).await;
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!((call[0].id, call[0].state), (waiting, CallState::NotRun));
+    let reason = call[0].reason.clone().unwrap_or_default();
+    assert!(
+        reason.starts_with("not run: Claude Code's last two runs failed"),
+        "the hold's own sentence: {reason}"
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn one_record_never_gets_two_calls() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    // T1's alert recovers and opens again before any minute ran.
+    fx.close_tickets(&["T1"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    fx.open_tickets(&["T1"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    assert_eq!(calls[1].id, waiting);
+    assert_eq!(
+        (calls[0].state, calls[0].reason.as_deref()),
+        (
+            CallState::NotRun,
+            Some(
+                "not run: this record already had an automatic run of this operation in the \
+                 last 24 hours"
+            )
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_call_that_waited_counts_from_when_it_started() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    let operation = fx.calls_of(&monitor).await[0].operation_id.clone();
+    // It waits 23 hours, then starts.
+    fx.clock.advance(TimeDelta::hours(23));
+    free_one(&fx).await;
+    fx.monitors().minute().await.unwrap();
+    let started = wait_until_calls(&fx, &monitor, 1, CallState::Started).await;
+    assert_eq!(started[0].id, waiting);
+    // Two hours later it was written 25 hours ago, and started 2 hours ago: it counts.
+    fx.clock.advance(TimeDelta::hours(2));
+    let day_ago = fx.monitors_now() - TimeDelta::hours(24);
+    let store = &fx.state.store;
+    assert_eq!(
+        store
+            .automatic_runs_since(Some(&monitor), day_ago)
+            .await
+            .unwrap(),
+        1,
+        "in the monitor's run cap"
+    );
+    assert_eq!(
+        store.automatic_runs_since(None, day_ago).await.unwrap(),
+        1,
+        "in the day's 50"
+    );
+    let t1 = helmsmith_protocol::plugin::RecordRef {
+        plugin_id: "tickets".into(),
+        resource: "ticket".into(),
+        id: "T1".into(),
+    };
+    assert!(
+        store
+            .automatic_run_on_record(&operation, &t1, day_ago, None)
+            .await
+            .unwrap(),
+        "its record's run of the day"
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_call_whose_operation_changed_ends() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    let operation = fx.calls_of(&monitor).await[0].operation_id.clone();
+    fx.operations()
+        .update(&operation, row_op("Triage again", "{row.title}"))
+        .await
+        .unwrap();
+    free_one(&fx).await;
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!(
+        (call[0].id, call[0].state, call[0].reason.as_deref()),
+        (
+            waiting,
+            CallState::NotRun,
+            Some("not run: the operation changed while it waited")
+        )
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn other_refusals_never_wait() {
+    // The slot full, and the monitor's run cap reached as well: the call is
+    // not run with the cap's sentence, never waiting on a slot it could not
+    // use.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    busy(&fx, 3).await;
+    let monitor = triage_on_each_capped(&fx, CapSetting::Limit(1)).await;
+    fx.insert_automatic_call_of(&monitor, CallState::Failed, 1)
+        .await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let call = wait_until_settled(&fx, &monitor, 2)
+        .await
+        .into_iter()
+        .find(|c| c.state != CallState::Failed)
+        .unwrap_or_else(|| panic!("the alert's call"));
+    assert_eq!(
+        (call.state, call.reason.as_deref()),
+        (
+            CallState::NotRun,
+            Some("not run: this monitor's operation reached its run cap of 1 in the last 24 hours")
+        )
+    );
+    assert!(!fx.gate().alert_waiting().await.unwrap());
+
+    // The slot full, and the day's 50 reached: not run with the ceiling's
+    // sentence.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
+    busy(&fx, 3).await;
+    for _ in 0..47 {
+        fx.insert_automatic_call_of("earlier", CallState::Failed, 1)
+            .await;
+    }
+    let monitor = triage_on_each(&fx).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].state, CallState::NotRun, "{:?}", calls[0].reason);
+    let reason = calls[0].reason.clone().unwrap_or_default();
+    assert!(reason.contains("50"), "the ceiling's sentence: {reason}");
+    assert!(!fx.gate().alert_waiting().await.unwrap());
+
+    // A call that waited and whose cap was reached meanwhile ends at the
+    // next minute, the slot still full.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    for _ in 0..47 {
+        fx.insert_automatic_call_of("earlier", CallState::Failed, 1)
+            .await;
+    }
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!((call[0].id, call[0].state), (waiting, CallState::NotRun));
+    assert!(!fx.gate().alert_waiting().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_younger_waiting_call_whose_alert_recovered_ends_behind_a_full_slot() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(3).await; // T1, T3 open
+    busy(&fx, 3).await;
+    let monitor = triage_on_each(&fx).await;
+    fx.monitors()
+        .evaluate_one(&monitor)
+        .await
+        .unwrap_or_else(|e| panic!("the monitor was not evaluated: {e:?}"));
+    wait_until_calls(&fx, &monitor, 2, CallState::Waiting).await;
+    // The walk's order: oldest first. The younger call's ticket closes.
+    let waiting = fx.state.store.waiting_calls().await.unwrap();
+    let (older, younger) = (waiting[0].clone(), waiting[1].clone());
+    let ticket = younger.records[0].id.clone();
+    fx.close_tickets(&[ticket.as_str()]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    // The slot is still full: the older waits on, the younger ends.
+    fx.monitors().minute().await.unwrap();
+    let calls = fx.calls_of(&monitor).await;
+    let state_of = |id| {
+        calls
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| (c.state, c.reason.clone()))
+            .unwrap_or_else(|| panic!("the call {id}"))
+    };
+    assert_eq!(state_of(older.id).0, CallState::Waiting);
+    assert_eq!(
+        state_of(younger.id),
+        (CallState::NotRun, Some(ALERT_ENDED.to_owned()))
+    );
 }

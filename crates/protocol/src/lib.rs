@@ -122,11 +122,16 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// an intent's origin routine; the errors bad_routine, bad_schedule,
 /// routine_not_found, run_not_found, routine_newer, routines_full and
 /// routines_unavailable; the events routines_changed and routine_run_updated.
-/// 35: an intent's kinds design and plan, and its group_id, role, references and skills;
+/// 35: routines' runs: POST /v1/routines/{id}/run (RunNowRequest, RunNowAnswer,
+/// RunPreview) and POST /v1/routines/{id}/runs/{run}/cancel; RunReason's run
+/// codes; an intent's routine origin's model and effort; an operation call's
+/// state waiting; Health's busy; the errors routine_working, routine_cap,
+/// run_not_held and made_by_routine.
+/// 36: an intent's kinds design and plan, and its group_id, role, references and skills;
 /// CreateIntentRequest's and Patch's references; the refusals flow_document_kind,
 /// document_place and references_not_copied; an agent's role; an artifact's made_by.role and
 /// use; GET /v1/queue-groups and the event queue_groups_updated.
-pub const PROTOCOL: u32 = 35;
+pub const PROTOCOL: u32 = 36;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

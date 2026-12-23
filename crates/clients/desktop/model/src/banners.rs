@@ -3,7 +3,11 @@
 
 use super::connection::Connection;
 use super::link_types::{LinkErrorKind, LinkFailure};
-use super::words::{version_mismatch_text, NOT_INSTALLED_HINT, OLDER_HINT};
+use super::words::{
+    restart_question, version_mismatch_text, NOT_INSTALLED_HINT, OLDER_DAEMON_BANNER, OLDER_HINT,
+    OTHER_BUILD_BANNER, RESTART_FAILED_BANNER, STILL_MISMATCHED_BANNER,
+};
+use helmsmith_client::BuildOrder;
 
 /// How the connection banner is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +27,74 @@ pub struct BannerVm {
     /// Under the text, until the next plan's buttons (W4): where the way
     /// out is.
     pub hint: Option<&'static str>,
+    /// Its buttons, in order: none but for a restart of the local daemon.
+    pub actions: Vec<BannerAction>,
+}
+
+/// A button of the connection banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerAction {
+    /// Restart the local daemon (one stop, the person's own).
+    RestartDaemon,
+    /// Leave it for now: the banner keeps Restart alone.
+    NotNow,
+    /// Try a failed restart again.
+    RetryRestart,
+}
+
+/// The banner of a restart question: the question with Restart and Not now,
+/// or after Not now, the older (or other) build's sentence with Restart
+/// alone.
+pub fn restart_banner(
+    running_agents: usize,
+    busy: Option<usize>,
+    order: BuildOrder,
+    not_now: bool,
+) -> BannerVm {
+    if not_now {
+        let text = match order {
+            BuildOrder::Unknown => OTHER_BUILD_BANNER,
+            BuildOrder::Older | BuildOrder::Newer => OLDER_DAEMON_BANNER,
+        };
+        return BannerVm {
+            text: text.to_owned(),
+            severity: BannerSeverity::Error,
+            hint: None,
+            actions: vec![BannerAction::RestartDaemon],
+        };
+    }
+    BannerVm {
+        text: restart_question(running_agents, busy, order),
+        severity: BannerSeverity::Error,
+        hint: None,
+        actions: vec![BannerAction::RestartDaemon, BannerAction::NotNow],
+    }
+}
+
+/// A mismatch left after a restart: Restart again.
+pub fn still_mismatched_banner() -> BannerVm {
+    BannerVm {
+        text: STILL_MISMATCHED_BANNER.to_owned(),
+        severity: BannerSeverity::Error,
+        hint: None,
+        actions: vec![BannerAction::RestartDaemon],
+    }
+}
+
+/// A stop that failed: its cause under the headline, and Retry.
+pub fn restart_failed_banner(cause: &str) -> BannerVm {
+    let cause = cause.trim();
+    let text = if cause.is_empty() {
+        RESTART_FAILED_BANNER.to_owned()
+    } else {
+        format!("{RESTART_FAILED_BANNER}\n{cause}")
+    };
+    BannerVm {
+        text,
+        severity: BannerSeverity::Error,
+        hint: None,
+        actions: vec![BannerAction::RetryRestart],
+    }
 }
 
 /// The connection banner of the link to the runtime named `runtime` (its
@@ -55,9 +127,28 @@ pub fn connection_banner(
             text: version_mismatch_text(running, expected),
             severity: BannerSeverity::Error,
             hint: None,
+            actions: Vec::new(),
         });
     }
+    if let Some(LinkFailure::RestartAsked {
+        running_agents,
+        busy,
+        order,
+    }) = failure
+    {
+        return Some(restart_banner(*running_agents, *busy, *order, false));
+    }
     if let Some(LinkFailure::Stopped { message, kind }) = failure {
+        match kind {
+            LinkErrorKind::StillMismatched => return Some(still_mismatched_banner()),
+            LinkErrorKind::RestartFailed => {
+                let cause = message
+                    .strip_prefix(RESTART_FAILED_BANNER)
+                    .map_or(message.as_str(), |rest| rest.trim_start_matches(':'));
+                return Some(restart_failed_banner(cause));
+            }
+            _ => {}
+        }
         return Some(BannerVm {
             text: message.clone(),
             severity: BannerSeverity::Error,
@@ -66,6 +157,7 @@ pub fn connection_banner(
                 LinkErrorKind::Older => Some(OLDER_HINT),
                 _ => None,
             },
+            actions: Vec::new(),
         });
     }
     let error = failure.map(LinkFailure::message);
@@ -77,6 +169,7 @@ pub fn connection_banner(
         text,
         severity: BannerSeverity::Warning,
         hint: None,
+        actions: Vec::new(),
     })
 }
 

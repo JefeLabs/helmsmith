@@ -232,6 +232,9 @@ pub enum CallState {
     NotRun,
     /// It was refused after it began, with its reason.
     Failed,
+    /// An alert's automatic call refused by the slot, tried again while its
+    /// alert is open.
+    Waiting,
 }
 
 /// Who made a call.

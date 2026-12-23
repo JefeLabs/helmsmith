@@ -43,13 +43,14 @@ fn variant(e: &IntentError) -> &'static str {
         IntentError::DocumentPlace => "DocumentPlace",
         IntentError::FlowRunning(_) => "FlowRunning",
         IntentError::MadeByFlow { .. } => "MadeByFlow",
+        IntentError::MadeByRoutine => "MadeByRoutine",
         IntentError::Service(_) => "Service",
         IntentError::Store(_) => "Store",
         IntentError::Panicked => "Panicked",
     }
 }
 
-const VARIANTS: [&str; 30] = [
+const VARIANTS: [&str; 31] = [
     "NotFound",
     "RepoNotFound",
     "AgentNotFound",
@@ -77,6 +78,7 @@ const VARIANTS: [&str; 30] = [
     "DocumentPlace",
     "FlowRunning",
     "MadeByFlow",
+    "MadeByRoutine",
     "Service",
     "Store",
     "Panicked",
@@ -279,6 +281,7 @@ fn refusal_cases_apart() -> Vec<(IntentError, StatusCode, &'static str)> {
             S::CONFLICT,
             "made_by_flow",
         ),
+        (IntentError::MadeByRoutine, S::CONFLICT, "made_by_routine"),
     ]
 }
 

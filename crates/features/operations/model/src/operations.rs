@@ -515,7 +515,8 @@ impl OperationsModel {
     }
 }
 
-/// An automatic call that started, did not run or failed.
+/// An automatic call that started, did not run or failed: one starting, or
+/// waiting for a free slot, has not ended.
 fn automatic_end(call: &OperationCall) -> bool {
     matches!(
         call.started_by,

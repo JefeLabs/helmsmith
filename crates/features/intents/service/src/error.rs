@@ -111,6 +111,10 @@ pub enum IntentError {
     /// that run's row could not be read.
     #[error("{}", made_by_flow(.flow.as_deref()))]
     MadeByFlow { flow: Option<String> },
+    /// A person's start or change of an intent a routine's run made (HTTP 409): the
+    /// routine starts it. Resolving it is not refused.
+    #[error("This intent was made by a routine and is started by it.")]
+    MadeByRoutine,
     #[error(transparent)]
     Service(ServiceError),
     #[error(transparent)]
@@ -171,6 +175,7 @@ impl IntentError {
             IntentError::DocumentPlace => "document_place",
             IntentError::FlowRunning(_) => "flow_running",
             IntentError::MadeByFlow { .. } => "made_by_flow",
+            IntentError::MadeByRoutine => "made_by_routine",
             IntentError::Service(_) => "service_error",
             IntentError::Store(_) => "store_error",
             IntentError::Panicked => "internal",
@@ -216,6 +221,7 @@ impl IntentError {
             | IntentError::FlowDocumentKind
             | IntentError::FlowRunning(_)
             | IntentError::MadeByFlow { .. }
+            | IntentError::MadeByRoutine
             | IntentError::Store(_) => Cow::Owned(self.to_string()),
             // By its code, as the start's refusals for a place are.
             IntentError::DocumentPlace => Cow::Borrowed(self.code()),
@@ -250,7 +256,8 @@ impl IntentError {
             | IntentError::FlowDocumentKind
             | IntentError::DocumentPlace
             | IntentError::FlowRunning(_)
-            | IntentError::MadeByFlow { .. } => S::CONFLICT,
+            | IntentError::MadeByFlow { .. }
+            | IntentError::MadeByRoutine => S::CONFLICT,
             IntentError::Invalid(_)
             | IntentError::InvalidModel
             | IntentError::InvalidIsolation

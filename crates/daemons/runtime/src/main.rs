@@ -61,7 +61,7 @@ use helmsmith_runtime::live::{LiveService, Registry};
 use helmsmith_runtime::live_inputs::DaemonLiveInputs;
 use helmsmith_runtime::monitors::{MonitorEngine, MonitorService};
 use helmsmith_runtime::move_home;
-use helmsmith_runtime::operations::{AutomaticRuns, OperationService};
+use helmsmith_runtime::operations::{AutomaticGate, AutomaticRuns, OperationService};
 use helmsmith_runtime::parts::close_all_open;
 use helmsmith_runtime::paths::{ensure_private_real_dir, Paths};
 use helmsmith_runtime::plugins::{
@@ -75,7 +75,9 @@ use helmsmith_runtime::queue::Scheduler;
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repo_lock::RepoLocks;
 use helmsmith_runtime::repositories::rows::repos::repo_folders;
-use helmsmith_runtime::routines::tick::{ClockParts, NotBuiltYet};
+use helmsmith_runtime::routine_runs::RuntimeSoloRuns;
+use helmsmith_runtime::routines::run::{RoutineRuns, RunParts as RoutineRunParts};
+use helmsmith_runtime::routines::tick::ClockParts;
 use helmsmith_runtime::routines::{RoutineError, RoutineService, RoutinesConfig, SystemTickClock};
 use helmsmith_runtime::sandbox::lookup::sandbox_dirs;
 use helmsmith_runtime::sandbox::machine::Machine;
@@ -704,6 +706,40 @@ async fn run(
     );
     operations.recover(&tasks).await?;
     operations.start_housekeeping(&tasks).await;
+    // One gate for every automatic start: the routines' runs count in the
+    // operations' slot and day, and are wired, and what a stopped daemon
+    // left is settled, all before the monitors' first pass, so no alert of
+    // it is decided by operations alone or against stale rows.
+    let gate = AutomaticGate::new(operations);
+    if let Some(routines) = &routines {
+        routines.set_runs(RoutineRunParts {
+            gate: Arc::new(gate.clone()),
+            solo: Arc::new(RuntimeSoloRuns {
+                intents: intents.clone(),
+                agents: service.clone(),
+                store: store.clone(),
+            }),
+            tasks: tasks.clone(),
+        });
+        gate.set_other(Arc::new(routines.clone()));
+        // Runs a routine's stopped daemon left starting are settled by the
+        // intents made, then runs whose intent was made and never sent are
+        // resolved, before the clock's first tick and the scheduler's first
+        // pass.
+        if let Err(e) = routines.settle_at_start().await {
+            let kind = match &e {
+                RoutineError::Store(e) => e.class(),
+                _ => "other",
+            };
+            tracing::warn!(kind, "the routines' runs could not be settled at the start");
+        }
+        if let Err(RoutineError::Store(e)) = routines.settle_runs_at_start().await {
+            tracing::warn!(
+                kind = e.class(),
+                "the routines' unsent runs could not be settled at the start"
+            );
+        }
+    }
     // Only now: a call left starting is settled before an automatic run's
     // slot counts it, and an alert of the first pass already has its
     // operation checked.
@@ -712,20 +748,8 @@ async fn run(
         &bus,
         &plugins,
         &tasks,
-        AutomaticRuns::new(operations, tasks.clone()),
+        AutomaticRuns::new(gate.clone(), tasks.clone()),
     );
-    // Runs a routine's stopped daemon left starting are settled by the
-    // intents made, before the clock's first tick and the scheduler's first
-    // pass.
-    if let Some(routines) = &routines {
-        if let Err(e) = routines.settle_at_start().await {
-            let kind = match &e {
-                RoutineError::Store(e) => e.class(),
-                _ => "other",
-            };
-            tracing::warn!(kind, "the routines' runs could not be settled at the start");
-        }
-    }
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.
     let scheduler = Scheduler::spawn(
@@ -735,13 +759,13 @@ async fn run(
         store.clone(),
         bus.clone(),
     );
-    // Runs are not built yet: the clock records each due time as not run.
-    // It is not one of the daemon's tasks, so it never keeps it up.
+    // Each due time passes the shared gate under its lock. The clock is not
+    // one of the daemon's tasks.
     let routine_clock = routines.as_ref().map(|routines| {
         routines.start_clock(
             ClockParts {
-                due_runs: Arc::new(NotBuiltYet),
-                starts: None,
+                due_runs: Arc::new(RoutineRuns::new(routines.clone())),
+                starts: Some(gate.starts().mutex()),
             },
             tasks.child_token(),
         )
@@ -873,17 +897,30 @@ async fn run(
     let scheduler_passing = scheduler.busy_flag();
     // A monitor that is on keeps the daemon up: it never needs a client open.
     let watching = monitors;
+    // A scheduled routine that is on, or a run waiting to start, keeps the
+    // daemon up: it fires with no client open.
+    let keeping_up = routines.clone();
+    // The work in flight besides agents' turns: what `/v1/health` says as
+    // `busy`, so an update restarts a daemon with none and no agent working
+    // without asking. What survives a restart or is no work (the monitors'
+    // watching, intents waiting on a limit or a held program) is not in it.
+    let in_flight: Arc<dyn Fn() -> usize + Send + Sync> = Arc::new(move || {
+        running_submissions.running_submissions()
+            + running_actions.busy_runs()
+            + usize::from(installs.installing())
+            + usize::from(scheduler_passing.load(Ordering::Acquire))
+            + active_tasks.active_count()
+    });
+    let reported = Arc::clone(&in_flight);
+    helmsmith_runtime::api::report_work_in_flight(move || reported());
     let idle = opts.idle_exit.then(|| {
         IdleMonitor::new(opts.idle_timeout, ws_clients, move || {
             watching.watching()
+                + keeping_up.as_ref().map_or(0, RoutineService::keeping_up)
                 + service.running_agent_count()
-                + running_submissions.running_submissions()
                 + limits.waiting()
                 + held_programs.waiting()
-                + running_actions.busy_runs()
-                + usize::from(installs.installing())
-                + usize::from(scheduler_passing.load(Ordering::Acquire))
-                + active_tasks.active_count()
+                + in_flight()
         })
     });
     // With `--no-idle-exit` only a signal stops the daemon.

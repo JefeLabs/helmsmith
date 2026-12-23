@@ -283,7 +283,22 @@ impl Render for CenterPanel {
             // The banner is the center's only other child: once connected, the tabs' area has
             // all of the center.
             .on_prepaint(move |bounds, _, _| room.set(Some(bounds.size)))
-            .when_some(banner_vm, |this, vm| this.child(banner(&vm, cx)))
+            .when_some(banner_vm, |this, vm| {
+                let connection = self.services.connection.clone();
+                let pressed: crate::views::banner::BannerPressed =
+                    std::rc::Rc::new(move |action, _window, cx| {
+                        connection.update(cx, |state, cx| match action {
+                            crate::desktop_model::banners::BannerAction::NotNow => {
+                                state.not_now(cx);
+                            }
+                            crate::desktop_model::banners::BannerAction::RestartDaemon
+                            | crate::desktop_model::banners::BannerAction::RetryRestart => {
+                                state.restart_daemon(cx);
+                            }
+                        });
+                    });
+                this.child(banner(&vm, &pressed, cx))
+            })
             .map(|this| match area {
                 Some(area) => this.child(
                     div()

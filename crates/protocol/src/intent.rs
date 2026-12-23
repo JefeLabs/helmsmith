@@ -392,6 +392,12 @@ pub struct RoutineRunOrigin {
     pub records: Vec<RecordRef>,
     /// How many records were handed over in all.
     pub record_count: u64,
+    /// The model the run's agent uses; none keeps the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort the run's agent is asked for; none keeps the program's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::agent::Effort>,
 }
 
 /// How a routine's run is done: one agent works the prompt (Solo), the
@@ -1712,6 +1718,30 @@ mod tests {
         assert!(made.from_outside_records());
         let back: Intent = serde_json::from_value(serde_json::to_value(&made).unwrap()).unwrap();
         assert_eq!(back, made);
+    }
+
+    #[test]
+    fn a_routine_origin_s_model_and_effort_are_optional() {
+        use crate::agent::Effort;
+        use crate::ids::{RoutineId, RoutineRunId};
+        use serde_json::json;
+
+        let bare = json!({
+            "run_id": RoutineRunId::new(), "routine_id": RoutineId::new(),
+            "label": "Start of day", "automatic": true, "records": [], "record_count": 0
+        });
+        let read: RoutineRunOrigin = serde_json::from_value(bare.clone()).unwrap();
+        assert_eq!((read.model.as_deref(), read.effort), (None, None));
+        assert_eq!(serde_json::to_value(&read).unwrap(), bare, "no key written");
+        let mut chosen = bare;
+        chosen["model"] = json!("opus");
+        chosen["effort"] = json!("high");
+        let read: RoutineRunOrigin = serde_json::from_value(chosen.clone()).unwrap();
+        assert_eq!(
+            (read.model.as_deref(), read.effort),
+            (Some("opus"), Some(Effort::High))
+        );
+        assert_eq!(serde_json::to_value(&read).unwrap(), chosen);
     }
 
     #[test]

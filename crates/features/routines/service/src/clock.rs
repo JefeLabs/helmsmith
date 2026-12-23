@@ -122,16 +122,18 @@ impl TickClock for SystemTickClock {
     }
 }
 
-/// A clock for tests on tokio's paused clock: both readings move with
-/// `tokio::time::advance`, and the wall clock alone moves with
-/// [`FakeTickClock::sleep_for`] (a sleep) and [`FakeTickClock::set_wall`]
-/// (a clock set by hand, either way).
+/// A clock for tests: both readings move with tokio's clock (on a paused
+/// clock, with `tokio::time::advance`) and with [`FakeTickClock::pass`]; the
+/// wall clock alone moves with [`FakeTickClock::sleep_for`] (a sleep) and
+/// [`FakeTickClock::set_wall`] (a clock set by hand, either way).
 #[cfg(any(test, feature = "test-util"))]
 #[derive(Debug)]
 pub struct FakeTickClock {
     start: DateTime<Utc>,
     origin: tokio::time::Instant,
     wall_offset: std::sync::Mutex<chrono::TimeDelta>,
+    /// Time passed while awake by [`FakeTickClock::pass`].
+    passed: std::sync::Mutex<Duration>,
 }
 
 #[cfg(any(test, feature = "test-util"))]
@@ -142,6 +144,7 @@ impl FakeTickClock {
             start,
             origin: tokio::time::Instant::now(),
             wall_offset: std::sync::Mutex::new(chrono::TimeDelta::zero()),
+            passed: std::sync::Mutex::new(Duration::ZERO),
         })
     }
 
@@ -151,8 +154,30 @@ impl FakeTickClock {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn passed(&self) -> Duration {
+        *self
+            .passed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The monotonic reading: tokio's time since the start, and what
+    /// [`FakeTickClock::pass`] added.
+    fn awake(&self) -> Duration {
+        self.origin.elapsed().saturating_add(self.passed())
+    }
+
     fn elapsed(&self) -> chrono::TimeDelta {
-        chrono::TimeDelta::from_std(self.origin.elapsed()).unwrap_or_default()
+        chrono::TimeDelta::from_std(self.awake()).unwrap_or_default()
+    }
+
+    /// Time passes while awake: both readings move by `d`.
+    pub fn pass(&self, d: Duration) {
+        let mut passed = self
+            .passed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *passed = passed.saturating_add(d);
     }
 
     /// The computer slept for `d`: the wall clock moves, the monotonic one
@@ -174,6 +199,6 @@ impl TickClock for FakeTickClock {
     }
 
     fn monotonic(&self) -> Duration {
-        self.origin.elapsed()
+        self.awake()
     }
 }

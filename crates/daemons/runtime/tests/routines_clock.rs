@@ -129,6 +129,8 @@ async fn a_starting_run_whose_intent_was_made_is_started() {
                     automatic: true,
                     records: Vec::new(),
                     record_count: 0,
+                    model: None,
+                    effort: None,
                 })),
                 ..CreateExtras::default()
             },
