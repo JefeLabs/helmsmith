@@ -21,7 +21,9 @@ use helmsmith_runtime::intents::rows::intents::IntentRows;
 use helmsmith_runtime::intents::IntentError;
 use serde_json::{json, Value};
 
+use common::scratch_git;
 use common::sets::{daemon_git, SetFx};
+use helmsmith_runtime::paths::UnitKey;
 
 /// D4's sentence: where a document intent's start is refused.
 const DOCUMENT_PLACE: &str = "This intent's result is a document, which is kept only from a worktree on this computer with no sandbox. Choose a repository with source control, or run this runtime's agents with no sandbox.";
@@ -83,10 +85,23 @@ async fn refused_for_its_place(fx: &SetFx, id: IntentId) {
 }
 
 #[tokio::test]
-async fn a_design_intent_starts_as_a_worktree_agent_under_a_container_default() {
+async fn a_design_intent_under_a_container_default_is_refused() {
     let fx = SetFx::new().await;
     let web = fx.repo("shop-web").await;
     defaults(&fx, |d| d.isolation.default = Isolation::Container).await;
+    let id = intent_of(&fx, &web, IntentKind::Design, IntentState::Queued).await;
+
+    refused_for_its_place(&fx, id).await;
+
+    // Nothing was made: no unit folder, no branch.
+    assert!(!fx.paths.unit_dir(&UnitKey::Intent(id)).exists());
+    assert!(!scratch_git(&web.path, &["branch", "--list"]).contains("intent/"));
+}
+
+#[tokio::test]
+async fn a_design_intent_with_no_isolation_default_starts_as_a_worktree_agent() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
     let id = intent_of(&fx, &web, IntentKind::Design, IntentState::Complete).await;
 
     let agent = fx.start(id).await;

@@ -461,8 +461,11 @@ impl IntentService {
         let (isolation, sandbox) = start_isolation(intent, in_place, &defaults.isolation);
         // A document is filed only from a worktree agent's set on this
         // computer with no sandbox: anywhere else nothing is made, and no
-        // other place is tried (the sandbox is the person's choice).
-        if brief::files_document(intent) && (in_place || sandbox.is_some()) {
+        // other place is tried, since a container or a sandbox default is
+        // the person's choice and is never weakened.
+        if brief::files_document(intent)
+            && (in_place || isolation == Isolation::Container || sandbox.is_some())
+        {
             return Err(IntentError::DocumentPlace);
         }
         // A flow's steps run as worktree agents, never in a sandbox: a default
@@ -1079,11 +1082,7 @@ fn start_isolation(
     plain: bool,
     defaults: &IsolationSettings,
 ) -> (Isolation, Option<SandboxKind>) {
-    // An intent whose result is a document is filed from a worktree's set
-    // only: as one from a branch of this computer, it is never a container.
-    let from_local_branch = intent.base_branch.is_some()
-        || intent.feedback_origin().is_some()
-        || brief::files_document(intent);
+    let from_local_branch = intent.base_branch.is_some() || intent.feedback_origin().is_some();
     let isolation = intent_isolation(plain, from_local_branch, defaults.default);
     let sandbox = intent_sandbox(isolation, defaults.sandbox.default);
     (isolation, sandbox)

@@ -98,8 +98,8 @@ pub enum IntentError {
     FlowDocumentKind,
     /// The start of an intent whose result is a document, where it could not
     /// be filed: on a repository with no source control, or where the
-    /// runtime's agents run in a sandbox (HTTP 409). Nothing is made, and no
-    /// other place is tried.
+    /// runtime's agents run in a container or a sandbox (HTTP 409). Nothing
+    /// is made, and no other place is tried.
     #[error("This intent's result is a document, which is kept only from a worktree on this computer with no sandbox. Choose a repository with source control, or run this runtime's agents with no sandbox.")]
     DocumentPlace,
     /// A resolve of an intent whose flow run is live (HTTP 409): the
