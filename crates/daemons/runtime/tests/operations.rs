@@ -1405,6 +1405,39 @@ async fn a_call_on_one_record_starts_one_agent_with_the_message() {
     assert!(!dir.exists());
 }
 
+#[tokio::test]
+async fn an_agent_a_call_starts_gets_no_cli_until_its_first_turn_ends() {
+    // Each turn of this fixture's harness waits 30 seconds: the first turn is in flight.
+    let fx = operations_support::ops_fixture_with_follow_ups(3).await;
+    let op = fx
+        .operations()
+        .create(row_op("Triage", "Triage {row.title}"))
+        .await
+        .unwrap();
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op.id, records_call(&["T1"]))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    let agent = call.agent_id.unwrap();
+    let agents = &fx.state.service;
+    assert!(agents.turn_in_flight(agent), "its first turn runs");
+    assert!(agents.cli_held_for_first_turn(agent));
+    assert!(agents.stop_turn(agent).await.unwrap());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while agents.turn_in_flight(agent) {
+        assert!(Instant::now() < deadline, "the turn never ended");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !agents.cli_held_for_first_turn(agent),
+        "held after its first turn"
+    );
+}
+
 /// A call on the `ticket` view in the fixture's repository: only `T3` of the
 /// view names one, so the records do not choose it.
 fn view_call_in(fx: &operations_support::OpsFx, preview: bool) -> OperationCallRequest {

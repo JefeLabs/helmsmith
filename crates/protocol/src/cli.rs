@@ -54,6 +54,9 @@ pub const NOT_A_FLOW_STEP: &str = "A flow run's step agent has no CLI mode.";
 /// CLI refused for an agent that has no session yet.
 pub const NO_SESSION_YET: &str =
     "CLI mode opens once the agent has a session: send it a message first.";
+/// CLI refused for an agent an operation made, until its first turn has ended.
+pub const AUTOMATIC_START: &str =
+    "This agent is starting an automatic task; try CLI when it's done.";
 /// CLI refused while a sidekick runs in the agent's folder.
 pub const BESIDE_A_SIDEKICK: &str = "CLI mode cannot open while a sidekick runs in this folder.";
 /// CLI refused while the end of the last one is not stored.

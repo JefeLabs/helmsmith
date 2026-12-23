@@ -276,11 +276,16 @@ pub(crate) struct Reserved {
     pub(crate) folders: HashSet<RepoId>,
     /// The name of each agent held for its CLI, for the sentence a refusal says.
     pub(crate) cli_names: HashMap<AgentId, String>,
+    /// The agents an operation made, whose CLI waits until their first turn has ended.
+    pub(crate) starting: HashSet<AgentId>,
 }
 
 impl Reserved {
     pub(crate) fn release(&mut self, id: AgentId, folder: Option<RepoId>) {
-        self.agents.remove(&id);
+        // A turn's end, or a close, ends the wait of an operation's agent for its first turn.
+        if matches!(self.agents.remove(&id), Some(Slot::Turn | Slot::Closing)) {
+            self.starting.remove(&id);
+        }
         self.cli_names.remove(&id);
         if let Some(repo) = folder {
             self.folders.remove(&repo);

@@ -503,6 +503,20 @@ impl AgentService {
         self.inner.reserved().agents.get(&id) == Some(&Slot::Cli)
     }
 
+    /// Holds agent `id`'s CLI until its first turn has ended: an operation made it, and sends
+    /// its first message next. A refused open says [`AUTOMATIC_START`]. A close of the agent
+    /// lets it go too.
+    ///
+    /// [`AUTOMATIC_START`]: helmsmith_protocol::cli::AUTOMATIC_START
+    pub fn hold_cli_until_first_turn(&self, id: AgentId) {
+        self.inner.reserved().starting.insert(id);
+    }
+
+    /// Whether agent `id`'s CLI waits for its first turn ([`Self::hold_cli_until_first_turn`]).
+    pub fn cli_held_for_first_turn(&self, id: AgentId) -> bool {
+        self.inner.reserved().starting.contains(&id)
+    }
+
     /// Atomically claims `id` for `slot`, failing if it is already claimed.
     pub(super) fn reserve(&self, id: AgentId, slot: Slot) -> Result<Reservation, ServiceError> {
         self.reserve_named(id, slot, None)
@@ -522,6 +536,11 @@ impl AgentService {
     ) -> Result<Reservation, ServiceError> {
         let mut guard = self.inner.reserved();
         let reserved = &mut *guard;
+        if slot == Slot::Cli && reserved.starting.contains(&id) {
+            return Err(ServiceError::CliUnavailable(
+                helmsmith_protocol::cli::AUTOMATIC_START.to_owned(),
+            ));
+        }
         match reserved.agents.entry(id) {
             Entry::Occupied(held) => Err(match held.get() {
                 // A change of the program's sign-in folder answers as a

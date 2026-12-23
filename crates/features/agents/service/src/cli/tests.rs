@@ -14,7 +14,7 @@ use helmsmith_kernel::child_env::terminal_process_env;
 use helmsmith_kernel::test_log::Log;
 use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation};
 use helmsmith_protocol::cli::{
-    BESIDE_A_SIDEKICK, LIMITS_HOLD, NOT_CLAUDE_CODE, NOT_IN_A_BOX, NO_SESSION_YET,
+    AUTOMATIC_START, BESIDE_A_SIDEKICK, LIMITS_HOLD, NOT_CLAUDE_CODE, NOT_IN_A_BOX, NO_SESSION_YET,
 };
 use helmsmith_protocol::limits::Hold;
 use helmsmith_protocol::terminal::{TerminalKind, TerminalSize};
@@ -185,6 +185,37 @@ async fn a_new_session_is_named_up_front() {
     // The log was there at the end: the agent goes on in it.
     let now = w.fx.agent(fresh.id).await;
     assert_eq!(now.harness_session_id.as_deref(), Some(session.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_starting_an_automatic_task_gets_no_cli_until_its_first_turn_ends() {
+    let w = World::new().await;
+    // An operation's agent: no intent and no session, its first message sent next.
+    let made = w.svc.create_agent(w.fx.repo.id).await.unwrap();
+    w.svc.hold_cli_until_first_turn(made.id);
+    assert!(w.svc.cli_held_for_first_turn(made.id));
+    w.script_launch();
+    let refused = w.open_of(&made).await.unwrap_err();
+    assert_eq!(
+        unavailable(&refused),
+        ("cli_unavailable", AUTOMATIC_START.into())
+    );
+    nothing_kept(&w, &made).await;
+    // Its first turn: still refused with the sentence while it runs, free once it ended.
+    w.svc
+        .send_message(made.id, "Triage REF-3".into())
+        .await
+        .unwrap();
+    w.until_free(made.id).await;
+    assert!(!w.svc.cli_held_for_first_turn(made.id));
+    let opened = w.open_of(&made).await.unwrap();
+    w.terminals.close(made.id, opened.id).await.unwrap();
+    w.until_free(made.id).await;
+    // A close lets the hold go too.
+    let closed = w.svc.create_agent(w.fx.repo.id).await.unwrap();
+    w.svc.hold_cli_until_first_turn(closed.id);
+    w.svc.close_agent(closed.id).await.unwrap();
+    assert!(!w.svc.cli_held_for_first_turn(closed.id));
 }
 
 /// What a refused open leaves: the agent free, no mark, no terminal.
