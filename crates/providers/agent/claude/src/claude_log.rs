@@ -163,7 +163,8 @@ pub fn read_session_log(
 /// How many lines of a log's head are read for its `derived-from` entry.
 pub const LINK_LINES: usize = 200;
 
-/// The sessions a log's `derived-from` entry names (its `sessions[].id`),
+/// The sessions a log's `derived-from` entry names (its `sessions[].id`
+/// whose `type` is `claude_code_session` and `via` is `clear` or `resume`),
 /// read from its first [`LINK_LINES`] lines only and up to that entry.
 /// Claude Code writes it at the head of the session a `/clear` begins,
 /// naming the session cleared, and in a session an in-CLI `/resume` goes
@@ -173,7 +174,7 @@ pub fn derived_from(head: &str) -> Vec<String> {
         .take(LINK_LINES)
         .filter_map(|line| serde_json::from_str::<LinkLine>(line).ok())
         .find(|line| line.kind == "derived-from")
-        .map(|line| line.sessions.into_iter().filter_map(|s| s.id).collect())
+        .map(|line| line.sessions.into_iter().filter_map(Named::link).collect())
         .unwrap_or_default()
 }
 
@@ -238,8 +239,21 @@ struct Line {
     is_meta: bool,
     #[serde(default)]
     is_compact_summary: bool,
+    /// A message of another shape (another kind of line's) reads as none.
+    #[serde(default, deserialize_with = "lenient")]
     message: Option<Message>,
     tool_use_result: Option<Scrubbed>,
+}
+
+/// A `T` when the value has its shape, else none; never an error. What is
+/// read is scrubbed first.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: for<'a> Deserialize<'a>,
+{
+    let Scrubbed(value) = Scrubbed::deserialize(deserializer)?;
+    Ok(T::deserialize(value).ok())
 }
 
 /// The fields of a line's message the reader uses.
@@ -269,10 +283,27 @@ struct LinkLine {
     sessions: Vec<Named>,
 }
 
-/// A session a `derived-from` line names.
+/// A session a `derived-from` line names: the kind of session, and the way
+/// CLI came from it (`clear` or `resume`).
 #[derive(Deserialize)]
 struct Named {
+    #[serde(rename = "type", default)]
+    kind: String,
     id: Option<String>,
+    #[serde(default)]
+    via: String,
+}
+
+impl Named {
+    /// The session it names, when it is a Claude Code session left by a
+    /// `/clear` or an in-CLI `/resume`; a kind or a way not known names
+    /// none.
+    fn link(self) -> Option<String> {
+        let known_way = matches!(self.via.as_str(), "clear" | "resume");
+        (self.kind == "claude_code_session" && known_way)
+            .then_some(self.id)
+            .flatten()
+    }
 }
 
 /// JSON as written, without the members [`NEVER_READ`] names at any depth:

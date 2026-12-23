@@ -308,6 +308,45 @@ fn a_cleared_session_names_the_one_it_came_from() {
     assert_eq!(derived_from(CLEARED), [S1]);
 }
 
+/// A head of one `derived-from` line naming `S1` as `kind` and `via` give
+/// it.
+fn link(kind: &str, via: &str) -> String {
+    format!(
+        r#"{{"type":"derived-from","v":1,"sessionId":"{S2}","sessions":[{{"type":"{kind}","id":"{S1}","via":"{via}"}}]}}"#
+    )
+}
+
+#[test]
+fn a_resumed_session_s_link_is_followed_too() {
+    assert_eq!(derived_from(&link("claude_code_session", "resume")), [S1]);
+}
+
+#[test]
+fn a_link_of_an_unknown_kind_or_way_names_none() {
+    assert!(derived_from(&link("claude_code_session", "fork")).is_empty());
+    assert!(derived_from(&link("other_session", "clear")).is_empty());
+    assert_eq!(derived_from(&link("claude_code_session", "clear")), [S1]);
+}
+
+#[test]
+fn unknown_line_kinds_are_skipped_and_the_read_goes_on() {
+    let (log_lines, _capturing) = helmsmith_kernel::test_log::Log::capture();
+    let mut text = String::new();
+    for (n, line) in PROMPT_REPLY.lines().enumerate() {
+        text.push_str(line);
+        text.push('\n');
+        if n == 3 {
+            text.push_str(r#"{"type":"attachment","attachment":{"type":"compact_file_reference"},"uuid":"x-1","parentUuid":"u-01","timestamp":"2026-12-23T09:01:01.000Z"}"#);
+            text.push('\n');
+            text.push_str(r#"{"type":"api-request-shape","message":"compact","shape":[1,2]}"#);
+            text.push('\n');
+        }
+    }
+    let log = read(&text);
+    assert_eq!(ids(&log), ["u-01", "a-01"]);
+    assert!(log_lines.lines("claude_log_lines_unread").is_empty());
+}
+
 #[test]
 fn a_session_without_a_link_names_none() {
     assert!(derived_from(PROMPT_REPLY).is_empty());
