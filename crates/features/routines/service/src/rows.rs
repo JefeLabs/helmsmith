@@ -221,6 +221,13 @@ pub trait RoutineRows {
     /// [`StoreError::Sqlx`] when the rows cannot be read.
     async fn starting_since(&self, before: DateTime<Utc>) -> Result<Vec<RoutineRun>, StoreError>;
 
+    /// Whether a run of `routine` is `starting`: its carrier in flight.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when it cannot be read.
+    async fn has_starting(&self, routine: RoutineId) -> Result<bool, StoreError>;
+
     /// The intents of the automatic runs `started` at or after `since`.
     ///
     /// # Errors
@@ -525,6 +532,16 @@ impl RoutineRows for Store {
                 .fetch_one(self.reader())
                 .await?;
         Ok(count_of(n))
+    }
+
+    async fn has_starting(&self, routine: RoutineId) -> Result<bool, StoreError> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM routine_runs WHERE routine_id = ? AND state = 'starting'",
+        )
+        .bind(routine.to_string())
+        .fetch_one(self.reader())
+        .await?;
+        Ok(n > 0)
     }
 
     async fn starting_since(&self, before: DateTime<Utc>) -> Result<Vec<RoutineRun>, StoreError> {

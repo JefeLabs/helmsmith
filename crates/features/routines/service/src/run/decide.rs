@@ -168,7 +168,7 @@ pub(crate) async fn decide(
         return Ok(refused);
     }
     if starter == Starter::Person {
-        if let Some(busy) = another_routine_works(parts, routine, holder) {
+        if let Some(busy) = another_routine_holds(svc, parts, routine, plain, holder).await? {
             return Ok(busy);
         }
         return Ok(Verdict::starting(freeing));
@@ -189,8 +189,9 @@ pub(crate) async fn decide(
     if let Some(refused) = gate.slot_refusal(now).await? {
         return Ok(Verdict::held_by(slot_reason(refused.code), refused));
     }
-    // 8. Another routine's run working on this plain folder.
-    if let Some(busy) = another_routine_works(parts, routine, holder) {
+    // 8. Another routine's run on this plain folder: working, waiting for
+    // the person, starting, or its intent queued.
+    if let Some(busy) = another_routine_holds(svc, parts, routine, plain, holder).await? {
         return Ok(busy);
     }
     // 9. The queue's own start check, for the intent the run would make.
@@ -282,8 +283,52 @@ async fn caps(
     Ok(None)
 }
 
-/// Step 8: another routine's run on this plain folder is working, or waits
-/// for the person: this run waits its turn.
+/// Step 8: another routine's run holds this plain folder, so this run is
+/// held by the folder, a cause of its own (the release walk goes on past
+/// it): the run whose intent is sent there works or waits for the person;
+/// or a run of another routine on the folder is `starting` (its carrier
+/// has not sent its intent yet), or its intent waits `Queued`. One plain
+/// folder runs one routine's run at a time, decided here, never by a
+/// queued intent holding a slot.
+async fn another_routine_holds(
+    svc: &RoutineService,
+    parts: &RunParts,
+    routine: &StoredRoutine,
+    plain: bool,
+    holder: Option<FolderHolder>,
+) -> Result<Option<Verdict>, StoreError> {
+    if !plain {
+        return Ok(None);
+    }
+    if let Some(busy) = another_routine_works(parts, routine, holder) {
+        return Ok(Some(busy));
+    }
+    let store = svc.store();
+    let held = || Some(Verdict::of(RunState::Held, RunReason::FolderRoutine, None));
+    for other in store.routines().await? {
+        if other.id == routine.id || other.spec.repository != routine.spec.repository {
+            continue;
+        }
+        if store.has_starting(other.id).await? {
+            return Ok(held());
+        }
+        let last = store.live_runs(other.id, None).await?.last_started;
+        if let Some(intent) = last.and_then(|r| r.intent_id) {
+            let queued = parts
+                .solo
+                .intent_of(intent)
+                .await?
+                .is_some_and(|i| i.state == IntentState::Queued);
+            if queued {
+                return Ok(held());
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Another routine's run whose intent is sent on this plain folder works,
+/// or waits for the person.
 fn another_routine_works(
     parts: &RunParts,
     routine: &StoredRoutine,

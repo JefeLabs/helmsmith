@@ -2337,3 +2337,94 @@ async fn the_watchdog_ends_a_run_by_hand_too() {
         .unwrap_or_else(|e| panic!("runs: {e:?}"));
     assert_eq!(answered.state, RunState::Started);
 }
+
+// ---------------------------------------------------------------------------
+// One plain folder, one routine's run at a time
+
+/// The newest rows of `a` and `b` with a due time: exactly one started, and
+/// the other held by the folder.
+async fn one_started_one_held(w: &World, a: RoutineId, b: RoutineId) {
+    let rows = [due_row(w, a).await, due_row(w, b).await];
+    let started = rows.iter().filter(|r| r.state == RunState::Started).count();
+    let held: Vec<_> = rows
+        .iter()
+        .filter(|r| r.state == RunState::Held)
+        .map(verdict_of)
+        .collect();
+    assert_eq!(started, 1, "{rows:?}");
+    assert_eq!(
+        held,
+        [(
+            RunState::Held,
+            Some(RunReason::FolderRoutine),
+            Some("another routine's run is using this folder".to_owned())
+        )]
+    );
+    assert_eq!(w.solo.made(), 1, "one intent made");
+}
+
+#[tokio::test]
+async fn two_routines_due_on_one_plain_folder_in_one_tick_start_one() {
+    let mut w = world().await;
+    let a = make(&w, "Start of day", w.docs, json!({})).await;
+    let b = make(&w, "Nightly deps", w.docs, json!({})).await;
+    to_due(&mut w).await;
+    settle_tasks(&w).await;
+    one_started_one_held(&w, a, b).await;
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn a_routine_due_during_another_s_carrier_on_its_folder_is_held() {
+    let mut w = world().await;
+    let made = w.solo.hold_make();
+    let a = make(&w, "Start of day", w.docs, json!({})).await;
+    let b = make(
+        &w,
+        "Nightly deps",
+        w.docs,
+        json!({"schedule": {"zone": "America/New_York", "times": ["55 8 * * 1-5"]}}),
+    )
+    .await;
+    to_due(&mut w).await;
+    for _ in 0..10_000 {
+        if w.solo.made() == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(due_row(&w, a).await.state, RunState::Starting);
+    // B's due time, while A's carrier still makes A's intent.
+    tokio::time::advance(Duration::from_secs(5 * 60)).await;
+    tick(&mut w).await;
+    made.add_permits(1);
+    settle_tasks(&w).await;
+    one_started_one_held(&w, a, b).await;
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn another_routine_s_queued_run_holds_its_plain_folder() {
+    let mut w = world().await;
+    let a = make(&w, "Nightly deps", w.docs, json!({})).await;
+    started_run(&w, a, w.docs, IntentState::Queued, false).await;
+    let b = make(&w, "Start of day", w.docs, json!({})).await;
+    // Run now is refused, and writes nothing.
+    assert_eq!(
+        working_of(w.service.run_now(b).await),
+        "Another routine's run is using this folder."
+    );
+    assert!(rows_of(&w, b).await.is_empty());
+    // Its due time is held by the folder, a cause of its own.
+    to_due(&mut w).await;
+    let row = due_row(&w, b).await;
+    assert_eq!(
+        verdict_of(&row),
+        (
+            RunState::Held,
+            Some(RunReason::FolderRoutine),
+            own(RunReason::FolderRoutine)
+        )
+    );
+    assert_eq!(w.solo.made(), 0);
+}

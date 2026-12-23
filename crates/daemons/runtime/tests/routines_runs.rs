@@ -307,3 +307,44 @@ async fn keep_runs_closes_old_agents_and_keeps_their_worktrees() {
         worktree.display()
     );
 }
+
+#[tokio::test]
+async fn two_routines_due_on_one_plain_folder_in_one_tick_start_one() {
+    let mut w = world().await;
+    let docs = w.plain("shop-docs").await;
+    w.turns.hold();
+    let a = w.make("Start of day", &docs, json!({})).await;
+    let b = w.make("Nightly deps", &docs, json!({})).await;
+    w.pass_to_due().await;
+    let rows = [w.settled(a).await, w.settled(b).await];
+    let started: Vec<_> = rows
+        .iter()
+        .filter(|r| r.state == RunState::Started)
+        .collect();
+    assert_eq!(started.len(), 1, "{rows:?}");
+    let held: Vec<_> = rows
+        .iter()
+        .filter(|r| r.state == RunState::Held)
+        .map(|r| (r.reason_code, r.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        held,
+        [(
+            Some(RunReason::FolderRoutine),
+            Some("another routine's run is using this folder")
+        )]
+    );
+    // The started run's intent is sent, and no intent of either waits queued.
+    let intent = intent_of(&w, started[0].intent_id.unwrap_or_default()).await;
+    assert_eq!(intent.state, IntentState::Sent);
+    let queued = w
+        .store
+        .list_intents(helmsmith_protocol::intent::IntentFilter {
+            state: Some(IntentState::Queued),
+            repo_id: Some(docs.id),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("reads the intents: {e}"));
+    assert!(queued.is_empty(), "{queued:?}");
+    w.turns.release(10);
+}
