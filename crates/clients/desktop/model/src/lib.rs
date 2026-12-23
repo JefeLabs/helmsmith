@@ -9,6 +9,7 @@ pub mod choices;
 pub mod connection;
 pub mod data_folder;
 pub mod form_vm;
+pub mod full_view_vm;
 pub mod install_vm;
 pub mod link_types;
 pub mod links;

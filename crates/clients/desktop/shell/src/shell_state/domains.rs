@@ -1081,6 +1081,15 @@ pub enum ChromeEvent {
     BottomPaneChanged,
 }
 
+/// Whether the open full view shows its cards or the page a card opened.
+/// A view without cards is drawn as it is, whichever this says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FullViewAt {
+    #[default]
+    Cards,
+    Page,
+}
+
 pub struct ChromeState {
     left_pane: LeftPaneLayout,
     right_dock_open: bool,
@@ -1100,6 +1109,7 @@ pub struct ChromeState {
     right_reads: Option<Rc<dyn RightDockReads>>,
     compat: Option<WeakEntity<ShellState>>,
     full_view: Option<&'static str>,
+    full_view_at: FullViewAt,
 }
 
 /// The record selection of the feature whose records the right dock shows,
@@ -1151,6 +1161,7 @@ impl ChromeState {
             right_reads: None,
             compat: None,
             full_view: None,
+            full_view_at: FullViewAt::Cards,
         }
     }
 
@@ -1160,13 +1171,50 @@ impl ChromeState {
         self.full_view
     }
 
-    /// Opens the full view `id` over the center, in place of one open.
+    /// Whether the open full view shows its cards or its page; the cards
+    /// with none open.
+    pub fn full_view_at(&self) -> FullViewAt {
+        if self.full_view.is_some() {
+            self.full_view_at
+        } else {
+            FullViewAt::Cards
+        }
+    }
+
+    /// Opens the full view `id` over the center, in place of one open, on
+    /// its cards. Nothing when `id` is open, on its cards or its page.
     pub fn show_full_view(&mut self, id: &'static str, cx: &mut Context<Self>) {
         if self.full_view == Some(id) {
             return;
         }
-        tracing::debug!(view = id, "full view shown");
+        tracing::debug!(view = id, at = ?FullViewAt::Cards, "full view shown");
         self.full_view = Some(id);
+        self.full_view_at = FullViewAt::Cards;
+        cx.notify();
+    }
+
+    /// Shows the full view `id`'s page, opening the view first when it is
+    /// not open: what a feature does when it shows an item by itself.
+    pub fn show_full_view_page(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self.full_view == Some(id) && self.full_view_at == FullViewAt::Page {
+            return;
+        }
+        tracing::debug!(view = id, at = ?FullViewAt::Page, "full view page");
+        self.full_view = Some(id);
+        self.full_view_at = FullViewAt::Page;
+        cx.notify();
+    }
+
+    /// The open full view back to its cards; nothing with none open.
+    pub fn show_full_view_cards(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.full_view else {
+            return;
+        };
+        if self.full_view_at == FullViewAt::Cards {
+            return;
+        }
+        tracing::debug!(view = id, at = ?FullViewAt::Cards, "full view cards");
+        self.full_view_at = FullViewAt::Cards;
         cx.notify();
     }
 
@@ -1174,6 +1222,7 @@ impl ChromeState {
     /// bottom pane are drawn again as they were. Nothing with none open.
     pub fn leave_full_view(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.full_view.take() {
+            self.full_view_at = FullViewAt::Cards;
             tracing::debug!(view = id, "full view left");
             cx.notify();
         }
