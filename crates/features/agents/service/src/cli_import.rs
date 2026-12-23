@@ -822,6 +822,45 @@ impl AgentService {
         Ok(())
     }
 
+    /// The CLIs a stopped daemon left open: each agent with a mark is held for its CLI (an
+    /// in-place agent's folder too) before this returns, so no turn of it runs first; then,
+    /// in a task of its own, the CLI's process is ended when it still runs (by its mark), and
+    /// its log is imported, the first retry after [`CLI_IMPORT_FIRST_RETRY`]. Answers how many
+    /// were found.
+    ///
+    /// # Errors
+    ///
+    /// The store's, reading the marks.
+    pub async fn resume_cli_imports(&self) -> Result<usize, ServiceError> {
+        let ids = self.inner.store.agents_with_cli_mark().await?;
+        let mut held = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(agent) = self.inner.store.get_agent(id).await? else {
+                continue;
+            };
+            let Ok(mut reservation) = self.reserve_cli(id, &agent.name) else {
+                continue;
+            };
+            if agent.works_in_place() && reservation.claim_folder(agent.repo_id).is_err() {
+                tracing::warn!(agent_id = %id, "a lost CLI's folder is held by another agent");
+            }
+            let mark = self.inner.store.cli_mark(id).await?;
+            held.push((id, reservation, mark.and_then(|mark| mark.process)));
+        }
+        let found = held.len();
+        for (id, reservation, process) in held {
+            let svc = self.clone();
+            self.inner.tasks.spawn(async move {
+                if let Some(process) = process {
+                    helmsmith_kernel::child_env::end_lost_group(&process).await;
+                }
+                svc.finish_cli(id, CliEnd::Restart, reservation).await;
+            });
+        }
+        tracing::info!(count = found, "CLIs left open by a stopped daemon");
+        Ok(found)
+    }
+
     /// Writes agent `id`'s owed warning, if it has one, before anything of it runs.
     ///
     /// # Errors

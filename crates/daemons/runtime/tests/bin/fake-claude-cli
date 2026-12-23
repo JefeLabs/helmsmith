@@ -16,7 +16,8 @@ done
 #   FAKE_CLI_PID_FILE    receives this process's pid
 #   FAKE_CLI_LOG         a file copied to $CLAUDE_CONFIG_DIR/projects/-stand-in/<session>.jsonl,
 #                        <session> being the --resume argument
-#   FAKE_CLI_IGNORE_HUP  1: a hang-up is ignored
+#   FAKE_CLI_IGNORE_HUP  1: a hang-up is ignored, and it runs on after its input ends, until
+#                        it is asked to stop
 # Then it prints cli-ready, answers each line with got:<line>, exits 0 at exit-marker, and
 # exits 0 at the end of its input.
 case "$FAKE_CLI_SCRATCH" in
@@ -49,4 +50,7 @@ while IFS= read -r line; do
   [ "$line" = exit-marker ] && exit 0
   printf 'got:%s\n' "$line"
 done
+if [ "$FAKE_CLI_IGNORE_HUP" = 1 ]; then
+  while :; do sleep 1; done
+fi
 exit 0

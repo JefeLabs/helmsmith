@@ -120,6 +120,23 @@ pub trait CliRows {
     ///
     /// [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on a failed read.
     async fn agents_with_cli_mark(&self) -> Result<Vec<AgentId>, StoreError>;
+
+    /// A moved home's marks: each mark's folder and configuration folder under `old` is put
+    /// at the same place under `new`. Answers how many marks changed.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on a failed read or write.
+    async fn rehome_cli_marks(
+        &self,
+        old: &std::path::Path,
+        new: &std::path::Path,
+    ) -> Result<usize, StoreError>;
+}
+
+/// `path` at the same place under `new` when it lies under `old`.
+fn moved(path: &std::path::Path, old: &std::path::Path, new: &std::path::Path) -> Option<PathBuf> {
+    path.strip_prefix(old).ok().map(|rest| new.join(rest))
 }
 
 fn path_column(path: &std::path::Path) -> Result<&str, StoreError> {
@@ -279,6 +296,37 @@ impl CliRows for Store {
         .fetch_all(self.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()
+    }
+
+    async fn rehome_cli_marks(
+        &self,
+        old: &std::path::Path,
+        new: &std::path::Path,
+    ) -> Result<usize, StoreError> {
+        let mut changed = 0;
+        for id in self.agents_with_cli_mark().await? {
+            let Some(mark) = self.cli_mark(id).await? else {
+                continue;
+            };
+            let folder = moved(&mark.folder, old, new);
+            let config_dir = mark
+                .config_dir
+                .as_deref()
+                .and_then(|config| moved(config, old, new));
+            if folder.is_none() && config_dir.is_none() {
+                continue;
+            }
+            let folder = folder.unwrap_or(mark.folder);
+            let config_dir = config_dir.or(mark.config_dir);
+            sqlx::query("UPDATE agents SET cli_folder = ?, cli_config_dir = ? WHERE id = ?")
+                .bind(path_column(&folder)?)
+                .bind(config_dir.as_deref().map(path_column).transpose()?)
+                .bind(id.to_string())
+                .execute(self.writer())
+                .await?;
+            changed += 1;
+        }
+        Ok(changed)
     }
 }
 
@@ -565,6 +613,33 @@ mod tests {
         };
         let store = Store::open(&path).await.unwrap();
         assert_eq!(store.agents_with_cli_mark().await.unwrap(), vec![id]);
+    }
+
+    #[tokio::test]
+    async fn a_moved_home_s_mark_points_into_the_new_home() {
+        let (store, ids) = store_with(&["Mercury"]).await;
+        let held = CliMark {
+            folder: "/path/to/old-home/worktrees/w/shop-web".into(),
+            config_dir: Some("/path/to/old-home/claude-config".into()),
+            ..mark(TerminalId::new())
+        };
+        store.set_cli_mark(ids[0], &held).await.unwrap();
+        let (old, new) = (
+            std::path::Path::new("/path/to/old-home"),
+            std::path::Path::new("/path/to/new-home"),
+        );
+        assert_eq!(store.rehome_cli_marks(old, new).await.unwrap(), 1);
+        let rehomed = store.cli_mark(ids[0]).await.unwrap().unwrap();
+        assert_eq!(
+            rehomed.folder,
+            PathBuf::from("/path/to/new-home/worktrees/w/shop-web")
+        );
+        assert_eq!(
+            rehomed.config_dir,
+            Some(PathBuf::from("/path/to/new-home/claude-config"))
+        );
+        // Once more: nothing is under the old home any longer.
+        assert_eq!(store.rehome_cli_marks(old, new).await.unwrap(), 0);
     }
 
     #[tokio::test]

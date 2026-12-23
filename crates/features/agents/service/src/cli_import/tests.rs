@@ -696,3 +696,30 @@ async fn the_sign_in_is_checked_after_cli_ends() {
     assert!(told.is_ok());
     assert_eq!(checks.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn marks_left_by_a_stop_are_imported_at_start() {
+    let w = World::new().await;
+    let _ = marked(&w).await;
+    // The first read fails, so the import waits for its first retry.
+    w.fx.harness.script_cli_log(vec![
+        Err(HarnessError::Failed("not yet".into())),
+        Ok(one_exchange()),
+    ]);
+    assert_eq!(w.svc.resume_cli_imports().await.unwrap(), 1);
+    let refused = w
+        .svc
+        .send_message(w.agent.id, "hi".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, ServiceError::InCli { .. }), "{refused:?}");
+    let done = tokio::time::timeout(
+        CLI_IMPORT_FIRST_RETRY + TURN_TIMEOUT,
+        w.until_free(w.agent.id),
+    )
+    .await;
+    assert!(done.is_ok(), "the import never ended");
+    assert_eq!(imported(&w.fx.store, w.agent.id).await.len(), 3);
+    w.fx.harness.push_turn(crate::fixtures::a_turn());
+    w.svc.send_message(w.agent.id, "hi".into()).await.unwrap();
+}

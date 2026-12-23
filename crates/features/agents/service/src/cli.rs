@@ -39,7 +39,6 @@ use crate::{AgentService, ServiceError};
 pub(crate) enum CliEnd {
     Live(TerminalEnd),
     /// A CLI a stopped daemon left: the next start imports it.
-    #[allow(dead_code)]
     Restart,
 }
 

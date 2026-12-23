@@ -23,8 +23,11 @@ use helmsmith_protocol::daemon::read_lockfile;
 use helmsmith_protocol::ids::TerminalId;
 use helmsmith_protocol::terminal::{Terminal, TerminalKind};
 use helmsmith_protocol::VERSION;
+use helmsmith_runtime::agents::rows::cli::{CliMark, CliRows};
+use helmsmith_runtime::store::Store;
 use helmsmith_test_support::{
-    daemon_bin, init_repo, no_agy_or_codex, without_shell_keys, TestHome, READY_PATIENCE,
+    daemon_bin, init_repo, no_agy_or_codex, pid_alive, runs_the_daemon_of, stop_daemon,
+    wait_until_ended, without_shell_keys, TestHome, READY_PATIENCE,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -77,6 +80,7 @@ impl Scratch {
 struct World {
     home: TestHome,
     scratch: Scratch,
+    options: SpawnOptions,
     client: Client,
     port: u16,
     token: String,
@@ -85,12 +89,17 @@ struct World {
 
 impl World {
     async fn start() -> World {
-        let home = TestHome::new();
-        let scratch = Scratch::of(&home);
-        Self::started(home, scratch).await
+        Self::start_with(Vec::new()).await
     }
 
-    async fn started(home: TestHome, scratch: Scratch) -> World {
+    /// [`World::start`], the daemon given `extra` variables too.
+    async fn start_with(extra: Vec<(OsString, OsString)>) -> World {
+        let home = TestHome::new();
+        let scratch = Scratch::of(&home);
+        Self::started(home, scratch, extra).await
+    }
+
+    async fn started(home: TestHome, scratch: Scratch, extra: Vec<(OsString, OsString)>) -> World {
         for made in [&scratch.home, &scratch.config] {
             std::fs::create_dir_all(made).must();
         }
@@ -116,16 +125,12 @@ impl World {
                 ("FAKE_CLI_SCRATCH".into(), scratch.root.clone().into()),
                 ("FAKE_CLI_ARGS_FILE".into(), scratch.args.clone().into()),
                 ("FAKE_CLAUDE_FIXTURE".into(), hello_fixture().into()),
-            ],
+            ]
+            .into_iter()
+            .chain(extra)
+            .collect(),
         });
-        let deadline = Instant::now() + READY_PATIENCE;
-        let client = loop {
-            match ensure_daemon_with(home.path(), daemon_bin(), VERSION, &options).await {
-                Ok(client) => break client,
-                Err(EnsureError::StartTimeout { .. }) if Instant::now() < deadline => {}
-                Err(e) => panic!("the daemon did not start: {e}"),
-            }
-        };
+        let client = started_daemon(&home, &options).await;
         let info = read_lockfile(home.path()).must().must();
         let agent = agent_with_a_session(&home, &client).await;
         World {
@@ -135,6 +140,63 @@ impl World {
             agent,
             home,
             scratch,
+            options,
+        }
+    }
+
+    /// The daemon started again on the same home.
+    async fn restart(&mut self) {
+        self.client = started_daemon(&self.home, &self.options).await;
+        let info = read_lockfile(self.home.path()).must().must();
+        self.port = info.port;
+        self.token = info.token.expose().to_owned();
+    }
+
+    /// The daemon killed with no chance to clean up (SIGKILL), once the lockfile's process is
+    /// seen to be this home's daemon.
+    fn kill_daemon(&self) {
+        use rustix::process::{kill_process, Pid, Signal};
+        let info = read_lockfile(self.home.path()).must().must();
+        assert!(
+            runs_the_daemon_of(info.pid, self.home.path()),
+            "not this home's daemon"
+        );
+        let pid = i32::try_from(info.pid).ok().and_then(Pid::from_raw).must();
+        kill_process(pid, Signal::KILL).must();
+        wait_until_ended(info.pid, PATIENCE).must();
+    }
+
+    /// The store of the stopped daemon's home, read directly.
+    async fn store(&self) -> Store {
+        Store::open(&self.home.path().join("smithagents.db"))
+            .await
+            .must()
+    }
+
+    /// The agent's CLI rows, through the daemon.
+    async fn cli_rows(&self) -> Vec<Value> {
+        let (status, body) = self
+            .ask(
+                "GET",
+                &format!("/v1/agents/{}/messages", self.agent.id),
+                None,
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        body.as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|row| row["from_cli"] == json!(true))
+            .collect()
+    }
+
+    /// Waits until the agent is out of CLI mode.
+    async fn until_out_of_cli(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.agent_now().await.in_cli.is_some() {
+            assert!(Instant::now() < deadline, "the agent stayed in CLI");
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -189,6 +251,18 @@ impl World {
 
     async fn agent_now(&self) -> Agent {
         self.client.get_agent(self.agent.id).await.must()
+    }
+}
+
+/// A daemon of `home`, started with `options`.
+async fn started_daemon(home: &TestHome, options: &SpawnOptions) -> Client {
+    let deadline = Instant::now() + READY_PATIENCE;
+    loop {
+        match ensure_daemon_with(home.path(), daemon_bin(), VERSION, options).await {
+            Ok(client) => return client,
+            Err(EnsureError::StartTimeout { .. }) if Instant::now() < deadline => {}
+            Err(e) => panic!("the daemon did not start: {e}"),
+        }
     }
 }
 
@@ -399,4 +473,132 @@ fn the_stand_in_writes_nowhere_outside_its_scratch() {
     // Inside its scratch it runs, and ends at the end of its input.
     let inside = scratch.path().join("config");
     assert_eq!(run_stand_in(scratch.path(), Some(&inside)).code(), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_graceful_stop_leaves_the_mark_for_the_next_start() {
+    let mut w = World::start().await;
+    let terminal = w.open_cli().await;
+    stop_daemon(w.home.path());
+    {
+        let store = w.store().await;
+        let mark = store.cli_mark(w.agent.id).await.must();
+        assert_eq!(
+            mark.map(|m| m.terminal),
+            Some(terminal.id),
+            "the stop cleared the mark"
+        );
+        store.close().await;
+    }
+    w.restart().await;
+    w.until_out_of_cli().await;
+    assert_eq!(w.cli_rows().await.len(), 1, "one divider");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_imports_an_open_cli_before_any_turn() {
+    let mut w = World::start().await;
+    w.open_cli().await;
+    w.kill_daemon();
+    w.restart().await;
+    // A message at once is refused for CLI, or taken only once the import is done.
+    let (status, body) = w
+        .ask(
+            "POST",
+            &format!("/v1/agents/{}/messages", w.agent.id),
+            Some(json!({"text": "after"})),
+        )
+        .await;
+    if status == 409 {
+        assert_eq!(
+            body["message"],
+            json!(format!("{} is in CLI mode.", w.agent.name))
+        );
+    } else {
+        assert!((200..300).contains(&status), "{status}: {body}");
+    }
+    w.until_out_of_cli().await;
+    let rows = w.cli_rows().await;
+    assert_eq!(rows.len(), 1, "one divider");
+    if status != 409 {
+        let (_, all) = w
+            .ask("GET", &format!("/v1/agents/{}/messages", w.agent.id), None)
+            .await;
+        let seq_of = |text: &str| {
+            all.as_array()
+                .must()
+                .iter()
+                .find(|row| row["text"] == json!(text))
+                .map(|row| row["seq"].as_u64().must())
+        };
+        assert!(
+            rows[0]["seq"].as_u64() < seq_of("after"),
+            "the turn ran before the import"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_left_running_by_a_killed_daemon_is_ended_first() {
+    let home_pid = |w: &World| w.scratch.root.join("cli-pid");
+    let mut w = World::start_with(vec![("FAKE_CLI_IGNORE_HUP".into(), "1".into())]).await;
+    let pid_file = home_pid(&w);
+    // The pid file is the stand-in's own: set for this world's CLIs only.
+    w.options
+        .env
+        .push(("FAKE_CLI_PID_FILE".into(), pid_file.clone().into()));
+    stop_daemon(w.home.path());
+    w.restart().await;
+    let terminal = w.open_cli().await;
+    let mut socket = w.connect(terminal.id).await;
+    socket.read_until("cli-ready").await;
+    let pid: u32 = std::fs::read_to_string(&pid_file)
+        .must()
+        .trim()
+        .parse()
+        .must();
+    w.kill_daemon();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(pid_alive(pid), "the hang-up ended it: nothing to prove");
+    w.restart().await;
+    wait_until_ended(pid, PATIENCE).must();
+    w.until_out_of_cli().await;
+    assert_eq!(w.cli_rows().await.len(), 1, "one divider");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mark_whose_process_is_another_is_never_signalled() {
+    let mut w = World::start().await;
+    let mut other = Command::new("/bin/sh")
+        .args(["-c", "sleep 60"])
+        .stdin(Stdio::null())
+        .spawn()
+        .must();
+    stop_daemon(w.home.path());
+    {
+        let store = w.store().await;
+        let mark = CliMark {
+            terminal: TerminalId::new(),
+            session: w.agent.harness_session_id.clone(),
+            progress: None,
+            opened_at: chrono::Utc::now(),
+            folder: w.agent.worktree_path.clone(),
+            config_dir: Some(w.scratch.config.clone()),
+            process: Some(helmsmith_kernel::child_env::ProcessMark {
+                pid: other.id(),
+                started: "Thu Jan  1 00:00:00 1970".into(),
+            }),
+        };
+        store.set_cli_mark(w.agent.id, &mark).await.must();
+        store.close().await;
+    }
+    w.restart().await;
+    w.until_out_of_cli().await;
+    assert!(
+        other.try_wait().must().is_none(),
+        "another's process was signalled"
+    );
+    assert_eq!(w.cli_rows().await.len(), 1, "one divider");
+    other.kill().must();
+    other.wait().must();
 }

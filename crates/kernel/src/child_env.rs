@@ -576,6 +576,35 @@ fn start_time_of(pid: u32) -> Option<String> {
     (out.status.success() && !started.is_empty()).then_some(started)
 }
 
+/// Ends the process group a stopped daemon's CLI left, led by `mark`'s process: only while
+/// that process is still the one the mark names (its id, and its start time), it is hung up,
+/// asked to stop, given [`STOP_GRACE`] while it runs, then killed. A process whose start time
+/// differs, or cannot be read, is never signalled. It is no child of this daemon, so it is
+/// looked at by its mark, never waited for.
+pub async fn end_lost_group(mark: &ProcessMark) {
+    let running = |mark: ProcessMark| async move {
+        tokio::task::spawn_blocking(move || mark.is_running())
+            .await
+            .unwrap_or(false)
+    };
+    if !running(mark.clone()).await {
+        tracing::info!(pid = mark.pid, "cli_process_not_ours");
+        return;
+    }
+    let leader = Some(mark.pid);
+    signal_group(leader, rustix::process::Signal::HUP);
+    signal_group(leader, rustix::process::Signal::TERM);
+    let deadline = tokio::time::Instant::now() + STOP_GRACE;
+    // Each look starts the system's `ps`: a look every tenth of a second is enough.
+    while running(mark.clone()).await && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if running(mark.clone()).await {
+        kill_group(leader);
+    }
+    tracing::info!(pid = mark.pid, "a lost CLI was ended");
+}
+
 impl std::fmt::Debug for ProcessMark {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProcessMark")
@@ -608,6 +637,54 @@ mod process_mark_tests {
         assert!(!mark.is_running(), "a reaped process");
         assert!(ProcessMark::read(pid).is_none() || !mark.is_running());
         assert!(!format!("{mark:?}").contains(&mark.started));
+    }
+
+    /// A `/bin/sh` child that ignores a hang-up and a stop, in a group of its own.
+    fn stubborn() -> std::process::Child {
+        use std::os::unix::process::CommandExt as _;
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "trap '' HUP TERM; while :; do sleep 1; done"])
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_group_is_ended_only_when_it_is_its_own() {
+        // Another start time: never signalled.
+        let mut other = stubborn();
+        let not_ours = ProcessMark {
+            pid: other.id(),
+            started: "Thu Jan  1 00:00:00 1970".into(),
+        };
+        super::end_lost_group(&not_ours).await;
+        assert!(
+            other.try_wait().unwrap().is_none(),
+            "another's process was ended"
+        );
+        other.kill().unwrap();
+        other.wait().unwrap();
+        // Its own: ended, though it ignores a hang-up and a stop.
+        let mut own = stubborn();
+        let mark = ProcessMark::read(own.id()).unwrap_or_else(|| panic!("its mark is read"));
+        super::end_lost_group(&mark).await;
+        // Bounded: a group left running fails here, and is killed so the test ends.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = own.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                own.kill().unwrap();
+                own.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(
+            status.is_some_and(|status| !status.success()),
+            "its own group still ran"
+        );
     }
 }
 
