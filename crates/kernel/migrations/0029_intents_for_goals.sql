@@ -15,6 +15,10 @@ ALTER TABLE agents ADD COLUMN review_mark TEXT;
 -- The SHA-256 (hex) of the local settings file the daemon copied into a working copy (null:
 -- none copied), so a reviewer's check leaves out only that file, unchanged.
 ALTER TABLE working_copies ADD COLUMN settings_hash TEXT;
+-- A reviewer's or checker's copy as the daemon found it right after checking it out, before
+-- the agent's first turn: each file's path, mode, hash and size (null: none recorded). Its
+-- check compares the copy with this, not with the commit's blobs.
+ALTER TABLE working_copies ADD COLUMN review_baseline BLOB;
 
 -- The queue's groups: lower rank starts first among grouped intents; cap names a row of
 -- queue_caps; hold, when set, keeps the group's intents waiting with that sentence.

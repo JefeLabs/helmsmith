@@ -561,6 +561,8 @@ mod tests {
         let copies = columns(&store, "working_copies").await;
         assert_eq!(column(&copies, "settings_hash").1, "TEXT");
         assert!(!column(&copies, "settings_hash").2);
+        assert_eq!(column(&copies, "review_baseline").1, "BLOB");
+        assert!(!column(&copies, "review_baseline").2);
 
         let groups = columns(&store, "queue_groups").await;
         let names: Vec<&str> = groups.iter().map(|c| c.0.as_str()).collect();
