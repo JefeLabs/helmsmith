@@ -189,6 +189,7 @@ fn add_card(
         .disabled(!can_add)
         .on_click(cx.listener(|frame: &mut FullViewFrame, _, window, cx| {
             frame.cursor = 0;
+            frame.cursor_at_opening = false;
             frame.add(window, cx);
         }));
     div()
@@ -256,6 +257,7 @@ fn item_card(
         .on_click(
             cx.listener(move |frame: &mut FullViewFrame, _, window, cx| {
                 frame.cursor = at;
+                frame.cursor_at_opening = false;
                 frame.open_item(&id, window, cx);
             }),
         )

@@ -734,3 +734,37 @@ fn the_option_is_kept_per_workspace_and_never_writes_the_menu_s_choice(cx: &mut 
     assert!(!menu_hidden(cx, &in_b), "B has no option on");
     assert_eq!(kept(b.path(), "hide_left_menu_in"), None);
 }
+
+#[gpui_kit::test]
+fn a_list_that_arrives_after_the_view_opens_puts_the_cursor_on_its_first_card(
+    cx: &mut TestAppContext,
+) {
+    let shell = open(cx, Vec::new(), (1200., 800.));
+    change(cx, shell.window, |stand| stand.read = false);
+    open_view(cx, &shell);
+    assert_eq!(cursor(cx, &shell), 0, "only the add card");
+    change(cx, shell.window, |stand| {
+        stand.read = true;
+        stand.items = four();
+    });
+    assert_eq!(cursor(cx, &shell), 1, "the first card, once listed");
+    // Not again: a later change keeps where the cursor is.
+    press(cx, shell.window, "right");
+    change(cx, shell.window, |stand| {
+        stand.items.push(item("epsilon", true))
+    });
+    assert_eq!(cursor(cx, &shell), 2);
+}
+
+#[gpui_kit::test]
+fn a_list_that_arrives_after_a_key_leaves_the_cursor_where_it_was(cx: &mut TestAppContext) {
+    let shell = open(cx, Vec::new(), (1200., 800.));
+    change(cx, shell.window, |stand| stand.read = false);
+    open_view(cx, &shell);
+    press(cx, shell.window, "right");
+    change(cx, shell.window, |stand| {
+        stand.read = true;
+        stand.items = four();
+    });
+    assert_eq!(cursor(cx, &shell), 0, "the person's place stays");
+}
