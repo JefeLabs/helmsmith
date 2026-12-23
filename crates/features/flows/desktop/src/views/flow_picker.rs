@@ -49,6 +49,7 @@ pub const NEW_FLOW: &str = "New flow…";
 pub const FETCHING: &str = "Fetching…";
 pub const NOT_READY: &str = "The flows are still being read.";
 pub const NO_FLOW_SHOWN: &str = "No flow is shown.";
+pub const NOT_DELETABLE: &str = "This flow's deletion is not merged yet.";
 
 /// The element id of a picker's row.
 pub fn flow_row_id(id: &str) -> ElementId {
@@ -282,13 +283,17 @@ impl FlowPanel {
     /// success the flow shown is dropped, and after that its draft and positions.
     pub(crate) fn delete(&mut self, id: String, cx: &mut Context<Self>) {
         let flows = self.flows_state().clone();
-        let revision = flows.read(cx).list().and_then(|list| {
+        // "Never saved" is decided only from a list that was read and has no row for the flow.
+        let Some(listed) = flows.read(cx).list().map(|list| {
             list.flows
                 .iter()
                 .find(|flow| flow.id == id)
                 .map(|flow| flow.revision.clone())
-        });
-        let Some(revision) = revision else {
+        }) else {
+            tracing::debug!("a delete waits for the list: nothing was done");
+            return;
+        };
+        let Some(revision) = listed else {
             // Never saved: dropped with nothing sent.
             self.close_flow(&id, cx);
             flows.update(cx, |flows, cx| {
@@ -379,7 +384,15 @@ impl FlowPanel {
         let Some(id) = self.shown_id().map(str::to_owned) else {
             return;
         };
-        let unsaved = self.shown_vm(cx).is_some_and(|vm| vm.unsaved);
+        if !ready(self.flows_state().read(cx)) {
+            return;
+        }
+        // Edits kept here, whether or not the editor could open them.
+        let unsaved = self
+            .flows_state()
+            .read(cx)
+            .kept()
+            .is_some_and(|kept| kept.drafts.contains_key(&id));
         let panel = cx.entity().downgrade();
         open_sheet(
             SheetKind::Delete { id, unsaved },
@@ -706,6 +719,19 @@ pub(crate) fn more_list(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> impl 
     let ready = ready(flows);
     let shown = panel.shown_id().is_some();
     let fetching = panel.picker().fetching;
+    // Delete waits for the kept files and the list, and follows the row: a deletion not merged
+    // has nothing left to delete.
+    let row = panel
+        .shown_id()
+        .and_then(|id| picker_rows(flows).into_iter().find(|row| row.id == id));
+    let deletable = ready && row.as_ref().is_some_and(|row| row.can_delete);
+    let why_not_delete = if !shown {
+        NO_FLOW_SHOWN
+    } else if !ready {
+        NOT_READY
+    } else {
+        NOT_DELETABLE
+    };
     let entry = |id: &'static str, label: &'static str, on: bool, why: &'static str| {
         Button::new(id)
             .label(label)
@@ -743,7 +769,7 @@ pub(crate) fn more_list(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> impl 
             .on_click(cx.listener(|this, _, _, cx| this.fetch(cx))),
         )
         .child(
-            entry(FLOW_DELETE_ID, "Delete…", shown, NO_FLOW_SHOWN)
+            entry(FLOW_DELETE_ID, "Delete…", deletable, why_not_delete)
                 .on_click(cx.listener(|this, _, window, cx| this.open_delete(window, cx))),
         )
 }

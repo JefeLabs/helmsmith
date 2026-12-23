@@ -388,3 +388,74 @@ fn a_second_act_never_drops_the_first(cx: &mut TestAppContext) {
         "the fetch's answer is taken"
     );
 }
+
+/// A view on review-and-ship, whose draft over `r1` is kept, chosen in the picker with `list`
+/// as the list's answers (none: offline).
+fn draft_chosen(cx: &mut TestAppContext, list_answers: Vec<FlowReply>) -> View {
+    let connected = !list_answers.is_empty();
+    let view = View::open(cx, connected, |folder| {
+        let draft = Draft::new(
+            Some(helmsmith_desktop_app::app::flows_keep::Saved {
+                revision: "r1".into(),
+                flow: A(),
+            }),
+            B(),
+            chrono::Utc::now(),
+        );
+        files(folder).write_draft(RS, Some(&draft));
+    });
+    for answer in list_answers {
+        view.fake.queue_list(answer);
+    }
+    click(cx, view.window(), flows_button());
+    click(cx, view.window(), FLOW_TITLE_ID);
+    view.fake
+        .queue(FlowReply::refused(503, "flows_unavailable", "Not now."));
+    click(cx, view.window(), flow_row_id(RS));
+    view.ready(cx);
+    view
+}
+
+fn delete_offered(cx: &mut TestAppContext, view: &View) -> bool {
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_DELETE_ID);
+    drawn(cx, view.window(), FLOW_SHEET_SENTENCE_ID)
+}
+
+#[gpui_kit::test]
+fn delete_is_off_until_the_list_is_read(cx: &mut TestAppContext) {
+    let offline = draft_chosen(cx, Vec::new());
+    assert!(!delete_offered(cx, &offline), "offline, Delete is off");
+    assert_eq!(
+        offline.draft(cx, RS).map(|d| d.flow),
+        Some(B()),
+        "the edits stay"
+    );
+    let refused = || FlowReply::refused(503, "flows_unavailable", "Not now.");
+    let failed = draft_chosen(cx, vec![refused(), refused()]);
+    assert!(!delete_offered(cx, &failed), "with the list refused, too");
+    assert_eq!(failed.draft(cx, RS).map(|d| d.flow), Some(B()));
+    assert!(
+        failed
+            .fake
+            .calls()
+            .iter()
+            .all(|c| !matches!(c, FlowCall::Delete(..))),
+        "nothing was sent"
+    );
+}
+
+#[gpui_kit::test]
+fn the_delete_question_warns_of_kept_edits(cx: &mut TestAppContext) {
+    let listed = || FlowReply::List(list(vec![summary(RS, "r1")]));
+    // The list is read, the flow's own read fails: its edits are still kept here.
+    let view = draft_chosen(cx, vec![listed(), listed()]);
+    assert!(
+        delete_offered(cx, &view),
+        "with the list read, Delete is on"
+    );
+    assert_eq!(
+        view.texts_in(cx, FLOW_SHEET_SENTENCE_ID),
+        [delete_question(RS, true)]
+    );
+}
