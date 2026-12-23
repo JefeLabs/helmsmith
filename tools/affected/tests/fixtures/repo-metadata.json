@@ -2231,6 +2231,14 @@
           "path": "/path/to/repo/crates/features/agents/service"
         },
         {
+          "name": "helmsmith-artifacts-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/artifacts/service"
+        },
+        {
           "name": "helmsmith-contracts",
           "rename": null,
           "kind": null,
