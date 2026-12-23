@@ -9,6 +9,9 @@ CREATE INDEX intents_by_group ON intents (group_id) WHERE group_id IS NOT NULL;
 
 -- The role an agent plays (a role's id; null: none).
 ALTER TABLE agents ADD COLUMN role TEXT;
+-- A reviewer's mark once its working copies were seen changed or unread (a word; null:
+-- none), kept so every later filing of that agent is marked too.
+ALTER TABLE agents ADD COLUMN review_mark TEXT;
 
 -- The queue's groups: lower rank starts first among grouped intents; cap names a row of
 -- queue_caps; hold, when set, keeps the group's intents waiting with that sentence.

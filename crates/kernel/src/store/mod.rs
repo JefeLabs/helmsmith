@@ -556,6 +556,8 @@ mod tests {
         let agents = columns(&store, "agents").await;
         assert_eq!(column(&agents, "role").1, "TEXT");
         assert!(!column(&agents, "role").2);
+        assert_eq!(column(&agents, "review_mark").1, "TEXT");
+        assert!(!column(&agents, "review_mark").2);
 
         let groups = columns(&store, "queue_groups").await;
         let names: Vec<&str> = groups.iter().map(|c| c.0.as_str()).collect();
