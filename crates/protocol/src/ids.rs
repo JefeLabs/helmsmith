@@ -115,6 +115,14 @@ id_type!(
     /// Identifies a group of intents; the daemon gives it no meaning of its own.
     GroupId
 );
+id_type!(
+    /// Identifies a routine.
+    RoutineId
+);
+id_type!(
+    /// Identifies one run of a routine.
+    RoutineRunId
+);
 
 #[cfg(test)]
 mod tests {

@@ -37,6 +37,7 @@ helmsmith-plugins-service.workspace = true
 helmsmith-programs-service.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-repositories-service.workspace = true
+helmsmith-routines-service.workspace = true
 helmsmith-secrets-service.workspace = true
 helmsmith-sign-ins-service.workspace = true
 helmsmith-skill-packs-service.workspace = true
@@ -69,7 +70,7 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [features]
-test-util = ["helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-feedback-service/test-util", "helmsmith-intents-service/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util"]
+test-util = ["helmsmith-agent-run/test-util", "helmsmith-agents-service/test-util", "helmsmith-contracts/test-util", "helmsmith-feedback-service/test-util", "helmsmith-intents-service/test-util", "helmsmith-isolation-service/test-util", "helmsmith-kernel/test-util", "helmsmith-limits-service/test-util", "helmsmith-plugins-service/test-util", "helmsmith-repositories-service/test-util", "helmsmith-routines-service/test-util"]
 
 [dev-dependencies]
 # The crate's own test hooks, for every test target that needs them (see
@@ -179,6 +180,16 @@ required-features = ["test-util"]
 [[test]]
 name = "artifacts_api"
 path = "tests/artifacts_api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "routines_api"
+path = "tests/routines_api.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "routines_clock"
+path = "tests/routines_clock.rs"
 required-features = ["test-util"]
 
 [[test]]

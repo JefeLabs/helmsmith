@@ -13,6 +13,7 @@ use crate::limits::LimitsStatus;
 use crate::monitor::{Alert, Monitor};
 use crate::plugin::PluginStatus;
 use crate::prompt_operation::OperationCall;
+use crate::routine::RoutineRun;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -120,6 +121,13 @@ pub enum EventKind {
     FlowRunUpdated {
         run: Box<FlowRun>,
     },
+    /// A routine was made, changed, paused, resumed or deleted, or the
+    /// routine clock wrote runs. It carries nothing; a client reads
+    /// `GET /v1/routines`.
+    RoutinesChanged {},
+    /// A run of a routine was written or changed: its state, its intent or
+    /// why it was not run. It carries the run's row, never the prompt.
+    RoutineRunUpdated(Box<RoutineRun>),
     /// The queue's groups or caps changed. It carries nothing; a client reads
     /// `GET /v1/queue-groups`.
     QueueGroupsUpdated {},
@@ -129,7 +137,7 @@ impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 25] = [
+    pub const TYPES: [&'static str; 27] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -154,6 +162,8 @@ impl EventKind {
         "operation_call_updated",
         "flows_changed",
         "flow_run_updated",
+        "routines_changed",
+        "routine_run_updated",
         "queue_groups_updated",
     ];
 
@@ -184,6 +194,8 @@ impl EventKind {
             EventKind::OperationCallUpdated(_) => "operation_call_updated",
             EventKind::FlowsChanged {} => "flows_changed",
             EventKind::FlowRunUpdated { .. } => "flow_run_updated",
+            EventKind::RoutinesChanged {} => "routines_changed",
+            EventKind::RoutineRunUpdated(_) => "routine_run_updated",
             EventKind::QueueGroupsUpdated {} => "queue_groups_updated",
         }
     }
@@ -792,6 +804,53 @@ mod tests {
 
     const FLOW_RUN_JSON: &str = r#"{"id":"0f6c1e2a-3b4d-4e5f-8a9b-0c1d2e3f4a5b","intent_id":"1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d","goal_id":null,"flow_id":"demo","revision":"r1","state":"running","started_at":"2026-12-29T10:00:00Z","ended_at":null,"branch":"intent/show-hometowns","steps":[],"needs_you":[],"output":null,"failure":null,"executions":1,"copies":[]}"#;
 
+    /// The kinds of routines, with the exact JSON sent for them.
+    fn routine_kinds() -> Vec<(EventKind, String)> {
+        vec![
+            (
+                EventKind::RoutinesChanged {},
+                r#"{"type":"routines_changed","data":{}}"#.to_owned(),
+            ),
+            (
+                EventKind::RoutineRunUpdated(Box::new(routine_run())),
+                format!(r#"{{"type":"routine_run_updated","data":{ROUTINE_RUN_JSON}}}"#),
+            ),
+        ]
+    }
+
+    /// A routine's due time that was recorded and not run.
+    fn routine_run() -> crate::routine::RoutineRun {
+        use crate::ids::{RoutineId, RoutineRunId};
+        use crate::intent::FlowTypeName;
+        use crate::routine::{RoutineRun, RunReason, RunState, StartedBy};
+        RoutineRun {
+            id: RoutineRunId("5e1b7c3a-2d4f-4a86-9b0e-1c3d5f7a9b24".parse().unwrap()),
+            routine_id: RoutineId("8a2c4e6f-0b1d-4c3e-a5f7-9b1d3f5a7c96".parse().unwrap()),
+            label: "Start of day".into(),
+            flow_type: FlowTypeName::Solo,
+            started_by: StartedBy::Schedule,
+            automatic: true,
+            state: RunState::NotRun,
+            due_at: Some(time("2027-01-11T13:50:00Z")),
+            started_at: None,
+            first_missed: None,
+            missed_count: 0,
+            intent_id: None,
+            flow_run_id: None,
+            flow_revision: None,
+            goal_id: None,
+            message_id: None,
+            record_count: 0,
+            left_out: 0,
+            reason_code: Some(RunReason::RunsNotBuilt),
+            reason: Some(RunReason::RunsNotBuilt.sentence().into()),
+            created_at: time("2027-01-11T13:50:20Z"),
+            updated_at: time("2027-01-11T13:50:20Z"),
+        }
+    }
+
+    const ROUTINE_RUN_JSON: &str = r#"{"id":"5e1b7c3a-2d4f-4a86-9b0e-1c3d5f7a9b24","routine_id":"8a2c4e6f-0b1d-4c3e-a5f7-9b1d3f5a7c96","label":"Start of day","flow_type":"solo","started_by":"schedule","automatic":true,"state":"not_run","due_at":"2027-01-11T13:50:00Z","started_at":null,"first_missed":null,"missed_count":0,"intent_id":null,"flow_run_id":null,"flow_revision":null,"goal_id":null,"message_id":null,"record_count":0,"left_out":0,"reason_code":"runs_not_built","reason":"This Helmsmith records due times but does not run routines yet.","created_at":"2027-01-11T13:50:20Z","updated_at":"2027-01-11T13:50:20Z"}"#;
+
     /// The kinds of prompt-based operations, with the exact JSON sent for them.
     fn operation_kinds() -> Vec<(EventKind, String)> {
         vec![
@@ -813,6 +872,7 @@ mod tests {
             .chain(operation_kinds())
             .chain(run_kinds())
             .chain(artifact_kinds())
+            .chain(routine_kinds())
             .chain([(
                 EventKind::QueueGroupsUpdated {},
                 r#"{"type":"queue_groups_updated","data":{}}"#.to_owned(),
@@ -837,6 +897,7 @@ mod tests {
             .chain(operation_kinds())
             .chain(run_kinds())
             .chain(artifact_kinds())
+            .chain(routine_kinds())
             .chain([(
                 EventKind::QueueGroupsUpdated {},
                 r#"{"type":"queue_groups_updated","data":{}}"#.to_owned(),

@@ -115,11 +115,18 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// /v1/artifacts/{id} and /v1/artifacts/{id}/files/{name}, the errors bad_manifest, too_large,
 /// artifact_not_found, file_not_found and artifacts_unavailable, the event
 /// artifact_added.
-/// 34: an intent's kinds design and plan, and its group_id, role, references and skills;
+/// 34: routines: GET and POST /v1/routines, PUT and DELETE /v1/routines/{id},
+/// POST /v1/routines/{id}/enabled and /v1/routines/{id}/seen, GET
+/// /v1/routines/{id}/runs, POST /v1/routines/runs-seen and
+/// /v1/routines/check-schedule (a RoutineErrorBody with its field); FlowType;
+/// an intent's origin routine; the errors bad_routine, bad_schedule,
+/// routine_not_found, run_not_found, routine_newer, routines_full and
+/// routines_unavailable; the events routines_changed and routine_run_updated.
+/// 35: an intent's kinds design and plan, and its group_id, role, references and skills;
 /// CreateIntentRequest's and Patch's references; the refusals flow_document_kind,
 /// document_place and references_not_copied; an agent's role; an artifact's made_by.role and
 /// use; GET /v1/queue-groups and the event queue_groups_updated.
-pub const PROTOCOL: u32 = 34;
+pub const PROTOCOL: u32 = 35;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -152,6 +159,7 @@ pub mod program;
 pub mod prompt_operation;
 pub mod queue;
 pub mod references;
+pub mod routine;
 pub mod sandbox;
 pub mod secret_files;
 pub mod secrets;

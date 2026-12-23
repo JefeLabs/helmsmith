@@ -64,8 +64,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JefeLabs/helmsmith.git",
-    "directory": "apps/pritty"
+    "url": "https://github.com/JefeLabs/helmsmith-releases"
   },
   "license": "Apache-2.0"
 }

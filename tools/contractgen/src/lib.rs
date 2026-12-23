@@ -48,10 +48,10 @@ use helmsmith_protocol::ids::{
     ActionRunId, AgentId, FlowRunId, IntentId, MessageId, RepoId, TerminalId, WorkSessionId,
 };
 use helmsmith_protocol::intent::{
-    AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
-    IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
-    ListIntentsQuery, OperationCallOrigin, Patch, RecordIntentRequest, ReviewAction,
-    SetIntentProgramRequest,
+    AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, CrewAs, EditItemRequest,
+    FlowType, FlowTypeName, IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion,
+    IsolationSettings, ListIntentsQuery, OperationCallOrigin, Patch, RecordIntentRequest,
+    ReviewAction, RoutineRunOrigin, SetIntentProgramRequest,
 };
 use helmsmith_protocol::limits::{Limits, LimitsStatus};
 use helmsmith_protocol::live::{
@@ -83,6 +83,12 @@ use helmsmith_protocol::prompt_operation::{
 };
 use helmsmith_protocol::queue::{QueueCap, QueueGroup, QueueGroups};
 use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
+use helmsmith_protocol::routine::{
+    ChangedBy, ClockTime, DayOfWeek, DueTime, EnabledRequest, MissedRuns, NewRoutine, Routine,
+    RoutineErrorBody, RoutineField, RoutineProblem, RoutineRun, RoutineRunsPage, RoutineSchedule,
+    Routines, RunReason, RunState, RunsSeenRequest, SaveRoutine, ScheduleCheck,
+    ScheduleCheckRequest, SchedulePreset, ScheduleWarning, StartedBy, WarningCode,
+};
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
     SandboxChoice, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxSettings, SandboxState,
@@ -118,7 +124,7 @@ const CHAT_GOLDEN_REL: &str = "crates/daemons/runtime/tests/fixtures/chat_golden
 /// The route places: every route of the daemon's API is declared in a `.rs`
 /// file directly in one of these folders, or in one of these files (a
 /// feature's `routes.rs`). Each must exist.
-const ROUTE_PLACES: [&str; 15] = [
+const ROUTE_PLACES: [&str; 16] = [
     "crates/daemons/runtime/src/api",
     "crates/features/agents/service/src/routes",
     "crates/features/artifacts/service/src/routes.rs",
@@ -131,6 +137,7 @@ const ROUTE_PLACES: [&str; 15] = [
     "crates/features/operations/service/src/routes",
     "crates/features/plugins/service/src/routes",
     "crates/features/repositories/service/src/routes",
+    "crates/features/routines/service/src/routes.rs",
     "crates/features/secrets/service/src/routes.rs",
     "crates/features/sign-ins/service/src/routes.rs",
     "crates/features/skill-packs/service/src/routes.rs",
@@ -287,11 +294,13 @@ macro_rules! wire_types {
             CapSetting,
             Catalog,
             ChangeStatus,
+            ChangedBy,
             ChangedFile,
             ChatFrame,
             ChatMessage,
             CheckRequest,
             CheckResult,
+            ClockTime,
             CloseAgentRequest,
             ClosesIssue,
             ContainerEngineStatus,
@@ -300,13 +309,17 @@ macro_rules! wire_types {
             CopyState,
             CreateAgentRequest,
             CreateIntentRequest,
+            CrewAs,
             DaemonInfo,
+            DayOfWeek,
             DeleteFlowRequest,
             DeliverAnswer,
             Delivery,
             DiffSide,
+            DueTime,
             EditItemRequest,
             Effort,
+            EnabledRequest,
             EngineState,
             EntryKind,
             EnumValue,
@@ -332,6 +345,8 @@ macro_rules! wire_types {
             FlowRun,
             FlowRunList,
             FlowRunSettings,
+            FlowType,
+            FlowTypeName,
             FolderEntry,
             FolderListing,
             GivenFile,
@@ -375,12 +390,14 @@ macro_rules! wire_types {
             LiveWindow,
             MadeBy,
             Media,
+            MissedRuns,
             Monitor,
             MonitorFollowUp,
             Mute,
             NewArtifact,
             NewMonitor,
             NewPromptOperation,
+            NewRoutine,
             Notice,
             OnAlert,
             OpenPullRequest,
@@ -436,9 +453,21 @@ macro_rules! wire_types {
             RoleName,
             RouteHeader,
             RouteKind,
+            Routine,
+            RoutineErrorBody,
+            RoutineField,
+            RoutineProblem,
+            RoutineRun,
+            RoutineRunOrigin,
+            RoutineRunsPage,
+            RoutineSchedule,
+            Routines,
             RunFilter,
             RunPullRequest,
             RunPullRequestAnswer,
+            RunReason,
+            RunState,
+            RunsSeenRequest,
             SandboxChoice,
             SandboxKind,
             SandboxRecord,
@@ -447,6 +476,11 @@ macro_rules! wire_types {
             SandboxState,
             SandboxStatus,
             SaveFlowRequest,
+            SaveRoutine,
+            ScheduleCheck,
+            ScheduleCheckRequest,
+            SchedulePreset,
+            ScheduleWarning,
             SecretRoute,
             SecretStatus,
             SecretsOverview,
@@ -469,6 +503,7 @@ macro_rules! wire_types {
             SpendingReport,
             StartFlowRunRequest,
             StartRunsRequest,
+            StartedBy,
             StepDecisionRequest,
             StepMergeRequest,
             StepPart,
@@ -494,6 +529,7 @@ macro_rules! wire_types {
             ValuesPage,
             ValuesQuery,
             VocabularyOverrides,
+            WarningCode,
         }
     };
 }
@@ -1541,7 +1577,7 @@ mod tests {
 
     /// The folders whose code reads and writes the routes' bodies: the
     /// daemon's handlers and the client's calls.
-    const ROUTE_CODE: [&str; 16] = [
+    const ROUTE_CODE: [&str; 17] = [
         "crates/daemons/runtime/src/api",
         "crates/features/agents/service/src/routes",
         "crates/features/artifacts/service/src/routes.rs",
@@ -1554,6 +1590,7 @@ mod tests {
         "crates/features/operations/service/src/routes",
         "crates/features/plugins/service/src/routes",
         "crates/features/repositories/service/src/routes",
+        "crates/features/routines/service/src/routes.rs",
         "crates/features/secrets/service/src/routes.rs",
         "crates/features/sign-ins/service/src/routes.rs",
         "crates/features/skill-packs/service/src/routes.rs",

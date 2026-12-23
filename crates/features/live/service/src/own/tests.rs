@@ -272,7 +272,7 @@ fn the_own_sources_are_declared_in_the_catalog_s_order() {
         .collect();
     assert_eq!(
         kinds,
-        vec!["agent", "intent", "alert", "action", "flow", "limits"]
+        vec!["agent", "intent", "alert", "action", "flow", "limits", "routine"]
     );
     assert_eq!(sources[0].points_kept(), RUNTIME_HISTORY);
 }
@@ -625,10 +625,18 @@ fn every_kind_poisoned() -> Vec<EventKind> {
     let agent: Agent = of(poisoned(AGENT_JSON, &[&["worktree_path"]]));
     let mut blocked = agent.clone();
     blocked.state = AgentState::Blocked;
-    let mut intent: Intent = of(poisoned(
+    let mut intent = poisoned(
         INTENT_JSON,
         &[&["seed", "text"], &["content", "current_behavior"]],
-    ));
+    );
+    intent["origin"] = json!({"routine": {
+        "run_id": "5e1b7c3a-2d4f-4a86-9b0e-1c3d5f7a9b24",
+        "routine_id": "8a2c4e6f-0b1d-4c3e-a5f7-9b1d3f5a7c96",
+        "label": POISON, "automatic": true,
+        "records": [{"plugin_id": "github", "resource": "pulls", "id": POISON}],
+        "record_count": 1
+    }});
+    let mut intent: Intent = of(intent);
     // What an intent carries for coordinated work, poisoned too.
     intent.references = vec![Reference {
         kind: ReferenceKind::Design,
@@ -700,10 +708,74 @@ fn every_kind_poisoned() -> Vec<EventKind> {
         EventKind::FlowRunUpdated {
             run: Box::new(of(flow_run)),
         },
+        EventKind::RoutinesChanged {},
+        EventKind::RoutineRunUpdated(Box::new(of(poisoned(
+            &routine_run_json("started", None),
+            &[&["reason"], &["flow_revision"], &["goal_id"]],
+        )))),
+        EventKind::RoutineRunUpdated(Box::new(of(poisoned(
+            &routine_run_json("not_run", Some("late")),
+            &[&["reason"]],
+        )))),
         EventKind::LimitsUpdated(limits(3, 0, 0, 0)),
         EventKind::AgentClosed { agent_id: agent.id },
         EventKind::QueueGroupsUpdated {},
     ]
+}
+
+/// A run of the routine "Start of day" in `state`, with `reason_code`.
+fn routine_run_json(state: &str, reason_code: Option<&str>) -> String {
+    json!({
+        "id": "5e1b7c3a-2d4f-4a86-9b0e-1c3d5f7a9b24",
+        "routine_id": "8a2c4e6f-0b1d-4c3e-a5f7-9b1d3f5a7c96",
+        "label": "Start of day", "flow_type": "solo", "started_by": "schedule",
+        "automatic": true, "state": state, "due_at": "2027-01-11T13:50:00Z",
+        "started_at": null, "first_missed": null, "missed_count": 0, "intent_id": null,
+        "flow_run_id": null, "flow_revision": null, "goal_id": null, "message_id": null,
+        "record_count": 0, "left_out": 0, "reason_code": reason_code, "reason": null,
+        "created_at": "2027-01-11T13:50:20Z", "updated_at": "2027-01-11T13:50:20Z"
+    })
+    .to_string()
+}
+
+#[test]
+fn a_routine_run_is_said_by_its_label() {
+    let mut seen = Seen::default();
+    let run = |state: &str, code: Option<&str>| {
+        EventKind::RoutineRunUpdated(Box::new(of(serde_json::from_str(&routine_run_json(
+            state, code,
+        ))
+        .unwrap_or_else(|e| panic!("{e}")))))
+    };
+    let said = |t: &str| {
+        Some((
+            ActivityKind::Routine,
+            "Start of day".to_string(),
+            t.to_string(),
+        ))
+    };
+    assert_eq!(
+        sentence(&run("started", None), &mut seen),
+        said("Routine Start of day started")
+    );
+    assert_eq!(
+        sentence(&run("not_run", Some("late")), &mut seen),
+        said("Start of day: not run")
+    );
+    assert_eq!(
+        sentence(&run("not_run", Some("runs_not_built")), &mut seen),
+        None
+    );
+    for state in ["starting", "held", "skipped", "missed", "failed"] {
+        assert_eq!(
+            sentence(&run(state, Some("late")), &mut seen),
+            None,
+            "{state}"
+        );
+    }
+    assert_eq!(sentence(&EventKind::RoutinesChanged {}, &mut seen), None);
+    assert_eq!(ActivityKind::Routine.word(), "routine");
+    assert!(ActivityKind::ALL.contains(&ActivityKind::Routine));
 }
 
 #[tokio::test(start_paused = true)]

@@ -5646,6 +5646,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-routines-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "helmsmith-kernel",
+ "helmsmith-protocol",
+ "helmsmith-repositories-service",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "helmsmith-runtime"
 version = "0.1.0"
 dependencies = [
@@ -5684,6 +5705,7 @@ dependencies = [
  "helmsmith-programs-service",
  "helmsmith-protocol",
  "helmsmith-repositories-service",
+ "helmsmith-routines-service",
  "helmsmith-runtime",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-service",
@@ -6637,6 +6659,7 @@ checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "js-sys",
  "log",

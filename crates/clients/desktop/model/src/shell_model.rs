@@ -556,6 +556,8 @@ impl ShellCore {
             | EventKind::MonitorUpdated(_) => false,
             // The flows' events are the Flows pane's own.
             EventKind::FlowsChanged {} | EventKind::FlowRunUpdated { .. } => false,
+            // The routines' events are read again by whoever shows them.
+            EventKind::RoutinesChanged {} | EventKind::RoutineRunUpdated(_) => false,
         }
     }
 

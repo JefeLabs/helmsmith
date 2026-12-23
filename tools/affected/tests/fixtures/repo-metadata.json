@@ -604,7 +604,8 @@
           "helmsmith-kernel/test-util",
           "helmsmith-limits-service/test-util",
           "helmsmith-plugins-service/test-util",
-          "helmsmith-repositories-service/test-util"
+          "helmsmith-repositories-service/test-util",
+          "helmsmith-routines-service/test-util"
         ]
       },
       "dependencies": [
@@ -799,6 +800,14 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/features/repositories/service"
+        },
+        {
+          "name": "helmsmith-routines-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/routines/service"
         },
         {
           "name": "helmsmith-secrets-service",
@@ -2809,6 +2818,52 @@
           "features": [],
           "uses_default_features": true,
           "path": "/path/to/repo/crates/providers/context/host"
+        }
+      ]
+    },
+    {
+      "name": "helmsmith-routines-service",
+      "manifest_path": "/path/to/repo/crates/features/routines/service/Cargo.toml",
+      "features": {
+        "test-util": [
+          "helmsmith-kernel/test-util",
+          "helmsmith-repositories-service/test-util"
+        ]
+      },
+      "dependencies": [
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
+        },
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        },
+        {
+          "name": "helmsmith-repositories-service",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/features/repositories/service"
+        },
+        {
+          "name": "helmsmith-kernel",
+          "rename": null,
+          "kind": "dev",
+          "features": [
+            "test-util"
+          ],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/kernel"
         }
       ]
     },
