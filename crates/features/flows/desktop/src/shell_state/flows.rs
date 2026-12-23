@@ -46,6 +46,10 @@ pub struct FlowsState {
     early: Early,
     load_task: Option<Task<()>>,
     changes: u64,
+    /// The Flows view, once it is made.
+    panel: Option<WeakEntity<crate::views::flow_panel::FlowPanel>>,
+    /// A flow asked to be shown before the view was made.
+    to_show: Option<String>,
 }
 
 impl FlowsState {
@@ -76,6 +80,8 @@ impl FlowsState {
             early: Early::default(),
             load_task: Some(load_task),
             changes: 0,
+            panel: None,
+            to_show: None,
         }
     }
 
@@ -183,6 +189,25 @@ impl FlowsState {
                 self.early.layouts.insert(id.to_owned(), layout);
             }
         }
+    }
+
+    /// The Flows view, once it is made.
+    pub fn panel(&self) -> Option<Entity<crate::views::flow_panel::FlowPanel>> {
+        self.panel.as_ref().and_then(WeakEntity::upgrade)
+    }
+
+    pub(crate) fn set_panel(&mut self, panel: WeakEntity<crate::views::flow_panel::FlowPanel>) {
+        self.panel = Some(panel);
+    }
+
+    /// Keeps flow `id` to be shown once the Flows view is made.
+    pub fn ask_to_show(&mut self, id: &str) {
+        self.to_show = Some(id.to_owned());
+    }
+
+    /// The flow asked to be shown before the view was made.
+    pub(crate) fn take_to_show(&mut self) -> Option<String> {
+        self.to_show.take()
     }
 
     /// One more at each `flows_changed`: a flow's tab reads its flow again

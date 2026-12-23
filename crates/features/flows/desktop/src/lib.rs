@@ -31,9 +31,13 @@ pub mod link {
 /// The feature's views: the Flows view.
 pub mod views {
     pub mod flow_panel;
+    mod flow_panel_view;
 }
 
-pub use views::flow_panel::{register as register_full_view, FlowPanel, FLOWS_VIEW};
+pub use views::flow_panel::{
+    close_flow, flow_on_screen, init, open_flow, register as register_full_view, FlowPanel,
+    SaveFlow, FLOWS_VIEW,
+};
 
 /// What the flows give the shell of runtime `runtime`, whose Workspace's
 /// folder on this computer is `folder`: the files of its drafts and canvas

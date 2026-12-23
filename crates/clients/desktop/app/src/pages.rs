@@ -55,6 +55,10 @@ mod web {
                         view.reserve_action::<NextTab>();
                         view.reserve_action::<PreviousTab>();
                         view.reserve_action::<ToggleAgentsPane>();
+                        // A flow's page: ⌘S saves it.
+                        if matches!(kind, TabKind::Feature { .. }) {
+                            view.reserve_action::<helmsmith_flows_desktop::SaveFlow>();
+                        }
                     }
                     page.set_background(background, cx);
                     PageView::Shown(page.element())

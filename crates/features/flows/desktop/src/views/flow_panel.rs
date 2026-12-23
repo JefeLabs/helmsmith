@@ -12,29 +12,27 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use futures::channel::oneshot;
+use futures::future::LocalBoxFuture;
+use futures::FutureExt as _;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    div, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
+    App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
+    Subscription, Task, Window,
 };
 use helmsmith_center_host::{PageMessage, PageNews, TabEvent, TabKind as HostTabKind};
 use helmsmith_client::ClientError;
-use helmsmith_desktop::pages::{center_page, listen_to_page, PageListener, PageView};
+use helmsmith_desktop::pages::{listen_to_page, PageListener};
 use helmsmith_desktop::registry::{FullView, FullViewPane, Registry};
 use helmsmith_desktop::shell_state::ShellServices;
-use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, Region};
 use helmsmith_desktop::view_models::tab_error_text;
 use helmsmith_desktop_model::connection::Connection;
-use helmsmith_flows_model::editor::{BannerAction, Effect, FlowEditor, Input, Refusal};
-use helmsmith_flows_model::keep::Draft;
-use helmsmith_flows_model::new_flow::{new_flow, Start};
+use helmsmith_flows_model::editor::{BannerAction, EditorVm, Effect, FlowEditor, Input, Refusal};
 use helmsmith_protocol::flow::FlowRecord;
+use helmsmith_protocol::flow_page::FlowLayout;
 use helmsmith_protocol::pages::FeaturePage;
+use serde_json::Value;
 
 use crate::link::{FlowCommandsOf as _, LinkError};
 use crate::shell_state::flows::{FlowsOf as _, FlowsState};
@@ -45,8 +43,27 @@ pub const FLOWS_VIEW: &str = "flows";
 pub const FLOWS_NAME: &str = "Flows";
 /// How long the page is given to answer an ask.
 pub const ASK_PATIENCE: Duration = Duration::from_secs(2);
-/// The flow the view starts on.
-pub const START_FLOW: &str = "implement-and-review";
+/// The key context of the Flows view.
+pub const KEY_CONTEXT: &str = "FlowView";
+
+gpui_kit::actions!(
+    flows,
+    [
+        /// Save the flow shown.
+        SaveFlow,
+    ]
+);
+
+/// Binds ⌘S (Ctrl-S elsewhere) to [`SaveFlow`] in the Flows view. Called once at the app's
+/// start.
+pub fn init(cx: &mut App) {
+    let save = if cfg!(target_os = "macos") {
+        "cmd-s"
+    } else {
+        "ctrl-s"
+    };
+    cx.bind_keys([KeyBinding::new(save, SaveFlow, Some(KEY_CONTEXT))]);
+}
 
 /// Element ids.
 pub const FLOW_VIEW_ID: &str = "flow-view";
@@ -59,9 +76,16 @@ pub const FLOW_TYPED_ID: &str = "flow-typed";
 pub const FLOW_STATE_ID: &str = "flow-list-state";
 pub const FLOW_LIST_TRY_AGAIN_ID: &str = "flow-list-try-again";
 pub const FLOW_IN_MEMORY_ID: &str = "flow-in-memory";
+pub const FLOW_SAVE_ID: &str = "flow-save";
+pub const FLOW_DISCARD_ID: &str = "flow-discard";
+pub const FLOW_DESCRIPTION_ID: &str = "flow-description";
+pub const FLOW_TYPED_COPY_ID: &str = "flow-typed-copy";
+pub const FLOW_TYPED_DISMISS_ID: &str = "flow-typed-dismiss";
 
 /// Texts the view shows of the list.
 pub const READING: &str = "Reading the flows…";
+pub const NO_FLOWS: &str = helmsmith_flows_model::list_vm::NO_FLOWS;
+pub const TYPED_TEXT: &str = "This text was being typed and is not part of the flow:";
 pub const LIST_FAILED: &str = "Could not read the flows.";
 pub const TRY_AGAIN: &str = "Try again";
 pub const CANNOT_RUN_HERE: &str = "Cannot run here:";
@@ -141,28 +165,6 @@ pub fn refusal_of(error: &LinkError) -> Refusal {
     }
 }
 
-/// The colours the view draws with, read through the center's region.
-#[derive(Clone, Copy)]
-struct Paint {
-    muted: gpui_kit::Hsla,
-    muted_foreground: gpui_kit::Hsla,
-    border: gpui_kit::Hsla,
-    destructive: gpui_kit::Hsla,
-}
-
-impl Paint {
-    fn of(services: &ShellServices, cx: &App) -> Self {
-        let native = services.appearance.read(cx).native_theme();
-        let token = |name| region_token_paint(native, Region::Center, name, cx);
-        Self {
-            muted: token("muted"),
-            muted_foreground: token("muted-foreground"),
-            border: token("border"),
-            destructive: token("destructive"),
-        }
-    }
-}
-
 /// The flow shown, and everything of it: made and dropped together.
 struct Shown {
     /// Its number in this panel: news, answers and timers of another number are dropped.
@@ -175,6 +177,8 @@ struct Shown {
     kept_given: bool,
     /// Its running reads, saves and timers: dropped with it.
     tasks: Vec<Task<()>>,
+    /// Who waits for the flow as the person has it ([`flow_on_screen`]).
+    copies: Vec<oneshot::Sender<Option<(Value, FlowLayout)>>>,
 }
 
 /// The Flows view of one shell.
@@ -182,34 +186,64 @@ pub struct FlowPanel {
     services: ShellServices,
     flows: Entity<FlowsState>,
     focus: FocusHandle,
+    description: Entity<InputState>,
     shown: Option<Shown>,
     numbers: u64,
-    /// The connection's count of connects last seen.
+    /// The flow to show once the flow shown has closed.
+    asked: Option<String>,
+    /// Whether the view is open, as last seen.
+    open: bool,
+    /// The connection's count of connects, and the flows' count of changes, last seen.
     connects: u64,
+    changes: u64,
     _subscriptions: Vec<Subscription>,
 }
 
 impl FlowPanel {
     /// The view of the shell `services` are of, made as it first opens.
-    pub fn new(services: ShellServices, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let flows = services.flows();
+        let description = cx.new(|cx| InputState::new(window, cx).placeholder("Description"));
         let subscriptions = vec![
             cx.observe(&flows, |this, _, cx| this.flows_moved(cx)),
             cx.observe(&services.connection, |this, _, cx| {
                 this.connection_moved(cx)
             }),
+            cx.observe(&services.chrome, |this, _, cx| this.chrome_moved(cx)),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() && this.open {
+                    this.read_again(cx);
+                }
+            }),
+            cx.subscribe(&description, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.description_typed(text, cx);
+                }
+            }),
         ];
-        let connects = services.connection.read(cx).connects();
+        let weak = cx.entity().downgrade();
+        let (connects, changes) = (
+            services.connection.read(cx).connects(),
+            flows.read(cx).changes(),
+        );
+        let asked = flows.update(cx, |flows, _| {
+            flows.set_panel(weak);
+            flows.take_to_show()
+        });
         let mut panel = Self {
             services,
             flows,
             focus: cx.focus_handle(),
+            description,
             shown: None,
             numbers: 0,
+            asked,
+            open: false,
             connects,
+            changes,
             _subscriptions: subscriptions,
         };
-        panel.read_list(cx);
         panel.choose(cx);
         panel
     }
@@ -226,6 +260,12 @@ impl FlowPanel {
             .and_then(|shown| shown.page.as_ref().ok())
     }
 
+    /// What the flow shown draws, its times in the shell's zone.
+    pub fn shown_vm(&self, cx: &App) -> Option<EditorVm> {
+        let zone = self.services.connection.read(cx).zone();
+        self.shown.as_ref().map(|shown| shown.editor.vm_in(&*zone))
+    }
+
     fn connected(&self, cx: &App) -> bool {
         self.services.connection.read(cx).connection() == Connection::Connected
     }
@@ -236,39 +276,37 @@ impl FlowPanel {
 
     // ----------------------------------------------------------- choosing
 
-    /// With no flow shown: the start, once the kept files are loaded. A kept draft of it is
-    /// opened; else, once the list is read, the flow of that name when the runtime lists it;
-    /// else a new one from its start, kept as a draft never saved.
+    /// With no flow shown: the one asked for, else the first by id that opens, once the kept
+    /// files are loaded and the list is read: a listed flow not deleted, or one with a draft.
     fn choose(&mut self, cx: &mut Context<Self>) {
         if self.shown.is_some() {
             return;
         }
+        if let Some(id) = self.asked.take() {
+            self.show(id, cx);
+            return;
+        }
+        if let Some(id) = self.first_that_opens(None, cx) {
+            self.show(id, cx);
+        }
+    }
+
+    /// The first flow by id that opens, but `not`; none before the kept files and the list.
+    fn first_that_opens(&self, not: Option<&str>, cx: &App) -> Option<String> {
         let state = self.flows.read(cx);
-        let Some(kept) = state.kept() else {
-            return;
-        };
-        if kept.drafts.contains_key(START_FLOW) {
-            self.show(START_FLOW.to_owned(), cx);
-            return;
-        }
-        let listed = state.list().map(|list| {
-            list.flows
-                .iter()
-                .any(|flow| flow.id == START_FLOW && !flow.deleted)
-        });
-        match listed {
-            Some(true) => self.show(START_FLOW.to_owned(), cx),
-            Some(false) => {
-                let flow = new_flow(START_FLOW, Start::ImplementAndReview);
-                let draft = Draft::new(None, flow, self.now(cx));
-                self.flows.update(cx, |flows, cx| {
-                    flows.keep_draft(START_FLOW, Some(draft), cx)
-                });
-                self.show(START_FLOW.to_owned(), cx);
-            }
-            // The list is read by whoever made the view, connected, or tried again.
-            None => {}
-        }
+        let kept = state.kept()?;
+        let list = state.list()?;
+        let listed = list
+            .flows
+            .iter()
+            .filter(|flow| !flow.deleted)
+            .map(|flow| flow.id.as_str());
+        let drafted = kept.drafts.keys().map(String::as_str);
+        listed
+            .chain(drafted)
+            .filter(|id| Some(*id) != not)
+            .min()
+            .map(str::to_owned)
     }
 
     /// Reads the list, only while connected.
@@ -278,10 +316,23 @@ impl FlowPanel {
         }
     }
 
+    /// The list and the flow shown read again.
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.read_list(cx);
+        self.apply(Input::ReadAgain, cx);
+    }
+
     fn flows_moved(&mut self, cx: &mut Context<Self>) {
-        if self.shown.is_none() {
-            self.choose(cx);
+        let asked = self.flows.update(cx, |flows, _| flows.take_to_show());
+        if let Some(id) = asked {
+            self.show_other(id, cx);
         }
+        let changes = self.flows.read(cx).changes();
+        if changes != self.changes {
+            self.changes = changes;
+            self.apply(Input::ReadAgain, cx);
+        }
+        self.choose(cx);
         self.give_kept(cx);
         cx.notify();
     }
@@ -292,19 +343,83 @@ impl FlowPanel {
             return;
         }
         self.connects = connects;
-        if self.shown.is_some() {
-            self.apply(Input::ReadAgain, cx);
+        self.read_again(cx);
+    }
+
+    /// The view opened or was left: opened, it reads again; left, the page is asked for the
+    /// field being typed in, and nothing is refused.
+    fn chrome_moved(&mut self, cx: &mut Context<Self>) {
+        let open = self.services.chrome.read(cx).full_view() == Some(FLOWS_VIEW);
+        if open == self.open {
+            return;
+        }
+        self.open = open;
+        tracing::debug!(open, "the Flows view");
+        if open {
+            self.read_again(cx);
         } else {
-            self.read_list(cx);
-            self.choose(cx);
+            self.apply(Input::Rest, cx);
         }
     }
 
     /// Try again, with no flow shown.
-    fn try_again(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn try_again(&mut self, cx: &mut Context<Self>) {
         self.read_list(cx);
-        self.choose(cx);
         cx.notify();
+    }
+
+    /// Shows flow `id`: at once with none shown; else the flow shown is closed first, as its
+    /// editor allows, and `id` is shown after it. A page that stopped for good is opened anew.
+    pub fn show_other(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(shown) = &self.shown else {
+            self.show(id, cx);
+            return;
+        };
+        let stopped = self
+            .shown_vm(cx)
+            .and_then(|vm| vm.banner)
+            .is_some_and(|banner| banner.actions.contains(&BannerAction::OpenAgain));
+        if shown.id == id && !stopped {
+            return;
+        }
+        self.asked = Some(id);
+        self.apply(Input::Close, cx);
+    }
+
+    /// Drops flow `id` at once, without asking, and shows the next; nothing for another flow.
+    pub fn close_flow(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.shown_id() != Some(id) {
+            return;
+        }
+        self.asked = None;
+        self.drop_shown(cx);
+        if let Some(next) = self.first_that_opens(Some(id), cx) {
+            self.show(next, cx);
+        }
+        cx.notify();
+    }
+
+    /// The flow `id` as the person has it, when it is the one shown; else `None`. Its answer is
+    /// `None` when the editor refused, whose sentence is then in the view.
+    pub fn flow_on_screen(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<LocalBoxFuture<'static, Option<(Value, FlowLayout)>>> {
+        let shown = self.shown.as_mut().filter(|shown| shown.id == id)?;
+        let (tx, rx) = oneshot::channel();
+        shown.copies.push(tx);
+        self.apply(Input::Copy, cx);
+        Some(rx.map(|answer| answer.ok().flatten()).boxed_local())
+    }
+
+    fn description_typed(&mut self, text: String, cx: &mut Context<Self>) {
+        let same = self
+            .shown_vm(cx)
+            .is_some_and(|vm| vm.description == text || !vm.can_edit);
+        if !same {
+            self.apply(Input::SetDescription(text), cx);
+        }
     }
 
     // ------------------------------------------------------------ showing
@@ -329,6 +444,7 @@ impl FlowPanel {
             page,
             kept_given: false,
             tasks: Vec::new(),
+            copies: Vec::new(),
         });
         self.apply(Input::ReadAgain, cx);
         self.give_kept(cx);
@@ -401,7 +517,27 @@ impl FlowPanel {
         for effect in effects {
             self.run(number, effect, cx);
         }
+        self.settle(cx);
         cx.notify();
+    }
+
+    /// After an input: a close the editor refused forgets the flow asked for; a copy it
+    /// refused answers `None`, and the view is opened so its sentence is seen.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        if self.asked.is_some() && !shown.editor.closing() {
+            self.asked = None;
+        }
+        if !shown.copies.is_empty() && !shown.editor.asking() {
+            for copy in shown.copies.drain(..) {
+                let _ = copy.send(None);
+            }
+            self.services
+                .chrome
+                .update(cx, |chrome, cx| chrome.show_full_view(FLOWS_VIEW, cx));
+        }
     }
 
     fn run(&mut self, number: u64, effect: Effect, cx: &mut Context<Self>) {
@@ -443,10 +579,20 @@ impl FlowPanel {
                 self.flows
                     .update(cx, |flows, _| flows.keep_layout(&id, Some(layout)));
             }
-            Effect::HandOver { .. } => {}
+            Effect::HandOver { flow, layout } => {
+                if let Some(shown) = &mut self.shown {
+                    for copy in shown.copies.drain(..) {
+                        let _ = copy.send(Some((flow.clone(), layout.clone())));
+                    }
+                }
+            }
             Effect::CloseTab => {
+                let asked = self.asked.take();
                 self.drop_shown(cx);
-                self.choose(cx);
+                match asked.or_else(|| self.first_that_opens(Some(&id), cx)) {
+                    Some(next) => self.show(next, cx),
+                    None => cx.notify(),
+                }
             }
         }
     }
@@ -519,170 +665,87 @@ impl Focusable for FlowPanel {
     }
 }
 
-impl Render for FlowPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let native = self.services.appearance.read(cx).native_theme();
-        let (background, foreground) = region_paint(native, Region::Center, cx);
-        let not_held = self.flows.read(cx).not_held();
-        let body = match &self.shown {
-            Some(shown) => self
-                .shown_view(shown, background, window, cx)
-                .into_any_element(),
-            None => self.list_state(cx).into_any_element(),
-        };
-        v_flex()
-            .id(FLOW_VIEW_ID)
-            .test_support()
-            .track_focus(&self.focus)
-            .size_full()
-            .bg(background)
-            .text_color(foreground)
-            .when(not_held, |this| {
-                this.child(
-                    div()
-                        .id(FLOW_IN_MEMORY_ID)
-                        .test_support()
-                        .px_3()
-                        .py_1()
-                        .text_sm()
-                        .child(Label::new(IN_MEMORY)),
-                )
-            })
-            .child(body)
+/// Shows flow `id` in the Flows view, opening the view. Before the view was ever made the id
+/// waits in the flows' state, and is shown once it is.
+pub fn open_flow(id: &str, services: &ShellServices, cx: &mut App) {
+    let flows = services.flows();
+    let panel = flows.read(cx).panel();
+    match panel {
+        Some(panel) => {
+            services
+                .chrome
+                .update(cx, |chrome, cx| chrome.show_full_view(FLOWS_VIEW, cx));
+            panel.update(cx, |panel, cx| panel.show_other(id.to_owned(), cx));
+        }
+        None => flows.update(cx, |flows, _| flows.ask_to_show(id)),
+    }
+}
+
+/// The flow `id` as the person has it on screen, whether the view is open or not, when it is
+/// the flow shown; else `None`. The answer is `None` when the editor refused: its sentence is
+/// then in the view, which is opened.
+pub fn flow_on_screen(
+    id: &str,
+    services: &ShellServices,
+    cx: &mut App,
+) -> Option<LocalBoxFuture<'static, Option<(Value, FlowLayout)>>> {
+    let panel = services.flows().read(cx).panel()?;
+    panel.update(cx, |panel, cx| panel.flow_on_screen(id, cx))
+}
+
+/// Drops flow `id` from the view at once, when it is the flow shown, and shows the next.
+pub fn close_flow(id: &str, services: &ShellServices, cx: &mut App) {
+    if let Some(panel) = services.flows().read(cx).panel() {
+        panel.update(cx, |panel, cx| panel.close_flow(id, cx));
     }
 }
 
 impl FlowPanel {
-    /// What the view says with no flow shown: reading, or a read that failed.
-    fn list_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.flows.read(cx);
-        let failed = state.list_failed() || (state.list().is_none() && !self.connected(cx));
-        let text = if failed { LIST_FAILED } else { READING };
-        v_flex()
-            .id(FLOW_STATE_ID)
-            .test_support()
-            .p_3()
-            .gap_2()
-            .child(Label::new(text))
-            .when(failed, |this| {
-                this.child(
-                    Button::new(FLOW_LIST_TRY_AGAIN_ID)
-                        .label(TRY_AGAIN)
-                        .on_click(cx.listener(|this, _, _, cx| this.try_again(cx))),
-                )
-            })
+    pub(crate) fn services(&self) -> &ShellServices {
+        &self.services
     }
 
-    fn shown_view(
-        &self,
-        shown: &Shown,
-        background: gpui_kit::Hsla,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let vm = shown.editor.vm();
-        let paint = Paint::of(&self.services, cx);
-        let muted = paint.muted_foreground;
-        let header = h_flex()
-            .flex_none()
-            .w_full()
-            .px_3()
-            .py_2()
-            .gap_3()
-            .border_b_1()
-            .border_color(paint.border)
-            .child(
-                div()
-                    .id(FLOW_TITLE_ID)
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label(vm.title.clone())
-                    .child(Label::new(vm.title.clone())),
-            )
-            .child(
-                div()
-                    .id(FLOW_PLACE_ID)
-                    .test_support()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(Label::new(vm.place.clone())),
-            );
-        let page = match &shown.page {
-            Ok(kind) => match center_page(kind, background, window, cx) {
-                PageView::Shown(page) => page,
-                PageView::Unavailable(text) => {
-                    div().p_3().child(Label::new(text)).into_any_element()
-                }
-            },
-            Err(text) => div()
-                .p_3()
-                .child(Label::new(text.clone()))
-                .into_any_element(),
-        };
-        v_flex()
-            .size_full()
-            .child(header)
-            .children(
-                vm.banner
-                    .as_ref()
-                    .map(|banner| self.banner(banner, paint, cx)),
-            )
-            .children(vm.problem.as_ref().map(|problem| {
-                div()
-                    .id(FLOW_PROBLEM_ID)
-                    .test_support()
-                    .px_3()
-                    .py_1()
-                    .text_sm()
-                    .text_color(paint.destructive)
-                    .child(Label::new(problem.clone()))
-            }))
-            .when(!vm.not_run.is_empty(), |this| {
-                this.child(
-                    v_flex()
-                        .id(FLOW_NOT_RUN_ID)
-                        .test_support()
-                        .px_3()
-                        .py_1()
-                        .text_sm()
-                        .child(Label::new(CANNOT_RUN_HERE))
-                        .children(vm.not_run.iter().map(|line| Label::new(line.clone()))),
-                )
-            })
-            .child(div().flex_1().min_h_0().w_full().child(page))
+    pub(crate) fn flows_state(&self) -> &Entity<FlowsState> {
+        &self.flows
     }
 
-    fn banner(
-        &self,
-        banner: &helmsmith_flows_model::editor::Banner,
-        paint: Paint,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        h_flex()
-            .id(FLOW_BANNER_ID)
-            .test_support()
-            .role(Role::Status)
-            .aria_label(banner.text.clone())
-            .flex_none()
-            .w_full()
-            .px_3()
-            .py_2()
-            .gap_2()
-            .bg(paint.muted)
-            .child(div().flex_1().child(Label::new(banner.text.clone())))
-            .children(banner.actions.iter().map(|&action| {
-                let button = Button::new(banner_button_id(action))
-                    .label(banner_action_label(action))
-                    .on_click(cx.listener(move |this, _, _, cx| this.pressed(action, cx)));
-                if banner.actions.first() == Some(&action) {
-                    button.primary()
-                } else {
-                    button
-                }
-            }))
+    pub(crate) fn focus(&self) -> &FocusHandle {
+        &self.focus
     }
 
-    fn pressed(&mut self, action: BannerAction, cx: &mut Context<Self>) {
+    pub(crate) fn description(&self) -> &Entity<InputState> {
+        &self.description
+    }
+
+    pub(crate) fn is_connected(&self, cx: &App) -> bool {
+        self.connected(cx)
+    }
+
+    /// The page of the flow shown, or the sentence of its host's refusal.
+    pub(crate) fn page_or_refusal(&self) -> Result<HostTabKind, String> {
+        match self.shown.as_ref().map(|shown| &shown.page) {
+            Some(Ok(kind)) => Ok(kind.clone()),
+            Some(Err(text)) => Err(text.clone()),
+            None => Err(String::new()),
+        }
+    }
+
+    pub(crate) fn pressed(&mut self, action: BannerAction, cx: &mut Context<Self>) {
+        if action == BannerAction::OpenAgain {
+            self.asked = self.shown_id().map(str::to_owned);
+        }
         self.apply(action.input(), cx);
+    }
+
+    pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
+        self.apply(Input::Save, cx);
+    }
+
+    pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
+        self.apply(Input::Discard, cx);
+    }
+
+    pub(crate) fn dismiss_typed(&mut self, cx: &mut Context<Self>) {
+        self.apply(Input::DismissTyped, cx);
     }
 }

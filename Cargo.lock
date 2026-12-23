@@ -4921,6 +4921,7 @@ dependencies = [
  "helmsmith-desktop-model",
  "helmsmith-flows-model",
  "helmsmith-protocol",
+ "serde_json",
  "tracing",
 ]
 

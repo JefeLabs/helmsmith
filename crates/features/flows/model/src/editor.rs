@@ -410,6 +410,16 @@ impl FlowEditor {
         self.round
     }
 
+    /// Whether a Close is under way: its ask waits, or it waits for a save.
+    pub fn closing(&self) -> bool {
+        self.close_waiting || matches!(self.waiting, Some((_, Purpose::Close)))
+    }
+
+    /// Whether the page was asked and has not answered yet.
+    pub fn asking(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// Takes in `input`, at `now`; what the tab must do.
     pub fn apply(&mut self, input: Input, now: DateTime<Utc>) -> Vec<Effect> {
         match input {
