@@ -4,6 +4,7 @@
 //! the steps between pages; the view gives its items ([`SkillItems`]) and
 //! draws the page ([`SkillsView`]).
 
+mod pack_page;
 mod paint;
 mod skill_items;
 mod skills_view;
@@ -19,6 +20,10 @@ use helmsmith_skill_packs_model::skills_vm::{NEW_PACK_LABEL, NO_PACKS_TEXT, PACK
 
 use crate::registry::{CardsCopy, FullView, FullViewCards, FullViewPane, Read, Registry};
 use crate::shell_state::ShellServices;
+pub use pack_page::{
+    row_label, skill_row_id, skill_text_id, skill_text_view, PAGE_ABOUT_ID, PAGE_EXPLAINER_ID,
+    PAGE_SKILLS_ID, PAGE_USES_ID,
+};
 pub use paint::SkillsPaint;
 pub use skill_items::SkillItems;
 pub use skills_view::SkillsView;

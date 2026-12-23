@@ -5,20 +5,35 @@
 //! Only the newest catalogue read's answer is taken. A catalogue answered
 //! 404 is a daemon older than it: it is said, and not read again until a
 //! new connection or another runtime.
+//!
+//! One skill's text is open at most. Its read is taken only while it is
+//! still the one wanted: each read has a number, and an answer whose number
+//! is not the open text's is dropped. The open text closes when the page
+//! moves to another pack, and when a new catalogue no longer lists its
+//! skill. The page's own focus is first; Tab goes to the skills' rows in
+//! order, and a row keeps the keyboard while its text opens or closes.
 
+use std::collections::HashMap;
+
+use gpui_kit::component::v_flex;
 use gpui_kit::{
-    div, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render,
-    Styled as _, Subscription, TestSupportExt as _, Window,
+    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
 use helmsmith_desktop_model::workspace_vm::THIS_COMPUTER_IN_SENTENCE;
 use helmsmith_protocol::agent::Agent;
+use helmsmith_protocol::agent_files::FileText;
 use helmsmith_protocol::intent::Intent;
 use helmsmith_protocol::skill_packs::{SkillCatalog, SkillPackStatus};
-use helmsmith_skill_packs_model::skills_vm::{skills_listing, CatalogRead, ListRead};
+use helmsmith_skill_packs_model::skills_vm::{
+    pack_page, pack_read, skills_listing, CatalogRead, ListRead, PackRead,
+};
 
-use super::{SkillsViewReads, PAGE_BODY_ID, SKILLS_VIEW};
+use super::pack_page::page_parts;
+use super::{SkillsPaint, SkillsViewReads, PAGE_BODY_ID, SKILLS_VIEW};
 use crate::desktop_model::full_view_vm::Listing;
-use crate::link::skill_packs::is_older;
+use crate::link::skill_packs::{is_older, is_skill_not_found};
 use crate::link::{LinkError, SkillPackCommandsOf as _};
 use crate::model::{Action, Connection};
 use crate::shell_state::skill_packs::SkillPacksOf as _;
@@ -39,7 +54,31 @@ pub struct SkillsView {
     /// catalogue was last read for them.
     connects: u64,
     runtime: Option<String>,
+    /// The skill whose text is open, on the page shown.
+    open: Option<OpenText>,
+    /// The last text read's number.
+    text_serial: u64,
+    /// Each shown skill's row's focus, by its name.
+    rows: HashMap<String, FocusHandle>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A skill's open text: its pack and name, its read's number, and what the
+/// read answered so far.
+pub(super) struct OpenText {
+    pub pack: String,
+    pub skill: String,
+    pub serial: u64,
+    pub text: TextRead,
+}
+
+/// What a skill's text read answered so far.
+pub(super) enum TextRead {
+    Reading,
+    Read(FileText),
+    /// `404 skill_not_found`: no longer in the pack.
+    Gone,
+    Failed,
 }
 
 impl SkillsView {
@@ -65,6 +104,9 @@ impl SkillsView {
             shown: None,
             connects: services.connection.read(cx).connects(),
             runtime: None,
+            open: None,
+            text_serial: 0,
+            rows: HashMap::new(),
             services,
             _subscriptions: subscriptions,
         };
@@ -97,7 +139,94 @@ impl SkillsView {
     pub fn open_pack(&mut self, pack: &str, cx: &mut Context<Self>) {
         if self.shown.as_deref() != Some(pack) {
             self.shown = Some(pack.to_owned());
+            self.open = None;
+            self.rows.clear();
             cx.notify();
+        }
+    }
+
+    /// The focus of skill `name`'s row on the page shown.
+    pub(super) fn row_focus(&self, name: &str) -> Option<&FocusHandle> {
+        self.rows.get(name)
+    }
+
+    /// Opens skill `name`'s text under its row, closing any other; closes
+    /// it when it is open. The row keeps the keyboard.
+    pub(super) fn toggle_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.rows.get(name) {
+            focus.focus(window, cx);
+        }
+        let Some(pack) = self.shown.clone() else {
+            return;
+        };
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.pack == pack && open.skill == name)
+        {
+            self.open = None;
+            cx.notify();
+            return;
+        }
+        let Some(read) = self
+            .services
+            .connection
+            .read(cx)
+            .skill_pack_commands()
+            .map(|commands| commands.skill_text(pack.clone(), name.to_owned()))
+        else {
+            return;
+        };
+        self.text_serial += 1;
+        let serial = self.text_serial;
+        self.open = Some(OpenText {
+            pack,
+            skill: name.to_owned(),
+            serial,
+            text: TextRead::Reading,
+        });
+        cx.spawn(async move |view, cx| {
+            let answer = read.await;
+            let _ = view.update(cx, |view, cx| view.text_answered(serial, answer, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A text read's answer, taken only while its read is the open one's.
+    fn text_answered(
+        &mut self,
+        serial: u64,
+        answer: Result<FileText, LinkError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.as_mut().filter(|open| open.serial == serial) else {
+            return;
+        };
+        open.text = match answer {
+            Ok(text) => TextRead::Read(text),
+            Err(LinkError::Client(e)) if is_skill_not_found(&e) => TextRead::Gone,
+            Err(e) => {
+                tracing::info!(view = SKILLS_VIEW, kind = %e.logged(), "skill text read failed");
+                TextRead::Failed
+            }
+        };
+        cx.notify();
+    }
+
+    /// Closes the open text when the catalogue no longer lists its skill
+    /// in its pack.
+    fn close_unlisted(&mut self) {
+        let CatalogRead::Read(catalog) = &self.catalog else {
+            return;
+        };
+        let listed = self.open.as_ref().is_some_and(|open| {
+            catalog.packs.iter().any(|entry| {
+                entry.pack == open.pack && entry.skills.iter().any(|skill| skill.name == open.skill)
+            })
+        });
+        if !listed {
+            self.open = None;
         }
     }
 
@@ -251,6 +380,7 @@ impl SkillsView {
                 CatalogRead::Failed
             }
         };
+        self.close_unlisted();
         cx.notify();
     }
 
@@ -285,12 +415,53 @@ impl SkillsView {
 }
 
 impl Render for SkillsView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let paint = SkillsPaint::of(&self.services, cx);
+        let parts = self.page(paint, cx);
+        v_flex()
             .id(PAGE_BODY_ID)
             .test_support()
             .track_focus(&self.focus)
             .size_full()
+            .overflow_y_scroll()
+            .p_4()
+            .gap_3()
+            .bg(paint.background)
+            .text_color(paint.foreground)
+            .children(parts)
+    }
+}
+
+impl SkillsView {
+    /// The page of the pack shown, its rows' focus kept for its skills.
+    fn page(&mut self, paint: SkillsPaint, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let Some(shown) = self.shown.clone() else {
+            return Vec::new();
+        };
+        let Some(status) = self.status(&shown, cx).cloned() else {
+            return Vec::new();
+        };
+        let runtime = self.runtime_name(cx);
+        let vm = {
+            let (agents, intents) = self.agents_and_intents(cx);
+            let read = pack_read(&status, &self.catalog);
+            pack_page(&status, read, &runtime, &agents, &intents)
+        };
+        if !matches!(pack_read(&status, &self.catalog), PackRead::Read(_)) {
+            self.open = None;
+        }
+        self.rows
+            .retain(|name, _| vm.skills.iter().any(|row| &row.name == name));
+        for row in &vm.skills {
+            if !self.rows.contains_key(&row.name) {
+                let focus = cx.focus_handle().tab_stop(true);
+                self.rows.insert(row.name.clone(), focus);
+            }
+        }
+        let open = self.open.take();
+        let parts = page_parts(&vm, open.as_ref(), self, paint, cx);
+        self.open = open;
+        parts
     }
 }
 

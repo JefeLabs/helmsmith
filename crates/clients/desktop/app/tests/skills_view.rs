@@ -1,28 +1,41 @@
 //! The Skills view: a card per skill pack of the shown runtime, with New
-//! skill pack first, and a pack's page under each card. Headless
+//! skill pack first, and a pack's page under each card: what a pack is,
+//! where it is used, and its skills, whose text opens under each. Headless
 //! (`#[gpui_kit::test]`), on fake skill packs commands that record each
 //! call and can hold their answers.
 
 mod common;
 
+use common::intents::intent;
 use common::skills::*;
-use common::steps::{click, drawn, frame};
-use common::ui::{show_runtime, studio_of_two};
+use common::steps::{click, drawn, frame, with_window};
+use common::ui::{agent, show_runtime, studio_of_two};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, Bounds, Pixels, TestAppContext};
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell_state::FullViewAt;
 use helmsmith_desktop_app::app::view_models::SettingsSection;
 use helmsmith_desktop_app::app::views::full_view_frame::ids::{
     add_card_id, card_id, cards_id, crumb_id, explainer_id, heading_id, notes_id, switcher_id,
-    try_again_id,
+    switcher_list_id, try_again_id,
 };
 use helmsmith_desktop_app::app::views::rail::RailEntry;
-use helmsmith_protocol::skill_packs::{SkillPackState, SkillPacks};
-use helmsmith_skill_packs_desktop::views::skills::{EXPLAINER_ID, PAGE_BODY_ID};
+use helmsmith_protocol::agent_files::FileText;
+use helmsmith_protocol::intent::{IntentState, Phase};
+use helmsmith_protocol::skill_packs::{
+    PackSkills, RoleName, SkillCatalog, SkillPackState, SkillPacks,
+};
+use helmsmith_skill_packs_desktop::views::skills::{
+    row_label, skill_row_id, skill_text_id, EXPLAINER_ID, PAGE_ABOUT_ID, PAGE_BODY_ID,
+    PAGE_EXPLAINER_ID, PAGE_SKILLS_ID, PAGE_USES_ID,
+};
 use helmsmith_skill_packs_desktop::SKILLS_VIEW;
 use helmsmith_skill_packs_model::skills_vm::{
-    added_line, cards_heading, skill_count, LIST_FAILED_TEXT, NOT_READ_COUNT_TEXT, NO_PACKS_TEXT,
-    OLDER_SKILLS_TEXT, READING_SKILLS_TEXT, READ_FAILED_TEXT, SKILLS_EXPLAINER, SKILLS_LABEL,
+    added_line, cards_heading, every_agent_ready_line, fetch_to_see_line, not_fetched_line,
+    skill_count, BINARY_TEXT, CUT_TEXT, FLOWS_USE_TEXT, LIST_FAILED_TEXT, NOT_READ_COUNT_TEXT,
+    NO_PACKS_TEXT, OLDER_SKILLS_TEXT, PACK_EXPLAINER, READING_SKILLS_TEXT, READ_FAILED_TEXT,
+    SKILLS_EXPLAINER, SKILLS_LABEL, SKILL_GONE_TEXT, TEXT_FAILED_TEXT, TEXT_READING_TEXT,
+    USES_HEADING,
 };
 
 const PACKS: [&str; 3] = ["superpowers", "mattpocock-skills", SHOP];
@@ -287,4 +300,315 @@ fn the_catalogue_is_read_again_when_the_list_changes(cx: &mut TestAppContext) {
         Action::SkillPacksLoaded(list_in(SkillPackState::Fetching)),
     );
     assert_eq!(shell.fake.catalog_calls(), 2);
+}
+
+/// Opens the Skills view at `pack`'s page by its card.
+fn open_page(cx: &mut TestAppContext, shell: &SkillsShell, pack: &str) {
+    show_skills(cx, shell);
+    click(cx, shell.window, card(pack));
+    assert_eq!(at(cx, shell), (Some(SKILLS_VIEW), FullViewAt::Page));
+}
+
+fn text(text: &str, truncated: bool) -> Reply<FileText> {
+    Reply::Answer(FileText::Text {
+        text: text.to_owned(),
+        truncated,
+    })
+}
+
+fn text_calls(shell: &SkillsShell) -> Vec<Call> {
+    shell
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, Call::Text(..)))
+        .collect()
+}
+
+fn text_call(pack: &str, skill: &str) -> Call {
+    Call::Text(pack.to_owned(), skill.to_owned())
+}
+
+#[gpui_kit::test]
+fn the_page_explains_skill_packs_at_its_top(cx: &mut TestAppContext) {
+    let shell = open(cx);
+    open_page(cx, &shell, SHOP);
+    assert_eq!(texts(cx, &shell, PAGE_EXPLAINER_ID), [PACK_EXPLAINER]);
+    let explainer = bounds(cx, &shell, PAGE_EXPLAINER_ID);
+    let uses = bounds(cx, &shell, PAGE_USES_ID);
+    assert!(explainer.top() < uses.top(), "{explainer:?} then {uses:?}");
+}
+
+#[gpui_kit::test]
+fn the_page_names_who_uses_the_pack(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.role = RoleName::new("builder");
+    let shell = open_with(cx, FakeSkills::default(), vec![mercury]);
+    let mut fix = intent("fix-login", IntentState::Sent, Phase::Review);
+    fix.skills = vec![format!("{SHOP}:refunds")];
+    dispatch(cx, &shell, Action::IntentsLoaded(vec![fix]));
+    open_page(cx, &shell, SHOP);
+    let lines = texts(cx, &shell, PAGE_USES_ID);
+    for line in [
+        USES_HEADING.to_owned(),
+        every_agent_ready_line(RUNTIME),
+        "Mercury, Builder: checkout".to_owned(),
+        "fix-login: refunds".to_owned(),
+        FLOWS_USE_TEXT.to_owned(),
+    ] {
+        assert!(lines.contains(&line), "{line} in {lines:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_skill_s_text_opens_under_it_from_the_keyboard(cx: &mut TestAppContext) {
+    let fake = FakeSkills::default();
+    fake.set_text(
+        SHOP,
+        "checkout",
+        text("---\nname: checkout\n---\n# Checkout steps\n", false),
+    );
+    fake.hold_text.set(true);
+    let shell = open_with(cx, fake, Vec::new());
+    open_page(cx, &shell, SHOP);
+    press(cx, &shell, "tab");
+    let row = skill_row_id("checkout");
+    assert!(
+        has_focus(cx, &shell, row.clone()),
+        "Tab reaches the first row"
+    );
+    assert_eq!(name(cx, &shell, row.clone()), row_label("checkout", false));
+    press(cx, &shell, "enter");
+    assert_eq!(text_calls(&shell), [text_call(SHOP, "checkout")]);
+    assert_eq!(
+        texts(cx, &shell, skill_text_id("checkout")),
+        [TEXT_READING_TEXT]
+    );
+    shell.fake.release_texts();
+    frame(cx, shell.window);
+    let shown = texts(cx, &shell, skill_text_id("checkout")).join("\n");
+    assert!(shown.contains("Checkout steps"), "{shown}");
+    assert!(
+        !shown.contains("name: checkout"),
+        "no front matter: {shown}"
+    );
+    assert!(
+        has_focus(cx, &shell, row.clone()),
+        "the row keeps the keyboard"
+    );
+    assert_eq!(name(cx, &shell, row.clone()), row_label("checkout", true));
+    press(cx, &shell, "space");
+    assert!(
+        !drawn(cx, shell.window, skill_text_id("checkout")),
+        "Space closes it"
+    );
+    assert_eq!(text_calls(&shell).len(), 1);
+}
+
+#[gpui_kit::test]
+fn opening_another_skill_closes_the_first(cx: &mut TestAppContext) {
+    let fake = FakeSkills::default();
+    fake.set_text(SHOP, "checkout", text("# Checkout\n", false));
+    fake.set_text(SHOP, "refunds", text("# Refunds\n", false));
+    let shell = open_with(cx, fake, Vec::new());
+    open_page(cx, &shell, SHOP);
+    click(cx, shell.window, skill_row_id("checkout"));
+    assert!(drawn(cx, shell.window, skill_text_id("checkout")));
+    click(cx, shell.window, skill_row_id("refunds"));
+    assert!(!drawn(cx, shell.window, skill_text_id("checkout")));
+    assert!(drawn(cx, shell.window, skill_text_id("refunds")));
+}
+
+/// The texts drawn for `checkout` once its read answers `reply`.
+fn checkout_answered(cx: &mut TestAppContext, reply: Reply<FileText>) -> Vec<String> {
+    let fake = FakeSkills::default();
+    fake.set_text(SHOP, "checkout", reply);
+    let shell = open_with(cx, fake, Vec::new());
+    open_page(cx, &shell, SHOP);
+    click(cx, shell.window, skill_row_id("checkout"));
+    texts(cx, &shell, skill_text_id("checkout"))
+}
+
+#[gpui_kit::test]
+fn a_cut_text_says_so(cx: &mut TestAppContext) {
+    let shown = checkout_answered(cx, text("# Checkout\n", true));
+    assert!(shown.contains(&CUT_TEXT.to_owned()), "{shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_binary_skill_file_says_so(cx: &mut TestAppContext) {
+    let shown = checkout_answered(cx, Reply::Answer(FileText::Binary { size: 9 }));
+    assert_eq!(shown, [BINARY_TEXT]);
+}
+
+#[gpui_kit::test]
+fn a_gone_skill_says_so(cx: &mut TestAppContext) {
+    let shown = checkout_answered(cx, Reply::Status(404, "skill_not_found"));
+    assert_eq!(shown, [SKILL_GONE_TEXT]);
+}
+
+#[gpui_kit::test]
+fn a_failed_text_read_says_so(cx: &mut TestAppContext) {
+    let shown = checkout_answered(cx, Reply::Status(404, "not_found"));
+    assert_eq!(shown, [TEXT_FAILED_TEXT]);
+}
+
+#[gpui_kit::test]
+fn skill_text_fetches_no_remote_images(cx: &mut TestAppContext) {
+    use gpui_kit::http_client::{FakeHttpClient, Response};
+    use std::sync::{Arc, Mutex};
+    let requested = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = requested.clone();
+    let client = FakeHttpClient::create(move |request| {
+        seen.lock()
+            .unwrap_or_else(|e| panic!("the request list: {e}"))
+            .push(request.uri().to_string());
+        async move { Ok(Response::builder().status(404).body(Default::default())?) }
+    });
+    cx.update(|cx| cx.set_http_client(client));
+    let images = "# Checkout\n\n![x](https://example.invalid/a.png)\n\n\
+                  <img src=\"https://example.invalid/b.gif\">\n";
+    let fake = FakeSkills::default();
+    fake.set_text(SHOP, "checkout", text(images, false));
+    let shell = open_with(cx, fake, Vec::new());
+    open_page(cx, &shell, SHOP);
+    click(cx, shell.window, skill_row_id("checkout"));
+    for _ in 0..3 {
+        frame(cx, shell.window);
+    }
+    assert!(drawn(cx, shell.window, skill_text_id("checkout")));
+    let requested = requested
+        .lock()
+        .unwrap_or_else(|e| panic!("the request list: {e}"))
+        .clone();
+    assert_eq!(requested, Vec::<String>::new());
+}
+
+/// Whether any drawn text holds `marker`.
+fn shows(cx: &mut TestAppContext, shell: &SkillsShell, marker: &str) -> bool {
+    all_texts(cx, shell)
+        .iter()
+        .any(|text| text.contains(marker))
+}
+
+#[gpui_kit::test]
+fn a_text_answer_for_a_pack_left_is_dropped(cx: &mut TestAppContext) {
+    let fake = FakeSkills::default();
+    fake.hold_text.set(true);
+    fake.set_text(SHOP, "checkout", text("first-marker\n", false));
+    let shell = open_with(cx, fake, Vec::new());
+    open_page(cx, &shell, SHOP);
+    click(cx, shell.window, skill_row_id("checkout"));
+    press(cx, &shell, "cmd-]");
+    assert_eq!(page_title(cx, &shell), "superpowers");
+    shell.fake.release_texts();
+    frame(cx, shell.window);
+    assert!(!shows(cx, &shell, "first-marker"));
+    assert!(
+        !drawn(cx, shell.window, skill_text_id("checkout")),
+        "superpowers' checkout is not open"
+    );
+
+    // Leave and return with a read in flight, then ask again: the older
+    // answer lands while the newer read is open, and is dropped.
+    press(cx, &shell, "cmd-[");
+    assert_eq!(page_title(cx, &shell), SHOP);
+    let set = |marker: &str| shell.fake.set_text(SHOP, "checkout", text(marker, false));
+    set("second-marker\n");
+    click(cx, shell.window, skill_row_id("checkout"));
+    press(cx, &shell, "cmd-]");
+    press(cx, &shell, "cmd-[");
+    assert_eq!(page_title(cx, &shell), SHOP);
+    set("third-marker\n");
+    click(cx, shell.window, skill_row_id("checkout"));
+    shell.fake.release_first_text();
+    frame(cx, shell.window);
+    assert!(!shows(cx, &shell, "second-marker"), "its number is old");
+    shell.fake.release_texts();
+    frame(cx, shell.window);
+    assert!(
+        shows(cx, &shell, "third-marker"),
+        "a read still wanted shows"
+    );
+}
+
+#[gpui_kit::test]
+fn a_fetch_finishing_while_the_page_shows_lists_its_skills(cx: &mut TestAppContext) {
+    let fake = FakeSkills::default();
+    let mut unread = catalog();
+    for entry in &mut unread.packs {
+        if entry.pack == SHOP {
+            *entry = PackSkills {
+                pack: SHOP.to_owned(),
+                read: false,
+                commit: None,
+                description: None,
+                skills: Vec::new(),
+            };
+        }
+    }
+    *fake.catalog.borrow_mut() = Reply::Answer(unread);
+    let shell = open_with(cx, fake, Vec::new());
+    let mut fetching = list();
+    for status in &mut fetching.packs {
+        if status.choice.pin.pack == SHOP {
+            status.state = SkillPackState::Fetching;
+        }
+    }
+    dispatch(cx, &shell, Action::SkillPacksLoaded(fetching));
+    open_page(cx, &shell, SHOP);
+    let skills = texts(cx, &shell, PAGE_SKILLS_ID);
+    assert!(skills.contains(&fetch_to_see_line(RUNTIME)), "{skills:?}");
+    assert!(!drawn(cx, shell.window, skill_row_id("checkout")));
+
+    *shell.fake.catalog.borrow_mut() = Reply::Answer(catalog());
+    dispatch(cx, &shell, Action::SkillPacksLoaded(list()));
+    assert_eq!(at(cx, &shell), (Some(SKILLS_VIEW), FullViewAt::Page));
+    assert!(drawn(cx, shell.window, skill_row_id("checkout")));
+    assert!(drawn(cx, shell.window, skill_row_id("refunds")));
+}
+
+#[gpui_kit::test]
+fn a_pack_not_fetched_says_how_and_reads_no_text(cx: &mut TestAppContext) {
+    let fake = FakeSkills::default();
+    *fake.catalog.borrow_mut() = Reply::Answer(SkillCatalog {
+        packs: catalog()
+            .packs
+            .into_iter()
+            .map(|entry| PackSkills {
+                pack: entry.pack,
+                read: false,
+                commit: None,
+                description: None,
+                skills: Vec::new(),
+            })
+            .collect(),
+    });
+    let shell = open_with(cx, fake, Vec::new());
+    dispatch(
+        cx,
+        &shell,
+        Action::SkillPacksLoaded(list_in(SkillPackState::NotAsked)),
+    );
+    open_page(cx, &shell, SHOP);
+    let about = texts(cx, &shell, PAGE_ABOUT_ID);
+    assert!(about.contains(&not_fetched_line(RUNTIME)), "{about:?}");
+    let skills = texts(cx, &shell, PAGE_SKILLS_ID);
+    assert!(skills.contains(&fetch_to_see_line(RUNTIME)), "{skills:?}");
+    assert!(!drawn(cx, shell.window, skill_row_id("checkout")));
+    press(cx, &shell, "tab");
+    press(cx, &shell, "enter");
+    assert_eq!(text_calls(&shell), Vec::<Call>::new());
+}
+
+#[gpui_kit::test]
+fn the_switcher_moves_between_packs(cx: &mut TestAppContext) {
+    let shell = open(cx);
+    open_page(cx, &shell, "superpowers");
+    click(cx, shell.window, switcher_id(SKILLS_VIEW));
+    assert!(drawn(cx, shell.window, switcher_list_id(SKILLS_VIEW)));
+    with_window(cx, shell.window, |window, cx| window.input("shop", cx));
+    frame(cx, shell.window);
+    press(cx, &shell, "enter");
+    assert_eq!(page_title(cx, &shell), SHOP);
 }

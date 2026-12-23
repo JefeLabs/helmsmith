@@ -64,9 +64,10 @@ impl<T> Reply<T> {
 }
 
 type Held<T> = RefCell<Vec<oneshot::Sender<Result<T, LinkError>>>>;
-/// A held text read: its pack and skill, and where its answer goes.
+/// A held text read: the answer its skill had when it was asked, and where
+/// it goes.
 type HeldText = (
-    (String, String),
+    Reply<FileText>,
     oneshot::Sender<Result<FileText, LinkError>>,
 );
 
@@ -126,10 +127,22 @@ impl FakeSkills {
         }
     }
 
-    /// Answers every held text read with its skill's reply now.
+    /// Answers every held text read, in the order asked, each with its
+    /// skill's reply when it was asked.
     pub fn release_texts(&self) {
-        for (key, send) in self.held_texts.borrow_mut().drain(..) {
-            let _ = send.send(self.text_reply(&key).result());
+        for (reply, send) in self.held_texts.borrow_mut().drain(..) {
+            let _ = send.send(reply.result());
+        }
+    }
+
+    /// Answers the oldest held text read alone.
+    pub fn release_first_text(&self) {
+        let first = {
+            let mut held = self.held_texts.borrow_mut();
+            (!held.is_empty()).then(|| held.remove(0))
+        };
+        if let Some((reply, send)) = first {
+            let _ = send.send(reply.result());
         }
     }
 
@@ -181,7 +194,8 @@ impl SkillPackCommands for FakeSkills {
         let key = (pack, skill);
         if self.hold_text.get() {
             let (send, receive) = oneshot::channel();
-            self.held_texts.borrow_mut().push((key, send));
+            let reply = self.text_reply(&key);
+            self.held_texts.borrow_mut().push((reply, send));
             return receive
                 .map(|answer| answer.unwrap_or(Err(LinkError::Stopped)))
                 .boxed_local();
