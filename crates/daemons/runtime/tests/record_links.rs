@@ -113,6 +113,7 @@ fn agent_at(repo_id: RepoId, worktree: &Path, branch: Option<&str>) -> Agent {
         working_copies: Vec::new(),
         has_set: false,
         in_cli: None,
+        role: None,
     }
 }
 
@@ -186,6 +187,10 @@ fn intent_from(
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     }
 }
 
@@ -427,6 +432,9 @@ fn copy_in(unit: &Path, repo: &Repo, name: &str, ord: i64) -> NewCopy {
         git_entry: None,
         ord,
         from_sandbox: false,
+        start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     }
 }
 

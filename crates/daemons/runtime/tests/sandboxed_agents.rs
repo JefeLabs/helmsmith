@@ -639,6 +639,10 @@ impl Sx {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         };
         let first = IntentVersion {
             intent_id: intent.id,
@@ -1457,6 +1461,7 @@ async fn the_polish_pass_is_never_sandboxed() {
             repo_id: Some(sx.git.id),
             seed: SeedInput::Text("make it faster".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e}"));
@@ -5123,4 +5128,69 @@ async fn a_close_during_a_turn_s_way_back_is_refused_and_never_asks_meanwhile() 
         matches!((after, question), (Some(a), Some(q)) if a < q),
         "{asked:?}"
     );
+}
+
+#[tokio::test]
+async fn a_strands_box_start_writes_no_references() {
+    use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
+    use helmsmith_runtime::agents::rows::messages::MessageRows;
+
+    let sx = Sx::new(a_harness()).await;
+    sx.default_sandbox(Some(SandboxKind::StrandsBox), BoxPolicy::Open)
+        .await;
+    let queued = sx.intent(IntentState::Queued).await;
+    // A Reference to a file at a commit, which a set with no sandbox would copy.
+    let mut row = sx
+        .store
+        .get_intent(queued.id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| panic!("no intent"));
+    row.references = vec![Reference {
+        kind: ReferenceKind::Design,
+        at: ReferenceAt::Repo {
+            repo_id: sx.git.id,
+            path: "docs/design.md".into(),
+            commit: Some("a".repeat(40)),
+        },
+        anchor: None,
+        label: None,
+    }];
+    sx.store
+        .save_intent(&row)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // What an earlier start with no sandbox left in the unit.
+    let left = sx
+        .paths
+        .unit_worktree_dir(&UnitKey::Intent(queued.id))
+        .join(".references/01/design.md");
+    std::fs::create_dir_all(left.parent().unwrap_or_else(|| panic!("no parent")))
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&left, "old").unwrap_or_else(|e| panic!("{e}"));
+
+    let started = tokio::time::timeout(WAIT, sx.intents.start(queued.id))
+        .await
+        .unwrap_or_else(|_| panic!("the start did not end"))
+        .unwrap_or_else(|e| panic!("the start was refused: {e}"));
+
+    let unit = sx.paths.unit_worktree_dir(&UnitKey::Intent(queued.id));
+    assert!(
+        !unit.join(".references").exists(),
+        "the box's folder holds no copy"
+    );
+    let agent = started.agent_id.unwrap_or_else(|| panic!("no agent"));
+    let messages = sx
+        .store
+        .list_messages(agent, 0, 50)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let first = messages
+        .first()
+        .map(|m| m.text.as_str())
+        .unwrap_or_default();
+    assert!(first.contains("- design.md (design): "), "{first}");
+    assert!(first.contains("(not copied here)"), "{first}");
+    sx.assert_the_tool_never_ran();
 }

@@ -50,6 +50,7 @@ fn agent_json() -> serde_json::Value {
         working_copies: Vec::new(),
         has_set: false,
         in_cli: None,
+        role: None,
     };
     serde_json::to_value(agent).unwrap_or_else(|e| panic!("an agent as JSON: {e}"))
 }

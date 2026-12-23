@@ -97,6 +97,21 @@ pub struct CreateAgentOptions {
     /// The sandbox the agent is made in; `None`: none. Decided by the caller
     /// (`new_agent_sandbox`, `intent_sandbox`).
     pub sandbox: Option<SandboxKind>,
+    /// The role the agent plays, stored with it for its life; `None`: none.
+    pub role: Option<helmsmith_protocol::skill_packs::RoleName>,
+    /// `None`: the unit's `.references` is not touched. `Some`: it is
+    /// replaced by these copies (none: only removed). Only a set made with no
+    /// sandbox writes them ([`AgentService::make_set_agent`]); a Strands Box
+    /// set removes an old folder and writes none.
+    pub references: Option<ReferenceCopies>,
+}
+
+/// The skills an agent is pointed at ([`AgentService::skills_of`]): those
+/// found, and the names asked for that no pack here holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedSkills {
+    pub found: Vec<helmsmith_skill_packs_service::ResolvedSkill>,
+    pub missing: Vec<String>,
 }
 
 /// The commit a new agent made from a branch is cut from (what that branch, which someone
@@ -800,6 +815,7 @@ pub mod fixtures;
 mod key_source;
 mod merges;
 pub mod parts;
+mod references;
 mod repos;
 mod reservation;
 mod sandbox_sets;
@@ -847,8 +863,13 @@ pub use helmsmith_isolation_service::sandbox::{SandboxCode, SandboxRefusal};
 use repos::discard_unsaved;
 // The tests' world (`fixtures::ServiceForTests`) hands a reservation out;
 // nothing else outside this crate sees one.
+pub use agent_files::CopiesChanged;
 pub use closing::CloseAnswer;
 pub use merges::MergeAnswer;
+pub use references::{
+    document_folders_of, DocumentFolders, ReferenceCopies, ReferenceCopy, ARTIFACTS_FOLDER,
+    REFERENCES_FOLDER, REFERENCES_REMOVE_DEPTH,
+};
 #[cfg(not(any(test, feature = "test-util")))]
 pub(crate) use reservation::{Reservation, Slot};
 #[cfg(any(test, feature = "test-util"))]

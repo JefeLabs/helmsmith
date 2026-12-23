@@ -18,9 +18,9 @@ use helmsmith_protocol::agent_files::{
     FileText, FolderEntry, FolderListing,
 };
 use helmsmith_protocol::artifacts::{
-    AgentSpending, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, Artifacts,
-    ArtifactsQuery, CheckResult, Finding, GivenFile, GivenManifest, MadeBy, Media, NewArtifact,
-    RefusedFile, ReviewFindings, Severity, SpendingReport, Stored,
+    AgentSpending, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, ArtifactUse,
+    Artifacts, ArtifactsQuery, CheckResult, Finding, GivenFile, GivenManifest, MadeBy, Media,
+    NewArtifact, RefusedFile, ReviewFindings, Severity, SpendingReport, Stored,
 };
 use helmsmith_protocol::chat::{
     AgUiMessage, AgUiRunInput, ByeReason, CHAT_VERSION, ChatFrame, LiveKind, TurnError, TurnOutcome,
@@ -81,12 +81,14 @@ use helmsmith_protocol::prompt_operation::{
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
     PromptOperation, PromptOperationOrigin,
 };
+use helmsmith_protocol::queue::{QueueCap, QueueGroup, QueueGroups};
+use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
 use helmsmith_protocol::routine::{
     ChangedBy, ClockTime, DayOfWeek, DueTime, EnabledRequest, MissedRuns, NewRoutine, Routine,
     RoutineErrorBody, RoutineField, RoutineProblem, RoutineRun, RoutineRunsPage, RoutineSchedule,
-    Routines, RunNowAnswer, RunNowRequest, RunPreview, RunReason, RunState, RunsSeenRequest,
-    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, SchedulePreset, ScheduleWarning, StartedBy,
-    WarningCode,
+    RoutineWork, Routines, RunNowAnswer, RunNowRequest, RunPreview, RunReason, RunState,
+    RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, SchedulePreset,
+    ScheduleWarning, StartedBy, WarningCode, WorkRun,
 };
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
@@ -101,7 +103,7 @@ use helmsmith_protocol::sign_ins::{
 };
 use helmsmith_protocol::skill_packs::{
     FetchAnswer, FetchSkillPacksRequest, PackRef, PackTag, PackTags, PackTagsRequest,
-    PutSkillPacksRequest, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
+    PutSkillPacksRequest, RoleName, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
     SkillPacks,
 };
 use helmsmith_protocol::terminal::{
@@ -279,6 +281,7 @@ macro_rules! wire_types {
             ArtifactFile,
             ArtifactKind,
             ArtifactSource,
+            ArtifactUse,
             Artifacts,
             ArtifactsQuery,
             Ask,
@@ -425,11 +428,17 @@ macro_rules! wire_types {
             PromptOperationOrigin,
             PullRequestDraft,
             PutSkillPacksRequest,
+            QueueCap,
+            QueueGroup,
+            QueueGroups,
             RecordIntentRequest,
             RecordLinks,
             RecordLinksQuery,
             RecordState,
             RecordSummary,
+            Reference,
+            ReferenceAt,
+            ReferenceKind,
             RefusedFile,
             Repo,
             RepoHost,
@@ -442,6 +451,7 @@ macro_rules! wire_types {
             ReviewAction,
             ReviewFindings,
             Role,
+            RoleName,
             RouteHeader,
             RouteKind,
             Routine,
@@ -452,6 +462,7 @@ macro_rules! wire_types {
             RoutineRunOrigin,
             RoutineRunsPage,
             RoutineSchedule,
+            RoutineWork,
             Routines,
             RunFilter,
             RunNowAnswer,
@@ -524,6 +535,7 @@ macro_rules! wire_types {
             ValuesQuery,
             VocabularyOverrides,
             WarningCode,
+            WorkRun,
         }
     };
 }
@@ -1016,6 +1028,7 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
                 },
                 has_set: *state == AgentState::Working,
                 in_cli: None,
+                role: None,
             })
         })
         .collect()

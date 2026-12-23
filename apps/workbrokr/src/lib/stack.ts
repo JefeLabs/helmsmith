@@ -20,7 +20,7 @@ import {
   slotVars,
   WorkkitError,
 } from '../core/index.js';
-import { anyPortAnswers, busyPorts, type Ctx } from './effort.js';
+import type { Ctx } from './effort.js';
 import {
   type InstanceView,
   instanceEnv,
@@ -439,7 +439,7 @@ async function up(
       ctx.registry.releaseInstanceIf(r.lease.id, (i) => i.state === was.state && sameStep(i, was));
       continue;
     }
-    const busy = await busyPorts(r.lease.ports ?? {});
+    const busy = await ctx.ports.busy(r.lease.ports ?? {});
     if (busy.length === 0) {
       lease = r.lease;
       break;
@@ -1131,7 +1131,7 @@ async function purgeInstanceLastSlot(
   // the hold is a stop of this instance: each purge, and the release, only while it is this one's
   const own = ownStop(ctx, held, me);
   const ports = portsForSlot(m, slot);
-  if (await anyPortAnswers(ports)) {
+  if (await ctx.ports.answers(ports)) {
     if (!own.release(false)) throw stopTakenOver(name);
     return result(slot, { skipped: `slot ${slot}'s ports answer` });
   }

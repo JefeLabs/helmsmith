@@ -352,6 +352,7 @@ impl AgentService {
             working_copies: Vec::new(),
             has_set: true,
             in_cli: None,
+            role: opts.role.clone(),
         };
         if !new.ready.provider.guards.contains(&agent.isolation) {
             let sentence = does_not_guard(new.sandbox.provider, agent.isolation);
@@ -460,6 +461,9 @@ impl AgentService {
                 // Inside the sandbox: nothing is checked out on this computer, and the
                 // agent's own row marks the unit.
                 from_sandbox: false,
+                start_commit: None,
+                settings_hash: None,
+                review_baseline: None,
             })
             .collect();
         let removed: Vec<WorkingCopyId> = plan

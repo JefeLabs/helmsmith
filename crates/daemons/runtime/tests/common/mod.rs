@@ -121,5 +121,6 @@ pub fn agent_row(repo: &Repo, intent: Option<IntentId>) -> Agent {
         working_copies: Vec::new(),
         has_set: false,
         in_cli: None,
+        role: None,
     }
 }

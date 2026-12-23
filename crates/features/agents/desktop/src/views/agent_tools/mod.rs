@@ -141,6 +141,18 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
     let Some(agent) = active_agent_of(services.tabs.read(cx), agents) else {
         return tool_light(tool, None);
     };
+    tool_light_for(tool, agent, services, cx)
+}
+
+/// The light of `tool` for `agent`, read as [`active_tool_light`] reads the active agent's:
+/// what the chat's Sidekick button follows of the rail's Terminal.
+pub fn tool_light_for(
+    tool: AgentTool,
+    agent: &Agent,
+    services: &ShellServices,
+    cx: &App,
+) -> ToolLight {
+    let agents = services.agents().read(cx);
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
     let reads = view_reads(services);
     let intent = agent

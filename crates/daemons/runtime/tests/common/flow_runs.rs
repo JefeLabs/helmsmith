@@ -299,6 +299,7 @@ impl StartWorld {
                 repo_id: Some(self.web.id),
                 seed: SeedInput::Text("show where applicants come from".into()),
                 more_repo_ids: more,
+                references: vec![],
             })
             .await
             .must();

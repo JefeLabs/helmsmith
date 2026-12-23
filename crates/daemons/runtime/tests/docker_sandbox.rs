@@ -5097,6 +5097,7 @@ impl Dx {
                 repo_id: Some(primary.id),
                 seed: SeedInput::Text("fix the login".into()),
                 more_repo_ids: more.iter().map(|repo| repo.id).collect(),
+                references: vec![],
             })
             .await
             .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"));
@@ -8620,6 +8621,9 @@ async fn a_close_marks_only_the_rows_made_with_its_own_agent() {
             git_entry: None,
             ord: row.ord,
             from_sandbox: false,
+            start_commit: None,
+            settings_hash: None,
+            review_baseline: None,
         })
         .collect();
     let remade: Vec<WorkingCopyId> = first_rows.iter().map(|row| row.id).collect();

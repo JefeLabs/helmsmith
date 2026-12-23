@@ -1,0 +1,167 @@
+/* The flow page in the app's theme: every colour of flow-designer from the theme's own variables, so a theme
+   push restyles the page with no script. No literal colour here. */
+
+/* Larger Text is the page's zoom: the engine zooms the whole page, so the root's size stays as the designer
+   expects, and its `rem` and `px` sizes scale once. */
+html {
+  font-size: 16px;
+}
+
+.flow-page {
+  background: var(--center-pane);
+  color: var(--center-pane-foreground);
+}
+
+.flow-page-body {
+  position: relative;
+  height: 100%;
+}
+
+.flow-page-canvas {
+  height: 100%;
+}
+
+.flow-page-note {
+  padding: 1rem;
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+}
+
+.flow-page .flow-designer {
+  /* Surfaces */
+  --flow-app-bg: var(--background);
+  --flow-canvas-bg: var(--center-pane);
+  --flow-canvas-glow: color-mix(in oklch, var(--primary) 8%, transparent);
+  --flow-panel-bg: var(--card);
+  --flow-panel-raised-bg: var(--card-2);
+  --flow-node-bg-deep: var(--card-2);
+  --flow-subflow-inset-bg: color-mix(in oklch, var(--card) 85%, transparent);
+  --flow-shadow: color-mix(in oklch, var(--foreground) 15%, transparent);
+
+  /* Lines and text */
+  --flow-border: var(--border);
+  --flow-border-soft: color-mix(in oklch, var(--border) 60%, transparent);
+  --flow-text: var(--foreground);
+  --flow-text-dim: var(--muted-foreground);
+  --flow-text-faint: color-mix(in oklch, var(--muted-foreground) 25%, transparent);
+
+  /* Accent and status */
+  --flow-accent: var(--primary);
+  --flow-accent-soft: color-mix(in oklch, var(--primary) 15%, transparent);
+  --flow-accent-glow: color-mix(in oklch, var(--primary) 20%, transparent);
+  --flow-error: var(--status-error);
+  --flow-warn: var(--status-warn);
+  --flow-ok: var(--status-ok);
+
+  /* Step kinds: the agents' lightness and chroma, a hue each */
+  --flow-kind-trigger: oklch(var(--agent-l) var(--agent-c) 75);
+  --flow-kind-agent: oklch(var(--agent-l) var(--agent-c) 220);
+  --flow-kind-tool: oklch(var(--agent-l) var(--agent-c) 255);
+  --flow-kind-script: oklch(var(--agent-l) var(--agent-c) 305);
+  --flow-kind-transform: oklch(var(--agent-l) var(--agent-c) 175);
+  --flow-kind-gate: oklch(var(--agent-l) var(--agent-c) 40);
+  --flow-kind-subflow: oklch(var(--agent-l) var(--agent-c) 280);
+  --flow-kind-publish: oklch(var(--agent-l) var(--agent-c) 145);
+
+  /* Edge kinds */
+  --flow-edge-sequence: var(--muted-foreground);
+  --flow-edge-conditional: var(--status-info);
+  --flow-edge-error: var(--status-error);
+  --flow-edge-fallback: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
+  --flow-edge-reject: var(--status-warn);
+
+  /* The zoom buttons */
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--card-2);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+
+  font-family: var(--font-sans);
+}
+
+/* The theme's fonts over the designer's own, the edge labels' inline font included. */
+.flow-page .flow-designer .font-display {
+  font-family: var(--font-sans);
+}
+.flow-page .flow-designer .font-mono,
+.flow-page .flow-designer .panel-title,
+.flow-page .flow-designer .field-label,
+.flow-page .flow-designer .btn,
+.flow-page .flow-designer .input,
+.flow-page .flow-designer .select,
+.flow-page .flow-designer textarea,
+.flow-page .flow-designer .palette-item,
+.flow-page .flow-designer .flow-tab,
+.flow-page .flow-designer .subflow-inset-note,
+.flow-page .flow-designer .subflow-inset-empty,
+.flow-page .flow-designer .step-node .kind-chip,
+.flow-page .flow-designer .step-node .node-id,
+.flow-page .flow-designer .step-node .badge {
+  font-family: var(--font-mono);
+}
+.flow-page .react-flow__edge-text {
+  font-family: var(--font-mono) !important;
+}
+
+/* The grid: CSS over the pattern's attributes. */
+.flow-page .react-flow__background-pattern.lines {
+  stroke: color-mix(in oklch, var(--border) 50%, transparent) !important;
+}
+.flow-page .react-flow__background-pattern.dots {
+  fill: var(--border) !important;
+}
+
+/* Both versions side by side, over the designer, which stays mounted behind. */
+.flow-compare {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--center-pane);
+  color: var(--center-pane-foreground);
+  font-family: var(--font-sans);
+  overflow: auto;
+}
+.flow-compare-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  min-height: 50%;
+  padding: 0.5rem;
+}
+.flow-compare-side {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+}
+.flow-compare-side h2 {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+.flow-compare-canvas {
+  flex: 1;
+  min-height: 12rem;
+}
+.flow-compare-list {
+  padding: 0.5rem;
+  list-style: none;
+}
+.flow-compare-list h3 {
+  font-size: 0.8rem;
+  margin: 0.5rem 0 0.25rem;
+}
+.flow-compare-texts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+.flow-compare-texts pre {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  padding: 0.5rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+}

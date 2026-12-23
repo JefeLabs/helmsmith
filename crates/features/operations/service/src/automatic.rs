@@ -1030,6 +1030,7 @@ pub(crate) mod tests {
             kind: None,
             seed: SeedInput::Text("Sort the tickets.".to_owned()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let extras = CreateExtras {
             origin: Some(IntentOrigin::Operation(OperationCallOrigin {

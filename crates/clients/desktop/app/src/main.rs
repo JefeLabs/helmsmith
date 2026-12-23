@@ -66,7 +66,7 @@ fn main() {
     // The real screen capturer and file dialog: given here and nowhere
     // else, so no test's shell has them.
     let features = Features {
-        with_platform: helmsmith_desktop_app::app::feedback::state::with_platform,
+        with_platform: helmsmith_desktop_app::platform::platform_parts,
         ..helmsmith_desktop_app::FEATURES
     };
     // The document tabs' web engine, built once the GPUI app exists, over the built pages

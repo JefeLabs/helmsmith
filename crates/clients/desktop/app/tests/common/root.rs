@@ -408,6 +408,7 @@ pub fn no_remote(scratch: &Path) -> RemoteOptions {
             daemons_dir: scratch.join("daemons"),
         },
         side_push: no_side_push(),
+        local: None,
     }
 }
 
@@ -435,6 +436,7 @@ pub fn scripted_remote(
         remotes,
         bundles: daemons_with_bundle(scratch),
         side_push: no_side_push(),
+        local: None,
     };
     (options, asked)
 }

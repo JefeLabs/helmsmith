@@ -307,3 +307,56 @@ async fn an_entry_no_pack_holds_is_skipped() {
     let text = crate::skill_text(&service.skills_for(WorkRole::Designer)).unwrap();
     assert!(text.contains("## shop-pack:brainstorming\n\n# Brainstorm\n\nAsk."));
 }
+
+/// `shop-pack` on or off and `shop-skills` on, both fetched at their pins.
+async fn packs_with_shop_pack(fx: &Fx, shop_pack_on: bool) -> SkillPacksService {
+    let mut first = choice("shop-pack", '1');
+    first.on = shop_pack_on;
+    fx.store
+        .replace_skill_packs(&[first, choice("shop-skills", '2')])
+        .await
+        .unwrap();
+    for (digit, pack) in [('1', "shop-pack"), ('2', "shop-skills")] {
+        set_row(&fx.store, pack, Some(FetchAnswer::Fetch), true, None).await;
+        let folder = fx.make_folder(pack, digit);
+        if pack == "shop-pack" {
+            crate::skills::tests::shop_pack(&folder);
+        } else {
+            crate::skills::tests::shop_skills(&folder);
+        }
+    }
+    fx.open().await
+}
+
+#[tokio::test]
+async fn a_named_skill_is_looked_up_in_its_own_pack_only() {
+    let fx = Fx::new().await;
+    let service = packs_with_shop_pack(&fx, true).await;
+    let names: Vec<String> = [
+        "shop-pack:brainstorming",
+        "shop-skills:brainstorming",
+        "shop-skills:grilling",
+        "shop-docs:grilling",
+    ]
+    .map(String::from)
+    .to_vec();
+    let (found, missing) = service.named_skills(&names);
+    assert_eq!(
+        shown(&found),
+        ["shop-pack:brainstorming", "shop-skills:grilling"]
+    );
+    assert_eq!(missing, ["shop-skills:brainstorming", "shop-docs:grilling"]);
+}
+
+#[tokio::test]
+async fn a_pack_that_is_off_finds_nothing() {
+    let fx = Fx::new().await;
+    let service = packs_with_shop_pack(&fx, false).await;
+    let names = vec![
+        "shop-pack:brainstorming".to_owned(),
+        "shop-skills:tdd".to_owned(),
+    ];
+    let (found, missing) = service.named_skills(&names);
+    assert_eq!(shown(&found), ["shop-skills:tdd"]);
+    assert_eq!(missing, ["shop-pack:brainstorming"]);
+}

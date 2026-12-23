@@ -11,7 +11,7 @@ use helmsmith_protocol::feedback::FeedbackFailure;
 use helmsmith_protocol::flow::{FlowErrorBody, FlowProblem};
 
 /// The id rule's sentence.
-pub const ID_SENTENCE: &str = "A flow's id is lowercase letters, digits and hyphens, at most 63.";
+pub const ID_SENTENCE: &str = helmsmith_protocol::flow::FLOW_ID_SENTENCE;
 /// Why a `flows/<id>` that is a link to another branch is left alone.
 pub const LINK_SENTENCE: &str =
     "This branch is a link to another branch, so Helmsmith leaves it alone.";

@@ -6,7 +6,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { currentOwner, Registry, validateManifest } from '../core/index.js';
 import { makeRepo } from '../core/testing/index.js';
-import type { Ctx } from '../lib/effort.js';
+import { type Ctx, machinePorts } from '../lib/effort.js';
 import { buildMcpServer } from './server.js';
 
 const manifest = validateManifest({
@@ -29,6 +29,7 @@ async function connected(repoRoot: string) {
     registry,
     owner: currentOwner({ WORK_SESSION: 'mcp' }),
     runner: { start: async () => ({ pids: {} }), stop: async () => {} },
+    ports: machinePorts,
     storybrokr: { up: async () => ({ id: 'sb', port: 1, url: 'u' }), down: async () => {} },
     log: () => {},
   };

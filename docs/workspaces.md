@@ -316,6 +316,8 @@ What the daemon cannot do about a sign-in (an `apiKeyHelper` in Claude Code's se
 
 Each runtime has its own daemon, and the limits are that daemon's ([Limits](limits.md)): it keeps them, its token counts, the plan's readings and **Agents working at once**. A new runtime's daemon starts with every limit off. Two runtimes can work at once, each within its own limits; nothing is shared or added up across them. Two runtimes on this computer read the same machine, so the same CPU, memory or disk limit set in each holds each of their queues while the computer is busy. A token budget or **Agents working at once** counts one daemon only: three runtimes with a budget of 5M tokens a day can use 15M between them. The machine's readings and a held queue are the runtime shown's: the card shows them ([the runtime's popover](#the-card-and-the-start-page)), and a switch of Workspace or of runtime shows those of the other runtime, from its own daemon.
 
+A runtime's daemon keeps its own routines too, and this computer's runtime menu has **Restart daemon…** ([Routines](routines.md)).
+
 ## After the rename
 
 The app was called SmithAgents before it was renamed Helmsmith. macOS knows an app by its bundle id, which changed with the name, so it treats Helmsmith as a new app:

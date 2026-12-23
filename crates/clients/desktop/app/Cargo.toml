@@ -31,12 +31,15 @@ helmsmith-monitors-model.workspace = true
 helmsmith-operations-model.workspace = true
 helmsmith-plugins-model.workspace = true
 helmsmith-programs-model.workspace = true
+helmsmith-routines-model.workspace = true
 helmsmith-repositories-model.workspace = true
 helmsmith-secrets-model.workspace = true
 helmsmith-sign-ins-model.workspace = true
 helmsmith-skill-packs-model.workspace = true
 helmsmith-agents-desktop.workspace = true
 helmsmith-feedback-desktop.workspace = true
+helmsmith-flows-desktop.workspace = true
+helmsmith-flows-model.workspace = true
 helmsmith-intents-desktop.workspace = true
 helmsmith-isolation-desktop.workspace = true
 helmsmith-limits-desktop.workspace = true
@@ -44,6 +47,7 @@ helmsmith-monitors-desktop.workspace = true
 helmsmith-operations-desktop.workspace = true
 helmsmith-plugins-desktop.workspace = true
 helmsmith-programs-desktop.workspace = true
+helmsmith-routines-desktop.workspace = true
 helmsmith-repositories-desktop.workspace = true
 helmsmith-secrets-desktop.workspace = true
 helmsmith-sign-ins-desktop.workspace = true
@@ -72,12 +76,14 @@ test-support = [
     "helmsmith-desktop-model/test-support",
     "helmsmith-agents-desktop/test-support",
     "helmsmith-feedback-desktop/test-support",
+    "helmsmith-flows-desktop/test-support",
     "helmsmith-intents-desktop/test-support",
     "helmsmith-isolation-desktop/test-support",
     "helmsmith-limits-desktop/test-support",
     "helmsmith-operations-desktop/test-support",
     "helmsmith-plugins-desktop/test-support",
     "helmsmith-programs-desktop/test-support",
+    "helmsmith-routines-desktop/test-support",
     "helmsmith-secrets-desktop/test-support",
     "helmsmith-sign-ins-desktop/test-support",
     "helmsmith-skill-packs-desktop/test-support",

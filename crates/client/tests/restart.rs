@@ -535,3 +535,183 @@ fn process_gone(pid: u32) -> bool {
         .map(|s| !s.success())
         .unwrap_or(false)
 }
+
+/// A person's Restart of this computer's daemon.
+async fn restart_here(
+    home: &TestHome,
+    stop: &FakeStop,
+    asked: helmsmith_client::LocalAsk,
+) -> Result<bool, EnsureError> {
+    let parts = RestartParts {
+        stop,
+        login_item: &NoLoginItem,
+    };
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        helmsmith_client::restart_local(
+            home.path(),
+            &missing_bin(home),
+            VERSION,
+            &SpawnOptions::default(),
+            parts,
+            asked,
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the call ended"))
+}
+
+#[test]
+fn same_build_reads_version_protocol_and_hash() {
+    let same = |v: Value| helmsmith_client::same_build(&health_of(v), VERSION);
+    assert!(same(health(VERSION, PROTOCOL, WIRE_SCHEMA_HASH, 0, None)));
+    assert!(!same(health("0.0.1", PROTOCOL, WIRE_SCHEMA_HASH, 0, None)));
+    assert!(!same(health(
+        VERSION,
+        PROTOCOL - 1,
+        WIRE_SCHEMA_HASH,
+        0,
+        None
+    )));
+    assert!(!same(health(
+        VERSION,
+        PROTOCOL,
+        "0123456789abcdef",
+        0,
+        None
+    )));
+}
+
+#[tokio::test]
+async fn restart_local_never_stops_a_newer_daemon() {
+    let home = TestHome::new();
+    let newer = health(VERSION, PROTOCOL + 1, WIRE_SCHEMA_HASH, 0, Some(0));
+    let stop = FakeStop::new(impostor(home.path(), newer).await);
+    assert!(matches!(
+        restart_here(&home, &stop, helmsmith_client::LocalAsk::OtherBuild).await,
+        Err(EnsureError::NewerDaemon { .. })
+    ));
+    assert_eq!(stop.calls(), 0);
+}
+
+/// The ruling on Question 14: a daemon of this very build is restarted as
+/// a plain stop and start, when a person asks.
+#[tokio::test]
+async fn restart_local_restarts_this_build_plainly() {
+    let home = TestHome::new();
+    let this = health(VERSION, PROTOCOL, WIRE_SCHEMA_HASH, 0, Some(0));
+    let stop = FakeStop::new(impostor(home.path(), this).await);
+    let answer = restart_here(&home, &stop, helmsmith_client::LocalAsk::SameBuild).await;
+    assert_eq!(stop.calls(), 1, "stopped once");
+    assert!(
+        answer.as_ref().is_err_and(could_not_start),
+        "then started (a missing binary here): {:?}",
+        answer.err()
+    );
+}
+
+#[tokio::test]
+async fn restart_local_restarts_an_older_daemon_with_agents_working() {
+    let home = TestHome::new();
+    let stop = FakeStop::new(impostor(home.path(), older(2, Some(0))).await);
+    let answer = restart_here(&home, &stop, helmsmith_client::LocalAsk::OtherBuild).await;
+    assert_eq!(stop.calls(), 1);
+    assert!(
+        answer.as_ref().is_err_and(could_not_start),
+        "the start after the stop: {:?}",
+        answer.err()
+    );
+}
+
+#[tokio::test]
+async fn restart_local_restarts_another_build_at_this_version() {
+    let home = TestHome::new();
+    let other = health(VERSION, PROTOCOL, "0123456789abcdef", 1, None);
+    let stop = FakeStop::new(impostor(home.path(), other).await);
+    let answer = restart_here(&home, &stop, helmsmith_client::LocalAsk::OtherBuild).await;
+    assert_eq!(stop.calls(), 1);
+    assert!(
+        answer.as_ref().is_err_and(could_not_start),
+        "{:?}",
+        answer.err()
+    );
+}
+
+#[tokio::test]
+async fn restart_local_with_nothing_running_only_starts() {
+    let home = TestHome::new();
+    let stop = FakeStop {
+        calls: AtomicUsize::new(0),
+        guard: Mutex::new(None),
+        fail: false,
+        then: None,
+        kept: Mutex::new(Vec::new()),
+    };
+    let answer = restart_here(&home, &stop, helmsmith_client::LocalAsk::StartOnly).await;
+    assert_eq!(stop.calls(), 0, "nothing to stop");
+    assert!(
+        matches!(
+            answer,
+            Err(EnsureError::Io {
+                what: "could not start",
+                ..
+            })
+        ),
+        "a start with a missing binary: {:?}",
+        answer.err()
+    );
+}
+
+/// The ruling's C1: asked only to start (nothing answered at the question),
+/// a run that finds a daemon answering stops nothing; the person is asked.
+#[tokio::test]
+async fn restart_local_asked_to_start_never_stops() {
+    let home = TestHome::new();
+    let this = health(VERSION, PROTOCOL, WIRE_SCHEMA_HASH, 2, Some(0));
+    let stop = FakeStop::new(impostor(home.path(), this).await);
+    let answer = restart_here(&home, &stop, helmsmith_client::LocalAsk::StartOnly).await;
+    assert!(
+        matches!(answer, Err(EnsureError::NotAsAsked)),
+        "{:?}",
+        answer.err()
+    );
+    assert_eq!(stop.calls(), 0);
+}
+
+/// Asked about an older build, the press finds this build (another window
+/// restarted it): nothing is stopped.
+#[tokio::test]
+async fn an_older_asked_daemon_that_is_now_this_build_is_not_stopped() {
+    let home = TestHome::new();
+    let this = health(VERSION, PROTOCOL, WIRE_SCHEMA_HASH, 0, Some(0));
+    let stop = FakeStop::new(impostor(home.path(), this).await);
+    let answer = restart_here(&home, &stop, helmsmith_client::LocalAsk::OtherBuild).await;
+    assert!(matches!(answer, Ok(false)), "{:?}", answer.err());
+    assert_eq!(stop.calls(), 0);
+}
+
+/// A daemon that holds the home and does not answer is never "nothing":
+/// a run asked only to start stops nothing.
+#[tokio::test]
+async fn a_silent_daemon_is_not_nothing() {
+    let home = TestHome::new();
+    let this = health(VERSION, PROTOCOL, WIRE_SCHEMA_HASH, 0, Some(0));
+    let guard = impostor(home.path(), this).await;
+    // Its lockfile gone: the lock is held, and nothing proves who holds it.
+    std::fs::remove_file(lockfile_path(home.path())).unwrap_or_else(|e| panic!("{e}"));
+    let read = helmsmith_client::local_health(home.path())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        matches!(read, helmsmith_client::LocalHealth::Silent { .. }),
+        "{read:?}"
+    );
+    let stop = FakeStop::new(guard);
+    let answer = restart_here(&home, &stop, helmsmith_client::LocalAsk::StartOnly).await;
+    assert!(
+        matches!(answer, Err(EnsureError::NotAsAsked)),
+        "{:?}",
+        answer.err()
+    );
+    assert_eq!(stop.calls(), 0);
+}

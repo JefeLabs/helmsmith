@@ -290,6 +290,9 @@ pub struct MadeBy {
     /// the daemon's.
     #[serde(default)]
     pub agent: Option<AgentId>,
+    /// That agent's role, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::skill_packs::RoleName>,
 }
 
 /// One kept file of an artifact.
@@ -472,6 +475,51 @@ pub struct Artifact {
     #[serde(default)]
     pub body: Option<ArtifactBody>,
     pub made_from: ArtifactSource,
+    /// Whether what it holds may be used: a review filed after its agent
+    /// changed files, or whose agent's copies could not be read, is marked.
+    #[serde(default, rename = "use", skip_serializing_if = "ArtifactUse::is_used")]
+    pub use_: ArtifactUse,
+}
+
+/// Whether an artifact's findings may be used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactUse {
+    /// They may be used.
+    #[default]
+    Used,
+    /// The reviewer changed files before it filed them.
+    ChangedFiles,
+    /// The reviewer's working copies could not be read.
+    ChangesUnread,
+}
+
+impl ArtifactUse {
+    /// Its word on the wire.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Used => "used",
+            Self::ChangedFiles => "changed_files",
+            Self::ChangesUnread => "changes_unread",
+        }
+    }
+
+    /// Why its findings were not used; none when they may be.
+    pub fn sentence(self) -> Option<&'static str> {
+        match self {
+            Self::Used => None,
+            Self::ChangedFiles => Some("This review changed files; its findings were not used."),
+            Self::ChangesUnread => {
+                Some("This review's working copies could not be read; its findings were not used.")
+            }
+        }
+    }
+
+    /// Whether it is [`ArtifactUse::Used`].
+    pub fn is_used(&self) -> bool {
+        *self == Self::Used
+    }
 }
 
 impl Artifact {

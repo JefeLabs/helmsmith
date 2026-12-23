@@ -23,7 +23,7 @@ use helmsmith_repositories_service::rows::repos::RepoRows;
 use serde_json::{json, Value};
 
 use super::decide::{decide, RoutineRuns, Starter};
-use super::fakes::{refusal, FakeGate, FakeSolo};
+use super::fakes::{refusal, FakeGate, FakeSolo, FakeWork};
 use super::ports::{FolderHolder, RunParts};
 use crate::clock::{FakeTickClock, TickKind};
 use crate::rows::{insert_run_in, RoutineRows};
@@ -60,6 +60,7 @@ pub(super) struct World {
     pub clock: Arc<FakeTickClock>,
     pub gate: Arc<FakeGate>,
     pub solo: Arc<FakeSolo>,
+    pub work: Arc<FakeWork>,
     pub rc: Option<RoutineClock>,
     /// Where the carriers run.
     pub tasks: TaskScope,
@@ -117,9 +118,11 @@ pub(super) async fn world() -> World {
     solo.watch_starts(gate.starts_lock());
     gate.count_from(store.clone(), Arc::clone(&solo));
     let tasks = TaskScope::new();
+    let work = FakeWork::new();
     service.set_runs(RunParts {
         gate: gate.clone(),
         solo: solo.clone(),
+        work: work.clone(),
         tasks: tasks.clone(),
     });
     let mut rc = RoutineClock::new(
@@ -137,6 +140,7 @@ pub(super) async fn world() -> World {
         clock,
         gate,
         solo,
+        work,
         rc: Some(rc),
         tasks,
         web,
@@ -2363,6 +2367,76 @@ async fn a_run_still_starting_after_ten_minutes_is_ended_by_the_watchdog() {
     no_lock_breach(&w);
 }
 
+/// The watchdog found the run's intent made and wrote the run `started`
+/// with it; the carrier's Send then refused it. The run ends `failed`, not
+/// left `started` over a resolved intent.
+#[tokio::test]
+async fn a_late_refusal_ends_a_run_the_watchdog_marked_started() {
+    let mut w = world().await;
+    let made = w.solo.hold_make();
+    *w.solo.answer.lock().unwrap_or_else(|e| e.into_inner()) = SendAnswer::Refused;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    for _ in 0..10_000 {
+        if w.solo.made() == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let run = due_row(&w, id).await;
+    assert_eq!(run.state, RunState::Starting);
+    let intent = helmsmith_protocol::ids::IntentId::new();
+    w.solo.make_as(intent);
+    super::fakes::write_made_intent(&w.store, intent, w.web, id, run.id).await;
+    tokio::time::advance(Duration::from_secs(10 * 60 + 1)).await;
+    tick(&mut w).await;
+    let row = due_row(&w, id).await;
+    assert_eq!(
+        (row.state, row.intent_id),
+        (RunState::Started, Some(intent))
+    );
+    made.add_permits(1);
+    settle_tasks(&w).await;
+    let row = due_row(&w, id).await;
+    assert_eq!(
+        (row.state, row.reason_code, row.intent_id),
+        (RunState::Failed, Some(RunReason::SendRefused), Some(intent))
+    );
+    no_lock_breach(&w);
+}
+
+/// A routine saved with a document kind before the save refused it: its
+/// run fails at once, makes no intent and holds no slot.
+#[tokio::test]
+async fn a_saved_document_kind_routine_fails_its_run_cleanly() {
+    let w = world().await;
+    let id = make(&w, "Design it", w.web, json!({})).await;
+    sqlx::query(
+        "UPDATE routines SET spec_json = json_set(spec_json, '$.kind', 'design') WHERE id = ?",
+    )
+    .bind(id.to_string())
+    .execute(w.store.writer())
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let row = w
+        .service
+        .run_now(id)
+        .await
+        .unwrap_or_else(|e| panic!("Run now: {e:?}"));
+    let row = if row.state == RunState::Starting {
+        settle_tasks(&w).await;
+        rows_of(&w, id).await.remove(0)
+    } else {
+        row
+    };
+    assert_eq!(
+        (row.state, row.reason_code),
+        (RunState::Failed, Some(RunReason::IntentNotMade))
+    );
+    assert_eq!(w.solo.made(), 0, "no intent is made");
+    assert_eq!(third_slot(&w).await, None, "it holds no slot");
+}
+
 #[tokio::test]
 async fn the_watchdog_ends_a_run_by_hand_too() {
     let w = world().await;
@@ -2545,4 +2619,283 @@ async fn a_routine_that_is_not_solo_never_runs() {
         (RunState::NotRun, Some(RunReason::RoutineChanged))
     );
     assert_eq!(w.solo.made(), 0);
+}
+
+mod work {
+    use super::*;
+    use crate::run::WorkSeen;
+    use helmsmith_protocol::ids::AgentId;
+    use helmsmith_protocol::intent::IntentState;
+    use helmsmith_protocol::routine::WORK_RUNS_MAX;
+
+    /// A started run of `routine` made `minutes` after 08:00, whose intent has
+    /// an open agent; that agent.
+    async fn started(
+        w: &World,
+        routine: RoutineId,
+        repo: RepoId,
+        minutes: i64,
+    ) -> (RoutineRunId, AgentId) {
+        let (intent, agent) = w
+            .solo
+            .add_intent(Some(routine), repo, IntentState::Sent, true);
+        let mut run = run_row(routine, RunState::Started, StartedBy::Schedule);
+        run.intent_id = Some(intent);
+        run.created_at = t(START) + chrono::TimeDelta::minutes(minutes);
+        run.updated_at = run.created_at;
+        run.due_at = Some(run.created_at);
+        let id = run.id;
+        let mut tx = w
+            .store
+            .begin_write()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(crate::rows::insert_run_in(&mut tx, &run)
+            .await
+            .unwrap_or_else(|e| panic!("{e}")));
+        tx.commit().await.unwrap_or_else(|e| panic!("{e}"));
+        (id, agent.unwrap_or_else(|| panic!("an agent")))
+    }
+
+    #[tokio::test]
+    async fn work_counts_runs_with_work_not_pushed_or_merged() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (older, clean) = started(&w, id, w.web, 1).await;
+        let (newer, waiting) = started(&w, id, w.web, 2).await;
+        w.work.set(waiting, WorkSeen::Waiting);
+        w.work.set(clean, WorkSeen::Clean);
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        let waiting_runs: Vec<_> = work.waiting.iter().map(|r| r.run).collect();
+        assert_eq!(waiting_runs, [newer]);
+        assert!(work.unread.is_empty());
+        assert_eq!((work.looked_at, work.more), (2, false));
+        assert_eq!(work.waiting[0].agent, waiting);
+        assert!(work.waiting[0].agent_open);
+        let _ = older;
+    }
+
+    #[tokio::test]
+    async fn plain_folder_runs_are_not_looked_at() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (_, plain) = started(&w, id, w.web, 1).await;
+        w.work.set(plain, WorkSeen::LeftOut);
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(work.looked_at, 0);
+        assert!(work.waiting.is_empty() && work.unread.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_working_run_is_not_looked_at() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (_, working) = started(&w, id, w.web, 1).await;
+        w.work.set(working, WorkSeen::Waiting);
+        w.solo.set_turn(working, true);
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(work.looked_at, 0, "its work is not waiting yet");
+        assert_eq!(w.work.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_delivered_container_run_is_clean_and_an_undelivered_one_unread() {
+        // The agents' port answers a container agent so (`work_of`); the
+        // routine counts what it answers.
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (_, delivered) = started(&w, id, w.web, 1).await;
+        let (undelivered_run, undelivered) = started(&w, id, w.web, 2).await;
+        w.work.set(delivered, WorkSeen::Clean);
+        w.work.set(undelivered, WorkSeen::Unread);
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(work.waiting.is_empty());
+        assert_eq!(
+            work.unread.iter().map(|r| r.run).collect::<Vec<_>>(),
+            [undelivered_run]
+        );
+        assert_eq!(work.looked_at, 2);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_copy_is_counted_unread() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (run, agent) = started(&w, id, w.web, 1).await;
+        w.work.set(agent, WorkSeen::Unread);
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(work.unread.iter().map(|r| r.run).collect::<Vec<_>>(), [run]);
+    }
+
+    #[tokio::test]
+    async fn fifty_are_taken_after_the_left_out_are_dropped() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        for n in 0..60 {
+            let (_, agent) = started(&w, id, w.web, n).await;
+            if n % 4 == 0 {
+                w.work.set(agent, WorkSeen::LeftOut);
+            }
+        }
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            (work.looked_at, work.more),
+            (45, false),
+            "60 runs, 15 plain folders"
+        );
+
+        let many = make(&w, "Nightly deps", w.web, json!({})).await;
+        for n in 0..70 {
+            started(&w, many, w.web, n).await;
+        }
+        let work = w.service.work(many).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            (work.looked_at, work.more),
+            (u32::try_from(WORK_RUNS_MAX).unwrap_or(0), true)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_slow_copy_is_counted_unread_by_the_deadline() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (slow_run, slow) = started(&w, id, w.web, 2).await;
+        let (_, fine) = started(&w, id, w.web, 1).await;
+        w.work.hold(slow);
+        w.work.set(fine, WorkSeen::Waiting);
+        let service = w.service.clone();
+        let read = tokio::spawn(async move { service.work(id).await });
+        // The paused clock is moved by hand, a step at a time, while the
+        // store answers from its own thread: not answered at 9.5 s ...
+        let step = |n: u32| async move {
+            for _ in 0..n {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                tokio::task::yield_now().await;
+                tokio::time::advance(std::time::Duration::from_millis(500)).await;
+            }
+        };
+        step(19).await;
+        assert!(!read.is_finished(), "nothing answers before the deadline");
+        // ... answered once the 10 s are up.
+        step(21).await;
+        let work = read
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            work.unread.iter().map(|r| r.run).collect::<Vec<_>>(),
+            [slow_run]
+        );
+        assert_eq!(work.waiting.len(), 1, "the other was read in time");
+    }
+
+    /// Steps the paused clock past the work read's deadline, letting the
+    /// store's thread answer between steps.
+    async fn past_the_deadline() {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            tokio::task::yield_now().await;
+            tokio::time::advance(std::time::Duration::from_millis(500)).await;
+        }
+    }
+
+    /// Lets the read run, the store's thread answering, until `n` agents
+    /// were read (or a bounded wait passes).
+    async fn until_reads(w: &World, n: usize) {
+        for _ in 0..2_000 {
+            if w.work.calls() >= n {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The review's I2: a deadline before any run is known answers an
+    /// error, never an empty "nothing waiting".
+    #[tokio::test]
+    async fn a_deadline_before_any_run_is_known_is_an_error() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        for n in 0..80 {
+            started(&w, id, w.web, n).await;
+        }
+        *w.solo
+            .intent_of_delay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Duration::from_secs(1));
+        let service = w.service.clone();
+        let read = tokio::spawn(async move { service.work(id).await });
+        for _ in 0..30 {
+            past_the_deadline().await;
+        }
+        let answer = read.await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            matches!(answer, Err(crate::error::RoutineError::WorkTooLong)),
+            "{answer:?}"
+        );
+    }
+
+    /// The review's I2: the runs are read in pages, newest first, and stop
+    /// once the newest 50 are known: an old routine's runs are not all read.
+    #[tokio::test]
+    async fn the_candidates_are_read_in_pages() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        for n in 0..300 {
+            started(&w, id, w.web, n).await;
+        }
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((work.looked_at, work.more), (50, true));
+        let reads = w
+            .solo
+            .intent_reads
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert!(reads <= 128, "{reads} intents read for 50 runs");
+    }
+
+    /// The review's I1: a caller dropped mid-read leaves no stale shared read
+    /// behind; the read ends by its deadline on its own, and the next caller
+    /// gets a fresh one.
+    #[tokio::test]
+    async fn a_dropped_caller_leaves_no_stale_read() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (slow_run, slow) = started(&w, id, w.web, 1).await;
+        w.work.hold(slow);
+        let service = w.service.clone();
+        let caller = tokio::spawn(async move { service.work(id).await });
+        until_reads(&w, 1).await;
+        assert_eq!(w.work.calls(), 1, "the read is out");
+        caller.abort();
+        let _ = caller.await;
+        past_the_deadline().await;
+        assert_eq!(w.service.work_reads_waiting(), 0, "the read ended and left");
+        let service = w.service.clone();
+        let again = tokio::spawn(async move { service.work(id).await });
+        until_reads(&w, 2).await;
+        assert_eq!(w.work.calls(), 2, "a fresh read, not the stale one");
+        past_the_deadline().await;
+        let work = again
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            work.unread.iter().map(|r| r.run).collect::<Vec<_>>(),
+            [slow_run]
+        );
+    }
+
+    #[tokio::test]
+    async fn two_callers_share_one_read() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        for n in 0..3 {
+            started(&w, id, w.web, n).await;
+        }
+        let (a, b) = tokio::join!(w.service.work(id), w.service.work(id));
+        assert_eq!(a.unwrap_or_else(|e| panic!("{e}")).looked_at, 3);
+        assert_eq!(b.unwrap_or_else(|e| panic!("{e}")).looked_at, 3);
+        assert_eq!(w.work.calls(), 3, "one read per agent for two callers");
+    }
 }

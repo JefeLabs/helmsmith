@@ -269,6 +269,9 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
         git_entry: None,
         ord: 0,
         from_sandbox: false,
+        start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     };
     fx.store
         .insert_agent_with_copies(&earlier, None, &[left], &[])
@@ -644,6 +647,7 @@ mod quiet_window {
             kind: None,
             seed: SeedInput::Text("fix the thing".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         intents.create(request).await.unwrap();
         assert!(

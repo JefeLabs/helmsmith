@@ -473,6 +473,7 @@ impl AgentService {
                     working_copies: Vec::new(),
                     has_set: false,
                     in_cli: None,
+                    role: opts.role.clone(),
                 };
                 Ok(Made {
                     agent,

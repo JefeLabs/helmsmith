@@ -19,13 +19,18 @@ use super::TestHome;
 
 /// The reads a [`Breaker`] can break, by name, each with the request it
 /// changes and what it changes it into.
-const READS: [(&str, &[u8], &[u8]); 6] = [
+const READS: [(&str, &[u8], &[u8]); 7] = [
     ("limits", b"GET /v1/limits ", b"GET /v1/limitz "),
     ("plugins", b"GET /v1/plugins ", b"GET /v1/pluginz "),
     ("tools", b"GET /v1/tools ", b"GET /v1/toolz "),
     ("secrets", b"GET /v1/secrets ", b"GET /v1/secretz "),
     ("sign-ins", b"GET /v1/sign-ins ", b"GET /v1/sign-inz "),
     ("programs", b"GET /v1/programs ", b"GET /v1/programz "),
+    (
+        "queue-groups",
+        b"GET /v1/queue-groups ",
+        b"GET /v1/queue-groupz ",
+    ),
 ];
 
 /// The reads whose answer a [`Breaker`] can lose, by name, each with its

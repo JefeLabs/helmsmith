@@ -265,7 +265,17 @@ pub fn program_items(
 /// [`REPOSITORY_DEFAULT_LABEL`], each repository by its title, and a chosen
 /// one no longer added as [`REPOSITORY_GONE_LABEL`].
 pub fn repository_items(chosen: Option<RepoId>, repos: &[Repo]) -> Vec<(Option<RepoId>, String)> {
-    let mut items = vec![(None, REPOSITORY_DEFAULT_LABEL.to_owned())];
+    repository_items_with(REPOSITORY_DEFAULT_LABEL, chosen, repos)
+}
+
+/// `default_label` for no repository chosen, each repository by its title,
+/// and a chosen one no longer added as [`REPOSITORY_GONE_LABEL`].
+pub fn repository_items_with(
+    default_label: &str,
+    chosen: Option<RepoId>,
+    repos: &[Repo],
+) -> Vec<(Option<RepoId>, String)> {
+    let mut items = vec![(None, default_label.to_owned())];
     items.extend(
         repos
             .iter()

@@ -155,6 +155,9 @@ pub struct Agent {
     /// while it is not in CLI mode.
     #[serde(default)]
     pub in_cli: Option<TerminalId>,
+    /// The role the agent plays (its intent's), for its life; none: no role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::skill_packs::RoleName>,
 }
 
 /// The most working copies in one set.
@@ -1076,6 +1079,7 @@ mod tests {
             working_copies: Vec::new(),
             has_set: false,
             in_cli: None,
+            role: None,
         };
         let json = serde_json::to_string(&agent).unwrap();
         assert!(json.contains("\"working\""));
@@ -1119,6 +1123,7 @@ mod tests {
             working_copies: Vec::new(),
             has_set: false,
             in_cli: None,
+            role: None,
         }
     }
 

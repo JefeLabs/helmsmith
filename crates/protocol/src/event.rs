@@ -128,13 +128,16 @@ pub enum EventKind {
     /// A run of a routine was written or changed: its state, its intent or
     /// why it was not run. It carries the run's row, never the prompt.
     RoutineRunUpdated(Box<RoutineRun>),
+    /// The queue's groups or caps changed. It carries nothing; a client reads
+    /// `GET /v1/queue-groups`.
+    QueueGroupsUpdated {},
 }
 
 impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 26] = [
+    pub const TYPES: [&'static str; 27] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -161,6 +164,7 @@ impl EventKind {
         "flow_run_updated",
         "routines_changed",
         "routine_run_updated",
+        "queue_groups_updated",
     ];
 
     /// The `type` this kind is sent with.
@@ -192,6 +196,7 @@ impl EventKind {
             EventKind::FlowRunUpdated { .. } => "flow_run_updated",
             EventKind::RoutinesChanged {} => "routines_changed",
             EventKind::RoutineRunUpdated(_) => "routine_run_updated",
+            EventKind::QueueGroupsUpdated {} => "queue_groups_updated",
         }
     }
 }
@@ -258,6 +263,7 @@ mod tests {
             working_copies: Vec::new(),
             has_set: false,
             in_cli: None,
+            role: None,
         }
     }
 
@@ -300,6 +306,10 @@ mod tests {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         }
     }
 
@@ -436,6 +446,7 @@ mod tests {
             criterion: None,
             made_by: MadeBy {
                 agent: Some(AGENT_ID.parse().unwrap()),
+                role: None,
             },
             made_at: time("2026-12-26T09:00:00Z"),
             title: "Tests".into(),
@@ -456,6 +467,7 @@ mod tests {
                 summary: "412 passed".into(),
             })),
             made_from: ArtifactSource::Folder,
+            use_: Default::default(),
         }
     }
 
@@ -863,6 +875,10 @@ mod tests {
             .chain(run_kinds())
             .chain(artifact_kinds())
             .chain(routine_kinds())
+            .chain([(
+                EventKind::QueueGroupsUpdated {},
+                r#"{"type":"queue_groups_updated","data":{}}"#.to_owned(),
+            )])
         {
             let event = Event {
                 seq: 7,
@@ -884,6 +900,10 @@ mod tests {
             .chain(run_kinds())
             .chain(artifact_kinds())
             .chain(routine_kinds())
+            .chain([(
+                EventKind::QueueGroupsUpdated {},
+                r#"{"type":"queue_groups_updated","data":{}}"#.to_owned(),
+            )])
         {
             let value = serde_json::to_value(&kind).unwrap();
             assert_eq!(value["type"], Value::from(kind.type_name()));

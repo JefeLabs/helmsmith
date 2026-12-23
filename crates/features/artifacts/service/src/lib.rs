@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use chrono::Utc;
+use helmsmith_agents_service::{AgentService, CopiesChanged};
 use helmsmith_kernel::events::EventBus;
 use helmsmith_kernel::http::{ApiError, MAX_LIST_LIMIT};
 use helmsmith_kernel::paths::{ensure_private_real_dir, Paths};
@@ -35,9 +36,9 @@ use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_kernel::tasks::TaskScope;
 use helmsmith_protocol::artifacts::{
     check_code_tour, check_title_step_criterion, is_file_name, must_hold, parse_check_result,
-    parse_findings, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource, Artifacts,
-    ArtifactsQuery, FileRefusal, MadeBy, MediaClass, RefusedFile, ARTIFACT_MAX_BYTES,
-    BODY_READ_MAX, FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
+    parse_findings, Artifact, ArtifactBody, ArtifactFile, ArtifactKind, ArtifactSource,
+    ArtifactUse, Artifacts, ArtifactsQuery, FileRefusal, MadeBy, MediaClass, RefusedFile,
+    ARTIFACT_MAX_BYTES, BODY_READ_MAX, FILE_MAX_BYTES, OWNER_MAX_BYTES, TOTAL_MAX_BYTES,
 };
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AgentId, ArtifactId, GroupId, IntentId};
@@ -45,8 +46,9 @@ use rustix::fs::{Mode, OFlags};
 use sha2::{Digest, Sha256};
 
 use crate::rows::{
-    insert_artifact_in, newest_from_in, oldest_walkthroughs_in, owner_bytes_in,
-    replace_artifact_in, total_bytes_in, ArtifactRows, RowKey,
+    artifact_in, ids_made_by_in, insert_artifact_in, newest_from_in, oldest_walkthroughs_in,
+    owner_bytes_in, replace_artifact_in, rewrite_artifact_in, same_content_after_in,
+    strictest_mark_in, total_bytes_in, ArtifactRows, RowKey,
 };
 use crate::staging::STAGING_PREFIX;
 
@@ -105,6 +107,39 @@ pub trait IntentGroups: Send + Sync + 'static {
     async fn group_of(&self, intent: IntentId) -> Result<IntentGroup, StoreError>;
 }
 
+/// Answers whether a reviewer's working copies changed anything, so what it
+/// files can be marked (the agents' service; a fake in tests).
+#[async_trait]
+pub trait ReviewChanges: Send + Sync + 'static {
+    /// What agent `agent`'s copies did: an error of the read is `Unread`,
+    /// logged by its class.
+    async fn copies_changed(&self, agent: AgentId) -> CopiesChanged;
+
+    /// Keeps `agent`'s mark at least unread: the check of its turn's end did not run (it
+    /// was back at work first), so what that turn did is not known. Never lifts a kept
+    /// mark; a failure is logged by its class.
+    async fn check_skipped(&self, agent: AgentId);
+}
+
+#[async_trait]
+impl ReviewChanges for AgentService {
+    async fn copies_changed(&self, agent: AgentId) -> CopiesChanged {
+        match AgentService::copies_changed(self, agent).await {
+            Ok(changed) => changed,
+            Err(e) => {
+                tracing::warn!(agent_id = %agent, "a reviewer's copies could not be read: {}", e.logged());
+                CopiesChanged::Unread
+            }
+        }
+    }
+
+    async fn check_skipped(&self, agent: AgentId) {
+        if let Err(e) = AgentService::review_check_skipped(self, agent).await {
+            tracing::warn!(agent_id = %agent, "a reviewer's skipped check could not be kept: {}", e.logged());
+        }
+    }
+}
+
 /// What the service is built from.
 pub struct ArtifactsConfig {
     pub store: Store,
@@ -113,6 +148,8 @@ pub struct ArtifactsConfig {
     pub tasks: TaskScope,
     pub intents: Arc<dyn IntentGroups>,
     pub limits: StorageLimits,
+    /// Asked once per filing of a reviewer or a checker.
+    pub changes: Arc<dyn ReviewChanges>,
 }
 
 /// The artifacts of this runtime. Cheap to clone.
@@ -126,15 +163,16 @@ struct Inner {
     bus: EventBus,
     tasks: TaskScope,
     intents: Arc<dyn IntentGroups>,
+    changes: Arc<dyn ReviewChanges>,
     /// `<home>/artifacts`.
     dir: PathBuf,
     limits: StorageLimits,
     /// The agents being filed, each with whether a turn's end came during
     /// its filing.
     filing: Mutex<HashMap<AgentId, bool>>,
-    /// What each owner's key was last filed from, so an unchanged artifact
-    /// is not copied again.
-    fingerprints: Mutex<HashMap<(Owner, String), [u8; 32]>>,
+    /// What each owner's key was last filed from by each agent, so an artifact that agent
+    /// filed unchanged is not copied again.
+    fingerprints: Mutex<HashMap<Remembered, [u8; 32]>>,
     /// How many artifacts filing has staged, for the tests.
     #[cfg(test)]
     staged: std::sync::atomic::AtomicUsize,
@@ -147,6 +185,10 @@ struct Inner {
 /// A test's hook between a candidate's survey and its staging.
 #[cfg(test)]
 type AfterSurvey = Box<dyn Fn(&str) + Send + Sync>;
+
+/// What a filing remembers a candidate by: its owner, its key and the agent that filed it, so
+/// another maker's same content is never taken for unchanged.
+pub(crate) type Remembered = (Owner, String, AgentId);
 
 /// Whom an artifact belongs to: an intent, a group, or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -228,9 +270,19 @@ pub struct ArtifactHeader {
     owner: Owner,
     made_by: MadeBy,
     key: Option<SourceKey>,
+    /// Whether its findings may be used ([`ArtifactHeader::marked`]).
+    use_: ArtifactUse,
 }
 
 impl ArtifactHeader {
+    /// The header with the mark `use_`, which is part of its content: a
+    /// marked filing of the same bytes is a new artifact.
+    #[must_use]
+    pub fn marked(mut self, use_: ArtifactUse) -> ArtifactHeader {
+        self.use_ = use_;
+        self
+    }
+
     /// A header, its title, step, criterion, kind and key checked against
     /// the source it is made from.
     ///
@@ -268,6 +320,7 @@ impl ArtifactHeader {
             owner,
             made_by,
             key,
+            use_: ArtifactUse::Used,
         })
     }
 }
@@ -361,6 +414,26 @@ impl From<ArtifactsError> for ApiError {
     }
 }
 
+/// The mark of a new artifact: its own, `own`, or the strictest mark of every earlier
+/// artifact of the same owner, key and content (`earlier`), when that is stricter, so a mark
+/// is never washed off by filing the same file again, however many other versions came
+/// between.
+fn inherited_mark(own: ArtifactUse, earlier: Option<ArtifactUse>) -> ArtifactUse {
+    match earlier {
+        Some(earlier) if mark_rank(earlier) > mark_rank(own) => earlier,
+        _ => own,
+    }
+}
+
+/// How strict a reviewer's mark is: changed files over unread copies, either over used.
+pub(crate) fn mark_rank(use_: ArtifactUse) -> u8 {
+    match use_ {
+        ArtifactUse::Used => 0,
+        ArtifactUse::ChangesUnread => 1,
+        ArtifactUse::ChangedFiles => 2,
+    }
+}
+
 /// An artifact's content hash: its kind, title, step and criterion, and
 /// each kept file's name and digest, each part with its length.
 fn content_hash(header: &ArtifactHeader, staging: &Staging) -> String {
@@ -377,6 +450,9 @@ fn content_hash(header: &ArtifactHeader, staging: &Staging) -> String {
         part(file.name.as_bytes());
         part(digest);
     }
+    // The mark is not hashed: the same content is never kept again for its mark. A
+    // reviewer's filing raises the mark of the artifact kept instead
+    // ([`ArtifactsService::raise_marks`]).
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -605,6 +681,7 @@ impl ArtifactsService {
                 bus: config.bus,
                 tasks: config.tasks,
                 intents: config.intents,
+                changes: config.changes,
                 dir,
                 limits: config.limits,
                 filing: Mutex::new(HashMap::new()),
@@ -679,6 +756,7 @@ impl ArtifactsService {
             supersedes: None,
             body,
             made_from: header.made_from,
+            use_: header.use_,
         };
         // A first look on the reader: the same content answers unchanged
         // before a file moves, and the newest goes into the manifest.
@@ -691,20 +769,28 @@ impl ArtifactsService {
                     .acquire()
                     .await
                     .map_err(StoreError::from)?;
-                newest_from_in(&mut reader, &header.owner, key).await?
+                let newest = newest_from_in(&mut reader, &header.owner, key).await?;
+                let earlier = strictest_mark_in(&mut reader, &header.owner, key, &hash).await?;
+                (newest, earlier)
             };
+            let (newest, earlier) = newest;
+            // Unchanged only when this maker made the same content: another's is never
+            // taken for it, and never takes its mark.
             match newest {
-                Some((newest, newest_hash)) if newest_hash == hash => {
+                Some(newest) if newest.hash == hash && newest.maker == header.made_by.agent => {
                     blocking("remove a staging folder", move || staging.discard()).await?;
-                    return Ok(Committed::Unchanged(newest));
+                    return Ok(Committed::Unchanged(newest.id));
                 }
-                Some((newest, _)) => artifact.supersedes = Some(newest),
+                Some(newest) => {
+                    artifact.supersedes = Some(newest.id);
+                    artifact.use_ = inherited_mark(header.use_, earlier);
+                }
                 None => {}
             }
         }
         let folder = self.inner.dir.join(artifact.id.to_string());
         place(staging, &artifact, folder.clone()).await?;
-        let predicted = artifact.supersedes;
+        let (predicted, predicted_use) = (artifact.supersedes, artifact.use_);
         let rows = self
             .add_rows(&header, &mut artifact, hash, data_bytes)
             .await;
@@ -721,7 +807,8 @@ impl ArtifactsService {
         };
         // After the rows: the dropped videos go, and the manifest is written
         // again when a newer artifact came in between.
-        let stale = (artifact.supersedes != predicted).then(|| artifact.clone());
+        let stale = (artifact.supersedes != predicted || artifact.use_ != predicted_use)
+            .then(|| artifact.clone());
         let dir = self.inner.dir.clone();
         let finished = blocking("finish an artifact's commit", move || {
             finish_drops(&dir, dropped);
@@ -741,6 +828,82 @@ impl ArtifactsService {
         Ok(Committed::Added(artifact))
     }
 
+    /// Raises the mark of every artifact agent `agent` made to `use_` where it is weaker
+    /// ([`Self::raise_marks`]); no other maker's.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure; nothing is raised then.
+    pub(crate) async fn raise_marks_of(
+        &self,
+        agent: AgentId,
+        use_: ArtifactUse,
+    ) -> Result<Vec<Artifact>, ArtifactsError> {
+        let ids = {
+            let mut reader = self
+                .inner
+                .store
+                .reader()
+                .acquire()
+                .await
+                .map_err(StoreError::from)?;
+            ids_made_by_in(&mut reader, agent).await?
+        };
+        self.raise_marks(&ids, use_).await
+    }
+
+    /// Raises the mark of each of `ids`, a reviewer's artifacts, to `use_`
+    /// where it is weaker: in the row's record and in the folder's `manifest.json`, with no
+    /// new artifact and no new hash, since the mark is not hashed. Answers the artifacts
+    /// changed. A row that is gone is left; a manifest that cannot be written again is
+    /// logged, and the row stays raised.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure; nothing is raised then.
+    pub(crate) async fn raise_marks(
+        &self,
+        ids: &[ArtifactId],
+        use_: ArtifactUse,
+    ) -> Result<Vec<Artifact>, ArtifactsError> {
+        let mut tx = self.inner.store.begin_write().await?;
+        let mut raised = Vec::new();
+        // The same content filed after a raised artifact, by any agent, is raised with it.
+        let mut all: Vec<ArtifactId> = Vec::new();
+        for id in ids {
+            for found in std::iter::once(*id).chain(same_content_after_in(&mut tx, *id).await?) {
+                if !all.contains(&found) {
+                    all.push(found);
+                }
+            }
+        }
+        for id in &all {
+            let Some(mut artifact) = artifact_in(&mut tx, *id).await? else {
+                continue;
+            };
+            if mark_rank(artifact.use_) >= mark_rank(use_) {
+                continue;
+            }
+            artifact.use_ = use_;
+            rewrite_artifact_in(&mut tx, &artifact).await?;
+            raised.push(artifact);
+        }
+        tx.commit().await.map_err(StoreError::from)?;
+        let (dir, written) = (self.inner.dir.clone(), raised.clone());
+        let finished = blocking("write a raised mark's manifest", move || {
+            for artifact in written {
+                if rewrite_manifest(&dir.join(artifact.id.to_string()), &artifact).is_err() {
+                    tracing::warn!(artifact = %artifact.id, "a raised mark's manifest could not be written");
+                }
+            }
+        })
+        .await;
+        if finished.is_err() {
+            tracing::warn!("a raised mark's manifests could not be written");
+        }
+        Ok(raised)
+    }
+
     /// The rows of a placed artifact, in one write transaction: the
     /// newest's check, the owner's cap with its drops, the runtime's cap
     /// and the insert. No file is touched while it is held.
@@ -753,13 +916,20 @@ impl ArtifactsService {
     ) -> Result<Rows, ArtifactsError> {
         let mut tx = self.inner.store.begin_write().await?;
         if let Some(key) = &header.key {
+            let earlier = strictest_mark_in(&mut tx, &header.owner, key, &hash).await?;
             match newest_from_in(&mut tx, &header.owner, key).await? {
-                Some((newest, newest_hash)) if newest_hash == hash => {
+                Some(newest) if newest.hash == hash && newest.maker == header.made_by.agent => {
                     tx.rollback().await.map_err(StoreError::from)?;
-                    return Ok(Rows::Unchanged(newest));
+                    return Ok(Rows::Unchanged(newest.id));
                 }
-                Some((newest, _)) => artifact.supersedes = Some(newest),
-                None => artifact.supersedes = None,
+                Some(newest) => {
+                    artifact.supersedes = Some(newest.id);
+                    artifact.use_ = inherited_mark(header.use_, earlier);
+                }
+                None => {
+                    artifact.supersedes = None;
+                    artifact.use_ = header.use_;
+                }
             }
         }
         let Some(dropped) = self.make_room(&mut tx, &header.owner, data_bytes).await? else {
@@ -906,6 +1076,33 @@ impl ArtifactsService {
     /// [`ArtifactsError::Store`] when it cannot be read.
     pub async fn get(&self, id: ArtifactId) -> Result<Option<Artifact>, ArtifactsError> {
         Ok(self.inner.store.artifact(id).await?)
+    }
+
+    /// The newest artifact of the same owner and key as `id` (itself when
+    /// none is newer, or when it replaces none); `None` when `id` is gone.
+    ///
+    /// # Errors
+    ///
+    /// [`ArtifactsError::Store`] when it cannot be read.
+    pub async fn newest_of(&self, id: ArtifactId) -> Result<Option<Artifact>, ArtifactsError> {
+        let newest: Option<String> = sqlx::query_scalar(
+            "SELECT later.id FROM artifacts AS named \
+             JOIN artifacts AS later \
+               ON later.intent_id IS named.intent_id AND later.group_id IS named.group_id \
+              AND later.source = named.source \
+             WHERE named.id = ? \
+             ORDER BY later.made_at DESC, later.rowid DESC LIMIT 1",
+        )
+        .bind(id.to_string())
+        .fetch_optional(self.inner.store.reader())
+        .await
+        .map_err(StoreError::from)?;
+        let newest = match newest.map(|text| text.parse::<ArtifactId>()) {
+            Some(Ok(newest)) => newest,
+            // A key of none, or an id that does not read: the one named.
+            Some(Err(_)) | None => id,
+        };
+        self.get(newest).await
     }
 
     /// One of artifact `id`'s files, opened to read, never through a link.

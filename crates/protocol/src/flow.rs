@@ -4,6 +4,28 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The longest flow id.
+pub const MAX_FLOW_ID_CHARS: usize = 63;
+/// The id rule's sentence.
+pub const FLOW_ID_SENTENCE: &str =
+    "A flow's id is lowercase letters, digits and hyphens, at most 63.";
+
+/// Whether `text` is a flow's id: `^[a-z0-9][a-z0-9-]{0,62}$`. It is the
+/// name of the flow's file and of its branch, so it can never be read by
+/// git as an option or a path of more than one part.
+pub fn is_flow_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let allowed = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    match bytes.split_first() {
+        Some((first, rest)) => {
+            bytes.len() <= MAX_FLOW_ID_CHARS
+                && allowed(first)
+                && rest.iter().all(|b| allowed(b) || *b == b'-')
+        }
+        None => false,
+    }
+}
+
 /// Where a flow's shown version was read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -165,6 +187,35 @@ pub struct FlowPullRequestAnswer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flow_id_rule() {
+        let longest = "a".repeat(63);
+        for good in [
+            "a",
+            "0",
+            "a-b",
+            "review-and-ship",
+            "fetch",
+            longest.as_str(),
+        ] {
+            assert!(is_flow_id(good), "{good}");
+        }
+        let too_long = "a".repeat(64);
+        for bad in [
+            "",
+            "-a",
+            "A",
+            "a_b",
+            "a.b",
+            "a/b",
+            "..",
+            "é",
+            too_long.as_str(),
+        ] {
+            assert!(!is_flow_id(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn a_refusal_without_lines_writes_none() {

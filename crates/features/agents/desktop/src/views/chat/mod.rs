@@ -63,11 +63,13 @@ use gpui_kit::{
 };
 use helmsmith_protocol::agent::{Agent, AgentState, Effort, TurnMode};
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::terminal::TerminalKind;
 use helmsmith_theme::regions::Part;
 
 use self::composer::{BottomRow, OnMode, OnPatch};
 use self::transcript::{kept_state, new_state, replies_after, row_text, rows, Row, RowParts};
 use crate::agent_rows_vm::{agent_dot, state_dot, state_kind};
+use crate::agent_tools_vm::{AgentTool, ToolLight};
 use crate::chat_vm::{
     effort_menu, given_back, header_detail, mine_markdown, model_menu, offered_modes, placeholder,
     status_sentence, Menu, Transcript,
@@ -81,7 +83,9 @@ use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
 };
 use crate::view_models::{DotStyle, StateKind};
+use crate::views::agent_tools::tool_light_for;
 use crate::views::row_programs::{row_programs, ProgramsNow};
+use helmsmith_desktop_model::center_tabs::AT_MOST_FOUR;
 
 /// Element id of the chat's root.
 pub const CHAT_ID: &str = "chat";
@@ -93,6 +97,12 @@ pub const CHAT_RING_ID: &str = "chat-ring";
 pub const CHAT_TITLE_ID: &str = "chat-title";
 /// Element id of the program and its defaults.
 pub const CHAT_DETAIL_ID: &str = "chat-detail";
+/// Element id of the header's actions, at its right end.
+pub const CHAT_ACTIONS_ID: &str = "chat-actions";
+/// Element id of the header's Sidekick button.
+pub const CHAT_SIDEKICK_ID: &str = "chat-sidekick";
+/// The Sidekick button's text.
+pub const SIDEKICK: &str = "Sidekick";
 /// Element id of an empty chat's two lines.
 pub const CHAT_EMPTY_ID: &str = "chat-empty";
 /// Element id of an empty chat's first line.
@@ -303,6 +313,22 @@ fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<Progr
         .warning_kind_of(agent.program)
 }
 
+/// The slot the header's Sidekick button opens `agent`'s sidekick in, or why
+/// it opens none: the rail's Terminal's reason while the agent can have no
+/// terminal ([`tool_light_for`]), else the `+` menu's while all its terminal
+/// tabs are open. The `+` menu's own rule picks the slot
+/// ([`crate::shell_state::TabsState::next_terminal_slot`]).
+fn sidekick_slot(services: &ShellServices, agent: &Agent, cx: &App) -> Result<u8, &'static str> {
+    if let ToolLight::Muted(why) = tool_light_for(AgentTool::Terminal, agent, services, cx) {
+        return Err(why);
+    }
+    services
+        .tabs
+        .read(cx)
+        .next_terminal_slot(agent.id)
+        .ok_or(AT_MOST_FOUR)
+}
+
 /// The composer's model and thinking dropdowns; `None` is one left out.
 #[derive(Default, PartialEq)]
 struct Menus {
@@ -432,6 +458,8 @@ impl ChatView {
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             // The header's dot is drawn in the shown runtime's shape.
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
+            // The Sidekick button is off while all the agent's terminal tabs are open.
+            cx.observe(&services.tabs, |_, _, cx| cx.notify()),
         ];
         // The agent defaults (the agents domain's, above) change the header
         // and the dropdowns' first items; the programs status the chat is
@@ -440,6 +468,8 @@ impl ChatView {
         // modes, models and thinking levels offered.
         if let Some(reads) = view_reads(&services) {
             subscriptions.push(reads.programs.observe(cx, Self::status_changed));
+            // A flow run's step agent has no terminal: the Sidekick button reads its intent.
+            subscriptions.push(reads.intents.observe(cx, |_, cx| cx.notify()));
         }
         let rows = rows(services.chats().read(cx).transcript(agent), &[]);
         let count = rows.len();
@@ -540,6 +570,29 @@ impl ChatView {
                 );
             });
         })
+    }
+
+    /// The Sidekick button's press: a sidekick opens for the agent as the `+`
+    /// menu opens one, in the slot free now, and is shown; nothing while the
+    /// button is off.
+    fn open_sidekick(&mut self, cx: &mut Context<Self>) {
+        let agent = self.agent;
+        let Some(held) = self.services.agents().read(cx).agent(agent) else {
+            return;
+        };
+        let slot = match sidekick_slot(&self.services, held, cx) {
+            Ok(slot) => slot,
+            Err(why) => {
+                tracing::debug!(%agent, why, "no sidekick opens");
+                return;
+            }
+        };
+        let kind = TerminalKind::Sidekick;
+        ShellDispatcher::dispatch(
+            &self.services,
+            Action::OpenTerminal { agent, slot, kind },
+            cx,
+        );
     }
 
     /// Whether Send is on now: the chats domain would send the box's text.
@@ -806,7 +859,11 @@ impl Render for ChatView {
             self.dot,
             self.services.meta.read(cx).shown_shape(),
             &paint,
-            toggle,
+            header::Actions {
+                sidekick: sidekick_slot(&self.services, &agent, cx),
+                on_sidekick: cx.listener(|this, _: &ClickEvent, _, cx| this.open_sidekick(cx)),
+                cli_toggle: toggle,
+            },
         );
         // The holder draws its CLI in place of the transcript and the composer.
         if let Some(cli) = self.cli_body(&paint) {

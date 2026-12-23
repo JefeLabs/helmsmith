@@ -33,8 +33,8 @@ use helmsmith_desktop::shell_state::{ShellDispatcher, ShellServices};
 use helmsmith_desktop::theme_adapter::{region_paint, region_token_paint, Region};
 use helmsmith_desktop::views::overlay;
 use helmsmith_protocol::ids::{AgentId, TerminalId};
+use helmsmith_protocol::terminal::MAX_FRAME_BYTES;
 use helmsmith_protocol::terminal::{Terminal, TerminalKind, TerminalSize};
-use helmsmith_protocol::terminal::{MAX_FRAME_BYTES, MAX_TERMINALS_PER_AGENT};
 use helmsmith_terminals_model::{
     encode_key, encode_mouse, focus_report, grid_size_for, paste_bytes, wheel_as_keys, Copied,
     GridPoint, GridSize, KeyPress, MouseAction, MouseButton as TermButton, MouseMods, OptionAsMeta,
@@ -99,11 +99,11 @@ pub const NEW_TERMINAL: &str = "New terminal";
 /// The `+` menu's item that opens a shell, and its text.
 pub const NEW_SHELL_ID: &str = "terminal-new-shell";
 pub const NEW_SHELL: &str = "New shell";
-/// The `+` menu's item that opens a sidekick, and its text.
+/// The `+` menu's item that opens a sidekick; its text is [`NEW_SIDEKICK`].
 pub const NEW_SIDEKICK_ID: &str = "terminal-new-sidekick";
-pub const NEW_SIDEKICK: &str = "Sidekick: Claude Code here";
-/// The `+` button's tooltip at the cap.
-pub const AT_MOST_FOUR: &str = "An agent has at most 4 terminals.";
+/// The `+` menu's sidekick's text, and the `+` button's tooltip at the cap: the chat's
+/// Sidekick button says the same.
+pub use helmsmith_desktop_model::center_tabs::{AT_MOST_FOUR, NEW_SIDEKICK};
 
 /// Element id of agent `agent`'s terminal `slot`'s grid.
 pub fn terminal_grid_id(agent: AgentId, slot: u8) -> ElementId {
@@ -1396,15 +1396,7 @@ impl TerminalView {
 
     /// The lowest slot of the agent's with no open tab, below the most an agent has.
     fn next_slot(&self, cx: &App) -> Option<u8> {
-        let open = self.services.tabs.read(cx).tabs_of(self.agent);
-        (0..MAX_TERMINALS_PER_AGENT)
-            .filter_map(|slot| u8::try_from(slot).ok())
-            .find(|slot| {
-                !open.contains(&CenterTab::Terminal {
-                    agent: self.agent,
-                    slot: *slot,
-                })
-            })
+        self.services.tabs.read(cx).next_terminal_slot(self.agent)
     }
 
     /// The grid's canvas: it measures the grid as it is laid out, then paints the frame.

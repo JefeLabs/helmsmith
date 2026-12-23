@@ -15,7 +15,8 @@ use super::agents::{agent_branch, boxed_branch};
 use super::containers::Making;
 use super::set_brief::{session_append, SetBrief};
 use super::*;
-use crate::copy_settings::{copy_local_settings, LocalCopy};
+use crate::copy_settings::{copy_local_settings, settings_hash, LocalCopy};
+use crate::references::ReferenceCopies;
 use crate::rows::agents::AgentRows;
 use crate::rows::working_copies::{CopyRow, NewCopy, WorkingCopyRows};
 use crate::working_copies::{
@@ -26,6 +27,7 @@ use crate::working_copies::{
 use helmsmith_isolation_service::sandbox::grant_folder;
 use helmsmith_kernel::git::{CopyRecord, HostGit};
 use helmsmith_kernel::paths::UnitKey;
+use helmsmith_protocol::skill_packs::{RoleName, WorkRole};
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::RepoRows;
 use helmsmith_repositories_service::RepositoryError;
@@ -234,6 +236,12 @@ pub(super) struct Made {
     /// It was checked out with [`git::Checkout::FromSandbox`], or adopted where this start
     /// would have checked it out so ([`AgentService::adopt_copy`]): its row is marked so.
     from_sandbox: bool,
+    /// The hash of the local settings this creation copied into it
+    /// ([`crate::copy_settings::settings_hash`]); `None` when none was copied.
+    settings_hash: Option<String>,
+    /// A reviewer's or checker's copy this creation checked out, as recorded right after
+    /// ([`git::record_baseline`]); `None` for any other.
+    review_baseline: Option<Vec<u8>>,
 }
 
 impl AgentService {
@@ -428,9 +436,101 @@ impl AgentService {
         // Once the rows are saved, the copies are the agent's whatever
         // happens after.
         if created.is_err() && !saved {
+            if opts.references.is_some() {
+                // What this call wrote of `.references` goes too, so the
+                // unit's `worktree/` can be taken back when it is empty.
+                let _ = self.remove_unit_references(&plan, &held).await;
+            }
             self.take_back_set(&plan, &held, &made).await;
         }
         created
+    }
+
+    /// Each copy in `made` this creation checked out from its start (made here, with the
+    /// commit it was cut at) recorded as it is now ([`git::record_baseline`]); an adopted
+    /// copy, or one made on the unit's branch as it was, gets none and reads unread. One
+    /// that cannot be recorded gets none too.
+    async fn record_baselines(&self, plan: &SetPlan, held: &Held, made: &mut [Made]) {
+        let time = git::local_timeout().min(crate::agent_files::COPY_READ_TIME);
+        for copy in made
+            .iter_mut()
+            .filter(|copy| copy.made_here && copy.made_at.is_some())
+        {
+            let Some(member) = plan.members.get(copy.at) else {
+                continue;
+            };
+            copy.review_baseline =
+                match crate::agent_files::open_copy_folder(&held.worktree, &member.name).await {
+                    Some(folder) => git::record_baseline(folder, time).await,
+                    None => None,
+                };
+            if copy.review_baseline.is_none() {
+                held.maker
+                    .warn("a reviewer's copy could not be recorded; its check will read unread");
+            }
+        }
+    }
+
+    /// The names of the unit's live copies once `plan`'s set is made: its
+    /// members' and those outside it.
+    fn unit_copy_names(plan: &SetPlan) -> Vec<String> {
+        plan.members
+            .iter()
+            .map(|m| m.name.clone())
+            .chain(plan.outside.iter().map(|c| c.name.clone()))
+            .collect()
+    }
+
+    /// `refs` written to the unit's `worktree/.references`, replacing what
+    /// is there ([`crate::references::write_references`]), on the blocking
+    /// pool. A failure is [`ServiceError::ReferencesNotCopied`], logged by its
+    /// code and the I/O error's kind.
+    async fn write_unit_references(
+        &self,
+        plan: &SetPlan,
+        held: &Held,
+        refs: &ReferenceCopies,
+    ) -> Result<(), ServiceError> {
+        let worktree = held.worktree.clone();
+        let names = Self::unit_copy_names(plan);
+        let refs = refs.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            crate::references::write_references(&worktree, &refs, &names)
+        })
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the copy's task ended")));
+        written.map_err(|e| {
+            let refused = ServiceError::ReferencesNotCopied(e.kind());
+            held.maker.warn(&format!(
+                "an intent's references were not copied: {}",
+                refused.logged()
+            ));
+            refused
+        })
+    }
+
+    /// The unit's `worktree/.references` removed, as
+    /// [`Self::write_unit_references`] reports a failure.
+    pub(super) async fn remove_unit_references(
+        &self,
+        plan: &SetPlan,
+        held: &Held,
+    ) -> Result<(), ServiceError> {
+        let worktree = held.worktree.clone();
+        let names = Self::unit_copy_names(plan);
+        let removed = tokio::task::spawn_blocking(move || {
+            crate::references::remove_references(&worktree, &names)
+        })
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the removal's task ended")));
+        removed.map_err(|e| {
+            let refused = ServiceError::ReferencesNotCopied(e.kind());
+            held.maker.warn(&format!(
+                "an intent's old references were not removed: {}",
+                refused.logged()
+            ));
+            refused
+        })
     }
 
     /// What [`Self::make_set_agent`] does once the name is held: the unit's
@@ -450,6 +550,20 @@ impl AgentService {
     ) -> Result<Agent, ServiceError> {
         self.make_copies(plan, held, made, opts.sandbox.is_some())
             .await?;
+        // A reviewer's or checker's copies this creation checked out, as they are before
+        // any turn: kept with their rows, before the agent exists.
+        let reviews = opts
+            .role
+            .as_ref()
+            .and_then(RoleName::work_role)
+            .is_some_and(|role| matches!(role, WorkRole::Reviewer | WorkRole::Checker));
+        if reviews {
+            self.record_baselines(plan, held, made).await;
+        }
+        // Before the rows: a write that fails makes no agent.
+        if let Some(refs) = &opts.references {
+            self.write_unit_references(plan, held, refs).await?;
+        }
         self.save_set_agent(plan, opts, held, made, saved).await
     }
 
@@ -705,13 +819,23 @@ impl AgentService {
             made_at: made_at.flatten(),
             made_here: true,
             from_sandbox: checkout == git::Checkout::FromSandbox,
+            settings_hash: None,
+            review_baseline: None,
         });
         if let Some(e) = unread {
             return Err(copy_refused(member, held, e));
         }
         if let Some(own) = own {
-            if let LocalCopy::Left(class) = copy_local_settings(repo, &own).await {
-                tracing::warn!(agent_id = %held.agent_id(), class, "the local settings were not copied into the agent's own working copy");
+            match copy_local_settings(repo, &own).await {
+                LocalCopy::Copied(hash) => {
+                    if let Some(copy) = made.last_mut() {
+                        copy.settings_hash = Some(settings_hash(&hash));
+                    }
+                }
+                LocalCopy::NotThere => {}
+                LocalCopy::Left(class) => {
+                    tracing::warn!(agent_id = %held.agent_id(), class, "the local settings were not copied into the agent's own working copy");
+                }
             }
         }
         Ok(())
@@ -773,6 +897,8 @@ impl AgentService {
             made_at: None,
             made_here: false,
             from_sandbox: [member.checkout, how.on_branch].contains(&git::Checkout::FromSandbox),
+            settings_hash: None,
+            review_baseline: None,
         });
         Ok(())
     }
@@ -843,6 +969,7 @@ impl AgentService {
                     working_copies: Vec::new(),
                     has_set: true,
                     in_cli: None,
+                    role: opts.role.clone(),
                 };
                 self.inner
                     .store
@@ -1032,7 +1159,9 @@ impl AgentService {
     ) -> Result<Vec<CopyRemoval>, ServiceError> {
         let store = &self.inner.store;
         let mut done = Vec::new();
-        for row in store.live_copies(unit).await? {
+        let live = store.live_copies(unit).await?;
+        let names: Vec<String> = live.iter().map(|row| row.name.clone()).collect();
+        for row in live {
             let Some(work_tree) = row.path.clone() else {
                 continue;
             };
@@ -1059,6 +1188,16 @@ impl AgentService {
                 git::CleanRemoval::NotChecked
             });
             done.push(self.after_removal(&row, outcome).await?);
+        }
+        // The references' copies are the daemon's own: removed through
+        // handles, unless a live copy takes the folder's name.
+        let worktree = self.inner.paths.unit_worktree_dir(&unit);
+        let removed = tokio::task::spawn_blocking(move || {
+            crate::references::remove_references(&worktree, &names)
+        })
+        .await;
+        if !matches!(removed, Ok(Ok(()))) {
+            tracing::warn!("a unit's references could not be removed");
         }
         // Never recursive: a folder that holds anything stays.
         let _ = tokio::fs::remove_dir(self.inner.paths.unit_worktree_dir(&unit)).await;
@@ -1936,6 +2075,9 @@ pub(super) fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCop
         git_entry: copy.git_entry.clone(),
         ord: member.ord,
         from_sandbox: copy.from_sandbox,
+        start_commit: copy.made_at.clone(),
+        settings_hash: copy.settings_hash.clone(),
+        review_baseline: copy.review_baseline.clone(),
     })
 }
 

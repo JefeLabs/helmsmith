@@ -6,6 +6,10 @@
 //!   beneath GPUI's content.
 //! - `… -- --document`: the built document page in the first tab, with a
 //!   made-up file and diff. Run `npm run build` in `web/` first.
+//! - `… -- --flow`: the built flow page in the first tab, opened with a
+//!   made-up flow and given its events by the column's buttons; the column
+//!   lists each message's kind and size. Build flow-designer's library and
+//!   run `npm run build` in `web/` first.
 //! - `… -- --above`: the first page as wry leaves it, above GPUI's content,
 //!   hidden while something is open over it.
 //! - `… --release … -- --live 5000`: the throughput test, at that many
@@ -20,6 +24,9 @@ fn main() {
 #[cfg(target_os = "macos")]
 #[path = "bare/document.rs"]
 mod document;
+#[cfg(target_os = "macos")]
+#[path = "bare/flow.rs"]
+mod flow;
 #[cfg(target_os = "macos")]
 #[path = "bare/live.rs"]
 mod live;
@@ -43,6 +50,7 @@ fn main() {
     match given.as_slice() {
         [] => window::run(Mode::Pages),
         ["--document"] => window::run(Mode::Document),
+        ["--flow"] => window::run(Mode::Flow),
         ["--above"] => window::run(Mode::Above),
         ["--live", rate] => live::run(rate_of(rate), Sides::Both),
         ["--live", rate, "--only", "page"] => live::run(rate_of(rate), Sides::Web),
@@ -64,6 +72,8 @@ fn rate_of(given: &str) -> usize {
 
 #[cfg(target_os = "macos")]
 fn usage() -> ! {
-    eprintln!("give nothing, --document, --above, or --live 1000|5000|20000 [--only page|native]");
+    eprintln!(
+        "give nothing, --document, --flow, --above, or --live 1000|5000|20000 [--only page|native]"
+    );
     std::process::exit(2);
 }

@@ -7,7 +7,6 @@
 
 #![allow(dead_code)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use helmsmith_plugin_host::CommandFinder;
@@ -22,9 +21,9 @@ pub const WORK_TOKEN: &str = "w0rk/5ecret-pagé-value";
 /// the third argument is the kind of resource, the fifth the cursor when
 /// the fourth is `--cursor`. `fail`, `slow` (past a one second limit),
 /// `flood` (one byte over 5 MiB) and `empty` misbehave; any other kind
-/// prints the page the test wrote for that kind and cursor.
-const SCRIPT: &str = r#"#!/bin/sh
-D='{dir}'
+/// prints the page the test wrote for that kind and cursor. Written with its
+/// shebang and warm-up guard by `shell_script`.
+const SCRIPT: &str = r#"D='{dir}'
 if [ "$1" = "--version" ]; then echo version >> "$D/out/versions"; printf 'work %s\n' "$(cat "$D/version" 2>/dev/null || echo 0.5.0)"; exit 0; fi
 echo run >> "$D/out/runs"
 printf '%s\n' "$@" > "$D/out/args"
@@ -111,12 +110,13 @@ impl StandIn {
         std::fs::remove_file(self.command_path()).unwrap();
     }
 
-    /// Writes `work` (again), executable and never writable by the group.
+    /// Writes `work` (again), executable and never writable by the group,
+    /// and runs it once as a warm-up: macOS looks at a program the first time
+    /// it runs, seconds under load, and the daemon's check of its version
+    /// gets 10 s in all.
     pub fn install_command(&self) {
         let script = SCRIPT.replace("{dir}", &self.root().display().to_string());
-        let path = self.command_path();
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        helmsmith_test_support::shell_script(&self.command_path(), &script);
     }
 
     fn out(&self, name: &str) -> PathBuf {

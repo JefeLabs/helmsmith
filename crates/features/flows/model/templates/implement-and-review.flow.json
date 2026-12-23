@@ -1,0 +1,65 @@
+{
+  "id": "implement-and-review",
+  "description": "Implement the request, then review it; a review that finds something sends it back.",
+  "nodes": [
+    { "id": "start", "kind": "trigger", "config": { "kind": "manual" } },
+    {
+      "id": "implement",
+      "kind": "agent",
+      "config": {
+        "agent": {
+          "id": "implement",
+          "role": "Implementer",
+          "adapter": "claude-code-cli",
+          "systemPrompt": "Implement the request."
+        }
+      }
+    },
+    {
+      "id": "review",
+      "kind": "agent",
+      "output": {
+        "kind": "json",
+        "schema": {
+          "type": "object",
+          "required": ["ok", "findings"],
+          "properties": {
+            "ok": { "type": "boolean" },
+            "findings": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      },
+      "config": {
+        "agent": {
+          "id": "review",
+          "role": "Reviewer",
+          "adapter": "claude-code-cli",
+          "systemPrompt": "Review the change. Respond only with JSON {\"ok\": <true when nothing needs fixing>, \"findings\": [<what to fix>]}."
+        }
+      }
+    },
+    {
+      "id": "accepted",
+      "kind": "gate",
+      "config": {
+        "assertions": [
+          {
+            "expression": {
+              "kind": "compare",
+              "lhs": { "kind": "jsonpath", "path": "$.nodes.review.ok" },
+              "op": "==",
+              "rhs": { "kind": "literal", "value": true }
+            },
+            "message": "The review found nothing to fix."
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "implement", "type": "sequence" },
+    { "from": "implement", "to": "review", "type": "sequence" },
+    { "from": "review", "to": "accepted", "type": "sequence" },
+    { "from": "accepted", "to": "implement", "type": "reject", "maxAttempts": 3 }
+  ]
+}

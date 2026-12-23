@@ -73,6 +73,12 @@ use tokio::sync::{broadcast, Semaphore};
 use tower::ServiceExt;
 
 const PATIENCE: Duration = Duration::from_secs(60);
+/// The test daemon's WebAssembly compile budget, in seconds
+/// (`HELMSMITH_TEST_WASM_COMPILE_SECS`, read only under the test guard).
+const TEST_COMPILE_SECS: &str = "600";
+/// How long a test waits for its daemon to start: the daemon compiles its
+/// WebAssembly plugins before it answers, so as long as that budget.
+const START_PATIENCE: Duration = Duration::from_secs(600);
 
 fn chmod(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -138,9 +144,17 @@ impl Daemon {
             // cargo's `[env]`: no `--docker-bin`, `--box-bin` or `--sbx-bin`,
             // so the daemon finds no container engine or sandbox tool and
             // runs no `docker`, `box` or `sbx`.
+            // The test guard, and under it a compile budget for this debug
+            // build's unoptimised compiler, which on a loaded machine can take
+            // longer than the product's 30 s: patience, not a property.
             env: [
                 ("HELMSMITH_NO_ENGINE_LOOKUP".into(), "1".into()),
                 ("HELMSMITH_NO_SANDBOX_LOOKUP".into(), "1".into()),
+                ("HELMSMITH_NO_PROGRAM_LOOKUP".into(), "1".into()),
+                (
+                    "HELMSMITH_TEST_WASM_COMPILE_SECS".into(),
+                    TEST_COMPILE_SECS.into(),
+                ),
             ]
             .into_iter()
             .chain(env.iter().map(|(k, v)| ((*k).into(), (*v).into())))
@@ -154,7 +168,7 @@ impl Daemon {
         // lockfile, and asks again. How long that took is printed, so a
         // slow start still shows in the test's output.
         let begun = Instant::now();
-        let deadline = begun + PATIENCE;
+        let deadline = begun + START_PATIENCE;
         let mut asked_again = false;
         let started = loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -2686,7 +2700,9 @@ async fn packed_github_wasm_discovers_loads_and_validates_contract_3() {
     assert_eq!(d.manifest().host(), HostMode::Wasm);
     assert_eq!(d.manifest().contract(), 3);
 
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = WasmEngine::new(None)
+        .unwrap_or_else(|e| panic!("the engine starts: {e}"))
+        .with_compile_timeout(Duration::from_secs(600));
     let PluginBackend::Code(rt) = load_backend(d, Some(&engine)).await.unwrap() else {
         panic!("expected Code backend for github-wasm");
     };
@@ -2791,6 +2807,7 @@ fn agent_on(repo: RepoId, worktree: &Path, branch: &str) -> Agent {
         working_copies: Vec::new(),
         has_set: false,
         in_cli: None,
+        role: None,
     }
 }
 

@@ -163,6 +163,7 @@ async fn intent_on(fx: &Fx, repo_id: RepoId) -> Intent {
             repo_id: Some(repo_id),
             seed: SeedInput::Text("make it faster".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"))
@@ -306,6 +307,9 @@ async fn an_agent_with_a_set_answers_its_unit_s_live_copies_in_order() {
         git_entry: None,
         ord,
         from_sandbox: false,
+        start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     };
     let copies = [
         new_copy(&web, "shop-web", 0),
@@ -347,6 +351,9 @@ fn set_copy(unit_dir: &std::path::Path, repo: &Repo, name: &str) -> NewCopy {
         git_entry: None,
         ord: 0,
         from_sandbox: false,
+        start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     }
 }
 

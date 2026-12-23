@@ -53,6 +53,7 @@ fn agent(name: &str, min: u32) -> Agent {
         working_copies: Vec::new(),
         has_set: false,
         in_cli: None,
+        role: None,
     }
 }
 

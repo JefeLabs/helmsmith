@@ -875,3 +875,260 @@ pub fn log_no_answer_text(name: &str) -> String {
 pub fn show_log_label(name: &str) -> String {
     format!("{LOG_LABEL} of {name}")
 }
+
+// ---- This computer's Restart daemon… ------------------------------------------
+
+/// The local restart's question's title.
+pub const LOCAL_RESTART_TITLE: &str = "Restart this computer's daemon?";
+/// A daemon of this very build: said first in its question.
+pub const SAME_BUILD_TEXT: &str = "This computer's daemon already runs this Helmsmith.";
+/// Another build at this version: said first in its question.
+pub const OTHER_BUILD_TEXT: &str = "It is another build of Helmsmith.";
+/// The local restart's first step.
+pub const STOP_STEP: &str = "Stop the daemon";
+/// The local restart's panel title.
+pub const LOCAL_RESTART_STEPS_TITLE: &str = "Restarting this computer's daemon";
+
+/// What runs on this computer's runtime's home, against this build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalRestartCase {
+    /// Nothing holds the home: Restart only starts this build's daemon.
+    NothingRuns,
+    /// A newer build: never stopped, no Restart offered.
+    Newer,
+    /// This very build: restarted as a plain stop and start, when asked.
+    SameBuild,
+    Older,
+    /// This version and protocol with another schema hash.
+    OtherBuild,
+    /// A daemon holds the home and did not answer: asked about as such.
+    Silent,
+    /// A daemon whose version does not read: nothing is offered.
+    Unreadable,
+}
+
+/// The local restart's question when the daemon did not answer.
+pub const NO_ANSWER_TEXT: &str = "The daemon didn't answer; restart it?";
+/// A daemon whose version does not read.
+pub const UNREADABLE_TEXT: &str =
+    "This computer's daemon says no version this Helmsmith can read, so it is not restarted.";
+/// What runs changed between the question and Restart: asked anew.
+pub const NOT_AS_ASKED_TEXT: &str =
+    "What runs changed since you were asked, so nothing was stopped. You are asked again.";
+
+/// The case of `health` against this build.
+pub fn local_restart_case(
+    health: &helmsmith_client::LocalHealth,
+    expected_version: &str,
+) -> LocalRestartCase {
+    use helmsmith_client::{BuildOrder, LocalHealth};
+    let health = match health {
+        LocalHealth::Free => return LocalRestartCase::NothingRuns,
+        LocalHealth::Silent { .. } => return LocalRestartCase::Silent,
+        LocalHealth::Answers(health) => health,
+    };
+    if !helmsmith_protocol::daemon::DaemonVersion::is_version(&health.version) {
+        return LocalRestartCase::Unreadable;
+    }
+    match helmsmith_client::build_order(health, expected_version) {
+        BuildOrder::Newer => LocalRestartCase::Newer,
+        BuildOrder::Older => LocalRestartCase::Older,
+        BuildOrder::Unknown if helmsmith_client::same_build(health, expected_version) => {
+            LocalRestartCase::SameBuild
+        }
+        BuildOrder::Unknown => LocalRestartCase::OtherBuild,
+    }
+}
+
+/// What a restart of `case` is asked with, when one is offered.
+pub fn local_ask(case: LocalRestartCase) -> Option<helmsmith_client::LocalAsk> {
+    use helmsmith_client::LocalAsk;
+    match case {
+        LocalRestartCase::NothingRuns => Some(LocalAsk::StartOnly),
+        LocalRestartCase::SameBuild => Some(LocalAsk::SameBuild),
+        LocalRestartCase::Older | LocalRestartCase::OtherBuild => Some(LocalAsk::OtherBuild),
+        LocalRestartCase::Silent => Some(LocalAsk::Silent),
+        LocalRestartCase::Newer | LocalRestartCase::Unreadable => None,
+    }
+}
+
+/// What a local restart stops, the first that applies: agents working,
+/// other work in flight, work that cannot be told, nothing.
+pub fn local_restart_work(running_agents: usize, busy: Option<usize>) -> String {
+    match (running_agents, busy) {
+        (1, _) => "1 agent is working in it. Its turn stops as when Helmsmith quits.".to_owned(),
+        (n, _) if n > 1 => {
+            format!("{n} agents are working in it. Their turns stop as when Helmsmith quits.")
+        }
+        (_, Some(b)) if b > 0 => "It is still finishing work, which stops.".to_owned(),
+        (_, None) => "It may still be finishing work.".to_owned(),
+        _ => "Nothing is working in it.".to_owned(),
+    }
+}
+
+/// The local restart's question: another build said first, then what it
+/// stops.
+pub fn local_restart_question(
+    running_agents: usize,
+    busy: Option<usize>,
+    other_build: bool,
+) -> String {
+    let work = local_restart_work(running_agents, busy);
+    if other_build {
+        format!("{OTHER_BUILD_TEXT} {work}")
+    } else {
+        work
+    }
+}
+
+/// How the local restart's work answered at the press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalRestartAnswer {
+    /// A daemon was stopped and this build's started.
+    Restarted,
+    /// Nothing was stopped: nothing ran, and this build's daemon was started.
+    Started,
+    /// A newer daemon ran at the press: nothing was stopped.
+    Newer,
+    /// The daemon did not stop: nothing more was tried.
+    StopFailed,
+    /// The daemon stopped and this build's did not start: why.
+    StartFailed(String),
+    /// After the restart, another build still runs.
+    StillMismatched,
+    /// What runs differed from the question: nothing was stopped.
+    NotAsAsked,
+    /// Refused before anything was stopped: why.
+    NotStopped(String),
+}
+
+/// The local restart's steps: `Stop the daemon` when one runs, `Start the
+/// daemon`, then `Connect` when it holds the open Workspace's link; the
+/// first one running since `now`.
+pub fn local_steps_vm(stops: bool, connect: bool, now: Instant) -> StepsVm {
+    let mut rows = Vec::new();
+    if stops {
+        rows.push(StepRowVm {
+            label: STOP_STEP,
+            state: StepState::Pending,
+        });
+    }
+    rows.push(StepRowVm {
+        label: START_STEP,
+        state: StepState::Pending,
+    });
+    if connect {
+        rows.push(StepRowVm {
+            label: CONNECT_STEP,
+            state: StepState::Pending,
+        });
+    }
+    rows[0].state = StepState::Running {
+        text: None,
+        since: now,
+    };
+    StepsVm {
+        title: LOCAL_RESTART_STEPS_TITLE.to_owned(),
+        name: crate::workspace_vm::THIS_COMPUTER.to_owned(),
+        rows,
+        warnings: Vec::new(),
+        note: None,
+        ending: None,
+        try_again: false,
+        cancel: false,
+        ended: false,
+        ran_at_check: false,
+        unanswered: false,
+        copied: false,
+    }
+}
+
+/// The local restart's panel when nothing is offered: `text` alone, ended,
+/// with `Close`.
+pub fn local_said_vm(text: &str) -> StepsVm {
+    StepsVm {
+        title: LOCAL_RESTART_STEPS_TITLE.to_owned(),
+        name: crate::workspace_vm::THIS_COMPUTER.to_owned(),
+        rows: Vec::new(),
+        warnings: Vec::new(),
+        note: None,
+        ending: Some(text.to_owned()),
+        try_again: false,
+        cancel: false,
+        ended: true,
+        ran_at_check: false,
+        unanswered: false,
+        copied: false,
+    }
+}
+
+impl StepsVm {
+    fn local_row(&mut self, label: &'static str) -> Option<&mut StepRowVm> {
+        self.rows.iter_mut().find(|row| row.label == label)
+    }
+
+    /// The local restart's work answered `answer`: its rows say so, the run
+    /// has ended, and `Connect` (when there) waits for the shell. A stop
+    /// that failed offers `Try again`; nothing after a failed row runs.
+    pub fn local_answered(&mut self, answer: &LocalRestartAnswer) {
+        use crate::words::{NEWER_DAEMON_BANNER, RESTART_FAILED_BANNER, STILL_MISMATCHED_BANNER};
+        let done = StepState::Done(None);
+        match answer {
+            LocalRestartAnswer::Restarted | LocalRestartAnswer::Started => {
+                if let Some(row) = self.local_row(STOP_STEP) {
+                    row.state = if *answer == LocalRestartAnswer::Restarted {
+                        done.clone()
+                    } else {
+                        StepState::Done(Some("Nothing was running.".to_owned()))
+                    };
+                }
+                if let Some(row) = self.local_row(START_STEP) {
+                    row.state = done;
+                }
+            }
+            LocalRestartAnswer::Newer => {
+                if let Some(row) = self.local_row(STOP_STEP) {
+                    row.state = StepState::Failed(NEWER_DAEMON_BANNER.to_owned());
+                }
+                self.ending = Some(NEWER_DAEMON_BANNER.to_owned());
+            }
+            LocalRestartAnswer::StopFailed => {
+                if let Some(row) = self.local_row(STOP_STEP) {
+                    row.state = StepState::Failed(RESTART_FAILED_BANNER.to_owned());
+                }
+                self.ending = Some(RESTART_FAILED_BANNER.to_owned());
+                self.try_again = true;
+            }
+            LocalRestartAnswer::StartFailed(text) => {
+                if let Some(row) = self.local_row(STOP_STEP) {
+                    row.state = done;
+                }
+                if let Some(row) = self.local_row(START_STEP) {
+                    row.state = StepState::Failed(text.clone());
+                }
+            }
+            LocalRestartAnswer::StillMismatched => {
+                if let Some(row) = self.local_row(STOP_STEP) {
+                    row.state = done;
+                }
+                if let Some(row) = self.local_row(START_STEP) {
+                    row.state = StepState::Failed(STILL_MISMATCHED_BANNER.to_owned());
+                }
+            }
+            LocalRestartAnswer::NotAsAsked => {
+                self.ending = Some(NOT_AS_ASKED_TEXT.to_owned());
+            }
+            LocalRestartAnswer::NotStopped(text) => {
+                let first = if self.local_row(STOP_STEP).is_some() {
+                    STOP_STEP
+                } else {
+                    START_STEP
+                };
+                if let Some(row) = self.local_row(first) {
+                    row.state = StepState::Failed(text.clone());
+                }
+            }
+        }
+        self.ended = true;
+    }
+}

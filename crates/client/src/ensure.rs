@@ -148,6 +148,10 @@ pub enum EnsureError {
         "Helmsmith restarted helmsmithd, but {running} still runs where {expected} is expected"
     )]
     StillMismatched { running: String, expected: String },
+    /// A person's restart of this computer's daemon found the daemon not as
+    /// the question said: nothing was stopped, and the person is asked anew.
+    #[error("What runs on this home changed since you were asked; nothing was stopped")]
+    NotAsAsked,
 }
 
 /// For `map_err`: the [`EnsureError::Io`] of `what` failing on `path`.
@@ -237,12 +241,54 @@ pub async fn running_daemon(
     connect(&info, expected_version, &http).await
 }
 
+/// What holds a home, as a person's restart reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalHealth {
+    /// No daemon holds the home.
+    Free,
+    /// A daemon holds the home and did not answer (in time, or with its
+    /// identity proved): its lockfile's version, empty when there is none.
+    Silent { version: String },
+    /// A daemon holds the home and answered.
+    Answers(helmsmith_protocol::daemon::Health),
+}
+
+/// [`LocalHealth`] of `home`: never starts or stops a daemon.
+///
+/// # Errors
+/// [`EnsureError::Io`] when the home's lock or lockfile cannot be read.
+pub async fn local_health(home: &Path) -> Result<LocalHealth, EnsureError> {
+    let http = Client::build_http(Duration::from_secs(5));
+    if probe_instance_lock(home).await? == LockProbe::Free {
+        return Ok(LocalHealth::Free);
+    }
+    let Some(info) = lockfile_async(home).await? else {
+        return Ok(LocalHealth::Silent {
+            version: String::new(),
+        });
+    };
+    if runs_the_old_program(info.pid).await || !daemon_process_alive(info.pid).await {
+        return Ok(LocalHealth::Free);
+    }
+    let silent = || LocalHealth::Silent {
+        version: info.version.clone(),
+    };
+    if !verify_identity(&info, &http).await {
+        return Ok(silent());
+    }
+    let client = Client::with_http(&info, http);
+    match client.health_within(HEALTH_TIMEOUT).await {
+        Ok(health) if health.pid == info.pid => Ok(LocalHealth::Answers(health)),
+        _ => Ok(silent()),
+    }
+}
+
 /// The health of the daemon that holds `home`, its identity proved, if one
 /// does: what a mismatch is decided on. It never starts or stops one.
 ///
 /// # Errors
 /// [`EnsureError::Io`] when the home's lock or lockfile cannot be read.
-pub(crate) async fn running_health(
+pub async fn running_health(
     home: &Path,
 ) -> Result<Option<helmsmith_protocol::daemon::Health>, EnsureError> {
     let http = Client::build_http(Duration::from_secs(5));

@@ -96,6 +96,10 @@ impl RuntimeSoloRuns {
             program: routine.spec.program,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         }
     }
 }
@@ -244,6 +248,31 @@ impl SoloRuns for RuntimeSoloRuns {
         match self.agents.new_agent_place(&repo).await {
             Ok((isolation, _)) => Ok(isolation),
             Err(e) => Err(StoreError::Corrupt(e.status_and_code().1.to_owned())),
+        }
+    }
+}
+
+/// The routines' work read over the agents' copies: what an agent's copies
+/// hold that is not pushed or merged, read as the changes route reads them.
+pub struct RuntimeWorkReads {
+    pub store: Store,
+    pub intents: std::sync::Arc<dyn crate::agents::routes::agent_files::AgentIntents>,
+}
+
+#[async_trait]
+impl helmsmith_routines_service::run::WorkReads for RuntimeWorkReads {
+    async fn work_of(&self, agent: AgentId) -> helmsmith_routines_service::run::WorkSeen {
+        use crate::agents::routes::agent_files::{work_of, AgentWork, FolderReads};
+        use helmsmith_routines_service::run::WorkSeen;
+        let reads = FolderReads {
+            store: &self.store,
+            intents: &*self.intents,
+        };
+        match work_of(&reads, agent).await {
+            AgentWork::Waiting => WorkSeen::Waiting,
+            AgentWork::Clean => WorkSeen::Clean,
+            AgentWork::Unread => WorkSeen::Unread,
+            AgentWork::LeftOut => WorkSeen::LeftOut,
         }
     }
 }

@@ -239,6 +239,10 @@ async fn create_review_send_through_the_link() {
         Action::SkillPacksLoaded(_)
     ));
     assert!(matches!(
+        shell.next("queue groups").await,
+        Action::QueueGroupsLoaded(_)
+    ));
+    assert!(matches!(
         shell.next("the daemon's host").await,
         Action::DaemonHostLoaded(Some(_))
     ));
@@ -260,6 +264,7 @@ async fn create_review_send_through_the_link() {
             kind: Some(IntentKind::Refactor),
             seed: SeedInput::Text("dark mode please".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();

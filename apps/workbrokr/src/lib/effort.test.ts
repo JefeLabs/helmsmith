@@ -32,6 +32,8 @@ import {
   type Ctx,
   effortEnv,
   finishEffort,
+  machinePorts,
+  type PortProbe,
   type PrittyClient,
   prEffort,
   promoteEffort,
@@ -152,12 +154,49 @@ const fakePritty = (version = '0.1.2'): FakePritty => {
   return p;
 };
 
+interface FakePorts extends PortProbe {
+  /** the ports something holds: busy, and answering */
+  held: Set<number>;
+}
+
+/**
+ * Ports as the test says they are, never the machine's: the manifest's slot ports (43001 and on)
+ * are real ones another run, another program, or on Linux an outgoing connection's ephemeral port
+ * (32768-60999) may hold. The machine's own probe is proved on ports the system hands out (W5).
+ */
+const fakePorts = (): FakePorts => {
+  const held = new Set<number>();
+  return {
+    held,
+    busy: async (ports) =>
+      Object.entries(ports)
+        .filter(([, port]) => held.has(port))
+        .map(([service, port]) => `${service}=${port}`),
+    answers: async (ports) => Object.values(ports ?? {}).some((port) => held.has(port)),
+  };
+};
+
+/** A port the system hands out, held by a listener on `host` until it is closed. */
+const listening = async (host: string): Promise<{ port: number; close: () => Promise<void> }> => {
+  const server = createServer();
+  await new Promise<void>((res, rej) => {
+    server.once('error', rej);
+    server.listen(0, host, () => res());
+  });
+  const addr = server.address();
+  if (addr === null || typeof addr === 'string') throw new Error('no TCP port');
+  return {
+    port: addr.port,
+    close: () => new Promise<void>((res) => server.close(() => res())),
+  };
+};
+
 function ctxFor(
   f: { main: string },
   runner: FakeRunner = fakeRunner(),
   storybrokr = fakeSb(),
   pritty: FakePritty = fakePritty(),
-): Ctx & { runner: FakeRunner; pritty: FakePritty } {
+): Ctx & { runner: FakeRunner; pritty: FakePritty; ports: FakePorts } {
   const home = mkdtempSync(join(tmpdir(), 'wk-eff-'));
   const registry = Registry.open(home);
   registry.upsertProject('demo', { root: f.main, ranges: {} });
@@ -168,6 +207,7 @@ function ctxFor(
     registry,
     owner: currentOwner({ WORK_SESSION: 's1' }),
     runner,
+    ports: fakePorts(),
     storybrokr,
     pritty,
     log: () => {},
@@ -700,18 +740,13 @@ describe('fix pass', () => {
     const f = makeRepo();
     cleanup = f.cleanup;
     const ctx = ctxFor(f);
-    const busy = createServer().listen(43101, '127.0.0.1');
-    await new Promise((res) => busy.once('listening', res));
-    try {
-      const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
-      expect(r.leases[0].value).toBe(2);
-      ctx.registry.updateEffort(r.effort.id, { worktree: '/nonexistent/worktree' });
-      ctx.registry.patchLease(r.leases[0].id, { ports: { frontend: 43002, backend: 43101 } });
-      const kept = await reapLeases(ctx, { now: new Date() });
-      expect(kept.reaped).toEqual([]);
-    } finally {
-      busy.close();
-    }
+    ctx.ports.held.add(43101);
+    const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    expect(r.leases[0].value).toBe(2);
+    ctx.registry.updateEffort(r.effort.id, { worktree: '/nonexistent/worktree' });
+    ctx.registry.patchLease(r.leases[0].id, { ports: { frontend: 43002, backend: 43101 } });
+    const kept = await reapLeases(ctx, { now: new Date() });
+    expect(kept.reaped).toEqual([]);
   });
 
   it('I5b: releasing a lease whose worktree is gone still signals its pids, skipping the stop commands', async () => {
@@ -1088,25 +1123,29 @@ describe('W2: a start that died before its first lease', () => {
   });
 });
 
-describe('W5: a slot whose port is held on a wildcard address is not free', () => {
-  let cleanup = () => {};
-  afterEach(() => cleanup());
-
-  for (const addr of ['0.0.0.0', '::']) {
-    it(`skips a slot whose port is listened on ${addr}`, async () => {
-      const f = makeRepo();
-      cleanup = f.cleanup;
-      const ctx = ctxFor(f);
-      const busy = createServer().listen(43101, addr);
-      await new Promise((res) => busy.once('listening', res));
+describe("W5: the machine's probe: a port held on any address is busy, and answers", () => {
+  // on ports the system hands out, never a fixed one another program may hold
+  for (const addr of ['127.0.0.1', '0.0.0.0', '::']) {
+    it(`a port listened on ${addr} is busy`, async () => {
+      const held = await listening(addr);
       try {
-        const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
-        expect(r.leases[0]?.value).toBe(2);
+        expect(await machinePorts.busy({ backend: held.port })).toEqual([`backend=${held.port}`]);
       } finally {
-        busy.close();
+        await held.close();
       }
     });
   }
+
+  it('a port listened on answers; a lease without ports answers nothing', async () => {
+    const held = await listening('127.0.0.1');
+    try {
+      expect(await machinePorts.answers({ backend: held.port })).toBe(true);
+    } finally {
+      await held.close();
+    }
+    expect(await machinePorts.answers(undefined)).toBe(false);
+    expect(await machinePorts.busy({})).toEqual([]);
+  });
 });
 
 const manifestSource = {

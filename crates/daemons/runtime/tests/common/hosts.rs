@@ -448,6 +448,7 @@ pub async fn agent_with(
         working_copies: Vec::new(),
         has_set: false,
         in_cli: None,
+        role: None,
     };
     change(&mut agent);
     store
@@ -519,6 +520,10 @@ pub async fn intent_on(
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     };
     let version = IntentVersion {
         intent_id: intent.id,

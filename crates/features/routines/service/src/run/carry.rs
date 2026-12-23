@@ -16,7 +16,10 @@ use helmsmith_repositories_service::rows::repos::RepoRows;
 use super::compose::{compose_message, run_slug, run_title};
 use super::ports::{FolderHolder, RunParts, SoloStart};
 use crate::error::RoutineError;
-use crate::rows::{update_run_ended_unstarted_in, update_run_from_in, RoutineRows, StoredRoutine};
+use crate::rows::{
+    update_run_ended_unstarted_in, update_run_failed_after_started_in, update_run_from_in,
+    RoutineRows, StoredRoutine,
+};
 use crate::service::RoutineService;
 use crate::tick::NEWEST_INTENT_NAMING_RUN;
 
@@ -202,6 +205,9 @@ async fn carried(
         Some(repo) => svc.store().get_repo(repo).await?,
         None => None,
     };
+    if let Some(refused) = document_kind(svc, &routine, &run).await? {
+        return Ok(refused);
+    }
     let plain = repo.as_ref().is_some_and(|r| r.is_plain());
     // 1. The plain folder's idle last run is resolved and its agent closed.
     if let (true, Some(freed), Some(repo)) = (plain, freeing, repo.as_ref()) {
@@ -292,15 +298,46 @@ async fn answered(
     }
 }
 
+/// A routine of a document kind (saved before the save refused it) makes no
+/// intent: its run fails at once, holding nothing. The row as it now is.
+async fn document_kind(
+    svc: &RoutineService,
+    routine: &StoredRoutine,
+    run: &RoutineRun,
+) -> Result<Option<RoutineRun>, StoreError> {
+    if !routine.spec.kind.is_document() {
+        return Ok(None);
+    }
+    tracing::info!(run = %run.id, "a routine of a document kind runs no intent");
+    let refused = ended(run, RunState::Failed, RunReason::IntentNotMade, svc);
+    Ok(Some(
+        write_run(svc, refused, RunState::Starting)
+            .await?
+            .unwrap_or_else(|| run.clone()),
+    ))
+}
+
 /// The carrier's answer `next` lost to another write: when the watchdog
 /// ended the run meanwhile and the carrier made its intent all the same,
-/// the run is `started` with it, late, so no intent goes on unsaid. The row
-/// as it now is.
+/// the run is `started` with it, late, so no intent goes on unsaid. When the
+/// watchdog found the intent made and wrote the run `started` with it, and
+/// the carrier's Send then refused it, the run ends `failed` (a late
+/// refusal). The row as it now is.
 async fn late(
     svc: &RoutineService,
     run: RoutineRun,
     next: RoutineRun,
 ) -> Result<RoutineRun, StoreError> {
+    if next.state == RunState::Failed {
+        let mut tx = svc.store().begin_write().await?;
+        let written = update_run_failed_after_started_in(&mut tx, &next).await?;
+        tx.commit().await?;
+        if !written {
+            return Ok(run);
+        }
+        tracing::info!(run = %next.id, "a run the watchdog marked started was refused late");
+        return Ok(changed(svc, next));
+    }
     if next.state != RunState::Started {
         return Ok(run);
     }

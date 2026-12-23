@@ -79,6 +79,10 @@ fn intent_of(repo_id: RepoId) -> Intent {
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     }
 }
 
@@ -116,6 +120,9 @@ fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
         git_entry: None,
         ord,
         from_sandbox: false,
+        start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     }
 }
 
@@ -149,6 +156,8 @@ fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
         removed_at: None,
         kept: None,
         start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     }
 }
 

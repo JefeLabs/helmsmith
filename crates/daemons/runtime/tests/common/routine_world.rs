@@ -248,6 +248,10 @@ async fn wired(
     routines.set_runs(RunParts {
         gate: Arc::new(gate.clone()),
         solo: solo.clone(),
+        work: Arc::new(helmsmith_runtime::routine_runs::RuntimeWorkReads {
+            store: store.clone(),
+            intents: helmsmith_runtime::intents::rows::intents::agent_intents(store),
+        }),
         tasks: tasks.clone(),
     });
     gate.set_other(Arc::new(routines.clone()));
@@ -377,6 +381,37 @@ pub async fn world() -> RunWorld {
 
 impl RunWorld {
     /// A folder with no source control, added.
+    /// A git for the daemon that keeps git from the system's and the
+    /// user's configuration (scratch `HOME`, `GIT_CONFIG_GLOBAL=/dev/null`),
+    /// and notes each call in `<scratch>/scratch-git/calls`: what a work read
+    /// runs under ([`helmsmith_runtime::git::with_git_program`]).
+    pub fn scratch_git(&self) -> std::path::PathBuf {
+        let dir = self.tmp.path().join("scratch-git");
+        std::fs::create_dir_all(dir.join("home/.config"))
+            .unwrap_or_else(|e| panic!("no folder: {e}"));
+        let real = helmsmith_runtime::git::programs_to_test()
+            .into_iter()
+            .next()
+            .map(|(program, _)| program)
+            .unwrap_or_else(|| panic!("no git to test with"));
+        let body = format!(
+            "echo called >> '{dir}/calls'\n\
+             export HOME='{dir}/home' XDG_CONFIG_HOME='{dir}/home/.config' \
+             GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null\n\
+             exec '{real}' \"$@\"",
+            dir = dir.display(),
+            real = real.display()
+        );
+        helmsmith_test_support::shell_script(&dir.join("git"), &body)
+    }
+
+    /// How many times [`RunWorld::scratch_git`] ran.
+    pub fn scratch_git_calls(&self) -> usize {
+        std::fs::read_to_string(self.tmp.path().join("scratch-git/calls"))
+            .map(|calls| calls.lines().count())
+            .unwrap_or(0)
+    }
+
     pub async fn plain(&self, name: &str) -> Repo {
         let dir = self.tmp.path().join(name);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("makes the folder: {e}"));

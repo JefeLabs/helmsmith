@@ -2316,7 +2316,8 @@ one. It is kept apart from the monitor, so changing the monitor keeps it.
   runs in the last 24 hours: `"default"` (this daemon's default, 5, read at
   each run), `"no_limit"` or `{"limit": n}` from 1 to 1,000. Whatever the run
   caps say, a blank one included, this daemon starts at most 50 automatic
-  runs in 24 hours over every monitor, and no setting raises that. Both
+  runs in 24 hours over every monitor, and no setting raises that. Routine
+  runs count in the same 50 ([Routines](routines.md#the-caps)). Both
   count runs still starting and runs that failed, never runs that were not
   run, so the ceiling's "already started 50" counts runs still starting.
 - **An intent, polished at once.** An automatic run of an `intent` operation

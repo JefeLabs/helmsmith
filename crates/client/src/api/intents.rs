@@ -11,6 +11,19 @@ use super::Client;
 use crate::error::ClientError;
 
 impl Client {
+    /// The queue's groups and caps (`GET /v1/queue-groups`), which the app
+    /// reads to say why a grouped intent waits.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's answer, or the client's own (a 404 from a
+    /// daemon with no groups).
+    pub async fn queue_groups(
+        &self,
+    ) -> Result<helmsmith_protocol::queue::QueueGroups, ClientError> {
+        self.fetch_read(self.http.get(self.url("/v1/queue-groups")))
+            .await
+    }
+
     pub async fn create_intent(&self, req: CreateIntentRequest) -> Result<Intent, ClientError> {
         self.fetch_mutation(self.http.post(self.url("/v1/intents")).json(&req))
             .await

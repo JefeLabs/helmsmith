@@ -8,6 +8,7 @@
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{panel_handle, BasePanelView, DockArea, Panel, PanelId};
 use gpui_kit::{
     AnyElement, AnyEntity, AnyView, App, AppContext as _, Context, Entity, EntityId, FocusHandle,
-    Render, Subscription, Window,
+    Render, SharedString, Subscription, Window,
 };
 use helmsmith_protocol::agent_files::DocumentRef;
 use helmsmith_protocol::event::Event;
@@ -97,6 +98,46 @@ pub struct RailEntry {
 /// Reads a rail entry's badge from its feature's state, when the rail is
 /// drawn.
 pub type BadgeSource = Box<dyn Fn(&App) -> Option<RailBadge>>;
+
+/// A view a feature gives the shell that takes everything right of the left
+/// pane while it is open: the tabs, the right dock, the bottom pane and the
+/// rail are not drawn under it. The left pane draws its button, between the
+/// Workspace card and the agents, with the element id `full-view-{id}`.
+pub struct FullView {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub icon: IconName,
+    /// The mark on its button, as its feature's state has it each time the
+    /// left pane is drawn.
+    pub mark: Option<MarkSource>,
+    /// Makes the view, at its first opening; it is kept for the shell's life.
+    pub view: FullViewFactory,
+}
+
+/// What a full view's button carries while its feature has something to
+/// say: a pill with `count` (or `99+` above 99), or a dot with none, in the
+/// theme token `token`; `words` join the button's accessible name and the
+/// compact strip's tooltip. There is no pill of 0: a feature with nothing to
+/// say answers no mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewMark {
+    pub count: Option<NonZeroU32>,
+    pub token: &'static str,
+    pub words: SharedString,
+}
+
+/// Reads a full view's mark from its feature's state, when the left pane is
+/// drawn.
+pub type MarkSource = Rc<dyn Fn(&App) -> Option<ViewMark>>;
+
+/// A made full view: what it draws, and the focus it takes when it opens.
+pub struct FullViewPane {
+    pub view: AnyView,
+    pub focus: FocusHandle,
+}
+
+/// Makes a full view.
+pub type FullViewFactory = Box<dyn Fn(&mut Window, &mut App) -> FullViewPane>;
 
 /// One section of Settings: its id (the name `app-state.json` keeps for it),
 /// its title and its view.
@@ -839,6 +880,7 @@ pub struct Registry {
     actions: ActionRoutes,
     runtime_info: Vec<RuntimeInfoPart>,
     start_page: Option<PaneFactory>,
+    full_views: Vec<FullView>,
 }
 
 impl Registry {
@@ -1132,6 +1174,17 @@ impl Registry {
     /// Adds `part` after the runtime info area's parts so far.
     pub fn runtime_info(&mut self, part: RuntimeInfoPart) {
         self.runtime_info.push(part);
+    }
+
+    /// Adds `view` after the full views so far: its button is drawn after
+    /// theirs.
+    pub fn full_view(&mut self, view: FullView) {
+        self.full_views.push(view);
+    }
+
+    /// The full views, in registration order.
+    pub fn full_views(&self) -> &[FullView] {
+        &self.full_views
     }
 
     /// Makes `view` the start page.
