@@ -130,6 +130,53 @@ pub fn remote_options(app: &AppConfig, daemons_dir_env: Option<OsString>) -> Rem
         }),
         bundles: BundleRoots::for_app(&app.app_home, &daemon_bin, daemons_dir_env),
         side_push: real_side_push(app.version.clone(), app.ssh_program.clone()),
+        local: Some(Arc::new(SystemLocalDaemon {
+            daemon_bin: daemon_bin.clone(),
+            version: app.version.clone(),
+        })),
+    }
+}
+
+/// This computer's daemon as the client reaches it: the health read with its
+/// identity proved, and `restart_local` with the real stop (SIGTERM, never
+/// SIGKILL) and no login item.
+struct SystemLocalDaemon {
+    daemon_bin: PathBuf,
+    version: String,
+}
+
+impl crate::app_root::LocalDaemon for SystemLocalDaemon {
+    fn health(
+        &self,
+        home: &Path,
+    ) -> futures::future::BoxFuture<'static, Option<helmsmith_protocol::daemon::Health>> {
+        let home = home.to_owned();
+        Box::pin(async move { helmsmith_client::running_health(&home).await.ok().flatten() })
+    }
+
+    fn restart(
+        &self,
+        home: &Path,
+    ) -> futures::future::BoxFuture<'static, Result<bool, helmsmith_client::EnsureError>> {
+        let (home, bin, version) = (
+            home.to_owned(),
+            self.daemon_bin.clone(),
+            self.version.clone(),
+        );
+        Box::pin(async move {
+            let parts = helmsmith_client::RestartParts {
+                stop: &helmsmith_client::SignalStop,
+                login_item: &helmsmith_client::NoLoginItem,
+            };
+            helmsmith_client::restart_local(
+                &home,
+                &bin,
+                &version,
+                &helmsmith_client::SpawnOptions::default(),
+                parts,
+            )
+            .await
+        })
     }
 }
 

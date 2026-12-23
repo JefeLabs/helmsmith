@@ -242,7 +242,7 @@ pub async fn running_daemon(
 ///
 /// # Errors
 /// [`EnsureError::Io`] when the home's lock or lockfile cannot be read.
-pub(crate) async fn running_health(
+pub async fn running_health(
     home: &Path,
 ) -> Result<Option<helmsmith_protocol::daemon::Health>, EnsureError> {
     let http = Client::build_http(Duration::from_secs(5));

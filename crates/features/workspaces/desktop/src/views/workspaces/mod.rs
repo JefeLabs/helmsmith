@@ -132,8 +132,8 @@ use gpui_kit::{
 
 use crate::check_vm::{CheckState, CheckTarget, CHECK_LABEL, ONE_OPERATION_TEXT};
 use crate::install_vm::{
-    asked, confirm_texts, QuestionContext, StepsVm, LOG_LABEL, REINSTALL_LABEL, RESTART_LABEL,
-    RUNS_ELSEWHERE_TEXT, UNLOCKED_TEXT, UPGRADE_LABEL,
+    asked, confirm_texts, QuestionContext, StepsVm, LOCAL_RESTART_TITLE, LOG_LABEL,
+    REINSTALL_LABEL, RESTART_LABEL, RUNS_ELSEWHERE_TEXT, UNLOCKED_TEXT, UPGRADE_LABEL,
 };
 use crate::views::pane_heading;
 use crate::views::question::{self, Question};
@@ -147,6 +147,7 @@ use crate::workspaces::{sign_in_folders, Place, RuntimeId, WorkspaceId};
 use check::Panel;
 use daemon_log::{LogPanel, LogState};
 use form::{Part, WorkspaceForm};
+use helmsmith_desktop_model::words::RESTART_LABEL_NOW;
 use helmsmith_runtime_ssh::{DaemonLog, InstallKind};
 use remove::{confirm_remove, Removal};
 
@@ -734,6 +735,55 @@ impl WorkspacesPage {
         );
     }
 
+    /// Asks whether this computer's daemon is restarted, `text` what it
+    /// stops (`views::question::ask`: Cancel focused, Enter is Cancel), then
+    /// says [`PageEvent::LocalRestartConfirmed`] once the question has
+    /// closed; the panel then takes the focus.
+    pub fn ask_local_restart(
+        &mut self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!(workspace = %workspace, "asking before this computer's daemon is restarted");
+        let page = cx.entity().downgrade();
+        let (workspace, runtime) = (workspace.clone(), runtime.clone());
+        question::ask(
+            Question::new(
+                DAEMON_QUESTION_TITLE_ID,
+                SharedString::from(LOCAL_RESTART_TITLE),
+                DAEMON_QUESTION_TEXT_ID,
+                SharedString::from(text),
+                DAEMON_QUESTION_CANCEL_ID,
+                DAEMON_QUESTION_CONFIRM_ID,
+                SharedString::from(RESTART_LABEL_NOW),
+            ),
+            move |window, cx| {
+                let event = PageEvent::LocalRestartConfirmed {
+                    workspace: workspace.clone(),
+                    runtime: runtime.clone(),
+                };
+                let page = page.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = page.update(cx, |_, cx| {
+                        tracing::debug!("this computer's restart was confirmed, on the start page");
+                        cx.emit(event);
+                    });
+                    window.defer(cx, move |window, cx| {
+                        if window.has_active_dialog(cx) {
+                            return;
+                        }
+                        let _ = page.update(cx, |page, cx| page.focus_panel(window, cx));
+                    });
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Takes the panel away. When the focus was in it, the root gives it to
     /// the page (its focus-lost guard).
     ///
@@ -770,6 +820,13 @@ impl WorkspacesPage {
             CheckTarget::New { .. } => tracing::debug!("check the machine, from the New form"),
         }
         cx.emit(PageEvent::Check(target));
+    }
+
+    /// This computer's runtime's `Restart daemon…`: the page says
+    /// [`PageEvent::AskLocalRestart`], and asks nothing itself.
+    fn ask_local(&mut self, workspace: WorkspaceId, runtime: RuntimeId, cx: &mut Context<Self>) {
+        tracing::debug!(workspace = %workspace, "this computer's daemon, from the start page");
+        cx.emit(PageEvent::AskLocalRestart { workspace, runtime });
     }
 
     /// An item of a runtime's menu that changes its daemon: the page says
@@ -1177,6 +1234,11 @@ fn runtime_menu_items(
         (target, it.id.clone())
     });
     menu = edit_and_remove_items(menu, workspace, runtime, busy, page);
+    if items.local_restart {
+        if let Some(listed) = runtime.runtime.as_ref() {
+            return local_restart_item(menu, workspace, &listed.id, busy, page);
+        }
+    }
     let check_page = page.clone();
     let asks = (page.clone(), workspace.clone());
     let Some((target, id)) = checked.filter(|_| items.daemon) else {
@@ -1248,6 +1310,41 @@ fn runtime_menu_items(
 /// `runtime`'s `Edit…` and `Remove…`, of [`runtime_menu_items`], as
 /// [`RuntimeRowVm::menu`] has them; `Remove…` is also disabled while the
 /// check or the steps under way are of this very runtime.
+/// This computer's runtime's `Restart daemon…`, after a separator: disabled
+/// while an operation runs, and without the app home's lock, as the items of
+/// another machine's runtime are.
+fn local_restart_item(
+    mut menu: PopupMenu,
+    workspace: &WorkspaceId,
+    runtime: &RuntimeId,
+    busy: &Busy,
+    page: &WeakEntity<WorkspacesPage>,
+) -> PopupMenu {
+    menu = menu.separator();
+    if busy.running {
+        menu = menu.label(ONE_OPERATION_TEXT);
+    }
+    let no_lock = match (busy.runs_elsewhere, busy.unlocked) {
+        (true, _) => Some(RUNS_ELSEWHERE_TEXT),
+        (false, true) => Some(UNLOCKED_TEXT),
+        (false, false) => None,
+    };
+    if let Some(why) = no_lock {
+        menu = menu.label(why);
+    }
+    let (page, workspace, runtime) = (page.clone(), workspace.clone(), runtime.clone());
+    menu.item(
+        PopupMenuItem::new(RESTART_LABEL)
+            .disabled(busy.running || no_lock.is_some())
+            .on_click(move |_, window, cx| {
+                let (page, workspace, runtime) = (page.clone(), workspace.clone(), runtime.clone());
+                window.defer(cx, move |_, cx| {
+                    let _ = page.update(cx, |page, cx| page.ask_local(workspace, runtime, cx));
+                });
+            }),
+    )
+}
+
 fn edit_and_remove_items(
     mut menu: PopupMenu,
     workspace: &WorkspaceId,

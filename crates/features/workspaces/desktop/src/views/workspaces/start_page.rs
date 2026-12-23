@@ -176,6 +176,19 @@ impl StartPageView for PageHandle {
         });
     }
 
+    fn ask_local_restart(
+        &self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+        text: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let _ = self.update(cx, |page, cx| {
+            page.ask_local_restart(workspace, runtime, text, window, cx)
+        });
+    }
+
     fn show_log_reading(&self, title: String, since: Instant, from_steps: bool, cx: &mut App) {
         let _ = self.update(cx, |page, cx| {
             page.show_log_reading(title, since, from_steps, cx)
