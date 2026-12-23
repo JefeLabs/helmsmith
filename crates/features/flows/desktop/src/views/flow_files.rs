@@ -15,8 +15,8 @@ use std::rc::Rc;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::h_flex;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, Disableable as _};
 use gpui_kit::{
     div, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
     Styled as _, TestSupportExt as _, Window,
@@ -41,9 +41,15 @@ pub const FLOW_OPEN_LINK_ID: &str = "flow-open-link";
 pub const PULL_REQUEST_OPENED: &str = "Pull request opened.";
 pub const OPEN_ON_GITHUB: &str = "Open on GitHub";
 pub const UNSAVED_FIRST: &str = "Save the flow first.";
+pub const EXPORT_FAILED: &str = "Could not export the flow.";
 pub const NOT_ON_BRANCH: &str = "The flow is not on its own branch.";
 /// The daemon's code for a pull request of a public repository not yet confirmed.
 pub const PUBLIC_NOT_ACKNOWLEDGED: &str = "public_not_acknowledged";
+
+/// What the person is asked before a deletion's pull request pushes `branch`.
+pub fn push_sentence(branch: &str) -> String {
+    format!("This pushes branch {branch} and opens a pull request.")
+}
 
 /// The line of a flow left out of an import because a draft of it is kept here.
 pub fn kept_line(id: &str) -> String {
@@ -104,6 +110,8 @@ pub fn with_platform(given: &mut Given) {
 /// The pull request's question or answer shown in the view.
 #[derive(Clone)]
 pub(crate) enum PullRequest {
+    /// Asked first: flow `id`'s pull request pushes `branch`.
+    Confirm { id: String, branch: String },
     /// The daemon's public question about flow `id`.
     Question { id: String, text: String },
     /// Opened, at `url`.
@@ -206,16 +214,22 @@ impl FlowPanel {
             let Ok(chosen) = this.update(cx, |_, cx| (dialogs.save)(&name, cx)) else {
                 return;
             };
-            let Ok(Some(path)) = chosen.await else {
-                return;
+            let written = match chosen.await {
+                Ok(Some(path)) => {
+                    let bytes = export_bytes(&flow);
+                    cx.background_executor()
+                        .spawn(async move { std::fs::write(path, bytes).is_ok() })
+                        .await
+                }
+                Ok(None) => return,
+                Err(_) => false,
             };
-            let bytes = export_bytes(&flow);
-            let written = cx
-                .background_executor()
-                .spawn(async move { std::fs::write(path, bytes).is_ok() })
-                .await;
             if !written {
                 tracing::warn!("an exported flow could not be written");
+                let _ = this.update(cx, |this, cx| {
+                    this.picker_mut().notice = Some(EXPORT_FAILED.to_owned());
+                    cx.notify();
+                });
             }
         });
         self.picker_mut().track(task);
@@ -260,7 +274,7 @@ impl FlowPanel {
                                 text: refusal.message,
                             }));
                         } else {
-                            this.picker_mut().notice = Some(refusal.message);
+                            this.picker_mut().notice = Some(super::flow_picker::notice_of(&e));
                         }
                     }
                 }
@@ -268,6 +282,20 @@ impl FlowPanel {
             });
         });
         self.picker_mut().track(task);
+        cx.notify();
+    }
+
+    /// Asks first whether `branch` may be pushed for flow `id`'s pull request: nothing is pushed
+    /// until the person confirms.
+    pub(crate) fn confirm_pull_request(
+        &mut self,
+        id: String,
+        branch: String,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.picker_mut().notice = None;
+        self.set_pull_request(Some(PullRequest::Confirm { id, branch }));
         cx.notify();
     }
 
@@ -279,19 +307,28 @@ impl FlowPanel {
     }
 }
 
+/// The file's bytes, read up to one byte past the limit whatever its kind (a pipe or a file
+/// that grows has no size to trust): more than the limit is refused.
 fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    if size > MAX_IMPORT_BYTES {
+    use std::io::Read as _;
+    let not_a_flow = || helmsmith_flows_model::files::NOT_A_FLOW.to_owned();
+    let file = std::fs::File::open(path).map_err(|_| not_a_flow())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| not_a_flow())?;
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
         return Err(TOO_LARGE.to_owned());
     }
-    std::fs::read(path).map_err(|_| helmsmith_flows_model::files::NOT_A_FLOW.to_owned())
+    Ok(bytes)
 }
 
-/// Import, Export and Open pull request, in More.
-pub(crate) fn more_entries(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> Vec<Button> {
+/// Whether Import may run, Export has a flow, and the pull request may be opened, and why
+/// the last is off: (import, export, pull request, its reason).
+pub(crate) fn more_state(panel: &FlowPanel, cx: &App) -> (bool, bool, bool, &'static str) {
     let flows = panel.flows_state().read(cx);
     let ready = super::flow_picker::ready(flows);
-    let vm = panel.shown_vm(cx);
+    let unsaved = panel.shown_vm(cx).is_some_and(|vm| vm.unsaved);
     let shown = panel.shown_id().map(str::to_owned);
     let on_branch = shown.as_deref().is_some_and(|id| {
         flows.list().is_some_and(|list| {
@@ -300,45 +337,12 @@ pub(crate) fn more_entries(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> Ve
             })
         })
     });
-    let unsaved = vm.as_ref().is_some_and(|vm| vm.unsaved);
-    let pr_why = if unsaved {
+    let why = if unsaved {
         UNSAVED_FIRST
     } else {
         NOT_ON_BRANCH
     };
-    vec![
-        Button::new(FLOW_IMPORT_ID)
-            .label("Import…")
-            .disabled(!ready)
-            .tooltip(if ready {
-                "Import…"
-            } else {
-                super::flow_picker::NOT_READY
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
-        Button::new(FLOW_EXPORT_ID)
-            .label("Export…")
-            .disabled(shown.is_none())
-            .tooltip(if shown.is_some() {
-                "Export…"
-            } else {
-                super::flow_picker::NO_FLOW_SHOWN
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
-        Button::new(FLOW_PULL_REQUEST_ID)
-            .label("Open pull request")
-            .disabled(!on_branch || unsaved)
-            .tooltip(if on_branch && !unsaved {
-                "Open pull request"
-            } else {
-                pr_why
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(id) = this.shown_id().map(str::to_owned) {
-                    this.open_pull_request(id, window, cx);
-                }
-            })),
-    ]
+    (ready, shown.is_some(), on_branch && !unsaved, why)
 }
 
 /// The pull request's question, or its answer with the link.
@@ -347,8 +351,17 @@ pub(crate) fn pull_request_view(
     cx: &mut Context<FlowPanel>,
 ) -> Option<impl IntoElement> {
     let state = panel.pull_request()?.clone();
-    Some(match state {
-        PullRequest::Question { id, text } => h_flex()
+    // Confirming the push asks the daemon as a first ask; the public question's answer says
+    // the person acknowledged it.
+    let (id, text, ok, acknowledged) = match state {
+        PullRequest::Confirm { id, branch } => {
+            (id, push_sentence(&branch), "Open pull request", false)
+        }
+        PullRequest::Question { id, text } => (id, text, "Open the pull request", true),
+        PullRequest::Opened { url } => return Some(opened_view(url, cx).into_any_element()),
+    };
+    Some(
+        h_flex()
             .id(FLOW_QUESTION_ID)
             .test_support()
             .px_3()
@@ -365,23 +378,28 @@ pub(crate) fn pull_request_view(
             )
             .child(
                 Button::new(FLOW_QUESTION_OK_ID)
-                    .label("Open the pull request")
+                    .label(ok)
                     .primary()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ask_pull_request(id.clone(), true, cx);
+                        this.ask_pull_request(id.clone(), acknowledged, cx);
                     })),
-            ),
-        PullRequest::Opened { url } => h_flex()
-            .id(FLOW_QUESTION_ID)
-            .test_support()
-            .px_3()
-            .py_2()
-            .gap_2()
-            .child(div().flex_1().child(Label::new(PULL_REQUEST_OPENED)))
-            .child(
-                Button::new(FLOW_OPEN_LINK_ID)
-                    .label(OPEN_ON_GITHUB)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx))),
-            ),
-    })
+            )
+            .into_any_element(),
+    )
+}
+
+/// The pull request opened, with its link.
+fn opened_view(url: String, cx: &mut Context<FlowPanel>) -> impl IntoElement {
+    h_flex()
+        .id(FLOW_QUESTION_ID)
+        .test_support()
+        .px_3()
+        .py_2()
+        .gap_2()
+        .child(div().flex_1().child(Label::new(PULL_REQUEST_OPENED)))
+        .child(
+            Button::new(FLOW_OPEN_LINK_ID)
+                .label(OPEN_ON_GITHUB)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx))),
+        )
 }

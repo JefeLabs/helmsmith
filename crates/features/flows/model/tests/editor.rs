@@ -1512,3 +1512,87 @@ fn a_page_that_ended_for_good_offers_to_open_again() {
     );
     assert_eq!(e.last_draft().flow, B(), "the edits stay in the draft");
 }
+
+#[test]
+fn too_large_answering_a_save_drops_the_waiting_close() {
+    let mut e = open(record("r1", A()));
+    e.edit(B());
+    assert!(is_ask(&e.apply(Input::Save)));
+    let ask = e.ask.unwrap_or_else(|| panic!("an ask"));
+    assert_eq!(
+        e.apply(Input::Close),
+        vec![],
+        "the close waits for the save"
+    );
+    let round = e.round();
+    e.apply(Input::PageSaid(FlowPageMessage::TooLarge {
+        round,
+        ask: Some(ask),
+    }));
+    assert_eq!(e.vm().problem.as_deref(), Some(texts::TOO_LARGE));
+    assert!(!e.editor.closing(), "the save ended: the close is dropped");
+    e.edit(C());
+    let sent = e.save();
+    assert_eq!(sent, request(C(), "r1"));
+    let out = e.apply(Input::Saved(Ok(record("r2", C()))));
+    assert!(
+        !out.contains(&Effect::CloseTab),
+        "no close comes later: {out:?}"
+    );
+}
+
+#[test]
+fn a_resave_whose_read_fails_says_so() {
+    let mut e = open(record("r1", A()));
+    e.edit(B());
+    e.save();
+    let out = e.apply(Input::Saved(Err(refusal(FLOW_CHANGED, "It moved."))));
+    assert_eq!(out, vec![Effect::Read { read: 2 }]);
+    e.apply(Input::Read {
+        read: 2,
+        answer: Err(Refusal {
+            code: None,
+            message: "the connection could not be made".into(),
+        }),
+    });
+    assert_eq!(e.vm().problem.as_deref(), Some(texts::NO_ANSWER));
+    let mut f = open(record("r1", A()));
+    f.edit(B());
+    f.save();
+    f.apply(Input::Saved(Err(refusal(FLOW_CHANGED, "It moved."))));
+    f.apply(Input::Read {
+        read: 2,
+        answer: Err(refusal("flows_unavailable", "Flows cannot be read now.")),
+    });
+    assert_eq!(f.vm().problem.as_deref(), Some("Flows cannot be read now."));
+}
+
+#[test]
+fn debug_forms_of_every_input_and_effect_print_no_flow() {
+    let mut secret = A();
+    secret["description"] = json!("sekrit-words");
+    let draft = draft(Some(("r1", secret.clone())), secret.clone());
+    let printed = format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        Effect::Save(request(secret.clone(), "r1")),
+        Effect::KeepDraft(Some(draft.clone())),
+        Effect::HandOver {
+            flow: secret.clone(),
+            layout: FlowLayout::new()
+        },
+        Input::PageSaid(flow_message(1, secret.clone())),
+        Input::Read {
+            read: 1,
+            answer: Ok(record("r1", secret.clone()))
+        },
+        Input::Kept {
+            draft: Some(draft),
+            layout: FlowLayout::new()
+        },
+        Input::Saved(Err(refusal("invalid_flow", "sekrit-words are not allowed"))),
+    );
+    assert!(
+        !printed.contains("sekrit-words") && !printed.contains(ID),
+        "{printed}"
+    );
+}

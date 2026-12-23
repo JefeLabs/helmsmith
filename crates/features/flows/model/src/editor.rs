@@ -684,8 +684,12 @@ impl FlowEditor {
                 // The last edits did not reach the app: a close is refused
                 // once, so the sentence is seen.
                 self.problem = Some(texts::TOO_LARGE.to_owned());
-                if self.answering(ask) == Some(Purpose::Close) {
-                    self.close_refused = true;
+                match self.answering(ask) {
+                    Some(Purpose::Close) => self.close_refused = true,
+                    // The save's ask is answered with no save: a close that waited for it
+                    // is dropped, as for any other ending of a save.
+                    Some(Purpose::Save) => self.close_waiting = false,
+                    _ => {}
                 }
                 Vec::new()
             }
@@ -1001,6 +1005,14 @@ impl FlowEditor {
         let out = match answer {
             Ok(record) => self.read_record(record, resave, now),
             Err(refusal) if refusal.is(FLOW_NOT_FOUND) => self.read_missing(),
+            // The read after a `flow_changed` failed: the save ends here, and says why.
+            Err(refusal) if resave => {
+                self.problem = Some(match refusal.code {
+                    Some(_) => refusal.message,
+                    None => texts::NO_ANSWER.to_owned(),
+                });
+                Vec::new()
+            }
             Err(_) => Vec::new(),
         };
         // A save sent once more after `flow_changed` keeps a waiting Close; none drops it.

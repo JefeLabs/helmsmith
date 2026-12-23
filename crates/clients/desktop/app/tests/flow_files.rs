@@ -9,12 +9,13 @@ use std::rc::Rc;
 
 use common::flow_view::*;
 use common::flows::{list, summary, FlowCall, FlowReply};
-use common::steps::{click, drawn};
+use common::steps::{click, drawn, with_window};
 use futures::FutureExt as _;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::TestAppContext;
 use helmsmith_flows_desktop::views::flow_files::{
-    kept_line, FLOW_EXPORT_ID, FLOW_IMPORT_ID, FLOW_OPEN_LINK_ID, FLOW_PULL_REQUEST_ID,
-    FLOW_QUESTION_ID, FLOW_QUESTION_OK_ID, PULL_REQUEST_OPENED,
+    kept_line, EXPORT_FAILED, FLOW_EXPORT_ID, FLOW_IMPORT_ID, FLOW_OPEN_LINK_ID,
+    FLOW_PULL_REQUEST_ID, FLOW_QUESTION_ID, FLOW_QUESTION_OK_ID, PULL_REQUEST_OPENED,
 };
 use helmsmith_flows_desktop::views::flow_panel::FLOW_TITLE_ID;
 use helmsmith_flows_desktop::views::flow_picker::{flow_row_id, FLOW_MORE_ID, FLOW_NOTICE_ID};
@@ -231,12 +232,34 @@ fn a_deleted_flow_s_pull_request_is_offered_in_the_picker(cx: &mut TestAppContex
     let mut gone = on_branch("gone");
     gone.deleted = true;
     let view = opened_with(cx, dir.path(), None, vec![gone, summary(RS, "r1")], A());
+    click(cx, view.window(), FLOW_TITLE_ID);
+    let label = with_window(cx, view.window(), |window, _| {
+        window
+            .try_find(flow_row_id("gone"))
+            .and_then(|e| e.label().map(str::to_owned))
+    });
+    assert!(
+        label
+            .as_deref()
+            .is_some_and(|l| l.contains("Open pull request…")),
+        "the row says what it does: {label:?}"
+    );
+    click(cx, view.window(), flow_row_id("gone"));
+    assert!(
+        view.fake
+            .calls()
+            .iter()
+            .all(|c| !matches!(c, FlowCall::PullRequest(..))),
+        "nothing is pushed by the row alone"
+    );
+    assert!(view
+        .texts_in(cx, FLOW_QUESTION_ID)
+        .contains(&"This pushes branch flows/gone and opens a pull request.".to_owned()));
     view.fake
         .queue(FlowReply::PullRequest(FlowPullRequestAnswer {
             url: "https://github.com/octo/alpha/pull/8".into(),
         }));
-    click(cx, view.window(), FLOW_TITLE_ID);
-    click(cx, view.window(), flow_row_id("gone"));
+    click(cx, view.window(), FLOW_QUESTION_OK_ID);
     assert!(view
         .fake
         .calls()
@@ -251,8 +274,78 @@ fn with_no_dialogs_given_no_dialog_opens(cx: &mut TestAppContext) {
     import(cx, &view);
     click(cx, view.window(), FLOW_MORE_ID);
     click(cx, view.window(), FLOW_EXPORT_ID);
+    // Were the page asked first, its answer would come before a save dialog.
+    let (id, kind) = view.page();
+    if let Some(ask) = view.last_ask(id) {
+        view.answer(cx, &kind, 1, ask, A(), false);
+    }
     assert!(!cx.did_prompt_for_paths(), "no open dialog");
     assert!(!cx.did_prompt_for_new_path(), "no save dialog");
+}
+
+/// File dialogs whose save dialog answers `save`.
+fn saving(save: Result<Option<PathBuf>, String>) -> FlowFileDialogs {
+    FlowFileDialogs {
+        open: Rc::new(|_| async { Ok(None) }.boxed_local()),
+        save: Rc::new(move |_, _| {
+            let answer = save.clone();
+            async move { answer }.boxed_local()
+        }),
+    }
+}
+
+fn export(cx: &mut TestAppContext, view: &View) {
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_EXPORT_ID);
+    let (id, kind) = view.page();
+    let ask = view
+        .last_ask(id)
+        .unwrap_or_else(|| panic!("the page is asked first"));
+    view.answer(cx, &kind, 1, ask, A(), false);
+    common::steps::frame(cx, view.window());
+}
+
+#[gpui_kit::test]
+fn an_export_that_fails_says_so(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+    let failing = saving(Err("the dialog failed".into()));
+    let view = opened_with(cx, dir.path(), Some(failing), vec![summary(RS, "r1")], A());
+    export(cx, &view);
+    assert_eq!(view.texts_in(cx, FLOW_NOTICE_ID), [EXPORT_FAILED]);
+
+    let nowhere = dir.path().join("no-such-folder").join("out.flow.json");
+    let view = opened_with(
+        cx,
+        dir.path(),
+        Some(saving(Ok(Some(nowhere)))),
+        vec![summary(RS, "r1")],
+        A(),
+    );
+    export(cx, &view);
+    assert_eq!(
+        view.texts_in(cx, FLOW_NOTICE_ID),
+        [EXPORT_FAILED],
+        "a write that fails, too"
+    );
+}
+
+#[gpui_kit::test]
+fn a_file_over_the_limit_is_refused(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+    let file = dir.path().join("big.json");
+    let bytes = vec![
+        b' ';
+        usize::try_from(helmsmith_flows_model::files::MAX_IMPORT_BYTES).unwrap_or(0)
+            + 1
+    ];
+    std::fs::write(&file, bytes).unwrap_or_else(|e| panic!("{e}"));
+    let (given, _) = dialogs(Some(file), None);
+    let view = opened_with(cx, dir.path(), Some(given), vec![summary(RS, "r1")], A());
+    import(cx, &view);
+    assert_eq!(
+        view.texts_in(cx, FLOW_NOTICE_ID),
+        [helmsmith_flows_model::files::TOO_LARGE]
+    );
 }
 
 #[gpui_kit::test]

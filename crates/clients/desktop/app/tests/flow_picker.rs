@@ -305,22 +305,30 @@ fn new_flow_waits_for_the_kept_files(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_failed_read_can_be_tried_again(cx: &mut TestAppContext) {
     let view = View::open(cx, true, |_| {});
-    // Refused as the view opens, and as the window becomes active with it.
-    for _ in 0..2 {
-        view.fake
-            .queue_list(FlowReply::refused(503, "flows_unavailable", "Not now."));
-    }
+    let refused = || FlowReply::refused(503, "flows_unavailable", "Not now.");
+    view.fake.queue_list(refused());
     click(cx, view.window(), flows_button());
+    // The window becoming active with the first press may read once more: refused too.
+    while view.fake.waiting() > 0 {
+        view.fake.answer(refused());
+        frame(cx, view.window());
+    }
     click(cx, view.window(), FLOW_TITLE_ID);
+    let lists = |view: &View| {
+        view.fake
+            .calls()
+            .iter()
+            .filter(|c| **c == FlowCall::List)
+            .count()
+    };
+    let before = lists(&view);
     view.fake.queue_list(FlowReply::List(list(Vec::new())));
     click(cx, view.window(), FLOW_PICKER_TRY_AGAIN_ID);
-    let lists = view
-        .fake
-        .calls()
-        .iter()
-        .filter(|c| **c == FlowCall::List)
-        .count();
-    assert!(lists >= 2, "Try again reads the list: {lists}");
+    assert_eq!(
+        lists(&view),
+        before + 1,
+        "Try again reads the list once more"
+    );
     assert_eq!(
         view.texts_in(cx, FLOW_STATE_ID)[0],
         helmsmith_flows_desktop::views::flow_panel::NO_FLOWS
@@ -386,5 +394,165 @@ fn a_second_act_never_drops_the_first(cx: &mut TestAppContext) {
         view.texts_in(cx, FLOW_NOTICE_ID),
         [sentence],
         "the fetch's answer is taken"
+    );
+}
+
+/// A view on review-and-ship, whose draft over `r1` is kept, chosen in the picker with `list`
+/// as the list's answers (none: offline).
+fn draft_chosen(cx: &mut TestAppContext, list_answers: Vec<FlowReply>) -> View {
+    let connected = !list_answers.is_empty();
+    let view = View::open(cx, connected, |folder| {
+        let draft = Draft::new(
+            Some(helmsmith_desktop_app::app::flows_keep::Saved {
+                revision: "r1".into(),
+                flow: A(),
+            }),
+            B(),
+            chrono::Utc::now(),
+        );
+        files(folder).write_draft(RS, Some(&draft));
+    });
+    for answer in list_answers {
+        view.fake.queue_list(answer);
+    }
+    click(cx, view.window(), flows_button());
+    click(cx, view.window(), FLOW_TITLE_ID);
+    view.fake
+        .queue(FlowReply::refused(503, "flows_unavailable", "Not now."));
+    click(cx, view.window(), flow_row_id(RS));
+    view.ready(cx);
+    view
+}
+
+fn delete_offered(cx: &mut TestAppContext, view: &View) -> bool {
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_DELETE_ID);
+    drawn(cx, view.window(), FLOW_SHEET_SENTENCE_ID)
+}
+
+#[gpui_kit::test]
+fn delete_is_off_until_the_list_is_read(cx: &mut TestAppContext) {
+    let offline = draft_chosen(cx, Vec::new());
+    assert!(!delete_offered(cx, &offline), "offline, Delete is off");
+    assert_eq!(
+        offline.draft(cx, RS).map(|d| d.flow),
+        Some(B()),
+        "the edits stay"
+    );
+    let refused = || FlowReply::refused(503, "flows_unavailable", "Not now.");
+    let failed = draft_chosen(cx, vec![refused(), refused()]);
+    assert!(!delete_offered(cx, &failed), "with the list refused, too");
+    assert_eq!(failed.draft(cx, RS).map(|d| d.flow), Some(B()));
+    assert!(
+        failed
+            .fake
+            .calls()
+            .iter()
+            .all(|c| !matches!(c, FlowCall::Delete(..))),
+        "nothing was sent"
+    );
+}
+
+#[gpui_kit::test]
+fn the_delete_question_warns_of_kept_edits(cx: &mut TestAppContext) {
+    let listed = || FlowReply::List(list(vec![summary(RS, "r1")]));
+    // The list is read, the flow's own read fails: its edits are still kept here.
+    let view = draft_chosen(cx, vec![listed(), listed()]);
+    assert!(
+        delete_offered(cx, &view),
+        "with the list read, Delete is on"
+    );
+    assert_eq!(
+        view.texts_in(cx, FLOW_SHEET_SENTENCE_ID),
+        [delete_question(RS, true)]
+    );
+}
+
+fn focused(cx: &mut TestAppContext, view: &View, id: &'static str) -> bool {
+    with_window(cx, view.window(), |window, _| {
+        window.try_find(id).and_then(|e| e.focused()) == Some(true)
+    })
+}
+
+#[gpui_kit::test]
+fn the_picker_opens_from_the_keyboard(cx: &mut TestAppContext) {
+    let view = on_two(cx);
+    click(cx, view.window(), FLOW_TITLE_ID);
+    view.press(cx, "escape");
+    assert!(
+        focused(cx, &view, FLOW_TITLE_ID),
+        "the button has the keyboard"
+    );
+    view.press(cx, "enter");
+    assert!(
+        drawn(cx, view.window(), FLOW_PICKER_LIST_ID),
+        "Enter opens it"
+    );
+    view.press(cx, "escape");
+    view.press(cx, "space");
+    assert!(
+        drawn(cx, view.window(), FLOW_PICKER_LIST_ID),
+        "Space opens it"
+    );
+}
+
+#[gpui_kit::test]
+fn more_works_from_the_keyboard(cx: &mut TestAppContext) {
+    use helmsmith_flows_desktop::views::flow_picker::FLOW_MORE_LIST_ID;
+    let view = on_a(cx);
+    click(cx, view.window(), FLOW_MORE_ID);
+    assert!(drawn(cx, view.window(), FLOW_MORE_LIST_ID));
+    view.press(cx, "escape");
+    assert!(
+        !drawn(cx, view.window(), FLOW_MORE_LIST_ID),
+        "Esc closes it"
+    );
+    assert!(
+        focused(cx, &view, FLOW_MORE_ID),
+        "and gives the keyboard back"
+    );
+    view.press(cx, "enter");
+    assert!(
+        drawn(cx, view.window(), FLOW_MORE_LIST_ID),
+        "Enter opens it"
+    );
+    // Duplicate, Import, Export, Fetch: Down three times reaches Fetch.
+    for _ in 0..3 {
+        view.press(cx, "down");
+    }
+    view.fake
+        .queue(FlowReply::refused(409, "no_remote", "No remote."));
+    view.press(cx, "enter");
+    assert!(
+        view.fake.calls().contains(&FlowCall::Fetch),
+        "Enter runs the entry"
+    );
+}
+
+#[gpui_kit::test]
+fn a_press_outside_closes_the_lists(cx: &mut TestAppContext) {
+    use helmsmith_flows_desktop::views::flow_picker::{
+        FLOW_MORE_LIST_ID, FLOW_POPOVER_BACKDROP_ID,
+    };
+    let view = on_two(cx);
+    click(cx, view.window(), FLOW_TITLE_ID);
+    click(cx, view.window(), FLOW_POPOVER_BACKDROP_ID);
+    assert!(!drawn(cx, view.window(), FLOW_PICKER_LIST_ID));
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_POPOVER_BACKDROP_ID);
+    assert!(!drawn(cx, view.window(), FLOW_MORE_LIST_ID));
+}
+
+#[gpui_kit::test]
+fn a_failure_with_no_answer_says_so_plainly(cx: &mut TestAppContext) {
+    let view = on_a(cx);
+    view.fake.queue(FlowReply::Failed(
+        helmsmith_desktop_app::app::link::LinkError::NotConnected,
+    ));
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_FETCH_ID);
+    assert_eq!(
+        view.texts_in(cx, FLOW_NOTICE_ID),
+        [helmsmith_flows_desktop::views::flow_picker::NO_ANSWER]
     );
 }
