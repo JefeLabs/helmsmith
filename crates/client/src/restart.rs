@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use helmsmith_protocol::daemon::Health;
+use helmsmith_protocol::daemon::{DaemonVersion, Health};
 
 use crate::ensure::{
     ensure_daemon_with, running_daemon, running_health, stop_daemon, EnsureError, SpawnOptions,
@@ -157,6 +157,8 @@ fn mismatch_of(e: &EnsureError) -> Option<String> {
 
 /// [`ensure_daemon_with`], and on a mismatch, the running daemon's health,
 /// its identity proved, then:
+/// - a version that is not one: the mismatch, of an unknown version, nothing
+///   stopped;
 /// - newer: [`EnsureError::NewerDaemon`], nothing stopped, whatever `restart`
 ///   says;
 /// - `Never`: [`EnsureError::StillMismatched`], nothing stopped;
@@ -193,6 +195,12 @@ pub async fn ensure_daemon_restarting(
     let Some(health) = running_health(home).await? else {
         return Err(mismatch);
     };
+    // A daemon whose health says no version is answered as the mismatch of
+    // an unknown version: never asked about nor stopped, and nothing of its
+    // text reaches a sentence or a log line.
+    if !DaemonVersion::is_version(&health.version) {
+        return Err(mismatch);
+    }
     let running = health.version.clone();
     let order = build_order(&health, expected_version);
     if order == BuildOrder::Newer {

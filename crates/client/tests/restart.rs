@@ -399,6 +399,32 @@ async fn another_schema_hash_always_asks() {
 }
 
 #[tokio::test]
+async fn a_daemon_that_says_no_version_is_never_asked_about_or_stopped() {
+    // What its health says is not a version: no question, no stop, and
+    // nothing of its text, whatever the link was told.
+    let home = TestHome::new();
+    let hostile = "9.9.9-hostile\u{1b}[31m\u{202E}\nhelmsmithd 9.9.9 protocol 99";
+    let other = health(hostile, PROTOCOL, WIRE_SCHEMA_HASH, 0, None);
+    let stop = FakeStop::new(impostor(home.path(), other).await);
+    for asked in [
+        RestartOlder::IfIdle,
+        RestartOlder::Confirmed,
+        RestartOlder::Never,
+    ] {
+        match restart(&home, asked, &stop, &NoLoginItem).await {
+            Err(EnsureError::VersionMismatch { running, .. }) => {
+                assert_eq!(running, helmsmith_client::UNKNOWN_VERSION);
+            }
+            other => panic!(
+                "expected a mismatch of an unknown version: {asked:?}, {}",
+                other.is_ok()
+            ),
+        }
+    }
+    assert_eq!(stop.calls(), 0);
+}
+
+#[tokio::test]
 async fn a_mismatch_after_a_restart_is_never_restarted_again() {
     let home = TestHome::new();
     let mut stop = FakeStop::new(impostor(home.path(), older(2, Some(0))).await);
