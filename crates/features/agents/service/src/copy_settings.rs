@@ -31,10 +31,11 @@ const LOCAL_NAME: &str = "settings.local.json";
 /// [`PROJECT_SETTINGS`]'s name in [`CLAUDE_FOLDER`].
 const PROJECT_NAME: &str = "settings.json";
 
-/// What copying the local settings into a new copy did. `Left` carries a fixed class.
+/// What copying the local settings into a new copy did. `Copied` carries the SHA-256 of
+/// what was written ([`settings_hash`]); `Left` carries a fixed class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalCopy {
-    Copied,
+    Copied([u8; 32]),
     NotThere,
     Left(&'static str),
 }
@@ -67,10 +68,27 @@ pub async fn copy_local_settings(repository: &Path, copy: &Path) -> LocalCopy {
         return LocalCopy::Left(class);
     }
     let to = copy.to_owned();
+    let hash = sha256(&text);
     match off_thread(move || write_new(&to, folder_there, &text), "write_failed").await {
-        Ok(()) => LocalCopy::Copied,
+        Ok(()) => LocalCopy::Copied(hash),
         Err(class) => LocalCopy::Left(class),
     }
+}
+
+/// The SHA-256 of `bytes`.
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).into()
+}
+
+/// A settings file's hash as a working copy's row records it: lowercase hex.
+pub fn settings_hash(hash: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    hash.iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// `work` run on a thread that may block; `lost` when that thread did not finish.

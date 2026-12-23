@@ -52,8 +52,9 @@ use std::sync::Arc;
 use futures::FutureExt;
 use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::event::{Event, EventKind};
-use helmsmith_protocol::ids::{IntentId, RepoId};
+use helmsmith_protocol::ids::{GroupId, IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentState, ItemStatus};
+use helmsmith_protocol::queue::{QueueCap, QueueGroup};
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -65,16 +66,99 @@ use helmsmith_kernel::events::EventBus;
 use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_programs_service::HeldPrograms;
 
-/// The ids of the `Queued` intents to start now, oldest `queued_at` first: those
-/// whose accepted dependencies are all in `resolved` and whose repository is
-/// not in `held`, at most `limit - running` of them. `limit` `None` (or
-/// `Some(0)`) means no limit. Intents in other states are ignored.
+/// The queue's groups and caps as one decision reads them: each group and
+/// cap by its key, and how many agents of each cap's groups have a turn in
+/// flight now.
+#[derive(Debug, Clone, Default)]
+pub struct GroupGate {
+    pub groups: HashMap<GroupId, QueueGroup>,
+    pub caps: HashMap<String, QueueCap>,
+    pub in_flight: HashMap<String, usize>,
+}
+
+impl GroupGate {
+    /// No group, no cap: every intent is the person's own.
+    pub fn none() -> GroupGate {
+        GroupGate::default()
+    }
+
+    /// `intent`'s group, when it has one with a row; else none (ungrouped).
+    fn group_of(&self, intent: &Intent) -> Option<&QueueGroup> {
+        self.groups.get(intent.group_id.as_ref()?)
+    }
+
+    /// The cap `intent`'s group names, when it has a row.
+    fn cap_of(&self, intent: &Intent) -> Option<&QueueCap> {
+        self.caps.get(self.group_of(intent)?.cap.as_ref()?)
+    }
+}
+
+/// Whether `intent`'s group has a hold: it waits and takes no slot.
+pub fn held_by_group(intent: &Intent, gate: &GroupGate) -> bool {
+    gate.group_of(intent).is_some_and(|g| g.hold.is_some())
+}
+
+/// Whether `intent`'s cap is full by the agents already working alone.
+fn cap_full_now(intent: &Intent, gate: &GroupGate) -> bool {
+    gate.cap_of(intent).is_some_and(|cap| {
+        let working = gate.in_flight.get(&cap.name).copied().unwrap_or(0);
+        working >= usize::try_from(cap.max).unwrap_or(usize::MAX)
+    })
+}
+
+/// Whether the groups let `intent` start now: its group has no hold and its
+/// cap is not full by the agents already working. A person's own intent
+/// always may.
+pub fn group_ready(intent: &Intent, gate: &GroupGate) -> bool {
+    !held_by_group(intent, gate) && !cap_full_now(intent, gate)
+}
+
+/// `queued` in the queue's order: oldest `queued_at` (then id) first, but
+/// the places grouped intents hold among them are refilled with the grouped
+/// intents by their group's rank, then group id, `queued_at` and id. A
+/// person's own intent (no group, or one with no row) keeps its place.
+pub fn queue_order<'a>(queued: &'a [Intent], gate: &GroupGate) -> Vec<&'a Intent> {
+    order(queued.iter().collect(), gate)
+}
+
+fn order<'a>(mut all: Vec<&'a Intent>, gate: &GroupGate) -> Vec<&'a Intent> {
+    all.sort_by_key(|i| (i.queued_at, i.id.0));
+    let places: Vec<usize> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| gate.group_of(i).is_some())
+        .map(|(at, _)| at)
+        .collect();
+    let mut grouped: Vec<&Intent> = places.iter().map(|at| all[*at]).collect();
+    grouped.sort_by_key(|i| {
+        let group = gate.group_of(i);
+        (
+            group.map(|g| g.rank),
+            group.map(|g| g.id.0),
+            i.queued_at,
+            i.id.0,
+        )
+    });
+    for (at, intent) in places.into_iter().zip(grouped) {
+        all[at] = intent;
+    }
+    all
+}
+
+/// The ids of the `Queued` intents to start now, in the queue's order
+/// ([`queue_order`]): those whose accepted dependencies are all in
+/// `resolved`, whose repository is not in `held`, whose group has no hold
+/// and whose cap is not full by the agents already working, at most
+/// `limit - running` of them. `limit` `None` (or `Some(0)`) means no limit.
+/// An intent whose cap fills with the starts chosen before it in this call
+/// is skipped, and takes no slot. Intents in other states are ignored.
 pub fn next_startable(
     queued: &[Intent],
     resolved: &HashSet<IntentId>,
     running: usize,
     limit: Option<u32>,
     held: &HashSet<RepoId>,
+    gate: &GroupGate,
 ) -> Vec<IntentId> {
     let free = match limit.filter(|&n| n > 0) {
         Some(n) => usize::try_from(n)
@@ -82,13 +166,31 @@ pub fn next_startable(
             .saturating_sub(running),
         None => usize::MAX,
     };
-    let mut ready: Vec<&Intent> = queued
+    // Only the ready intents are ordered: one that cannot start lends no
+    // place to another.
+    let ready: Vec<&Intent> = queued
         .iter()
         .filter(|i| i.state == IntentState::Queued && dependencies_resolved(i, resolved))
         .filter(|i| !held.contains(&i.repo_id))
+        .filter(|i| group_ready(i, gate))
         .collect();
-    ready.sort_by_key(|i| (i.queued_at, i.id.0));
-    ready.into_iter().take(free).map(|i| i.id).collect()
+    let mut chosen: HashMap<&str, usize> = HashMap::new();
+    let mut now = Vec::new();
+    for intent in order(ready, gate) {
+        if now.len() == free {
+            break;
+        }
+        if let Some(cap) = gate.cap_of(intent) {
+            let working = gate.in_flight.get(&cap.name).copied().unwrap_or(0);
+            let picked = chosen.entry(cap.name.as_str()).or_insert(0);
+            if working + *picked >= usize::try_from(cap.max).unwrap_or(usize::MAX) {
+                continue;
+            }
+            *picked += 1;
+        }
+        now.push(intent.id);
+    }
+    now
 }
 
 /// The queued intents the program holds leave free to start, and how many of them a timed hold
@@ -101,8 +203,9 @@ pub fn apply_program_holds(
     default: AgentProgram,
     held: &HeldPrograms,
     ready: impl Fn(&Intent) -> bool,
+    gate: &GroupGate,
 ) -> (Vec<Intent>, usize) {
-    let probes = probe_intents(queued, default, held, ready);
+    let probes = probe_intents(queued, default, held, ready, gate);
     let mut waiting = 0;
     let mut open = Vec::new();
     for intent in queued {
@@ -120,21 +223,24 @@ pub fn apply_program_holds(
     (open, waiting)
 }
 
-/// The one intent each probing program lets through: its oldest queued intent
-/// (by `queued_at`, then id) that `ready` accepts and that no routine's
-/// automatic run made. `ready` is asked only of the intents of a probing
-/// program.
+/// The one intent each probing program lets through: its first queued
+/// intent in the queue's order ([`queue_order`]) that `ready` accepts and that
+/// no routine's automatic run made. `ready` is asked only of the intents of a
+/// probing program.
 fn probe_intents(
     queued: &[Intent],
     default: AgentProgram,
     held: &HeldPrograms,
     ready: impl Fn(&Intent) -> bool,
+    gate: &GroupGate,
 ) -> HashMap<AgentProgram, IntentId> {
-    let age = |intent: &Intent| (intent.queued_at, intent.id.0);
-    let mut oldest: HashMap<AgentProgram, &Intent> = HashMap::new();
-    for intent in queued {
+    let mut first: HashMap<AgentProgram, IntentId> = HashMap::new();
+    for intent in queue_order(queued, gate) {
         let program = intent.program.unwrap_or(default);
-        if intent.state != IntentState::Queued || !held.probing.contains(&program) || !ready(intent)
+        if intent.state != IntentState::Queued
+            || !held.probing.contains(&program)
+            || first.contains_key(&program)
+            || !ready(intent)
         {
             continue;
         }
@@ -142,15 +248,9 @@ fn probe_intents(
         if intent.routine_origin().is_some_and(|run| run.automatic) {
             continue;
         }
-        let kept = oldest.entry(program).or_insert(intent);
-        if age(intent) < age(kept) {
-            *kept = intent;
-        }
+        first.insert(program, intent.id);
     }
-    oldest
-        .into_iter()
-        .map(|(program, intent)| (program, intent.id))
-        .collect()
+    first
 }
 
 /// Every accepted depends-on item points at a resolved intent. Dropped items
@@ -577,6 +677,10 @@ mod tests {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         }
     }
 
@@ -596,19 +700,25 @@ mod tests {
         let none = HashSet::new();
         let held = free();
         assert_eq!(
-            next_startable(&all, &none, 0, None, &held),
+            next_startable(&all, &none, 0, None, &held, &GroupGate::none()),
             ids(&[&b, &c, &a])
         );
         assert_eq!(
-            next_startable(&all, &none, 0, Some(2), &held),
+            next_startable(&all, &none, 0, Some(2), &held, &GroupGate::none()),
             ids(&[&b, &c])
         );
-        assert_eq!(next_startable(&all, &none, 1, Some(2), &held), ids(&[&b]));
-        assert!(next_startable(&all, &none, 2, Some(2), &held).is_empty());
-        assert!(next_startable(&all, &none, 5, Some(2), &held).is_empty());
+        assert_eq!(
+            next_startable(&all, &none, 1, Some(2), &held, &GroupGate::none()),
+            ids(&[&b])
+        );
+        assert!(next_startable(&all, &none, 2, Some(2), &held, &GroupGate::none()).is_empty());
+        assert!(next_startable(&all, &none, 5, Some(2), &held, &GroupGate::none()).is_empty());
         // Some(0) is no limit, like None.
-        assert_eq!(next_startable(&all, &none, 9, Some(0), &held).len(), 3);
-        assert!(next_startable(&[], &none, 0, None, &held).is_empty());
+        assert_eq!(
+            next_startable(&all, &none, 9, Some(0), &held, &GroupGate::none()).len(),
+            3
+        );
+        assert!(next_startable(&[], &none, 0, None, &held, &GroupGate::none()).is_empty());
     }
 
     #[test]
@@ -626,16 +736,19 @@ mod tests {
         let dropped = queued(3, vec![dep(open, ItemStatus::Dropped)]);
         let all = [waits.clone(), ready.clone(), dropped.clone()];
         assert_eq!(
-            next_startable(&all, &resolved, 0, None, &free()),
+            next_startable(&all, &resolved, 0, None, &free(), &GroupGate::none()),
             ids(&[&ready, &dropped])
         );
         // A waiting intent never takes a slot from a ready one behind it.
         assert_eq!(
-            next_startable(&all, &resolved, 0, Some(1), &free()),
+            next_startable(&all, &resolved, 0, Some(1), &free(), &GroupGate::none()),
             ids(&[&ready])
         );
         let both: HashSet<IntentId> = [done, open].into();
-        assert_eq!(next_startable(&all, &both, 0, None, &free()).len(), 3);
+        assert_eq!(
+            next_startable(&all, &both, 0, None, &free(), &GroupGate::none()).len(),
+            3
+        );
     }
 
     #[test]
@@ -644,7 +757,14 @@ mod tests {
         sent.state = IntentState::Sent;
         let q = queued(2, vec![]);
         assert_eq!(
-            next_startable(&[sent, q.clone()], &HashSet::new(), 0, None, &free()),
+            next_startable(
+                &[sent, q.clone()],
+                &HashSet::new(),
+                0,
+                None,
+                &free(),
+                &GroupGate::none()
+            ),
             ids(&[&q])
         );
     }
@@ -654,8 +774,22 @@ mod tests {
         let a = queued(1, vec![]);
         let mut b = queued(1, vec![]);
         b.queued_at = a.queued_at;
-        let first = next_startable(&[a.clone(), b.clone()], &HashSet::new(), 0, None, &free());
-        let second = next_startable(&[b, a], &HashSet::new(), 0, None, &free());
+        let first = next_startable(
+            &[a.clone(), b.clone()],
+            &HashSet::new(),
+            0,
+            None,
+            &free(),
+            &GroupGate::none(),
+        );
+        let second = next_startable(
+            &[b, a],
+            &HashSet::new(),
+            0,
+            None,
+            &free(),
+            &GroupGate::none(),
+        );
         assert_eq!(first, second);
     }
 
@@ -671,11 +805,18 @@ mod tests {
         let all = [a.clone(), b, c.clone()];
         let resolved = HashSet::new();
         assert_eq!(
-            next_startable(&all, &resolved, 0, Some(1), &HashSet::from([p])),
+            next_startable(
+                &all,
+                &resolved,
+                0,
+                Some(1),
+                &HashSet::from([p]),
+                &GroupGate::none()
+            ),
             vec![c.id]
         );
         assert_eq!(
-            next_startable(&all, &resolved, 0, Some(1), &free()),
+            next_startable(&all, &resolved, 0, Some(1), &free(), &GroupGate::none()),
             vec![a.id]
         );
     }
@@ -714,15 +855,31 @@ mod tests {
         let (a, b, c) = (of(CODEX, 1), of(CLAUDE, 2), of(CODEX, 3));
         let all = [a.clone(), b.clone(), c.clone()];
         // Held until a time: the two Codex intents wait, and are counted.
-        let (open, waiting) =
-            apply_program_holds(&all, CLAUDE, &held(&[CODEX], &[], &[CODEX]), |_| true);
+        let (open, waiting) = apply_program_holds(
+            &all,
+            CLAUDE,
+            &held(&[CODEX], &[], &[CODEX]),
+            |_| true,
+            &GroupGate::none(),
+        );
         assert_eq!((ids_of(&open), waiting), (vec![b.id], 2));
         // Held until a person acts (not timed): they wait, and are not counted.
-        let (open, waiting) =
-            apply_program_holds(&all, CLAUDE, &held(&[CODEX], &[], &[]), |_| true);
+        let (open, waiting) = apply_program_holds(
+            &all,
+            CLAUDE,
+            &held(&[CODEX], &[], &[]),
+            |_| true,
+            &GroupGate::none(),
+        );
         assert_eq!((ids_of(&open), waiting), (vec![b.id], 0));
         // Nothing held: every intent stays, in the order given.
-        let (open, waiting) = apply_program_holds(&all, CLAUDE, &HeldPrograms::default(), |_| true);
+        let (open, waiting) = apply_program_holds(
+            &all,
+            CLAUDE,
+            &HeldPrograms::default(),
+            |_| true,
+            &GroupGate::none(),
+        );
         assert_eq!((ids_of(&open), waiting), (ids_of(&all), 0));
     }
 
@@ -731,8 +888,13 @@ mod tests {
         // Given newest first, with another program's intent between them.
         let (newest, middle, oldest) = (of(CODEX, 3), of(CLAUDE, 2), of(CODEX, 1));
         let all = [newest, middle.clone(), oldest.clone()];
-        let (open, waiting) =
-            apply_program_holds(&all, CLAUDE, &held(&[], &[CODEX], &[]), |_| true);
+        let (open, waiting) = apply_program_holds(
+            &all,
+            CLAUDE,
+            &held(&[], &[CODEX], &[]),
+            |_| true,
+            &GroupGate::none(),
+        );
         assert_eq!(ids_of(&open), vec![middle.id, oldest.id]);
         assert_eq!(
             waiting, 0,
@@ -746,12 +908,14 @@ mod tests {
             CLAUDE,
             &held(&[], &[CODEX], &[]),
             |_| true,
+            &GroupGate::none(),
         );
         let second = apply_program_holds(
             &[twin.clone(), oldest.clone()],
             CLAUDE,
             &held(&[], &[CODEX], &[]),
             |_| true,
+            &GroupGate::none(),
         );
         assert_eq!(ids_of(&first.0), ids_of(&second.0));
         assert_eq!(first.0.len(), 1);
@@ -763,13 +927,21 @@ mod tests {
         let all = [none.clone(), codex.clone()];
         let held_codex = held(&[CODEX], &[], &[CODEX]);
         // The default is Codex: the intent that names none is held with it.
-        let (open, waiting) = apply_program_holds(&all, CODEX, &held_codex, |_| true);
+        let (open, waiting) =
+            apply_program_holds(&all, CODEX, &held_codex, |_| true, &GroupGate::none());
         assert_eq!((ids_of(&open), waiting), (vec![], 2));
         // The default is Claude Code: only the Codex intent is.
-        let (open, waiting) = apply_program_holds(&all, CLAUDE, &held_codex, |_| true);
+        let (open, waiting) =
+            apply_program_holds(&all, CLAUDE, &held_codex, |_| true, &GroupGate::none());
         assert_eq!((ids_of(&open), waiting), (vec![none.id], 1));
         // The same for the one a probing program lets through.
-        let (open, _) = apply_program_holds(&all, CODEX, &held(&[], &[CODEX], &[]), |_| true);
+        let (open, _) = apply_program_holds(
+            &all,
+            CODEX,
+            &held(&[], &[CODEX], &[]),
+            |_| true,
+            &GroupGate::none(),
+        );
         assert_eq!(ids_of(&open), vec![none.id]);
     }
 
@@ -784,10 +956,10 @@ mod tests {
         let resolved = HashSet::new();
         let ready = |i: &Intent| dependencies_resolved(i, &resolved);
         let probing = held(&[], &[CODEX], &[]);
-        let (open, _) = apply_program_holds(&all, CLAUDE, &probing, ready);
+        let (open, _) = apply_program_holds(&all, CLAUDE, &probing, ready, &GroupGate::none());
         assert_eq!(ids_of(&open), vec![next.id], "the next oldest, and only it");
         // With no intent ready, none stays.
-        let (open, _) = apply_program_holds(&[oldest], CLAUDE, &probing, ready);
+        let (open, _) = apply_program_holds(&[oldest], CLAUDE, &probing, ready, &GroupGate::none());
         assert!(open.is_empty());
         // `ready` is asked of a probing program's intents only.
         let asked = std::cell::Cell::new(0);
@@ -796,7 +968,13 @@ mod tests {
             true
         };
         let others = [of(CLAUDE, 1), of(CODEX, 2)];
-        apply_program_holds(&others, CLAUDE, &held(&[], &[CODEX], &[]), counting);
+        apply_program_holds(
+            &others,
+            CLAUDE,
+            &held(&[], &[CODEX], &[]),
+            counting,
+            &GroupGate::none(),
+        );
         assert_eq!(asked.get(), 1);
     }
 
@@ -826,15 +1004,22 @@ mod tests {
         let routine = of_routine(CODEX, 1, true);
         let person = of(CODEX, 2);
         let all = [routine.clone(), person.clone()];
-        let (open, _) = apply_program_holds(&all, CLAUDE, &probing, |_| true);
+        let (open, _) = apply_program_holds(&all, CLAUDE, &probing, |_| true, &GroupGate::none());
         assert_eq!(ids_of(&open), vec![person.id], "the younger is the probe");
         // Only the routine's is ready: no probe, and both wait.
         let only_routine = |i: &Intent| i.id == routine.id;
-        let (open, _) = apply_program_holds(&all, CLAUDE, &probing, only_routine);
+        let (open, _) =
+            apply_program_holds(&all, CLAUDE, &probing, only_routine, &GroupGate::none());
         assert!(open.is_empty(), "{:?}", ids_of(&open));
         // A run by hand may be the probe.
         let by_hand = of_routine(CODEX, 1, false);
-        let (open, _) = apply_program_holds(&[by_hand.clone(), person], CLAUDE, &probing, |_| true);
+        let (open, _) = apply_program_holds(
+            &[by_hand.clone(), person],
+            CLAUDE,
+            &probing,
+            |_| true,
+            &GroupGate::none(),
+        );
         assert_eq!(ids_of(&open), vec![by_hand.id]);
     }
 
@@ -849,5 +1034,237 @@ mod tests {
             matches!(rx.rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
             "more than one message sent"
         );
+    }
+}
+
+#[cfg(test)]
+mod groups {
+    use std::collections::{HashMap, HashSet};
+
+    use chrono::{DateTime, TimeDelta, Utc};
+    use helmsmith_programs_service::HeldPrograms;
+    use helmsmith_protocol::agent::AgentProgram;
+    use helmsmith_protocol::ids::{GroupId, IntentId};
+    use helmsmith_protocol::intent::{
+        Content, Intent, IntentKind, IntentState, Phase, Seed, SeedSource,
+    };
+    use helmsmith_protocol::queue::{QueueCap, QueueGroup};
+
+    use crate::queue::{apply_program_holds, group_ready, next_startable, queue_order, GroupGate};
+
+    fn t0() -> DateTime<Utc> {
+        "2026-11-24T10:00:00Z".parse().unwrap()
+    }
+
+    /// A queued intent, queued `secs` after `t0`, of `group` when given.
+    fn queued(secs: i64, group: Option<GroupId>) -> Intent {
+        let content = Content {
+            title: "T".into(),
+            kind: IntentKind::Task,
+            current_behavior: String::new(),
+            questions: vec![],
+            preconditions: vec![],
+            criteria: vec![],
+            stories: vec![],
+            depends_on: vec![],
+        };
+        Intent {
+            id: IntentId::new(),
+            repo_id: helmsmith_protocol::ids::RepoId::new(),
+            more_repo_ids: Vec::new(),
+            slug: format!("q{secs}"),
+            state: IntentState::Queued,
+            phase: Phase::Review,
+            seed: Seed {
+                kind: None,
+                source: SeedSource::Text,
+                text: "s".into(),
+            },
+            content,
+            agent_id: None,
+            created_at: t0(),
+            updated_at: t0(),
+            queued_at: Some(t0() + TimeDelta::seconds(secs)),
+            sent_at: None,
+            resolved_at: None,
+            last_start_error: None,
+            base_branch: None,
+            origin: None,
+            program: None,
+            flow_run_id: None,
+            parent_intent_id: None,
+            group_id: group,
+            role: None,
+            references: vec![],
+            skills: vec![],
+        }
+    }
+
+    /// A gate of `groups` (id, rank, cap, held) and `caps` (name, max), with `in_flight`.
+    fn gate(
+        groups: &[(GroupId, u32, Option<&str>, bool)],
+        caps: &[(&str, u32)],
+        in_flight: &[(&str, usize)],
+    ) -> GroupGate {
+        GroupGate {
+            groups: groups
+                .iter()
+                .map(|(id, rank, cap, held)| {
+                    let group = QueueGroup {
+                        id: *id,
+                        rank: *rank,
+                        cap: cap.map(str::to_owned),
+                        hold: held.then(|| "Waiting for the plan's approval.".to_owned()),
+                    };
+                    (*id, group)
+                })
+                .collect(),
+            caps: caps
+                .iter()
+                .map(|(name, max)| {
+                    let cap = QueueCap {
+                        name: (*name).to_owned(),
+                        max: *max,
+                        label: "the share".into(),
+                    };
+                    ((*name).to_owned(), cap)
+                })
+                .collect(),
+            in_flight: in_flight
+                .iter()
+                .map(|(name, n)| ((*name).to_owned(), *n))
+                .collect::<HashMap<_, _>>(),
+        }
+    }
+
+    fn start(all: &[Intent], limit: Option<u32>, gate: &GroupGate) -> Vec<IntentId> {
+        next_startable(all, &HashSet::new(), 0, limit, &HashSet::new(), gate)
+    }
+
+    #[test]
+    fn grouped_intents_take_the_places_grouped_intents_held_by_rank() {
+        let (late, early) = (GroupId::new(), GroupId::new());
+        let person = queued(1, None);
+        let a = queued(2, Some(late));
+        let person2 = queued(3, None);
+        let b = queued(4, Some(early));
+        let g = gate(&[(late, 5, None, false), (early, 1, None, false)], &[], &[]);
+        let all = [b.clone(), person2.clone(), a.clone(), person.clone()];
+        let order: Vec<IntentId> = queue_order(&all, &g).iter().map(|i| i.id).collect();
+        assert_eq!(order, [person.id, b.id, person2.id, a.id]);
+        assert_eq!(start(&all, None, &g), order);
+    }
+
+    #[test]
+    fn a_person_s_intent_is_never_held_by_a_cap() {
+        let group = GroupId::new();
+        let g = gate(
+            &[(group, 1, Some("share"), false)],
+            &[("share", 1)],
+            &[("share", 1)],
+        );
+        let (p1, grouped, p2) = (queued(1, None), queued(2, Some(group)), queued(3, None));
+        let all = [p1.clone(), grouped, p2.clone()];
+        assert_eq!(start(&all, None, &g), [p1.id, p2.id]);
+    }
+
+    #[test]
+    fn a_cap_counts_the_starts_of_its_own_pass() {
+        let group = GroupId::new();
+        let g = gate(&[(group, 1, Some("share"), false)], &[("share", 1)], &[]);
+        let (a, b) = (queued(1, Some(group)), queued(2, Some(group)));
+        assert_eq!(start(&[a.clone(), b], None, &g), [a.id]);
+    }
+
+    #[test]
+    fn a_cap_counts_agents_already_working() {
+        let group = GroupId::new();
+        let g = gate(
+            &[(group, 1, Some("share"), false)],
+            &[("share", 2)],
+            &[("share", 1)],
+        );
+        let (a, b) = (queued(1, Some(group)), queued(2, Some(group)));
+        assert_eq!(start(&[a.clone(), b], None, &g), [a.id]);
+        let full = gate(
+            &[(group, 1, Some("share"), false)],
+            &[("share", 2)],
+            &[("share", 2)],
+        );
+        assert!(start(&[queued(3, Some(group))], None, &full).is_empty());
+    }
+
+    #[test]
+    fn a_held_group_takes_no_slot() {
+        let group = GroupId::new();
+        let g = gate(&[(group, 1, None, true)], &[], &[]);
+        let (held, person) = (queued(1, Some(group)), queued(2, None));
+        assert_eq!(start(&[held, person.clone()], Some(1), &g), [person.id]);
+    }
+
+    #[test]
+    fn a_capped_out_intent_lends_no_place() {
+        let (capped, free) = (GroupId::new(), GroupId::new());
+        let g = gate(
+            &[(capped, 5, Some("share"), false), (free, 1, None, false)],
+            &[("share", 1)],
+            &[("share", 1)],
+        );
+        let first = queued(1, Some(capped));
+        let person = queued(2, None);
+        let better = queued(3, Some(free));
+        assert_eq!(
+            start(&[first, person.clone(), better], Some(1), &g),
+            [person.id]
+        );
+    }
+
+    #[test]
+    fn a_group_with_no_row_is_ungrouped() {
+        let g = GroupGate::none();
+        let (a, b) = (queued(1, Some(GroupId::new())), queued(2, None));
+        assert_eq!(start(&[b.clone(), a.clone()], None, &g), [a.id, b.id]);
+        assert!(group_ready(&a, &g));
+    }
+
+    fn probing(program: AgentProgram) -> HeldPrograms {
+        HeldPrograms {
+            blocked: HashSet::new(),
+            probing: HashSet::from([program]),
+            timed: HashSet::new(),
+        }
+    }
+
+    #[test]
+    fn a_probing_program_lets_through_the_first_by_queue_order() {
+        let (low, high) = (GroupId::new(), GroupId::new());
+        let g = gate(&[(low, 9, None, false), (high, 1, None, false)], &[], &[]);
+        let older = queued(1, Some(low));
+        let newer = queued(2, Some(high));
+        let all = [older, newer.clone()];
+        let claude = AgentProgram::ClaudeCode;
+        let (open, _) =
+            apply_program_holds(&all, claude, &probing(claude), |i| group_ready(i, &g), &g);
+        let open: Vec<IntentId> = open.iter().map(|i| i.id).collect();
+        assert_eq!(open, [newer.id]);
+    }
+
+    #[test]
+    fn a_capped_intent_never_takes_a_probe_s_place() {
+        let group = GroupId::new();
+        let g = gate(
+            &[(group, 1, Some("share"), false)],
+            &[("share", 1)],
+            &[("share", 1)],
+        );
+        let capped = queued(1, Some(group));
+        let person = queued(2, None);
+        let claude = AgentProgram::ClaudeCode;
+        let all = [capped, person.clone()];
+        let (open, _) =
+            apply_program_holds(&all, claude, &probing(claude), |i| group_ready(i, &g), &g);
+        let open: Vec<IntentId> = open.iter().map(|i| i.id).collect();
+        assert_eq!(open, [person.id]);
+        assert_eq!(start(&all, None, &g), [person.id]);
     }
 }

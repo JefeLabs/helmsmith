@@ -143,6 +143,12 @@ pub enum ServiceError {
     /// ([`ServiceError::logged`]).
     #[error("{0}")]
     Terminal(#[from] TerminalRefusal),
+    /// An intent's References could not be copied into its unit while its
+    /// set was made (HTTP 409): nothing was saved, and what the start made
+    /// was taken back. A fixed sentence, logged by its code and the I/O
+    /// error's kind only.
+    #[error("The references could not be copied into the agent's folder, so the agent was not made. The next start tries again.")]
+    ReferencesNotCopied(std::io::ErrorKind),
     /// A message's mode is not one its agent's program offers (HTTP 400):
     /// nothing is kept. A fixed sentence, logged by its code only
     /// ([`ServiceError::logged`]).
@@ -245,6 +251,9 @@ impl ServiceError {
             Self::Set(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::AgentFiles(r) => Cow::Owned(format!("refused: {}", r.code())),
             Self::Terminal(r) => Cow::Owned(format!("refused: {}", r.status_and_code().1)),
+            Self::ReferencesNotCopied(kind) => {
+                Cow::Owned(format!("refused: references_not_copied ({kind:?})"))
+            }
             Self::ModeUnsupported
             | Self::ModeUnavailable
             | Self::InvalidModel
@@ -312,6 +321,7 @@ impl ServiceError {
                 (status, r.code())
             }
             Self::Terminal(r) => r.status_and_code(),
+            Self::ReferencesNotCopied(_) => (S::CONFLICT, "references_not_copied"),
             Self::Git(GitError::NotInstalled) => (S::BAD_REQUEST, "git_not_installed"),
             Self::Git(GitError::IdentityMissing) => (S::BAD_REQUEST, "git_identity_missing"),
             Self::Git(GitError::FolderNotEmpty(_)) => (S::CONFLICT, "folder_not_empty"),

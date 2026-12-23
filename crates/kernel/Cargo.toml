@@ -35,6 +35,8 @@ rustix = { workspace = true, features = ["process", "fs"] }
 serde.workspace = true
 serde_json.workspace = true
 semver.workspace = true
+sha1.workspace = true
+sha2.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 subtle.workspace = true
 # The machine's CPU use and memory, for the limits. 0.31.4 is the copy GPUI

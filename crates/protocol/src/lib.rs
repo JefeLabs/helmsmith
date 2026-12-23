@@ -127,6 +127,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// codes; an intent's routine origin's model and effort; an operation call's
 /// state waiting; Health's busy; the errors routine_working, routine_cap,
 /// run_not_held and made_by_routine.
+/// 36: an intent's kinds design and plan, and its group_id, role, references and skills;
+/// CreateIntentRequest's and Patch's references; the refusals flow_document_kind,
+/// document_place and references_not_copied; an agent's role; an artifact's made_by.role and
+/// use; GET /v1/queue-groups and the event queue_groups_updated.
 /// 37: routines' list says when it was read and each routine's preset (Routines.read_at, Routine.preset); routines' work: GET /v1/routines/{id}/work (RoutineWork, WorkRun).
 pub const PROTOCOL: u32 = 37;
 
@@ -159,8 +163,11 @@ pub mod parts;
 pub mod plugin;
 pub mod program;
 pub mod prompt_operation;
+pub mod queue;
+pub mod references;
 pub mod routine;
 pub mod sandbox;
+pub mod secret_files;
 pub mod secrets;
 pub mod sign_ins;
 pub mod skill_packs;

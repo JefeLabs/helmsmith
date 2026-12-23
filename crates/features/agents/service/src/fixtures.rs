@@ -365,6 +365,10 @@ pub fn intent_in(repo_id: RepoId, slug: &str, state: IntentState, feedback: bool
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     }
 }
 
@@ -393,6 +397,7 @@ pub fn agent_with_no_set(repo: &Repo, worktree_path: PathBuf) -> Agent {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     }
 }
 

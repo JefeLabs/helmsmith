@@ -24,7 +24,12 @@ use tempfile::TempDir;
 use tokio::sync::watch;
 
 use super::*;
-use crate::{ArtifactsConfig, ArtifactsService, IntentGroup, IntentGroups, Owner, StorageLimits};
+use crate::{
+    ArtifactsConfig, ArtifactsService, IntentGroup, IntentGroups, Owner, ReviewChanges,
+    StorageLimits,
+};
+use helmsmith_agents_service::CopiesChanged;
+use helmsmith_protocol::artifacts::ArtifactUse;
 
 /// How long any wait of these tests lasts at most.
 const WAIT: Duration = Duration::from_secs(10);
@@ -105,12 +110,73 @@ impl IntentGroups for Counting {
     }
 }
 
+/// What a reviewer's copies did, as the fake answers it, and how often it
+/// was asked.
+struct FakeChanges {
+    answer: Mutex<CopiesChanged>,
+    asked: AtomicUsize,
+    /// How often a skipped check was reported.
+    skipped: AtomicUsize,
+    /// At the `n`th ask, the agent is put back to work in the store first.
+    busy_at: Mutex<Option<(Store, AgentId, usize)>>,
+}
+
+impl FakeChanges {
+    fn new() -> Arc<FakeChanges> {
+        Arc::new(FakeChanges {
+            answer: Mutex::new(CopiesChanged::Unchanged),
+            asked: AtomicUsize::new(0),
+            skipped: AtomicUsize::new(0),
+            busy_at: Mutex::new(None),
+        })
+    }
+
+    fn skipped(&self) -> usize {
+        self.skipped.load(Ordering::SeqCst)
+    }
+
+    /// At its `n`th ask (from 1), `agent` is put back to work in `store` first.
+    fn busy_at(&self, store: &Store, agent: AgentId, n: usize) {
+        *self.busy_at.lock().unwrap() = Some((store.clone(), agent, n));
+    }
+
+    fn answer(&self, answer: CopiesChanged) {
+        *self.answer.lock().unwrap() = answer;
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ReviewChanges for FakeChanges {
+    async fn copies_changed(&self, _agent: AgentId) -> CopiesChanged {
+        let n = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        let busy = self.busy_at.lock().unwrap().clone();
+        if let Some((store, agent, at)) = busy {
+            if at == n {
+                store
+                    .update_agent_state(agent, AgentState::Working)
+                    .await
+                    .unwrap();
+            }
+        }
+        *self.answer.lock().unwrap()
+    }
+
+    async fn check_skipped(&self, _agent: AgentId) {
+        self.skipped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 struct World {
     tmp: TempDir,
     store: Store,
     repo: Repo,
     bus: EventBus,
     groups: Arc<Counting>,
+    changes: Arc<FakeChanges>,
     service: ArtifactsService,
     tasks: TaskScope,
 }
@@ -135,6 +201,7 @@ impl World {
         let (store, repo) = store_with_repo().await;
         let bus = EventBus::new(capacity);
         let groups = Counting::new();
+        let changes = FakeChanges::new();
         let tasks = TaskScope::new();
         let service = ArtifactsService::open(ArtifactsConfig {
             store: store.clone(),
@@ -145,6 +212,7 @@ impl World {
             tasks: tasks.clone(),
             intents: groups.clone(),
             limits,
+            changes: changes.clone(),
         })
         .await
         .unwrap();
@@ -154,9 +222,36 @@ impl World {
             repo,
             bus,
             groups,
+            changes,
             service,
             tasks,
         }
+    }
+
+    /// The service opened again on the same store and folder, as after a
+    /// restart: nothing it remembered of earlier filings is kept.
+    async fn reopened(&self) -> ArtifactsService {
+        ArtifactsService::open(ArtifactsConfig {
+            store: self.store.clone(),
+            paths: Paths {
+                home: self.tmp.path().join("home"),
+            },
+            bus: self.bus.clone(),
+            tasks: self.tasks.clone(),
+            intents: self.groups.clone(),
+            limits: StorageLimits::default(),
+            changes: self.changes.clone(),
+        })
+        .await
+        .unwrap()
+    }
+
+    /// An idle agent of an intent with a set, of `role`, stored.
+    async fn with_role(&self, role: Option<&str>) -> Agent {
+        let mut agent = self.agent(AgentState::Idle);
+        agent.role = role.and_then(helmsmith_protocol::skill_packs::RoleName::new);
+        self.store.insert_agent(&agent).await.unwrap();
+        agent
     }
 
     /// An agent of an intent, with a set, on this computer, in `state`,
@@ -414,6 +509,9 @@ async fn a_copy_named_like_the_artifacts_folder_is_never_read() {
         git_entry: None,
         ord: 0,
         from_sandbox: false,
+        start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     };
     // A copy's row names its intent's row; this feature reads no intent, so
     // the row is the least the table takes.
@@ -744,19 +842,26 @@ async fn a_sweep_skips_an_agent_mid_turn() {
 }
 
 #[tokio::test]
-async fn a_second_agent_on_the_same_intent_does_not_refile_the_first_s_documents() {
+async fn a_second_agent_on_the_same_intent_files_the_same_document_as_its_own() {
     let w = World::new().await;
     let first = w.stored(AgentState::Idle).await;
     write(&folder(&first).join("design.md"), "# Flow\n");
-    assert_eq!(w.service.file_from(&first).await.len(), 1);
+    let firsts = w.service.file_from(&first).await;
+    assert_eq!(firsts.len(), 1);
     let mut second = w.agent(AgentState::Idle);
     second.intent_id = first.intent_id;
     second.worktree_path = first.worktree_path.clone();
     w.store.insert_agent(&second).await.unwrap();
+    // The same document, in the same folder, read for another maker: its own artifact,
+    // which supersedes the first's, while the daemon runs as after a restart.
+    let seconds = w.service.file_from(&second).await;
+    assert_eq!(seconds.len(), 1);
+    assert_eq!(seconds[0].made_by.agent, Some(second.id));
+    assert_eq!(seconds[0].supersedes, Some(firsts[0].id));
+    // Each maker files it once.
     assert!(w.service.file_from(&second).await.is_empty());
-    let filed = w.of(&first).await;
-    assert_eq!(filed.len(), 1);
-    assert_eq!(filed[0].made_by.agent, Some(first.id));
+    assert!(w.service.file_from(&first).await.is_empty());
+    assert_eq!(w.of(&first).await.len(), 2);
 }
 
 #[tokio::test]
@@ -1024,4 +1129,361 @@ async fn a_refused_candidate_is_not_copied_again_next_turn() {
     write(&bad.join("design.md"), "# Design\n");
     manifest(&bad, "design", &["notes.md", "design.md"]);
     assert_eq!(w.service.file_from(&agent).await.len(), 1);
+}
+
+#[tokio::test]
+async fn made_by_names_the_agent_s_role() {
+    let w = World::new().await;
+    let mut agent = w.agent(AgentState::Working);
+    agent.role = helmsmith_protocol::skill_packs::RoleName::new("reviewer");
+    w.store.insert_agent(&agent).await.unwrap();
+    let plain = w.stored(AgentState::Working).await;
+    write(&folder(&agent).join("design.md"), "# Findings\n");
+    write(&folder(&plain).join("design.md"), "# Notes\n");
+    w.service.follow();
+    w.turn_end(&agent).await;
+    w.turn_end(&plain).await;
+    let filed = w.until_filed(&agent, 1).await;
+    assert_eq!(filed[0].made_by.agent, Some(agent.id));
+    assert_eq!(filed[0].made_by.role, agent.role);
+    let other = w.until_filed(&plain, 1).await;
+    assert_eq!(other[0].made_by.role, None);
+}
+
+// ---- a reviewer that changed files ----
+
+#[tokio::test]
+async fn a_reviewer_that_changed_files_is_marked() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Changed);
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed.len(), 1);
+    assert_eq!(filed[0].use_, ArtifactUse::ChangedFiles);
+    // At the turn's end, before the commit, and once the filing's last commit is done.
+    assert_eq!(w.changes.asked(), 3);
+    assert_eq!(
+        ArtifactUse::ChangedFiles.sentence(),
+        Some("This review changed files; its findings were not used.")
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_copy_marks_the_review() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("checker")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unread);
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed[0].use_, ArtifactUse::ChangesUnread);
+    assert_eq!(
+        ArtifactUse::ChangesUnread.sentence(),
+        Some("This review's working copies could not be read; its findings were not used.")
+    );
+    assert_eq!(ArtifactUse::Used.sentence(), None);
+}
+
+#[tokio::test]
+async fn a_builder_is_never_asked() {
+    let w = World::new().await;
+    w.changes.answer(CopiesChanged::Changed);
+    for role in [Some("builder"), None] {
+        let agent = w.with_role(role).await;
+        write(&folder(&agent).join("design.md"), "# Design\n");
+        let filed = w.service.file_from(&agent).await;
+        assert_eq!(filed[0].use_, ArtifactUse::Used, "{role:?}");
+    }
+    assert_eq!(w.changes.asked(), 0);
+}
+
+#[tokio::test]
+async fn a_later_change_raises_the_findings_already_filed() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let first = w.service.file_from(&agent).await;
+    assert_eq!(first[0].use_, ArtifactUse::Used);
+    // A later turn changes files and leaves findings.md as it was: the artifact already
+    // filed is raised, and nothing is filed again.
+    w.changes.answer(CopiesChanged::Changed);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 1, "no new artifact");
+    assert_eq!(stored[0].id, first[0].id);
+    assert_eq!(stored[0].use_, ArtifactUse::ChangedFiles);
+}
+
+#[tokio::test]
+async fn the_mark_survives_a_restart() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let first = w.service.file_from(&agent).await;
+    assert_eq!(first.len(), 1);
+    // After a restart nothing is remembered: the same bytes are staged, found unchanged,
+    // and the artifact kept is raised.
+    let restarted = w.reopened().await;
+    w.changes.answer(CopiesChanged::Changed);
+    assert!(restarted.file_from(&agent).await.is_empty());
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].use_, ArtifactUse::ChangedFiles);
+}
+
+// ---- a check that is skipped, and one made again before the commit ----
+
+#[tokio::test]
+async fn a_reviewer_back_at_work_before_its_check_keeps_unread() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    // Its next turn started before the check of the last one's end ran.
+    w.store
+        .update_agent_state(reviewer.id, AgentState::Working)
+        .await
+        .unwrap();
+    assert!(w.service.file_from(&reviewer).await.is_empty());
+    assert_eq!(w.changes.skipped(), 1, "a skipped check is kept as unread");
+    // A builder has no mark to keep.
+    let builder = w.with_role(Some("builder")).await;
+    w.store
+        .update_agent_state(builder.id, AgentState::Working)
+        .await
+        .unwrap();
+    assert!(w.service.file_from(&builder).await.is_empty());
+    assert_eq!(w.changes.skipped(), 1);
+}
+
+#[tokio::test]
+async fn files_changed_between_staging_and_commit_mark_it_changed() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let changes = w.changes.clone();
+    // The copies change once the turn's end was checked, before the commit.
+    w.service
+        .set_after_survey(Box::new(move |_| changes.answer(CopiesChanged::Changed)));
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed.len(), 1);
+    assert_eq!(
+        filed[0].use_,
+        ArtifactUse::ChangedFiles,
+        "the stricter mark"
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_check_before_the_commit_never_lifts_the_first() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unread);
+    let changes = w.changes.clone();
+    w.service
+        .set_after_survey(Box::new(move |_| changes.answer(CopiesChanged::Unchanged)));
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed[0].use_, ArtifactUse::ChangesUnread);
+}
+
+#[tokio::test]
+async fn a_reviewer_at_work_again_before_the_commit_files_nothing() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    // Back at work while the check before the commit runs.
+    w.changes.busy_at(&w.store, agent.id, 2);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    assert!(w.of(&agent).await.is_empty(), "the filing was left");
+    // Its next turn's end files it.
+    w.store
+        .update_agent_state(agent.id, AgentState::Idle)
+        .await
+        .unwrap();
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+}
+
+// ---- the mark covers the whole filing ----
+
+#[tokio::test]
+async fn a_mark_raised_later_in_a_filing_covers_what_it_filed_before() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    write(&folder(&agent).join("design.md"), "# Design\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    // The copies change between the first artifact's commit and the second's.
+    let (changes, surveys) = (w.changes.clone(), Arc::new(AtomicUsize::new(0)));
+    w.service.set_after_survey(Box::new(move |_| {
+        if surveys.fetch_add(1, Ordering::SeqCst) == 1 {
+            changes.answer(CopiesChanged::Changed);
+        }
+    }));
+    let filed = w.service.file_from(&agent).await;
+    assert_eq!(filed.len(), 2);
+    assert!(
+        filed.iter().all(|a| a.use_ == ArtifactUse::ChangedFiles),
+        "{:?}",
+        filed.iter().map(|a| a.use_).collect::<Vec<_>>()
+    );
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().all(|a| a.use_ == ArtifactUse::ChangedFiles));
+    // Metadata only: nothing is filed again, now or after a restart.
+    assert!(w.service.file_from(&agent).await.is_empty());
+    let restarted = w.reopened().await;
+    assert!(restarted.file_from(&agent).await.is_empty());
+    assert_eq!(w.of(&agent).await.len(), 2);
+}
+
+// ---- marks raised by maker ----
+
+#[tokio::test]
+async fn a_marked_reviewer_whose_folder_is_now_empty_still_raises_its_artifacts() {
+    let w = World::new().await;
+    let agent = w.with_role(Some("reviewer")).await;
+    write(&folder(&agent).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    assert_eq!(w.service.file_from(&agent).await.len(), 1);
+    // A later turn changed files and removed its findings: nothing is left to walk.
+    std::fs::remove_file(folder(&agent).join("findings.md")).unwrap();
+    w.changes.answer(CopiesChanged::Changed);
+    assert!(w.service.file_from(&agent).await.is_empty());
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].use_, ArtifactUse::ChangedFiles);
+}
+
+#[tokio::test]
+async fn another_maker_s_identical_artifact_keeps_its_mark_and_a_new_one_is_filed() {
+    let w = World::new().await;
+    let builder = w.with_role(Some("builder")).await;
+    write(&folder(&builder).join("design.md"), "# Design\n");
+    let built = w.service.file_from(&builder).await;
+    assert_eq!(built.len(), 1);
+    // A reviewer of the same intent, which changed files, leaves the same document. Read
+    // by a service that remembers nothing of the builder's filing, the commit decides.
+    let mut reviewer = w.agent(AgentState::Idle);
+    reviewer.intent_id = builder.intent_id;
+    reviewer.role = helmsmith_protocol::skill_packs::RoleName::new("reviewer");
+    w.store.insert_agent(&reviewer).await.unwrap();
+    write(&folder(&reviewer).join("design.md"), "# Design\n");
+    w.changes.answer(CopiesChanged::Changed);
+    let restarted = w.reopened().await;
+    let reviewed = restarted.file_from(&reviewer).await;
+    assert_eq!(
+        reviewed.len(),
+        1,
+        "same content from another maker is filed"
+    );
+    assert_eq!(reviewed[0].made_by.agent, Some(reviewer.id));
+    assert_eq!(reviewed[0].use_, ArtifactUse::ChangedFiles);
+    assert_eq!(reviewed[0].supersedes, Some(built[0].id));
+    // The builder's own artifact keeps its mark.
+    let kept = restarted
+        .get(built[0].id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("the builder's artifact"));
+    assert_eq!(kept.use_, ArtifactUse::Used);
+}
+
+#[tokio::test]
+async fn a_reviewer_back_at_work_before_its_check_has_what_it_filed_marked_unread() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    assert_eq!(
+        w.service.file_from(&reviewer).await[0].use_,
+        ArtifactUse::Used
+    );
+    // Its next turn starts before the end of this one is checked.
+    w.store
+        .update_agent_state(reviewer.id, AgentState::Working)
+        .await
+        .unwrap();
+    assert!(w.service.file_from(&reviewer).await.is_empty());
+    let stored = w.of(&reviewer).await;
+    assert_eq!(stored[0].use_, ArtifactUse::ChangesUnread);
+}
+
+// ---- no laundering of a mark through another agent ----
+
+/// An agent of `of`'s intent with `role`, working in a folder of its own.
+async fn another_of(w: &World, of: &Agent, role: Option<&str>) -> Agent {
+    let mut other = w.agent(AgentState::Idle);
+    other.intent_id = of.intent_id;
+    other.role = role.and_then(helmsmith_protocol::skill_packs::RoleName::new);
+    w.store.insert_agent(&other).await.unwrap();
+    other
+}
+
+#[tokio::test]
+async fn another_agent_s_identical_file_takes_the_marked_one_s_mark() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Changed);
+    let marked = w.service.file_from(&reviewer).await;
+    assert_eq!(marked[0].use_, ArtifactUse::ChangedFiles);
+    // Another agent files the identical file: the mark is not washed off.
+    let builder = another_of(&w, &reviewer, None).await;
+    write(&folder(&builder).join("findings.md"), "# Findings\n");
+    let theirs = w.service.file_from(&builder).await;
+    assert_eq!(theirs.len(), 1);
+    assert_eq!(theirs[0].supersedes, Some(marked[0].id));
+    assert_eq!(theirs[0].use_, ArtifactUse::ChangedFiles);
+}
+
+#[tokio::test]
+async fn a_later_raise_reaches_the_same_content_filed_after_it() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Unchanged);
+    let first = w.service.file_from(&reviewer).await;
+    assert_eq!(first[0].use_, ArtifactUse::Used);
+    let builder = another_of(&w, &reviewer, None).await;
+    write(&folder(&builder).join("findings.md"), "# Findings\n");
+    let second = w.service.file_from(&builder).await;
+    assert_eq!(second[0].use_, ArtifactUse::Used);
+    // The reviewer is marked later: its artifact and the same content after it are raised.
+    w.changes.answer(CopiesChanged::Changed);
+    assert!(w.service.file_from(&reviewer).await.is_empty());
+    let stored = w.of(&reviewer).await;
+    assert_eq!(stored.len(), 2);
+    assert!(
+        stored.iter().all(|a| a.use_ == ArtifactUse::ChangedFiles),
+        "{:?}",
+        stored.iter().map(|a| a.use_).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn the_same_content_after_another_takes_every_earlier_copy_s_mark() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    w.changes.answer(CopiesChanged::Changed);
+    assert_eq!(
+        w.service.file_from(&reviewer).await[0].use_,
+        ArtifactUse::ChangedFiles
+    );
+    // Another agent files other content over it, clean.
+    let builder = another_of(&w, &reviewer, None).await;
+    write(&folder(&builder).join("findings.md"), "# Other findings\n");
+    assert_eq!(
+        w.service.file_from(&builder).await[0].use_,
+        ArtifactUse::Used
+    );
+    // A third files the first content again: the newest is clean, an earlier copy is not.
+    let third = another_of(&w, &reviewer, None).await;
+    write(&folder(&third).join("findings.md"), "# Findings\n");
+    let again = w.service.file_from(&third).await;
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].use_, ArtifactUse::ChangedFiles);
 }

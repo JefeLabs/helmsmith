@@ -45,7 +45,7 @@ use super::repos::DETAIL_REPO_ID;
 use super::{Busy, IntentsPane, Paint, Screen, TITLE};
 use crate::intent_vm::{
     body_text, header_editable, intent_state_label, kind_label, polish_failed_text, polishing_text,
-    KIND_CHOICES,
+    reference_line, KIND_CHOICES,
 };
 use crate::secrets_vm::sends_to_secrets;
 use crate::shell_state::agents::AgentsOf;
@@ -618,6 +618,119 @@ impl IntentsPane {
         self.command(
             Busy::Retry,
             move |commands| commands.retry_polish(id),
+            |_, _, _, _| {},
+            window,
+            cx,
+        );
+    }
+}
+
+/// Element id of the detail's References block.
+pub const DETAIL_REFERENCES_ID: &str = "intent-references";
+const DETAIL_REFERENCES_LABEL: &str = "References";
+const DETAIL_REMOVE_REFERENCE_LABEL: &str = "Remove reference";
+
+/// Element id of the detail's `n`th Reference (from 0).
+pub fn detail_reference_line_id(n: usize) -> ElementId {
+    ElementId::Name(format!("intent-reference-{n}").into())
+}
+
+/// Element id of the remove button of the detail's `n`th Reference.
+pub fn detail_reference_remove_id(n: usize) -> ElementId {
+    ElementId::Name(format!("intent-reference-remove-{n}").into())
+}
+
+impl IntentsPane {
+    /// The intent's References, right after its acceptance criteria: one line each, with a
+    /// remove button while it can be edited (Draft, not polishing, or Complete). None
+    /// without References.
+    pub(super) fn detail_references(
+        &self,
+        intent: &Intent,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if intent.references.is_empty() {
+            return None;
+        }
+        let muted = paint.muted_foreground;
+        let repos = self.services.agents().read(cx).repos().to_vec();
+        let editable = match intent.state {
+            IntentState::Draft => !polishing(intent),
+            IntentState::Complete => true,
+            IntentState::Queued | IntentState::Sent | IntentState::Resolved => false,
+        };
+        let idle = self.busy().is_none();
+        let lines = intent.references.iter().enumerate().map(|(n, reference)| {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .child(
+                    Label::new(reference_line(reference, &repos))
+                        .id(detail_reference_line_id(n))
+                        .min_w_0()
+                        .text_xs()
+                        .truncate(),
+                )
+                .children(editable.then(|| {
+                    Button::new(detail_reference_remove_id(n))
+                        .icon(Icon::new(IconName::X).text_color(muted))
+                        .ghost()
+                        .xsmall()
+                        .disabled(!idle)
+                        .tooltip(DETAIL_REMOVE_REFERENCE_LABEL)
+                        .accessibility_label(DETAIL_REMOVE_REFERENCE_LABEL)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.remove_reference(n, window, cx)
+                        }))
+                }))
+        });
+        Some(
+            v_flex()
+                .id(DETAIL_REFERENCES_ID)
+                .test_support()
+                .w_full()
+                .gap_1()
+                .py_2()
+                .child(
+                    Label::new(DETAIL_REFERENCES_LABEL)
+                        .text_xs()
+                        .text_color(muted),
+                )
+                .children(lines)
+                .into_any_element(),
+        )
+    }
+
+    /// Sends the open intent's References less the `n`th, replaced whole.
+    fn remove_reference(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Detail(id) = self.screen else {
+            return;
+        };
+        let Some(mut rest) = self
+            .services
+            .intents()
+            .read(cx)
+            .intent(id)
+            .map(|intent| intent.references.clone())
+        else {
+            return;
+        };
+        if n >= rest.len() {
+            return;
+        }
+        rest.remove(n);
+        tracing::debug!(count = rest.len(), "an intent's references sent");
+        let patch = Patch {
+            references: Some(rest),
+            ..Default::default()
+        };
+        self.command(
+            Busy::Repos,
+            move |commands| commands.update_intent(id, patch),
             |_, _, _, _| {},
             window,
             cx,

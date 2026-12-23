@@ -22,14 +22,21 @@ use helmsmith_protocol::agent_files::{
     EntryKind, FileDiff, FileText, FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FILE_TEXT,
     MAX_FOLDER_ENTRIES,
 };
+use std::collections::HashMap;
+
 use helmsmith_protocol::ids::{AgentId, RepoId};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use tokio::io::AsyncReadExt;
 
-use crate::ServiceError;
-use helmsmith_kernel::git::{self, ContentGit, GitError};
+use crate::rows::agents::AgentRows;
+use crate::rows::working_copies::{unit_of, CopyRow, WorkingCopyRows};
+use crate::{AgentService, ServiceError};
+use helmsmith_kernel::git::{self, ContentGit, CopyRecord, GitError};
 use helmsmith_kernel::mask::Masker;
+use helmsmith_kernel::paths::UnitKey;
+use helmsmith_kernel::store::Store;
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// Why the agent's folder is not read: answered with its code, and logged by it alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +173,16 @@ pub(crate) struct CopyToRead {
     /// opened where it is found (a repository registered through a link included).
     pub within: Option<PathBuf>,
     pub base: Option<String>,
+    /// The commit the copy's branch was cut from, as the daemon recorded it when it made the
+    /// copy; `None` when it did not cut it.
+    pub start_commit: Option<String>,
+    /// The daemon's record of the copy (its repository's registered folder, its entry and its
+    /// folder), from which a reviewer's check finds its git folders in either mode; `None`
+    /// for a copy no row describes.
+    pub record: Option<CopyRecord>,
+    /// The copy as recorded right after its checkout, for a reviewer's or checker's agent
+    /// ([`git::record_baseline`]); `None` when none was recorded.
+    pub baseline: Option<Vec<u8>>,
     pub git: bool,
     /// How the daemon's git treats the copy ([`ContentGit`]).
     pub content: ContentGit,
@@ -179,6 +196,109 @@ impl CopyToRead {
             None => (&self.folder, Vec::new()),
         }
     }
+}
+
+/// The unit of `agent`, which has working copies, when its copies must be read `Guarded`: an
+/// agent of the unit ran in a sandbox or a container, open or closed, or any of its copy
+/// rows is marked as cut from, or checked out on, a branch such an agent may have written
+/// (either may have planted what git would run). `None` for any other, whose copies are
+/// `Trusted`. The one place this is decided, for every reader of a unit's copies.
+///
+/// A sandboxed agent is never read `Trusted`: one with a set whose row names no unit (no
+/// record could guard its copies) is refused, and no git runs.
+///
+/// # Errors
+///
+/// `AgentFiles(Unavailable)` for that agent; the store's.
+pub(crate) async fn guarded_unit(
+    store: &Store,
+    agent: &Agent,
+) -> Result<Option<UnitKey>, ServiceError> {
+    let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
+        if agent.sandbox.is_some() {
+            return Err(ServiceError::AgentFiles(FilesRefusal::Unavailable));
+        }
+        return Ok(None);
+    };
+    Ok(store
+        .unit_worked_in_sandbox_or_container(unit)
+        .await?
+        .then_some(unit))
+}
+
+/// The live copies of the unit of `agent`, which has working copies, to read: in the set's
+/// order, each against its own base, `Guarded` with the registered repositories' folders when
+/// [`guarded_unit`] says so, else `Trusted`. A copy with no folder of its own here (inside a
+/// sandbox) is left out, and an agent with no unit has none. No caller chooses how they are
+/// read.
+///
+/// # Errors
+///
+/// As [`guarded_unit`]; the store's.
+pub(crate) async fn unit_copies_to_read(
+    store: &Store,
+    agent: &Agent,
+) -> Result<Vec<CopyToRead>, ServiceError> {
+    let guarded = guarded_unit(store, agent).await?.is_some();
+    let Some(unit) = unit_of(agent) else {
+        return Ok(Vec::new());
+    };
+    let rows = store.live_copies(unit).await?;
+    let mut repositories = HashMap::new();
+    for row in &rows {
+        if repositories.contains_key(&row.repo_id) {
+            continue;
+        }
+        if let Some(repo) = store.get_repo(row.repo_id).await? {
+            repositories.insert(row.repo_id, repo.path);
+        }
+    }
+    Ok(copies_to_read(
+        &agent.worktree_path,
+        rows,
+        &repositories,
+        guarded,
+    ))
+}
+
+/// The copies of `rows`, the live copies of a unit whose agent's folder is `agent_folder`, to
+/// read: in their order, each opened from that folder by its name, against its own base, and
+/// with no row that has no folder of its own here. Each carries its row's record, with the
+/// folder its repository is registered at (`repositories`); when `guarded`, each is
+/// `Guarded` with that record, else `Trusted`. Only [`unit_copies_to_read`] decides which.
+fn copies_to_read(
+    agent_folder: &Path,
+    rows: Vec<CopyRow>,
+    repositories: &HashMap<RepoId, PathBuf>,
+    guarded: bool,
+) -> Vec<CopyToRead> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let folder = row.path?;
+            let record = CopyRecord {
+                repository: repositories.get(&row.repo_id).cloned(),
+                entry: row.git_entry,
+                work_tree: folder.clone(),
+            };
+            let content = if guarded {
+                ContentGit::Guarded(record.clone())
+            } else {
+                ContentGit::Trusted
+            };
+            Some(CopyToRead {
+                folder,
+                within: Some(agent_folder.to_path_buf()),
+                name: row.name,
+                repo_id: row.repo_id,
+                base: Some(row.base),
+                start_commit: row.start_commit,
+                record: Some(record),
+                baseline: row.review_baseline,
+                git: true,
+                content,
+            })
+        })
+        .collect()
 }
 
 /// Each copy's changes of `agent`, all read at once in this task, each within
@@ -225,7 +345,12 @@ async fn copy_changes(
         let (from, segments) = copy.opened_as();
         let read = list_changes_in(from, &segments, base, read_max, &copy.content);
         match tokio::time::timeout(time, read).await {
-            Ok(Ok(listing)) => (listing, CopyState::Read),
+            Ok(Ok((listing, from_head))) => {
+                if from_head {
+                    note = Some(FROM_HEAD_SENTENCE.to_owned());
+                }
+                (listing, CopyState::Read)
+            }
             Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
                 (unread(&copy), CopyState::TimedOut)
             }
@@ -387,11 +512,14 @@ pub(crate) async fn list_changes_in(
     base: &str,
     read_max: u64,
     content: &ContentGit,
-) -> Result<ChangesListing, ServiceError> {
+) -> Result<(ChangesListing, bool), ServiceError> {
     // The folder is opened before git runs there: one that is gone, a file in its place, or
     // a link where a segment names it, is refused first.
     let folder = open_folder(root, segments).await?;
-    let start = git::start_of(&folder.path, base, content)
+    let git::Start {
+        commit: start,
+        from_head,
+    } = git::start_from(&folder.path, base, content)
         .await
         .map_err(git_refused)?;
     let mut changes: Vec<Change> = git::tracked_changes(&folder.path, &start, content)
@@ -423,13 +551,21 @@ pub(crate) async fn list_changes_in(
             Change::Repository(path) => added(path, None),
         });
     }
-    Ok(ChangesListing {
-        git: true,
-        base: Some(base.to_owned()),
-        files,
-        truncated,
-    })
+    Ok((
+        ChangesListing {
+            git: true,
+            base: Some(base.to_owned()),
+            files,
+            truncated,
+        },
+        from_head,
+    ))
 }
+
+/// Said of a copy whose changes are counted from its `HEAD`, since its base was not found in
+/// it or shares no commit with it.
+pub(crate) const FROM_HEAD_SENTENCE: &str =
+    "Counted from its last commit: its base was not found in it.";
 
 /// A change before the untracked files are read.
 enum Change {
@@ -1109,6 +1245,88 @@ fn sorted_and_cut(mut entries: Vec<FolderEntry>) -> FolderListing {
 mod tests {
     use super::*;
 
+    /// A live copy of a session named `name`, at `path`.
+    fn row(name: &str, path: Option<PathBuf>, ord: i64) -> CopyRow {
+        use helmsmith_protocol::ids::{WorkSessionId, WorkingCopyId};
+        CopyRow {
+            id: WorkingCopyId::new(),
+            unit: helmsmith_kernel::paths::UnitKey::Session(WorkSessionId::new()),
+            repo_id: RepoId::new(),
+            name: name.into(),
+            path,
+            branch: "agent/mercury-1a2b3c4d".into(),
+            base: "main".into(),
+            created_at: chrono::Utc::now(),
+            last_used_at: chrono::Utc::now(),
+            git_entry: None,
+            ord,
+            removed_at: None,
+            kept: None,
+            start_commit: None,
+            review_baseline: None,
+            settings_hash: None,
+        }
+    }
+
+    #[test]
+    fn a_copy_with_no_folder_here_is_left_out_and_the_others_are_read_from_the_agent_s_folder() {
+        let folder = Path::new("/path/to/worktree");
+        let rows = vec![
+            row("shop-web", Some(folder.join("shop-web")), 0),
+            row("shop-api", None, 1),
+            row("shop-meta", Some(folder.join("shop-meta")), 2),
+        ];
+
+        let copies = copies_to_read(folder, rows, &HashMap::new(), false);
+
+        let names: Vec<&str> = copies.iter().map(|copy| copy.name.as_str()).collect();
+        assert_eq!(names, ["shop-web", "shop-meta"]);
+        assert!(copies
+            .iter()
+            .all(|copy| copy.git && copy.base.as_deref() == Some("main")));
+        assert!(
+            copies
+                .iter()
+                .all(|copy| copy.within.as_deref() == Some(folder)),
+            "a copy of a set is opened from the agent's folder"
+        );
+        assert!(copies
+            .iter()
+            .all(|copy| copy.content == ContentGit::Trusted));
+    }
+
+    #[test]
+    fn a_guarded_copy_is_read_with_its_own_row_s_record() {
+        let folder = Path::new("/path/to/worktree");
+        let web = CopyRow {
+            git_entry: Some("shop-web1".into()),
+            ..row("shop-web", Some(folder.join("shop-web")), 0)
+        };
+        let api = row("shop-api", Some(folder.join("shop-api")), 1);
+        let registered = PathBuf::from("/path/to/shop-web");
+        let repositories = HashMap::from([(web.repo_id, registered.clone())]);
+
+        let copies = copies_to_read(folder, vec![web, api], &repositories, true);
+
+        let records: Vec<&ContentGit> = copies.iter().map(|copy| &copy.content).collect();
+        assert_eq!(
+            records,
+            [
+                &ContentGit::Guarded(CopyRecord {
+                    repository: Some(registered),
+                    entry: Some("shop-web1".into()),
+                    work_tree: folder.join("shop-web"),
+                }),
+                // A repository the store no longer has, and no entry: never read.
+                &ContentGit::Guarded(CopyRecord {
+                    repository: None,
+                    entry: None,
+                    work_tree: folder.join("shop-api"),
+                }),
+            ]
+        );
+    }
+
     fn entry(name: &str, kind: EntryKind) -> FolderEntry {
         FolderEntry {
             name: name.into(),
@@ -1280,6 +1498,9 @@ mod tests {
             base: Some("main".into()),
             git: true,
             content: ContentGit::Trusted,
+            start_commit: None,
+            record: None,
+            baseline: None,
         };
 
         let read = git::with_git_program(
@@ -1296,3 +1517,154 @@ mod tests {
         assert!(read.files.is_empty());
     }
 }
+
+/// What `copy` did since the daemon recorded it right after its checkout
+/// ([`git::review_changes`]: no git looks at its work tree), within `time`, its folder opened
+/// from the agent's by name and never through a link, its git folders found from the daemon's
+/// record of it. The daemon's own settings copy was in the copy when it was recorded, so a
+/// settings file changed, linked or added since is a change like any other. `None` when it
+/// cannot be checked: no commit, record or baseline kept, no source control, a folder not
+/// there, git failing or past its time (logged by class).
+async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewChange> {
+    let start = copy.start_commit.as_deref()?;
+    let record = copy.record.as_ref()?;
+    let baseline = copy.baseline.as_deref()?;
+    if !copy.git {
+        return None;
+    }
+    let (from, segments) = copy.opened_as();
+    let folder = open_folder(from, &segments).await.ok()?;
+    let checked = git::review_changes(
+        &copy.content,
+        record,
+        start,
+        (Arc::clone(&folder.handle), time),
+        baseline,
+    );
+    match tokio::time::timeout(time, checked).await {
+        Ok(Ok(change)) => Some(change),
+        Ok(Err(e)) => {
+            tracing::warn!(
+                "a reviewer's copy could not be checked: {}",
+                ServiceError::Git(e).logged()
+            );
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// The copy `name` in the unit's `worktree` folder, opened from it by name and never through
+/// a link; `None` when it cannot be.
+pub(crate) async fn open_copy_folder(worktree: &Path, name: &str) -> Option<Arc<OwnedFd>> {
+    open_folder(worktree, &[name])
+        .await
+        .ok()
+        .map(|folder| folder.handle)
+}
+
+/// What a reviewer's working copies did, read for what it files
+/// ([`AgentService::copies_changed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiesChanged {
+    /// No copy changes anything since it left its base.
+    Unchanged,
+    /// A copy changes a file: committed, edited or added.
+    Changed,
+    /// A copy could not be read, so nothing is known: taken as changed.
+    Unread,
+}
+
+impl AgentService {
+    /// Whether reviewer `id`'s working copies changed anything since each was cut: `Changed`
+    /// when any copy did ([`git::review_changes`]); `Unread` when any copy cannot be checked
+    /// or the agent has no working copies to check; else `Unchanged`. Read as the changes
+    /// route reads them (guarded where it guards). What was seen once is kept on the agent
+    /// and answered from then on: a mark is never lifted, and `Changed` never turns back
+    /// into `Unread`.
+    ///
+    /// # Errors
+    ///
+    /// `AgentNotFound`; the store's.
+    pub async fn copies_changed(&self, id: AgentId) -> Result<CopiesChanged, ServiceError> {
+        let agent = self
+            .inner
+            .store
+            .get_agent(id)
+            .await?
+            .ok_or(ServiceError::AgentNotFound)?;
+        let now = self.changes_now(&agent).await?;
+        let kept = self.inner.store.review_mark(id).await?;
+        let seen = if now == CopiesChanged::Changed || kept.as_deref() == Some(CHANGED_MARK) {
+            CopiesChanged::Changed
+        } else if now == CopiesChanged::Unread || kept.as_deref() == Some(UNREAD_MARK) {
+            CopiesChanged::Unread
+        } else {
+            CopiesChanged::Unchanged
+        };
+        let mark = match seen {
+            CopiesChanged::Unchanged => None,
+            CopiesChanged::Changed => Some(CHANGED_MARK),
+            CopiesChanged::Unread => Some(UNREAD_MARK),
+        };
+        if let Some(mark) = mark {
+            self.inner.store.keep_review_mark(id, mark).await?;
+        }
+        Ok(seen)
+    }
+
+    /// Keeps reviewer `id`'s mark at least unread: the check of its turn's end did not run,
+    /// so what that turn did is not known. A kept `changed` stays.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure.
+    pub async fn review_check_skipped(&self, id: AgentId) -> Result<(), ServiceError> {
+        self.inner.store.keep_review_mark(id, UNREAD_MARK).await?;
+        Ok(())
+    }
+
+    /// What `agent`'s copies show now, as [`Self::copies_changed`] checks them, before what
+    /// was kept is added.
+    async fn changes_now(&self, agent: &Agent) -> Result<CopiesChanged, ServiceError> {
+        if !agent.has_set || unit_of(agent).is_none() {
+            return Ok(CopiesChanged::Unread);
+        }
+        // Read as the changes route reads them: guarded when the unit was worked in a
+        // sandbox or a container.
+        let copies = match unit_copies_to_read(&self.inner.store, agent).await {
+            Ok(copies) => copies,
+            Err(ServiceError::AgentFiles(_)) => return Ok(CopiesChanged::Unread),
+            Err(e) => return Err(e),
+        };
+        if copies.is_empty() {
+            return Ok(CopiesChanged::Unread);
+        }
+        // A check of its own, not the panels' listing: each copy compared with the commit
+        // the daemon recorded when it cut it, never with a branch the agent can move; a copy
+        // with none recorded, or one that cannot be checked, is not known.
+        let time = git::local_timeout().min(COPY_READ_TIME);
+        let mut changed = false;
+        let mut unread = false;
+        for copy in copies {
+            match review_copy(&copy, time).await {
+                Some(git::ReviewChange::Unchanged) => {}
+                Some(git::ReviewChange::Changed) => changed = true,
+                Some(git::ReviewChange::BaseUnknown | git::ReviewChange::NotChecked) | None => {
+                    unread = true;
+                }
+            }
+        }
+        Ok(if changed {
+            CopiesChanged::Changed
+        } else if unread {
+            CopiesChanged::Unread
+        } else {
+            CopiesChanged::Unchanged
+        })
+    }
+}
+
+/// The marks [`AgentService::copies_changed`] keeps on a reviewer's agent.
+const CHANGED_MARK: &str = "changed";
+const UNREAD_MARK: &str = "unread";

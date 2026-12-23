@@ -103,6 +103,10 @@ impl IntentService {
                 program: new.program,
                 flow_run_id: None,
                 parent_intent_id: None,
+                group_id: None,
+                role: None,
+                references: vec![],
+                skills: vec![],
             };
             let first = IntentVersion {
                 intent_id: id,

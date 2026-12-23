@@ -8,8 +8,8 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use helmsmith_kernel::store::{corrupt, ts, Store, StoreError};
-use helmsmith_protocol::artifacts::{Artifact, ArtifactKind, ArtifactsQuery};
-use helmsmith_protocol::ids::ArtifactId;
+use helmsmith_protocol::artifacts::{Artifact, ArtifactKind, ArtifactUse, ArtifactsQuery};
+use helmsmith_protocol::ids::{AgentId, ArtifactId};
 use sqlx::{Row, SqliteConnection};
 
 use crate::{Owner, SourceKey};
@@ -118,16 +118,16 @@ impl ArtifactRows for Store {
     }
 }
 
-/// The newest artifact of `owner` from `key`, and its content's hash. Both
-/// owner columns match exactly, so two intents of one group never share a
-/// source.
+/// The newest artifact of `owner` from `key`: its id, its content's hash, the agent that made
+/// it (none for one no agent made) and its mark. Both owner columns match exactly, so two
+/// intents of one group never share a source.
 pub(crate) async fn newest_from_in(
     tx: &mut SqliteConnection,
     owner: &Owner,
     key: &SourceKey,
-) -> Result<Option<(ArtifactId, String)>, StoreError> {
+) -> Result<Option<Newest>, StoreError> {
     let row = sqlx::query(
-        "SELECT id, content_hash FROM artifacts \
+        "SELECT id, content_hash, agent_id, artifact_json FROM artifacts \
          WHERE intent_id IS ? AND group_id IS ? AND source = ? \
          ORDER BY made_at DESC, rowid DESC LIMIT 1",
     )
@@ -141,7 +141,17 @@ pub(crate) async fn newest_from_in(
             .try_get::<String, _>("id")?
             .parse()
             .map_err(|_| corrupt("an artifact's id"))?;
-        Ok((id, r.try_get::<String, _>("content_hash")?))
+        let maker = r
+            .try_get::<Option<String>, _>("agent_id")?
+            .map(|text| text.parse().map_err(|_| corrupt("an artifact's agent")))
+            .transpose()?;
+        let use_ = artifact_of(&r.try_get::<String, _>("artifact_json")?)?.use_;
+        Ok(Newest {
+            id,
+            hash: r.try_get::<String, _>("content_hash")?,
+            maker,
+            use_,
+        })
     })
     .transpose()
 }
@@ -211,6 +221,107 @@ pub(crate) async fn replace_artifact_in(
     Ok(())
 }
 
+/// A key's newest artifact, as [`newest_from_in`] reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Newest {
+    pub id: ArtifactId,
+    pub hash: String,
+    pub maker: Option<AgentId>,
+    pub use_: ArtifactUse,
+}
+
+/// The artifacts of `owner` from `key` with the content hash `hash` kept after `after`
+/// (its id), oldest first: the same content filed again since.
+pub(crate) async fn same_content_after_in(
+    tx: &mut SqliteConnection,
+    after: ArtifactId,
+) -> Result<Vec<ArtifactId>, StoreError> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT later.id FROM artifacts AS named \
+         JOIN artifacts AS later \
+           ON later.intent_id IS named.intent_id AND later.group_id IS named.group_id \
+          AND later.source = named.source AND later.content_hash = named.content_hash \
+          AND (later.made_at > named.made_at \
+               OR (later.made_at = named.made_at AND later.rowid > named.rowid)) \
+         WHERE named.id = ? AND named.source IS NOT NULL \
+         ORDER BY later.made_at, later.rowid",
+    )
+    .bind(after.to_string())
+    .fetch_all(&mut *tx)
+    .await?;
+    rows.iter()
+        .map(|id| id.parse().map_err(|_| corrupt("an artifact's id")))
+        .collect()
+}
+
+/// The strictest mark of every artifact of `owner` from `key` with the content hash `hash`;
+/// none when there is none.
+pub(crate) async fn strictest_mark_in(
+    tx: &mut SqliteConnection,
+    owner: &Owner,
+    key: &SourceKey,
+    hash: &str,
+) -> Result<Option<ArtifactUse>, StoreError> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT artifact_json FROM artifacts \
+         WHERE intent_id IS ? AND group_id IS ? AND source = ? AND content_hash = ?",
+    )
+    .bind(owner.intent().map(|i| i.to_string()))
+    .bind(owner.group().map(|g| g.to_string()))
+    .bind(key.stored())
+    .bind(hash)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut strictest = None;
+    for json in &rows {
+        let use_ = artifact_of(json)?.use_;
+        if strictest.is_none_or(|kept| crate::mark_rank(use_) > crate::mark_rank(kept)) {
+            strictest = Some(use_);
+        }
+    }
+    Ok(strictest)
+}
+
+/// Writes `artifact`'s record over its row, its bytes and hash as they are.
+pub(crate) async fn rewrite_artifact_in(
+    tx: &mut SqliteConnection,
+    artifact: &Artifact,
+) -> Result<(), StoreError> {
+    sqlx::query("UPDATE artifacts SET artifact_json = ? WHERE id = ?")
+        .bind(json_of(artifact)?)
+        .bind(artifact.id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+/// The ids of every artifact agent `agent` made.
+pub(crate) async fn ids_made_by_in(
+    tx: &mut SqliteConnection,
+    agent: AgentId,
+) -> Result<Vec<ArtifactId>, StoreError> {
+    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM artifacts WHERE agent_id = ?")
+        .bind(agent.to_string())
+        .fetch_all(&mut *tx)
+        .await?;
+    rows.iter()
+        .map(|id| id.parse().map_err(|_| corrupt("an artifact's id")))
+        .collect()
+}
+
+/// The record of artifact `id`, when there is one.
+pub(crate) async fn artifact_in(
+    tx: &mut SqliteConnection,
+    id: ArtifactId,
+) -> Result<Option<Artifact>, StoreError> {
+    let row = sqlx::query("SELECT artifact_json FROM artifacts WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+    row.map(|r| artifact_of(&r.try_get::<String, _>("artifact_json")?))
+        .transpose()
+}
+
 /// Inserts `artifact`'s row.
 pub(crate) async fn insert_artifact_in(
     tx: &mut SqliteConnection,
@@ -262,6 +373,7 @@ mod tests {
             criterion: None,
             made_by: MadeBy {
                 agent: Some(AgentId::new()),
+                role: None,
             },
             made_at: Utc::now(),
             title: "Flow list".into(),
@@ -275,6 +387,7 @@ mod tests {
             supersedes: None,
             body: None,
             made_from: ArtifactSource::Folder,
+            use_: Default::default(),
         }
     }
 
@@ -356,7 +469,12 @@ mod tests {
         let mine = Owner::of(Some(first), Some(group)).unwrap();
         assert_eq!(
             newest_from_in(&mut tx, &mine, &doc).await.unwrap(),
-            Some((a.id, "h".to_owned()))
+            Some(Newest {
+                id: a.id,
+                hash: "h".to_owned(),
+                maker: a.made_by.agent,
+                use_: ArtifactUse::Used,
+            })
         );
         let theirs = Owner::of(Some(second), Some(group)).unwrap();
         assert_eq!(newest_from_in(&mut tx, &theirs, &doc).await.unwrap(), None);

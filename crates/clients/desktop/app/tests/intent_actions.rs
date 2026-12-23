@@ -1217,3 +1217,35 @@ fn a_refused_program_choice_is_explained(cx: &mut TestAppContext) {
     );
     assert!(enabled_button(cx, window, INTENT_PROGRAM_ID));
 }
+
+#[gpui_kit::test]
+fn a_held_group_s_queued_intent_says_the_hold_once_the_groups_are_read(cx: &mut TestAppContext) {
+    use helmsmith_protocol::queue::{QueueGroup, QueueGroups};
+    let group = helmsmith_protocol::ids::GroupId::new();
+    let mut queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    queued.group_id = Some(group);
+    let opened = open_detail(cx, vec![queued.clone()], vec![]);
+    let window = opened.window;
+    // No groups read yet: the free slot.
+    assert_eq!(
+        label_of(cx, window, QUEUED_REASON_ID).as_deref(),
+        Some("Waiting for a free agent slot.")
+    );
+    let groups = QueueGroups {
+        groups: vec![QueueGroup {
+            id: group,
+            rank: 0,
+            cap: None,
+            hold: Some("Waiting for the design to be accepted.".into()),
+        }],
+        caps: Vec::new(),
+    };
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::QueueGroupsLoaded(groups), cx);
+    });
+    frame(cx, window);
+    assert_eq!(
+        label_of(cx, window, QUEUED_REASON_ID).as_deref(),
+        Some("Waiting for the design to be accepted.")
+    );
+}

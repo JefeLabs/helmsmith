@@ -7,11 +7,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::agent::{AgentProgram, Effort, Isolation};
 use crate::feedback::FeedbackOrigin;
 use crate::ids::{
-    AgentId, FlowRunId, IntentId, ItemId, OperationCallId, QuestionId, RepoId, RoutineId,
+    AgentId, FlowRunId, GroupId, IntentId, ItemId, OperationCallId, QuestionId, RepoId, RoutineId,
     RoutineRunId,
 };
 use crate::limits::Limits;
 use crate::plugin::RecordRef;
+use crate::references::Reference;
+use crate::skill_packs::RoleName;
 use crate::text::line;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,10 +26,28 @@ pub enum IntentKind {
     Refactor,
     Maintenance,
     Task,
+    /// A design document, filed from the agent's `.artifacts/design.md`.
+    Design,
+    /// A plan, filed from the agent's `.artifacts/plan.md`.
+    Plan,
 }
 
 impl IntentKind {
-    pub const ALL: [IntentKind; 6] = [
+    /// Every kind: the six work kinds, then the two whose result is a document.
+    pub const ALL: [IntentKind; 8] = [
+        IntentKind::NewFeature,
+        IntentKind::Enhancement,
+        IntentKind::Bug,
+        IntentKind::Refactor,
+        IntentKind::Maintenance,
+        IntentKind::Task,
+        IntentKind::Design,
+        IntentKind::Plan,
+    ];
+
+    /// The kinds whose result is work in the repositories, not a document: the
+    /// ones polish may choose.
+    pub const WORK_KINDS: [IntentKind; 6] = [
         IntentKind::NewFeature,
         IntentKind::Enhancement,
         IntentKind::Bug,
@@ -45,11 +65,28 @@ impl IntentKind {
             IntentKind::Refactor => "refactor",
             IntentKind::Maintenance => "maintenance",
             IntentKind::Task => "task",
+            IntentKind::Design => "design",
+            IntentKind::Plan => "plan",
         }
     }
 
     pub fn from_wire(name: &str) -> Option<IntentKind> {
         IntentKind::ALL.into_iter().find(|k| k.wire_name() == name)
+    }
+
+    /// Whether this kind's result is one document (a design or a plan).
+    pub fn is_document(self) -> bool {
+        matches!(self, IntentKind::Design | IntentKind::Plan)
+    }
+
+    /// The file a document kind's agent writes its document to, in its
+    /// `.artifacts/` folder; none for a work kind.
+    pub fn document_file(self) -> Option<&'static str> {
+        match self {
+            IntentKind::Design => Some("design.md"),
+            IntentKind::Plan => Some("plan.md"),
+            _ => None,
+        }
     }
 }
 
@@ -278,6 +315,19 @@ pub struct Intent {
     /// The intent whose run made this one (a step intent's); none for any other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_intent_id: Option<IntentId>,
+    /// The group whose queue rules hold it; none for the person's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<GroupId>,
+    /// The role its agent plays; none for the person's own. A flow step's
+    /// own label (its step's role) is not this, and picks nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleName>,
+    /// The documents its agent is pointed at, in order; absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<Reference>,
+    /// The skills its brief names (`<pack>:<skill>`); absent: its role's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
 }
 
 /// What an intent was made from. Wire: `{"feedback": {…}}`,
@@ -645,6 +695,9 @@ pub struct CreateIntentRequest {
     /// The repositories the intent works in beside its own; absent: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_repo_ids: Vec<RepoId>,
+    /// The documents its agent is pointed at; absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<Reference>,
 }
 
 /// The body of `POST /v1/intents/from-record`: an intent made from a
@@ -674,6 +727,9 @@ pub struct Patch {
     /// The repositories the intent works in beside its own, replaced whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_repo_ids: Option<Vec<RepoId>>,
+    /// The documents its agent is pointed at, replaced whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<Reference>>,
 }
 
 /// Answer to a question. Wire: `{"option_id":".."}` or `{"skip":true}`.
@@ -957,6 +1013,10 @@ mod tests {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         }
     }
 
@@ -1201,13 +1261,51 @@ mod tests {
             "refactor",
             "maintenance",
             "task",
+            "design",
+            "plan",
         ];
+        assert_eq!(IntentKind::ALL.len(), names.len());
         for (k, name) in IntentKind::ALL.into_iter().zip(names) {
             assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{name}\""));
             assert_eq!(k.wire_name(), name);
             assert_eq!(IntentKind::from_wire(k.wire_name()), Some(k));
         }
         assert_eq!(IntentKind::from_wire("feature"), None);
+    }
+
+    #[test]
+    fn all_holds_eight_kinds_and_work_kinds_six() {
+        assert_eq!(IntentKind::ALL.len(), 8);
+        assert_eq!(IntentKind::WORK_KINDS.len(), 6);
+        assert_eq!(IntentKind::ALL[..6], IntentKind::WORK_KINDS);
+        assert_eq!(IntentKind::ALL[6..], [IntentKind::Design, IntentKind::Plan]);
+        for k in IntentKind::ALL {
+            assert_eq!(
+                k.is_document(),
+                matches!(k, IntentKind::Design | IntentKind::Plan),
+                "{k:?}"
+            );
+            assert_eq!(
+                k.is_document(),
+                !IntentKind::WORK_KINDS.contains(&k),
+                "{k:?}"
+            );
+        }
+        assert_eq!(IntentKind::Design.document_file(), Some("design.md"));
+        assert_eq!(IntentKind::Plan.document_file(), Some("plan.md"));
+        assert_eq!(IntentKind::Bug.document_file(), None);
+    }
+
+    #[test]
+    fn design_and_plan_round_trip_on_the_wire() {
+        for (k, name) in [(IntentKind::Design, "design"), (IntentKind::Plan, "plan")] {
+            assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{name}\""));
+            assert_eq!(
+                serde_json::from_str::<IntentKind>(&format!("\"{name}\"")).unwrap(),
+                k
+            );
+            assert_eq!(IntentKind::from_wire(name), Some(k));
+        }
     }
 
     #[test]
@@ -1232,6 +1330,7 @@ mod tests {
             kind: Some(IntentKind::Refactor),
             seed: SeedInput::Text("hi".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["kind"], "refactor");
@@ -1319,6 +1418,7 @@ mod tests {
             kind: None,
             seed: SeedInput::Text("hi".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let json = serde_json::to_string(&req).unwrap();
         assert_eq!(
