@@ -695,6 +695,7 @@ impl ShellState {
                 text: note.clone(),
                 severity: crate::view_models::BannerSeverity::Warning,
                 hint: None,
+                actions: Vec::new(),
             });
         }
         connection_banner(

@@ -34,6 +34,41 @@ pub fn version_mismatch_text(running: &str, expected: &str) -> String {
     )
 }
 
+/// The banner's button that restarts the local daemon.
+pub const RESTART_LABEL_NOW: &str = "Restart";
+/// The banner's button that leaves the daemon as it is, for now.
+pub const NOT_NOW_LABEL: &str = "Not now";
+/// The banner's button that tries a failed restart again.
+pub const RETRY_LABEL: &str = "Retry";
+/// After Not now: an older build's daemon.
+pub const OLDER_DAEMON_BANNER: &str = "This Workspace's daemon is from an older Helmsmith.";
+/// After Not now: a daemon of the same version with another schema.
+pub const OTHER_BUILD_BANNER: &str = "This Workspace's daemon is another build of Helmsmith.";
+/// A newer build's daemon runs: it is never stopped.
+pub const NEWER_DAEMON_BANNER: &str =
+    "A newer Helmsmith is running this Workspace. Update this app to connect.";
+/// A restart left a daemon of another build.
+pub const STILL_MISMATCHED_BANNER: &str = "Helmsmith restarted this Workspace's daemon, but it is still another build. Restart it again, or reinstall Helmsmith.";
+/// The older daemon did not stop.
+pub const RESTART_FAILED_BANNER: &str = "Couldn't restart Helmsmith's background service";
+
+/// The question asked before the local daemon is restarted: agents working
+/// first, then other work, then a daemon that does not say, then another
+/// build with nothing working.
+pub fn restart_question(
+    running_agents: usize,
+    busy: Option<usize>,
+    _order: helmsmith_client::BuildOrder,
+) -> String {
+    match (running_agents, busy) {
+        (1, _) => "Restart the daemon? 1 agent is working in it.".to_owned(),
+        (n, _) if n > 1 => format!("Restart the daemon? {n} agents are working in it."),
+        (_, Some(b)) if b > 0 => "Restart the daemon? It is still finishing work.".to_owned(),
+        (_, None) => "Restart the daemon? It may still be finishing work.".to_owned(),
+        _ => "Restart the daemon? It is another build of Helmsmith.".to_owned(),
+    }
+}
+
 /// A repository's short name: the last component of its path, or the whole
 /// path when it has none (such as `/`).
 pub fn repo_title(path: &Path) -> String {

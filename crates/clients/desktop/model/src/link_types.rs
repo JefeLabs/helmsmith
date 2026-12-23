@@ -71,6 +71,12 @@ pub enum LinkErrorKind {
     Older,
     /// The daemon on the other machine is newer than this app's.
     Newer,
+    /// This app restarted its local daemon, and it is still another build:
+    /// the banner offers Restart.
+    StillMismatched,
+    /// This app could not stop its older local daemon: the banner offers
+    /// Retry.
+    RestartFailed,
 }
 
 /// The link's last connect error, as the UI shows it.
@@ -94,6 +100,14 @@ pub enum LinkFailure {
         message: String,
         kind: LinkErrorKind,
     },
+    /// An older (or other) build's local daemon runs and may be working:
+    /// the person is asked before it is restarted. The link waits for the
+    /// answer.
+    RestartAsked {
+        running_agents: usize,
+        busy: Option<usize>,
+        order: helmsmith_client::BuildOrder,
+    },
 }
 
 impl LinkFailure {
@@ -114,6 +128,11 @@ impl LinkFailure {
             LinkFailure::VersionMismatch { running, expected } => {
                 format!("helmsmithd {running} is running, but {expected} is expected")
             }
+            LinkFailure::RestartAsked {
+                running_agents,
+                busy,
+                order,
+            } => crate::words::restart_question(*running_agents, *busy, *order),
             LinkFailure::Other { message, .. } | LinkFailure::Stopped { message, .. } => {
                 message.clone()
             }
@@ -122,7 +141,9 @@ impl LinkFailure {
 
     pub fn kind(&self) -> LinkErrorKind {
         match self {
-            LinkFailure::VersionMismatch { .. } => LinkErrorKind::VersionMismatch,
+            LinkFailure::VersionMismatch { .. } | LinkFailure::RestartAsked { .. } => {
+                LinkErrorKind::VersionMismatch
+            }
             LinkFailure::Other { kind, .. } | LinkFailure::Stopped { kind, .. } => *kind,
         }
     }
