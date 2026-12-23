@@ -711,6 +711,15 @@ impl RoutineRows for Store {
 }
 
 /// A count of the store's, held to `u32`.
+/// Whether a run in `state` counts toward its routine's cap and the day's
+/// 50: the states `started_since` counts.
+pub(crate) fn counts_toward_caps(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Starting | RunState::Started | RunState::Failed
+    )
+}
+
 fn count_of(n: i64) -> u32 {
     u32::try_from(n).unwrap_or(if n < 0 { 0 } else { u32::MAX })
 }

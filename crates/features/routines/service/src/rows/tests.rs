@@ -265,6 +265,31 @@ mod runs {
     }
 
     #[tokio::test]
+    async fn the_counted_states_are_the_ones_started_since_counts() {
+        let w = world().await;
+        let states = [
+            RunState::Starting,
+            RunState::Held,
+            RunState::Started,
+            RunState::Skipped,
+            RunState::NotRun,
+            RunState::Missed,
+            RunState::Failed,
+        ];
+        for state in states {
+            let mut r = run(w.routine, state, true);
+            r.started_at = Some(now());
+            insert(&w, r).await;
+        }
+        let counted = states.into_iter().filter(|s| counts_toward_caps(*s));
+        let since = now() - TimeDelta::hours(24);
+        assert_eq!(
+            w.store.started_since(None, since).await.ok(),
+            Some(u32::try_from(counted.count()).unwrap_or(u32::MAX))
+        );
+    }
+
+    #[tokio::test]
     async fn only_automatic_starting_runs_fill_the_slot() {
         let w = world().await;
         insert(&w, run(w.routine, RunState::Starting, true)).await;

@@ -13,13 +13,13 @@ use helmsmith_kernel::store::StoreError;
 use helmsmith_operations_service::GateRefusal;
 use helmsmith_protocol::ids::{IntentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::{FlowType, IntentState};
-use helmsmith_protocol::prompt_operation::CapSetting;
-use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState, StartedBy, DEFAULT_RUNS_A_DAY};
+use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState, StartedBy};
 use helmsmith_repositories_service::rows::repos::RepoRows;
 
 use super::carry::carry_watched;
 use super::ports::{FolderHolder, RunParts};
 use crate::rows::{RoutineRows, StoredRoutine};
+use crate::schedule::check::cap_of;
 use crate::service::RoutineService;
 use crate::tick::{Decision, DueRuns, DueStart, NotBuiltYet};
 
@@ -263,12 +263,7 @@ async fn caps(
     routine: &StoredRoutine,
     now: DateTime<Utc>,
 ) -> Result<Option<Verdict>, StoreError> {
-    let cap = match routine.spec.runs_a_day {
-        CapSetting::Default => Some(DEFAULT_RUNS_A_DAY),
-        CapSetting::Limit(n) => Some(n),
-        CapSetting::NoLimit => None,
-    };
-    if let Some(cap) = cap {
+    if let Some(cap) = cap_of(&routine.spec.runs_a_day) {
         let ran = svc
             .store()
             .started_since(Some(routine.id), now - TimeDelta::hours(24))
