@@ -8,6 +8,11 @@ fn part_id(view: &str, part: &str) -> ElementId {
     ElementId::Name(format!("full-view-{view}-{part}").into())
 }
 
+/// `full-view-{view}-frame`: the whole frame.
+pub fn frame_id(view: &str) -> ElementId {
+    part_id(view, "frame")
+}
+
 /// `full-view-{view}-cards`: the grid of cards.
 pub fn cards_id(view: &str) -> ElementId {
     part_id(view, "cards")
@@ -47,6 +52,11 @@ pub fn try_again_id(view: &str) -> ElementId {
 /// `full-view-{view}-header`: the header, on the cards and on a page.
 pub fn header_id(view: &str) -> ElementId {
     part_id(view, "header")
+}
+
+/// `full-view-{view}-heading`: the cards' heading.
+pub fn heading_id(view: &str) -> ElementId {
+    part_id(view, "heading")
 }
 
 /// `full-view-{view}-crumb`: the breadcrumb's first part on a wide page,

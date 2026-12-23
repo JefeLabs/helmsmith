@@ -109,6 +109,8 @@ use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
 use crate::views::center::{connection_banner, notify_tab_failure, CenterPanel};
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
+use crate::views::full_view_frame::{FrameParts, FullViewFrame};
+pub use crate::views::full_view_frame::{NextItem, PreviousItem};
 use crate::views::full_views::{full_view_buttons, FullViewButton, OnFullView};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
@@ -287,6 +289,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(zoom_key, ToggleZoomTab, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", UnzoomTab, Some(KEY_CONTEXT)),
     ]);
+    cx.bind_keys(crate::views::full_view_frame::key_bindings());
     cx.on_action(quit);
 }
 
@@ -349,6 +352,8 @@ pub fn app_menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Agents Pane", ToggleAgentsPane),
+            MenuItem::action("Next Item", NextItem),
+            MenuItem::action("Previous Item", PreviousItem),
             MenuItem::action("Toggle Settings", ToggleSettingsPane),
             MenuItem::action("Toggle Feedback", ToggleFeedbackPane),
             MenuItem::action("Toggle Intents", ToggleIntentsPane),
@@ -584,6 +589,12 @@ pub struct Shell {
     /// The full views made so far, by their ids: each is made at its first
     /// opening and kept for the shell's life.
     full_panes: Vec<(&'static str, FullViewPane)>,
+    /// The frames of the full views made so far that open on cards, by
+    /// their ids, beside their panes.
+    full_frames: Vec<(&'static str, Entity<FullViewFrame>)>,
+    /// The full view open as the shell last saw it, so a view a feature
+    /// opens by itself is told from one the shell opened.
+    full_seen: Option<&'static str>,
     /// Where the focus was when a full view opened over the center, for
     /// its button and ⌘W to give it back.
     focus_before_full: Option<WeakFocusHandle>,
@@ -903,6 +914,7 @@ impl Shell {
             }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.chrome, window, |this, _, window, cx| {
+                this.follow_full_view(window, cx);
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
                 cx.notify();
@@ -1068,6 +1080,8 @@ impl Shell {
             focus_before_right: None,
             focus_before_bottom: None,
             full_panes: Vec::new(),
+            full_frames: Vec::new(),
+            full_seen: None,
             focus_before_full: None,
             _subscriptions: subscriptions,
         };
@@ -1300,6 +1314,22 @@ impl Shell {
             .map(|(_, pane)| pane.view.clone())
     }
 
+    /// What the open full view `id` draws: its frame, or its pane's view.
+    fn full_view_drawn(&self, id: &str) -> Option<AnyView> {
+        if let Some(frame) = self.full_view_frame(id) {
+            return Some(frame.into());
+        }
+        self.full_view_made(id)
+    }
+
+    /// The frame of the full view `id`, once made, when it opens on cards.
+    pub fn full_view_frame(&self, id: &str) -> Option<Entity<FullViewFrame>> {
+        self.full_frames
+            .iter()
+            .find(|(made, _)| *made == id)
+            .map(|(_, frame)| frame.clone())
+    }
+
     /// The full view open over the center, by its id.
     pub fn full_view(&self, cx: &App) -> Option<&'static str> {
         self.services.chrome.read(cx).full_view()
@@ -1315,18 +1345,23 @@ impl Shell {
             self.close_full_view(window, cx);
             return;
         }
-        let Some(made) = self.full_view_pane(id, window, cx) else {
+        if !self.make_full_view(id, window, cx) {
             tracing::error!(view = id, "no full view registered");
             return;
-        };
+        }
         if open.is_none() {
             self.focus_before_full = window.focused(cx).map(|focus| focus.downgrade());
         }
         tracing::debug!(source = "left pane", view = id, "full view open");
+        self.full_seen = Some(id);
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.show_full_view(id, cx));
-        made.focus(window, cx);
+        // After the chrome is shown: a view that showed its page while it
+        // was made gives the keyboard to its page.
+        if let Some(focus) = self.full_view_focus(id, cx) {
+            focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -1338,6 +1373,7 @@ impl Shell {
         if self.full_view(cx).is_none() {
             return;
         }
+        self.full_seen = None;
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.leave_full_view(cx));
@@ -1359,32 +1395,73 @@ impl Shell {
             return;
         }
         self.focus_before_full = None;
+        self.full_seen = None;
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.leave_full_view(cx));
         self.notify(cx);
     }
 
-    /// The made full view `id`'s focus, making it first if it is not made yet;
-    /// `None` when no feature registered it.
-    fn full_view_pane(
-        &mut self,
-        id: &'static str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<FocusHandle> {
-        if let Some((_, pane)) = self.full_panes.iter().find(|(made, _)| *made == id) {
-            return Some(pane.focus.clone());
+    /// Makes the full view `id` if it is not made yet, with its frame when
+    /// it opens on cards; false when no feature registered it.
+    fn make_full_view(&mut self, id: &'static str, window: &mut Window, cx: &mut App) -> bool {
+        if self.full_panes.iter().any(|(made, _)| *made == id) {
+            return true;
         }
-        let view = self
-            .registry
-            .full_views()
-            .iter()
-            .find(|view| view.id == id)?;
-        let pane = (view.view)(window, cx);
-        let focus = pane.focus.clone();
+        let Some(view) = self.registry.full_views().iter().find(|view| view.id == id) else {
+            return false;
+        };
+        let name = view.name;
+        let mut pane = (view.view)(window, cx);
+        if let Some(cards) = pane.cards.take() {
+            let parts = FrameParts {
+                view: id,
+                name,
+                page: pane.view.clone(),
+                page_focus: pane.focus.clone(),
+                cards,
+            };
+            let services = self.services.clone();
+            let frame = cx.new(|cx| FullViewFrame::new(parts, services, window, cx));
+            self.full_frames.push((id, frame));
+        }
         self.full_panes.push((id, pane));
-        Some(focus)
+        true
+    }
+
+    /// Where the keyboard goes as the made full view `id` shows: its
+    /// frame's entry, or its pane's focus.
+    fn full_view_focus(&self, id: &str, cx: &App) -> Option<FocusHandle> {
+        if let Some(frame) = self.full_view_frame(id) {
+            return Some(frame.read(cx).entry_focus(cx));
+        }
+        self.full_panes
+            .iter()
+            .find(|(made, _)| *made == id)
+            .map(|(_, pane)| pane.focus.clone())
+    }
+
+    /// Follows a full view a feature opened or showed by itself: it is
+    /// made, and a view with cards takes the keyboard as its button gives
+    /// it. Where the keyboard was is kept for its closing.
+    fn follow_full_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.full_view(cx);
+        let before = std::mem::replace(&mut self.full_seen, now);
+        let Some(id) = now.filter(|id| before != Some(*id)) else {
+            return;
+        };
+        if before.is_none() {
+            self.focus_before_full = window.focused(cx).map(|focus| focus.downgrade());
+        }
+        tracing::debug!(view = id, "full view opened by its feature");
+        if !self.make_full_view(id, window, cx) {
+            tracing::error!(view = id, "no full view registered");
+            return;
+        }
+        if let Some(frame) = self.full_view_frame(id) {
+            let focus = frame.read(cx).entry_focus(cx);
+            focus.focus(window, cx);
+        }
     }
 
     /// The full views' buttons, as the left pane draws them now.
@@ -2486,12 +2563,7 @@ impl Render for Shell {
         let native = self.services.appearance.read(cx).shared_native_theme();
         // A full view open takes everything right of the left pane.
         let full_open = self.full_view(cx);
-        let full_pane = full_open.and_then(|id| {
-            self.full_panes
-                .iter()
-                .find(|(made, _)| *made == id)
-                .map(|(_, pane)| pane.view.clone())
-        });
+        let full_pane = full_open.and_then(|id| self.full_view_drawn(id));
         let on_full_view: OnFullView = {
             let shell = cx.entity().downgrade();
             Rc::new(move |id, window: &mut Window, cx: &mut App| {
