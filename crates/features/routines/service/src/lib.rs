@@ -7,6 +7,7 @@ pub mod rows;
 mod rules;
 pub mod schedule;
 pub mod service;
+pub mod tick;
 
 pub use clock::{SystemTickClock, TickClock};
 pub use error::RoutineError;

@@ -6,6 +6,82 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
+/// A wall-clock step this much past its monotonic step is a wake (or a
+/// clock set forward).
+pub const WAKE_STEP_SECONDS: i64 = 60;
+/// After a wake, nothing fires until the two clocks have agreed over this
+/// much monotonic time in all.
+pub const WAKE_SETTLE_SECONDS: u64 = 20;
+/// How often the loop ticks while a wake settles.
+pub const WAKE_TICK: Duration = Duration::from_secs(5);
+/// The loop's longest sleep.
+pub const TICK_MAX: Duration = Duration::from_secs(30);
+/// The loop's shortest sleep.
+pub const TICK_MIN: Duration = Duration::from_millis(250);
+
+/// What a tick is, by its two clocks' steps since the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickKind {
+    /// The clock's first tick: what was missed was missed while the daemon
+    /// was not running.
+    First,
+    Normal,
+    /// The wall clock jumped ahead of the monotonic one (a wake, or a clock
+    /// set forward), or it has not yet agreed for long enough since: fire
+    /// nothing.
+    Wake,
+    /// The first tick after a wake whose clocks have agreed long enough:
+    /// what was missed was missed asleep.
+    AfterWake,
+}
+
+/// The last tick's two readings, and how long the clocks have agreed since
+/// a wake.
+#[derive(Debug, Default)]
+pub struct Steps {
+    last: Option<(DateTime<Utc>, Duration)>,
+    /// Monotonic time the clocks have agreed since the last jump; `None`
+    /// when no wake is settling.
+    settling: Option<Duration>,
+}
+
+impl Steps {
+    pub fn new() -> Steps {
+        Steps::default()
+    }
+
+    /// The kind of a tick read at `wall` and `mono`.
+    pub fn step(&mut self, wall: DateTime<Utc>, mono: Duration) -> TickKind {
+        let Some((last_wall, last_mono)) = self.last.replace((wall, mono)) else {
+            return TickKind::First;
+        };
+        let wall_step = wall - last_wall;
+        let mono_step = mono.saturating_sub(last_mono);
+        let mono_delta = chrono::TimeDelta::from_std(mono_step).unwrap_or(chrono::TimeDelta::MAX);
+        if wall_step - mono_delta > chrono::TimeDelta::seconds(WAKE_STEP_SECONDS) {
+            self.settling = Some(Duration::ZERO);
+            return TickKind::Wake;
+        }
+        if wall_step < chrono::TimeDelta::zero() {
+            self.settling = None;
+            return TickKind::Normal;
+        }
+        match self.settling {
+            Some(agreed) => {
+                let agreed = agreed.saturating_add(mono_step);
+                if agreed < Duration::from_secs(WAKE_SETTLE_SECONDS) {
+                    self.settling = Some(agreed);
+                    TickKind::Wake
+                } else {
+                    self.settling = None;
+                    TickKind::AfterWake
+                }
+            }
+            None => TickKind::Normal,
+        }
+    }
+}
+
 /// Where the routine clock and the routines read the time.
 pub trait TickClock: Send + Sync + 'static {
     /// Now, by the wall clock.

@@ -167,6 +167,12 @@ pub(crate) fn years_after(at: DateTime<Utc>) -> Option<DateTime<Utc>> {
     at.checked_add_months(Months::new(months))
 }
 
+/// `at` minus `NEVER_RUNS_YEARS` calendar years.
+pub(crate) fn years_before(at: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let months = u32::try_from(NEVER_RUNS_YEARS * 12).ok()?;
+    at.checked_sub_months(Months::new(months))
+}
+
 pub(crate) fn to_timestamp(at: DateTime<Utc>) -> Option<Timestamp> {
     let nanos = i32::try_from(at.timestamp_subsec_nanos()).ok()?;
     Timestamp::new(at.timestamp(), nanos).ok()
