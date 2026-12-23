@@ -50,6 +50,18 @@ pub const NEW_FLOW: &str = "New flow…";
 pub const FETCHING: &str = "Fetching…";
 pub const NOT_READY: &str = "The flows are still being read.";
 pub const NO_FLOW_SHOWN: &str = "No flow is shown.";
+/// What a notice says when the daemon did not answer.
+pub const NO_ANSWER: &str = "The daemon did not answer. Try again.";
+/// A notice of `error`: the daemon's sentence, or a plain one when it did not answer. Never
+/// the link's own text, which can hold a request's address.
+pub(crate) fn notice_of(error: &crate::link::LinkError) -> String {
+    let refusal = super::flow_panel::refusal_of(error);
+    match refusal.code {
+        Some(_) => refusal.message,
+        None => NO_ANSWER.to_owned(),
+    }
+}
+
 /// A deletion's row's act.
 pub const OPEN_PULL_REQUEST: &str = "Open pull request…";
 pub const NOT_DELETABLE: &str = "This flow's deletion is not merged yet.";
@@ -290,7 +302,7 @@ impl FlowPanel {
                     Ok(list) => this.list_fetched(list, cx),
                     Err(e) => {
                         tracing::debug!(failure = %e.logged(), "the flows could not be fetched");
-                        this.picker_mut().notice = Some(super::flow_panel::refusal_of(&e).message);
+                        this.picker_mut().notice = Some(notice_of(&e));
                     }
                 }
                 cx.notify();
@@ -354,7 +366,7 @@ impl FlowPanel {
                     }
                     Err(e) => {
                         tracing::debug!(failure = %e.logged(), "a flow could not be deleted");
-                        this.picker_mut().notice = Some(super::flow_panel::refusal_of(&e).message);
+                        this.picker_mut().notice = Some(notice_of(&e));
                     }
                 }
                 cx.notify();

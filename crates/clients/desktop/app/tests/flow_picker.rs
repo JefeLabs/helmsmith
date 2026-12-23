@@ -542,3 +542,17 @@ fn a_press_outside_closes_the_lists(cx: &mut TestAppContext) {
     click(cx, view.window(), FLOW_POPOVER_BACKDROP_ID);
     assert!(!drawn(cx, view.window(), FLOW_MORE_LIST_ID));
 }
+
+#[gpui_kit::test]
+fn a_failure_with_no_answer_says_so_plainly(cx: &mut TestAppContext) {
+    let view = on_a(cx);
+    view.fake.queue(FlowReply::Failed(
+        helmsmith_desktop_app::app::link::LinkError::NotConnected,
+    ));
+    click(cx, view.window(), FLOW_MORE_ID);
+    click(cx, view.window(), FLOW_FETCH_ID);
+    assert_eq!(
+        view.texts_in(cx, FLOW_NOTICE_ID),
+        [helmsmith_flows_desktop::views::flow_picker::NO_ANSWER]
+    );
+}

@@ -41,6 +41,7 @@ pub const FLOW_OPEN_LINK_ID: &str = "flow-open-link";
 pub const PULL_REQUEST_OPENED: &str = "Pull request opened.";
 pub const OPEN_ON_GITHUB: &str = "Open on GitHub";
 pub const UNSAVED_FIRST: &str = "Save the flow first.";
+pub const EXPORT_FAILED: &str = "Could not export the flow.";
 pub const NOT_ON_BRANCH: &str = "The flow is not on its own branch.";
 /// The daemon's code for a pull request of a public repository not yet confirmed.
 pub const PUBLIC_NOT_ACKNOWLEDGED: &str = "public_not_acknowledged";
@@ -213,16 +214,22 @@ impl FlowPanel {
             let Ok(chosen) = this.update(cx, |_, cx| (dialogs.save)(&name, cx)) else {
                 return;
             };
-            let Ok(Some(path)) = chosen.await else {
-                return;
+            let written = match chosen.await {
+                Ok(Some(path)) => {
+                    let bytes = export_bytes(&flow);
+                    cx.background_executor()
+                        .spawn(async move { std::fs::write(path, bytes).is_ok() })
+                        .await
+                }
+                Ok(None) => return,
+                Err(_) => false,
             };
-            let bytes = export_bytes(&flow);
-            let written = cx
-                .background_executor()
-                .spawn(async move { std::fs::write(path, bytes).is_ok() })
-                .await;
             if !written {
                 tracing::warn!("an exported flow could not be written");
+                let _ = this.update(cx, |this, cx| {
+                    this.picker_mut().notice = Some(EXPORT_FAILED.to_owned());
+                    cx.notify();
+                });
             }
         });
         self.picker_mut().track(task);
@@ -267,7 +274,7 @@ impl FlowPanel {
                                 text: refusal.message,
                             }));
                         } else {
-                            this.picker_mut().notice = Some(refusal.message);
+                            this.picker_mut().notice = Some(super::flow_picker::notice_of(&e));
                         }
                     }
                 }
@@ -300,12 +307,20 @@ impl FlowPanel {
     }
 }
 
+/// The file's bytes, read up to one byte past the limit whatever its kind (a pipe or a file
+/// that grows has no size to trust): more than the limit is refused.
 fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    if size > MAX_IMPORT_BYTES {
+    use std::io::Read as _;
+    let not_a_flow = || helmsmith_flows_model::files::NOT_A_FLOW.to_owned();
+    let file = std::fs::File::open(path).map_err(|_| not_a_flow())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| not_a_flow())?;
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
         return Err(TOO_LARGE.to_owned());
     }
-    std::fs::read(path).map_err(|_| helmsmith_flows_model::files::NOT_A_FLOW.to_owned())
+    Ok(bytes)
 }
 
 /// Whether Import may run, Export has a flow, and the pull request may be opened, and why
