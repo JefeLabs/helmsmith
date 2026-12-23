@@ -30,6 +30,7 @@ use crate::shell_state::flows::FlowsState;
 
 /// Element ids.
 pub const FLOW_PICKER_LIST_ID: &str = "flow-picker-list";
+pub const FLOW_POPOVER_BACKDROP_ID: &str = "flow-popover-backdrop";
 pub const FLOW_NEW_ID: &str = "flow-new";
 pub const FLOW_MORE_ID: &str = "flow-more";
 pub const FLOW_MORE_LIST_ID: &str = "flow-more-list";
@@ -95,6 +96,9 @@ pub struct Picker {
     pub(crate) selected: usize,
     pub(crate) focus: FocusHandle,
     pub(crate) button: FocusHandle,
+    pub(crate) more_selected: usize,
+    pub(crate) more_focus: FocusHandle,
+    pub(crate) more_button: FocusHandle,
     /// A refusal of Delete, Fetch or the pull request, in the daemon's words.
     pub(crate) notice: Option<String>,
     pub(crate) fetching: bool,
@@ -117,6 +121,9 @@ impl Picker {
             selected: 0,
             focus: cx.focus_handle(),
             button: cx.focus_handle(),
+            more_selected: 0,
+            more_focus: cx.focus_handle(),
+            more_button: cx.focus_handle(),
             notice: None,
             fetching: false,
             tasks: Vec::new(),
@@ -178,20 +185,30 @@ impl FlowPanel {
         cx.notify();
     }
 
-    pub(crate) fn toggle_more(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = self.picker_mut();
         picker.more_open = !picker.more_open;
         picker.open = false;
+        picker.more_selected = 0;
+        let focus = if picker.more_open {
+            picker.more_focus.clone()
+        } else {
+            picker.more_button.clone()
+        };
+        focus.focus(window, cx);
         cx.notify();
     }
 
-    fn close_popovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_popovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = self.picker_mut();
-        let was_open = picker.open;
+        let (was_open, more_was_open) = (picker.open, picker.more_open);
         picker.open = false;
         picker.more_open = false;
         if was_open {
             let button = picker.button.clone();
+            button.focus(window, cx);
+        } else if more_was_open {
+            let button = picker.more_button.clone();
             button.focus(window, cx);
         }
         cx.notify();
@@ -623,6 +640,12 @@ pub(crate) fn bar(
                 .track_focus(&picker.button)
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(window, cx)))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.toggle_picker(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(Label::new(format!("{title} ▾"))),
         )
         .child(div().flex_1())
@@ -636,9 +659,22 @@ pub(crate) fn bar(
                 })),
         )
         .child(
-            Button::new(FLOW_MORE_ID)
-                .label("More")
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_more(cx))),
+            div()
+                .id(FLOW_MORE_ID)
+                .test_support()
+                .role(Role::Button)
+                .aria_label("More")
+                .track_focus(&picker.more_button)
+                .px_2()
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_more(window, cx)))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.toggle_more(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(Label::new("More ▾")),
         )
 }
 
@@ -658,6 +694,8 @@ pub(crate) fn picker_list(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> imp
     v_flex()
         .id(FLOW_PICKER_LIST_ID)
         .test_support()
+        // Over the backdrop: a press in the list is the list's alone.
+        .occlude()
         .role(Role::ListBox)
         .track_focus(&picker.focus)
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -726,8 +764,28 @@ pub fn row_words(row: &FlowRow, listed: bool) -> Vec<String> {
     words
 }
 
-/// More's entries, drawn over the page.
-pub(crate) fn more_list(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> impl IntoElement {
+/// One of More's entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MoreAct {
+    Duplicate,
+    Import,
+    Export,
+    Fetch,
+    PullRequest,
+    Delete,
+}
+
+/// An entry of More as drawn: its act, element id, words, whether it is on, and why not.
+struct MoreEntry {
+    act: MoreAct,
+    id: &'static str,
+    label: &'static str,
+    on: bool,
+    why: &'static str,
+}
+
+/// More's entries, in order, each on or off with its reason.
+fn more_entries(panel: &FlowPanel, cx: &App) -> Vec<MoreEntry> {
     let flows = panel.flows_state().read(cx);
     let ready = ready(flows);
     let shown = panel.shown_id().is_some();
@@ -738,52 +796,184 @@ pub(crate) fn more_list(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> impl 
         .shown_id()
         .and_then(|id| picker_rows(flows).into_iter().find(|row| row.id == id));
     let deletable = ready && row.as_ref().is_some_and(|row| row.can_delete);
-    let why_not_delete = if !shown {
-        NO_FLOW_SHOWN
-    } else if !ready {
-        NOT_READY
-    } else {
-        NOT_DELETABLE
+    let why_not = |on_shown: bool| {
+        if !shown {
+            NO_FLOW_SHOWN
+        } else if !ready && on_shown {
+            NOT_READY
+        } else {
+            NOT_DELETABLE
+        }
     };
-    let entry = |id: &'static str, label: &'static str, on: bool, why: &'static str| {
-        Button::new(id)
-            .label(label)
-            .disabled(!on)
-            .tooltip(if on { label } else { why })
+    let (import, export, pull_request, pr_why) = super::flow_files::more_state(panel, cx);
+    let entry = |act, id, label, on, why| MoreEntry {
+        act,
+        id,
+        label,
+        on,
+        why,
     };
+    vec![
+        entry(
+            MoreAct::Duplicate,
+            FLOW_DUPLICATE_ID,
+            "Duplicate…",
+            shown && ready,
+            if shown { NOT_READY } else { NO_FLOW_SHOWN },
+        ),
+        entry(
+            MoreAct::Import,
+            super::flow_files::FLOW_IMPORT_ID,
+            "Import…",
+            import,
+            NOT_READY,
+        ),
+        entry(
+            MoreAct::Export,
+            super::flow_files::FLOW_EXPORT_ID,
+            "Export…",
+            export,
+            NO_FLOW_SHOWN,
+        ),
+        entry(
+            MoreAct::Fetch,
+            FLOW_FETCH_ID,
+            if fetching { FETCHING } else { "Fetch" },
+            !fetching,
+            FETCHING,
+        ),
+        entry(
+            MoreAct::PullRequest,
+            super::flow_files::FLOW_PULL_REQUEST_ID,
+            "Open pull request",
+            pull_request,
+            pr_why,
+        ),
+        entry(
+            MoreAct::Delete,
+            FLOW_DELETE_ID,
+            "Delete…",
+            deletable,
+            why_not(true),
+        ),
+    ]
+}
+
+impl FlowPanel {
+    /// Runs More's entry `act`, when it is on.
+    pub(crate) fn run_more(&mut self, act: MoreAct, window: &mut Window, cx: &mut Context<Self>) {
+        let on = more_entries(self, cx)
+            .iter()
+            .any(|entry| entry.act == act && entry.on);
+        if !on {
+            return;
+        }
+        self.close_popovers(window, cx);
+        match act {
+            MoreAct::Duplicate => self.open_duplicate(window, cx),
+            MoreAct::Import => self.import(cx),
+            MoreAct::Export => self.export(cx),
+            MoreAct::Fetch => self.fetch(cx),
+            MoreAct::PullRequest => {
+                if let Some(id) = self.shown_id().map(str::to_owned) {
+                    self.open_pull_request(id, window, cx);
+                }
+            }
+            MoreAct::Delete => self.open_delete(window, cx),
+        }
+    }
+
+    /// More's keys: Up and Down move over its entries, Enter runs the one chosen, Esc closes it.
+    pub(crate) fn more_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = more_entries(self, cx);
+        let count = entries.len();
+        match event.keystroke.key.as_str() {
+            "down" => {
+                let picker = self.picker_mut();
+                picker.more_selected = (picker.more_selected + 1).min(count - 1);
+            }
+            "up" => {
+                let picker = self.picker_mut();
+                picker.more_selected = picker.more_selected.saturating_sub(1);
+            }
+            "enter" | "space" => {
+                let at = self.picker_mut().more_selected;
+                if let Some(entry) = entries.get(at) {
+                    self.run_more(entry.act, window, cx);
+                }
+            }
+            "escape" => self.close_popovers(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+/// More's entries, drawn over the page: each reached by Up, Down and Enter; one that is off
+/// says why.
+pub(crate) fn more_list(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> impl IntoElement {
+    let entries = more_entries(panel, cx);
+    let picker = panel.picker();
     v_flex()
         .id(FLOW_MORE_LIST_ID)
         .test_support()
+        // Over the backdrop: a press in the list is the list's alone.
+        .occlude()
+        .role(Role::Menu)
+        .track_focus(&picker.more_focus)
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            this.more_key(event, window, cx);
+        }))
         .absolute()
         .top(px(44.))
         .right(px(12.))
-        .w(px(220.))
+        .w(px(240.))
         .p_2()
         .gap_1()
         .bg(cx.theme_background())
         .border_1()
-        .child(
-            entry(
-                FLOW_DUPLICATE_ID,
-                "Duplicate…",
-                shown && ready,
-                NO_FLOW_SHOWN,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.open_duplicate(window, cx))),
-        )
-        .children(super::flow_files::more_entries(panel, cx))
-        .child(
-            entry(
-                FLOW_FETCH_ID,
-                if fetching { FETCHING } else { "Fetch" },
-                !fetching,
-                FETCHING,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.fetch(cx))),
-        )
-        .child(
-            entry(FLOW_DELETE_ID, "Delete…", deletable, why_not_delete)
-                .on_click(cx.listener(|this, _, window, cx| this.open_delete(window, cx))),
+        .children(entries.into_iter().enumerate().map(|(at, entry)| {
+            let act = entry.act;
+            let words = if entry.on {
+                entry.label.to_owned()
+            } else {
+                format!("{} ({})", entry.label, entry.why)
+            };
+            div()
+                .id(entry.id)
+                .test_support()
+                .role(Role::MenuItem)
+                .aria_label(words.clone())
+                .px_2()
+                .py_1()
+                .when(at == picker.more_selected, |this| this.border_1())
+                .when(entry.on, |this| this.cursor_pointer())
+                .on_click(cx.listener(move |this, _, window, cx| this.run_more(act, window, cx)))
+                .child(Label::new(words))
+        }))
+}
+
+/// Behind an open list: a press anywhere else closes it.
+pub(crate) fn backdrop(cx: &mut Context<FlowPanel>) -> impl IntoElement {
+    div()
+        .id(FLOW_POPOVER_BACKDROP_ID)
+        .test_support()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .on_mouse_down(
+            gpui_kit::MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                this.close_popovers(window, cx);
+                cx.stop_propagation();
+            }),
         )
 }
 

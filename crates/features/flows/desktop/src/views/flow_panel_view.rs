@@ -102,6 +102,9 @@ impl Render for FlowPanel {
             .children(notice)
             .children(pull_request)
             .child(body)
+            .when(picker.is_some() || more.is_some(), |this| {
+                this.child(super::flow_picker::backdrop(cx))
+            })
             .children(picker)
             .children(more)
     }

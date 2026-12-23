@@ -15,8 +15,8 @@ use std::rc::Rc;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::h_flex;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, Disableable as _};
 use gpui_kit::{
     div, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
     Styled as _, TestSupportExt as _, Window,
@@ -308,11 +308,12 @@ fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|_| helmsmith_flows_model::files::NOT_A_FLOW.to_owned())
 }
 
-/// Import, Export and Open pull request, in More.
-pub(crate) fn more_entries(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> Vec<Button> {
+/// Whether Import may run, Export has a flow, and the pull request may be opened, and why
+/// the last is off: (import, export, pull request, its reason).
+pub(crate) fn more_state(panel: &FlowPanel, cx: &App) -> (bool, bool, bool, &'static str) {
     let flows = panel.flows_state().read(cx);
     let ready = super::flow_picker::ready(flows);
-    let vm = panel.shown_vm(cx);
+    let unsaved = panel.shown_vm(cx).is_some_and(|vm| vm.unsaved);
     let shown = panel.shown_id().map(str::to_owned);
     let on_branch = shown.as_deref().is_some_and(|id| {
         flows.list().is_some_and(|list| {
@@ -321,45 +322,12 @@ pub(crate) fn more_entries(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> Ve
             })
         })
     });
-    let unsaved = vm.as_ref().is_some_and(|vm| vm.unsaved);
-    let pr_why = if unsaved {
+    let why = if unsaved {
         UNSAVED_FIRST
     } else {
         NOT_ON_BRANCH
     };
-    vec![
-        Button::new(FLOW_IMPORT_ID)
-            .label("Import…")
-            .disabled(!ready)
-            .tooltip(if ready {
-                "Import…"
-            } else {
-                super::flow_picker::NOT_READY
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
-        Button::new(FLOW_EXPORT_ID)
-            .label("Export…")
-            .disabled(shown.is_none())
-            .tooltip(if shown.is_some() {
-                "Export…"
-            } else {
-                super::flow_picker::NO_FLOW_SHOWN
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
-        Button::new(FLOW_PULL_REQUEST_ID)
-            .label("Open pull request")
-            .disabled(!on_branch || unsaved)
-            .tooltip(if on_branch && !unsaved {
-                "Open pull request"
-            } else {
-                pr_why
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(id) = this.shown_id().map(str::to_owned) {
-                    this.open_pull_request(id, window, cx);
-                }
-            })),
-    ]
+    (ready, shown.is_some(), on_branch && !unsaved, why)
 }
 
 /// The pull request's question, or its answer with the link.
