@@ -28,6 +28,8 @@ use helmsmith_runtime::plugins::{ManagerConfig, PluginManager};
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repositories::rows::repos::RepoRows;
 use helmsmith_runtime::routines::clock::FakeTickClock;
+use helmsmith_runtime::routines::run::fakes::{refusal, FakeGate, FakeSolo, SendAnswer};
+use helmsmith_runtime::routines::run::RunParts;
 use helmsmith_runtime::routines::{RoutineService, RoutinesConfig};
 use helmsmith_runtime::secrets::SecretsService;
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
@@ -53,6 +55,8 @@ struct Fx {
     store: Store,
     bus: EventBus,
     web: RepoId,
+    /// The runs' fake ports, when runs are wired.
+    runs: Option<(Arc<FakeGate>, Arc<FakeSolo>)>,
 }
 
 /// Every service an `AppState` holds, over `store`, `bus` and `paths`, with
@@ -127,14 +131,19 @@ impl Fx {
     /// A daemon's state with its routines over a fake clock at `START`, and
     /// the repository shop-web.
     async fn new() -> Fx {
-        Fx::build(true).await
+        Fx::build(true, false).await
     }
 
     async fn without_service() -> Fx {
-        Fx::build(false).await
+        Fx::build(false, false).await
     }
 
-    async fn build(with_routines: bool) -> Fx {
+    /// [`Fx::new`], its runs wired with the fake gate and the fake Solo runs.
+    async fn with_runs() -> Fx {
+        Fx::build(true, true).await
+    }
+
+    async fn build(with_routines: bool, with_runs: bool) -> Fx {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a temporary folder: {e}"));
         let paths = Paths {
             home: tmp.path().join("home"),
@@ -171,6 +180,19 @@ impl Fx {
         } else {
             None
         };
+        let runs = match (&routines, with_runs) {
+            (Some(service), true) => {
+                let (gate, solo) = (FakeGate::new(), FakeSolo::new());
+                gate.count_from(store.clone(), Arc::clone(&solo));
+                service.set_runs(RunParts {
+                    gate: gate.clone(),
+                    solo: solo.clone(),
+                    tasks: TaskScope::new(),
+                });
+                Some((gate, solo))
+            }
+            _ => None,
+        };
         let mut state = app_state(services(&store, &bus, &paths).await);
         state.routines = routines;
         Fx {
@@ -179,6 +201,7 @@ impl Fx {
             store,
             bus,
             web: web.id,
+            runs,
         }
     }
 
@@ -480,6 +503,16 @@ async fn without_the_service_every_route_is_503() {
             "/v1/routines/check-schedule".to_owned(),
             Some(json!({"schedule": {"zone": "UTC", "times": ["0 9 * * *"]}})),
         ),
+        (
+            Method::POST,
+            format!("/v1/routines/{id}/run"),
+            Some(json!({"preview": false})),
+        ),
+        (
+            Method::POST,
+            format!("/v1/routines/{id}/runs/{}/cancel", RoutineRunId::new()),
+            Some(json!({})),
+        ),
     ];
     for (method, uri, body) in calls {
         let (status, answer) = fx.call(method.clone(), &uri, body).await;
@@ -583,4 +616,241 @@ async fn a_page_before_a_stranger_run_is_404() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["runs"].as_array().map(Vec::len), Some(1));
+}
+
+impl Fx {
+    fn gate(&self) -> &FakeGate {
+        &self.runs.as_ref().unwrap_or_else(|| panic!("runs wired")).0
+    }
+
+    fn solo(&self) -> &FakeSolo {
+        &self.runs.as_ref().unwrap_or_else(|| panic!("runs wired")).1
+    }
+
+    /// Makes a routine through the route; its id.
+    async fn made(&self, body: Value) -> RoutineId {
+        let (status, made) = self.call(Method::POST, "/v1/routines", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        serde_json::from_value(made["id"].clone()).unwrap_or_else(|e| panic!("an id: {e}"))
+    }
+
+    async fn run_now(&self, id: RoutineId, preview: bool) -> (StatusCode, Value) {
+        self.call(
+            Method::POST,
+            &format!("/v1/routines/{id}/run"),
+            Some(json!({ "preview": preview })),
+        )
+        .await
+    }
+
+    /// A held run of `routine`, written directly.
+    async fn held_run(&self, routine: RoutineId) -> RoutineRunId {
+        let id = RoutineRunId::new();
+        sqlx::query(
+            "INSERT INTO routine_runs (id, routine_id, label, flow_type, started_by, automatic, \
+             state, due_at, reason_code, reason, created_at, updated_at) VALUES (?, ?, \
+             'Start of day', 'solo', 'catch_up', 1, 'held', ?, 'catching_up', \
+             'a missed run waits its turn to start', ?, ?)",
+        )
+        .bind(id.to_string())
+        .bind(routine.to_string())
+        .bind(ts(t(START)))
+        .bind(ts(t(START)))
+        .bind(ts(t(START)))
+        .execute(self.store.writer())
+        .await
+        .unwrap_or_else(|e| panic!("a held run: {e}"));
+        id
+    }
+}
+
+fn refusal_of(answer: &(StatusCode, Value)) -> (StatusCode, String, Option<String>) {
+    (
+        answer.0,
+        answer.1["error"].as_str().unwrap_or_default().to_owned(),
+        answer.1["field"].as_str().map(str::to_owned),
+    )
+}
+
+#[tokio::test]
+async fn run_now_and_cancel_through_http() {
+    let fx = Fx::with_runs().await;
+    let mut body = fx.routine("Start of day");
+    body["routine"]["runs_a_day"] = json!({"limit": 1});
+    let id = fx.made(body).await;
+    // The preview: set, and no run.
+    let (status, answer) = fx.run_now(id, true).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["run"], Value::Null);
+    assert_eq!(answer["preview"]["message"], "Plan the day");
+    assert_eq!(answer["preview"]["records"], 0);
+    // A run: the reverse.
+    let (status, answer) = fx.run_now(id, false).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["preview"], Value::Null);
+    assert_eq!(answer["run"]["state"], "started");
+    assert_eq!(answer["run"]["started_by"], "person");
+    let run: RoutineRunId = serde_json::from_value(answer["run"]["id"].clone())
+        .unwrap_or_else(|e| panic!("a run id: {e}"));
+    // Its own cap of 1.
+    let answer = fx.run_now(id, false).await;
+    assert_eq!(
+        refusal_of(&answer),
+        (
+            StatusCode::CONFLICT,
+            "routine_cap".into(),
+            Some("runs_a_day".into())
+        )
+    );
+    assert_eq!(
+        answer.1["message"],
+        "Start of day has run 1 times today, its cap."
+    );
+    // A run that works is not waiting to start.
+    let answer = fx
+        .call(
+            Method::POST,
+            &format!("/v1/routines/{id}/runs/{run}/cancel"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        refusal_of(&answer),
+        (StatusCode::CONFLICT, "run_not_held".into(), None)
+    );
+    assert_eq!(
+        answer.1["message"],
+        "Only a run waiting to start can be cancelled."
+    );
+}
+
+#[tokio::test]
+async fn run_now_s_refusals_and_cancel_of_a_held_run_through_http() {
+    let fx = Fx::with_runs().await;
+    // A held run: Run now is refused, and Cancel ends it.
+    let other = fx.made(fx.routine("Nightly deps")).await;
+    let held = fx.held_run(other).await;
+    let answer = fx.run_now(other, false).await;
+    assert_eq!(
+        refusal_of(&answer),
+        (StatusCode::CONFLICT, "routine_working".into(), None)
+    );
+    assert_eq!(
+        answer.1["message"],
+        "A run is waiting to start. Cancel it, or wait."
+    );
+    let (status, cancelled) = fx
+        .call(
+            Method::POST,
+            &format!("/v1/routines/{other}/runs/{held}/cancel"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(
+        (cancelled["state"].clone(), cancelled["reason_code"].clone()),
+        (json!("not_run"), json!("cancelled"))
+    );
+    // The day's 50: no field.
+    fx.gate().set(
+        &fx.gate().day,
+        Some(refusal("automatic_ceiling", "operations' ceiling", true)),
+    );
+    let answer = fx.run_now(other, false).await;
+    assert_eq!(
+        refusal_of(&answer),
+        (StatusCode::CONFLICT, "routine_cap".into(), None)
+    );
+    fx.gate().set(&fx.gate().day, None);
+    // Its repository gone.
+    sqlx::query("DELETE FROM repos")
+        .execute(fx.store.writer())
+        .await
+        .unwrap_or_else(|e| panic!("removes the repository: {e}"));
+    let answer = fx.run_now(other, false).await;
+    assert_eq!(
+        refusal_of(&answer),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bad_routine".into(),
+            Some("repository".into())
+        )
+    );
+    assert_eq!(
+        answer.1["message"],
+        "This repository is not added to this runtime."
+    );
+    // No such routine, no such run, a newer routine.
+    let answer = fx.run_now(RoutineId::new(), false).await;
+    assert_eq!(
+        refusal_of(&answer),
+        (StatusCode::NOT_FOUND, "routine_not_found".into(), None)
+    );
+    let answer = fx
+        .call(
+            Method::POST,
+            &format!("/v1/routines/{other}/runs/{}/cancel", RoutineRunId::new()),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        refusal_of(&answer),
+        (StatusCode::NOT_FOUND, "run_not_found".into(), None)
+    );
+    let newer = fx
+        .insert_raw(r#"{"label":"Mars","prompt":"x","flow_type":{"type":"armada"}}"#)
+        .await;
+    let answer = fx.run_now(newer, false).await;
+    assert_eq!(
+        refusal_of(&answer),
+        (StatusCode::CONFLICT, "routine_newer".into(), None)
+    );
+}
+
+#[tokio::test]
+async fn run_now_without_runs_wired_is_503() {
+    let fx = Fx::new().await;
+    let id = fx.made(fx.routine("Start of day")).await;
+    for preview in [true, false] {
+        let answer = fx.run_now(id, preview).await;
+        assert_eq!(
+            refusal_of(&answer),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "routines_unavailable".into(),
+                None
+            )
+        );
+    }
+    let answer = fx
+        .call(
+            Method::POST,
+            &format!("/v1/routines/{id}/runs/{}/cancel", RoutineRunId::new()),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(answer.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn cancel_a_queued_run_now_through_http() {
+    let fx = Fx::with_runs().await;
+    *fx.solo().answer.lock().unwrap_or_else(|e| e.into_inner()) = SendAnswer::Queued;
+    let id = fx.made(fx.routine("Start of day")).await;
+    let (status, answer) = fx.run_now(id, false).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["run"]["state"], "started");
+    let run = answer["run"]["id"].as_str().unwrap_or_default().to_owned();
+    let (status, cancelled) = fx
+        .call(
+            Method::POST,
+            &format!("/v1/routines/{id}/runs/{run}/cancel"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(
+        (cancelled["state"].clone(), cancelled["reason_code"].clone()),
+        (json!("not_run"), json!("cancelled"))
+    );
 }

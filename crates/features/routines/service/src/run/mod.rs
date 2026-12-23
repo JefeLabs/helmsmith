@@ -7,6 +7,7 @@ pub(crate) mod decide;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fakes;
 pub mod held;
+pub(crate) mod now;
 pub mod ports;
 
 pub use decide::RoutineRuns;

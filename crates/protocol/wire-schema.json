@@ -538,8 +538,16 @@
       "path": "/v1/routines/{id}/enabled"
     },
     {
+      "method": "POST",
+      "path": "/v1/routines/{id}/run"
+    },
+    {
       "method": "GET",
       "path": "/v1/routines/{id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines/{id}/runs/{run}/cancel"
     },
     {
       "method": "POST",

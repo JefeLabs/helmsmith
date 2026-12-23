@@ -25,7 +25,6 @@ use crate::tick::{Decision, DueRuns, DueStart, NotBuiltYet};
 
 /// Who starts a run, which decides the checks it passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // REMOVE-WHEN-WIRED
 pub(crate) enum Starter {
     /// A due time found on time: every check.
     Schedule,

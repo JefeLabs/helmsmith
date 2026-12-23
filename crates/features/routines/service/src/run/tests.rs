@@ -1931,3 +1931,239 @@ async fn a_wake_tick_releases_nothing() {
     }
     assert_eq!(w.solo.made(), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Run now
+
+fn working_of<T: std::fmt::Debug>(answer: Result<T, RoutineError>) -> String {
+    match answer {
+        Err(RoutineError::Working(sentence)) => sentence,
+        other => panic!("expected routine_working, got {other:?}"),
+    }
+}
+
+fn cap_of<T: std::fmt::Debug>(answer: Result<T, RoutineError>) -> (String, bool) {
+    match answer {
+        Err(RoutineError::Cap { message, own }) => (message, own),
+        other => panic!("expected routine_cap, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn run_now_is_refused_at_the_routine_s_cap_and_the_day_s_50() {
+    let w = world().await;
+    let id = make(
+        &w,
+        "Start of day",
+        w.web,
+        json!({"runs_a_day": {"limit": 1}}),
+    )
+    .await;
+    let mut earlier = run_row(id, RunState::Started, StartedBy::Person);
+    earlier.created_at -= TimeDelta::hours(1);
+    insert(&w, &earlier).await;
+    assert_eq!(
+        cap_of(w.service.run_now(id).await),
+        (
+            "Start of day has run 1 times today, its cap.".to_owned(),
+            true
+        )
+    );
+    let other = make(&w, "Nightly deps", w.web, json!({})).await;
+    w.gate.set(
+        &w.gate.day,
+        Some(refusal("automatic_ceiling", "operations' ceiling", true)),
+    );
+    assert_eq!(
+        cap_of(w.service.run_now(other).await),
+        (
+            "This daemon has started 50 routine runs and automatic operations in the last 24 \
+             hours, its ceiling."
+                .to_owned(),
+            false
+        )
+    );
+    assert_eq!(rows_of(&w, other).await.len(), 0, "no row written");
+}
+
+#[tokio::test]
+async fn run_now_while_held_is_routine_working() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    held_row(&w, id, 10, StartedBy::CatchUp, RunReason::CatchingUp, None).await;
+    assert_eq!(
+        working_of(w.service.run_now(id).await),
+        "A run is waiting to start. Cancel it, or wait."
+    );
+}
+
+#[tokio::test]
+async fn run_now_while_the_last_run_is_queued_says_so() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    started_run(&w, id, w.web, IntentState::Queued, false).await;
+    assert_eq!(
+        working_of(w.service.run_now(id).await),
+        "The last run is waiting to start. Cancel it, or wait."
+    );
+}
+
+#[tokio::test]
+async fn run_now_while_another_routine_works_on_the_folder_is_refused() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.docs, json!({})).await;
+    let other = make(&w, "Nightly deps", w.web, json!({})).await;
+    holding(&w, other, true, false).await;
+    let before = rows_of(&w, id).await.len();
+    assert_eq!(
+        working_of(w.service.run_now(id).await),
+        "Another routine's run is using this folder."
+    );
+    assert_eq!(rows_of(&w, id).await.len(), before, "no row written");
+}
+
+#[tokio::test]
+async fn run_now_never_counts_in_the_slot() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    w.gate.set(
+        &w.gate.slot,
+        Some(refusal("automatic_at_once", AT_ONCE, true)),
+    );
+    let run = w
+        .service
+        .run_now(id)
+        .await
+        .unwrap_or_else(|e| panic!("runs: {e:?}"));
+    assert_eq!(
+        (run.state, run.started_by, run.automatic),
+        (RunState::Started, StartedBy::Person, false)
+    );
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn a_hundred_routines_run_by_hand_stop_at_fifty() {
+    let w = world().await;
+    let mut ids = Vec::new();
+    for n in 0..100 {
+        let spec = routine(json!({
+            "label": format!("Routine {n}"), "prompt": "Plan my day",
+            "repository": w.web, "runs_a_day": "no_limit"
+        }));
+        let made = w
+            .service
+            .create(SaveRoutine {
+                routine: spec,
+                by: ChangedBy::App,
+            })
+            .await
+            .unwrap_or_else(|e| panic!("makes routine {n}: {e:?}"));
+        ids.push(made.id);
+    }
+    let (mut started, mut refused) = (0, 0);
+    for id in ids {
+        match w.service.run_now(id).await {
+            Ok(_) => started += 1,
+            Err(RoutineError::Cap { own: false, .. }) => refused += 1,
+            Err(e) => panic!("unexpected: {e:?}"),
+        }
+    }
+    assert_eq!((started, refused), (50, 50));
+}
+
+#[tokio::test]
+async fn run_now_on_a_paused_routine_runs() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    w.service
+        .set_enabled(id, false)
+        .await
+        .unwrap_or_else(|e| panic!("pauses: {e:?}"));
+    let run = w
+        .service
+        .run_now(id)
+        .await
+        .unwrap_or_else(|e| panic!("runs: {e:?}"));
+    assert_eq!(run.state, RunState::Started);
+}
+
+#[tokio::test]
+async fn run_now_holds_no_lock_while_it_starts() {
+    let mut w = world().await;
+    let made = w.solo.hold_make();
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    make(&w, "Nightly deps", w.web, json!({})).await;
+    let service = w.service.clone();
+    let running = tokio::spawn(async move { service.run_now(id).await });
+    for _ in 0..10_000 {
+        if w.solo.made() == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(w.solo.made(), 1, "the run's intent is being made");
+    // The clock's tick for the other routine takes the starts lock and ends.
+    let report = to_due(&mut w).await;
+    assert!(!report.written.is_empty());
+    made.add_permits(10);
+    let run = running
+        .await
+        .unwrap_or_else(|e| panic!("the run ended: {e}"))
+        .unwrap_or_else(|e| panic!("it ran: {e:?}"));
+    assert_eq!(run.state, RunState::Started);
+}
+
+#[tokio::test]
+async fn the_preview_writes_nothing() {
+    let w = world().await;
+    let id = make(
+        &w,
+        "Start of day",
+        w.web,
+        json!({"prompt": "Plan my day; last {last_run}"}),
+    )
+    .await;
+    let seq = w.bus.latest_seq();
+    let preview = w
+        .service
+        .preview_run(id)
+        .await
+        .unwrap_or_else(|e| panic!("previews: {e:?}"));
+    assert_eq!(preview.message, "Plan my day; last never");
+    assert_eq!(
+        (
+            preview.repository,
+            preview.records,
+            preview.left_out,
+            preview.place
+        ),
+        (w.web, 0, 0, helmsmith_protocol::agent::Isolation::Worktree)
+    );
+    assert!(rows_of(&w, id).await.is_empty());
+    assert!(w.solo.calls().is_empty());
+    assert_eq!(w.bus.latest_seq(), seq, "nothing published");
+}
+
+#[tokio::test]
+async fn run_now_resolves_the_folder_s_idle_last_run_first() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.docs, json!({})).await;
+    let (last, _) = holding(&w, id, false, false).await;
+    w.service
+        .run_now(id)
+        .await
+        .unwrap_or_else(|e| panic!("runs: {e:?}"));
+    let calls = w.solo.calls();
+    let freed = calls
+        .iter()
+        .position(|c| {
+            *c == SoloCall::ResolveAndClose(last, w.solo.intent(last).and_then(|i| i.agent_id))
+        })
+        .unwrap_or_else(|| panic!("the last run was freed: {calls:?}"));
+    let made = calls
+        .iter()
+        .position(|c| matches!(c, SoloCall::MakeAndSend { .. }))
+        .unwrap_or_else(|| panic!("the intent was made"));
+    assert!(freed < made, "freed before the new intent was made");
+}
