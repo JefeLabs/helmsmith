@@ -155,6 +155,11 @@ impl From<RoutineError> for Refusal {
             RoutineError::RunsUnavailable => {
                 Refusal::new(S::SERVICE_UNAVAILABLE, "routines_unavailable", UNAVAILABLE)
             }
+            RoutineError::WorkTooLong => Refusal::new(
+                S::SERVICE_UNAVAILABLE,
+                "routines_unavailable",
+                "Couldn't read the runs' work in time. Try again in a moment.",
+            ),
             RoutineError::Store(store) => {
                 tracing::error!(
                     reason = %store.class(),

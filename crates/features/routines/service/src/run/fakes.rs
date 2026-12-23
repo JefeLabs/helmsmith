@@ -264,6 +264,10 @@ pub struct FakeSolo {
     pub panic_make: AtomicBool,
     /// The id the next make-and-send gives its intent.
     next_id: Mutex<Option<IntentId>>,
+    /// How long each intent read takes, while set.
+    pub intent_of_delay: Mutex<Option<std::time::Duration>>,
+    /// How many intents were read.
+    pub intent_reads: AtomicUsize,
 }
 
 /// An answer a withdraw gives whatever the intent is.
@@ -297,6 +301,8 @@ impl FakeSolo {
             fail_intent_of_off_lock: AtomicBool::new(false),
             panic_make: AtomicBool::new(false),
             next_id: Mutex::new(None),
+            intent_of_delay: Mutex::new(None),
+            intent_reads: AtomicUsize::new(0),
         })
     }
 
@@ -530,6 +536,11 @@ fn fake_intent(
 #[async_trait]
 impl SoloRuns for FakeSolo {
     async fn intent_of(&self, id: IntentId) -> Result<Option<RunIntent>, StoreError> {
+        self.intent_reads.fetch_add(1, Ordering::SeqCst);
+        let delay = *lock(&self.intent_of_delay);
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
         if self.starts_free() && self.fail_intent_of_off_lock.swap(false, Ordering::SeqCst) {
             return Err(StoreError::Corrupt("a made-up fault".into()));
         }
