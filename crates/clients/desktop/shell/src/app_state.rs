@@ -107,6 +107,10 @@ pub struct AppState {
         serialize_with = "left_menu_value"
     )]
     pub left_menu: Option<SavedLeftMenu>,
+    /// The full views, by id, that hide the left menu each time they open
+    /// in this Workspace; each once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hide_left_menu_in: Vec<String>,
 }
 
 /// The left menu a Workspace keeps (`left_menu` in the file):
@@ -160,6 +164,8 @@ pub enum AppStateKey {
     LastAgentRepoId,
     /// `left_menu`, the Workspace's own value.
     LeftMenu,
+    /// `hide_left_menu_in`, the Workspace's own value.
+    HideLeftMenuIn,
 }
 
 impl AppStateKey {
@@ -174,6 +180,7 @@ impl AppStateKey {
             Self::AgentOrder => "agent_order",
             Self::LastAgentRepoId => "last_agent_repo_id",
             Self::LeftMenu => "left_menu",
+            Self::HideLeftMenuIn => "hide_left_menu_in",
         }
     }
 
@@ -215,6 +222,7 @@ impl AppStateKey {
                 serde_json::to_value(&state.agent_order).map_err(io::Error::other)?
             }
             Self::LeftMenu => state.left_menu.map_or(Value::Null, SavedLeftMenu::to_value),
+            Self::HideLeftMenuIn => state.hide_left_menu_in.clone().into(),
         })
     }
 }
@@ -298,6 +306,27 @@ fn agent_order_in(own: Option<&Value>) -> Option<Vec<AgentId>> {
         _ => {
             tracing::warn!("ignoring an agent_order that is not a list");
             None
+        }
+    }
+}
+
+/// The view ids of a list, each once where it is first named; anything
+/// else is nothing (with a line that holds none of it).
+fn view_ids_in(value: Option<&Value>) -> Vec<String> {
+    match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(entries)) => {
+            let mut ids: Vec<String> = Vec::new();
+            for id in entries.iter().filter_map(Value::as_str) {
+                if !ids.iter().any(|kept| kept == id) {
+                    ids.push(id.to_owned());
+                }
+            }
+            ids
+        }
+        Some(_) => {
+            tracing::debug!("ignoring a hide_left_menu_in that is not a list");
+            Vec::new()
         }
     }
 }
@@ -461,6 +490,7 @@ impl AppStateStore {
                     }
                     read
                 }),
+            hide_left_menu_in: view_ids_in(value.get(AppStateKey::HideLeftMenuIn.name())),
         }
     }
 

@@ -1207,6 +1207,7 @@ impl ChromeState {
         tracing::debug!(view = id, at = ?FullViewAt::Cards, "full view shown");
         self.full_view = Some(id);
         self.full_view_at = FullViewAt::Cards;
+        self.full_view_opened(cx);
         cx.notify();
     }
 
@@ -1217,8 +1218,12 @@ impl ChromeState {
             return;
         }
         tracing::debug!(view = id, at = ?FullViewAt::Page, "full view page");
+        let opened = self.full_view != Some(id);
         self.full_view = Some(id);
         self.full_view_at = FullViewAt::Page;
+        if opened {
+            self.full_view_opened(cx);
+        }
         cx.notify();
     }
 
@@ -1241,8 +1246,50 @@ impl ChromeState {
         if let Some(id) = self.full_view.take() {
             self.full_view_at = FullViewAt::Cards;
             tracing::debug!(view = id, "full view left");
+            // Leaving brings back the person's choice.
+            self.set_left_menu_hidden_by_view(false, cx);
             cx.notify();
         }
+    }
+
+    /// A full view was opened (from none or another): the left menu hides
+    /// while the view's option is on, once for this opening. Steps inside
+    /// the view never hide it again.
+    fn full_view_opened(&mut self, cx: &mut Context<Self>) {
+        let hides = self.full_view.is_some_and(|id| self.hides_left_menu(id));
+        self.set_left_menu_hidden_by_view(hides, cx);
+    }
+
+    /// Whether the full view `view` hides the left menu when it opens.
+    pub fn hides_left_menu(&self, view: &str) -> bool {
+        self.app_state
+            .borrow()
+            .state
+            .hide_left_menu_in
+            .iter()
+            .any(|kept| kept == view)
+    }
+
+    /// Turns the full view `view`'s option on or off, and keeps it for the
+    /// Workspace. On, the menu hides now when `view` is open; off, the
+    /// view's hiding stops (a menu the person hid stays hidden).
+    pub fn set_hides_left_menu(&mut self, view: &'static str, hides: bool, cx: &mut Context<Self>) {
+        if self.hides_left_menu(view) == hides {
+            return;
+        }
+        self.app_state
+            .borrow_mut()
+            .change(AppStateKey::HideLeftMenuIn, |state| {
+                if hides {
+                    state.hide_left_menu_in.push(view.to_owned());
+                } else {
+                    state.hide_left_menu_in.retain(|kept| kept != view);
+                }
+            });
+        if self.full_view == Some(view) {
+            self.set_left_menu_hidden_by_view(hides, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn wire(

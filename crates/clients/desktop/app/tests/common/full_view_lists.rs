@@ -284,6 +284,16 @@ pub fn with_lists() -> Features {
 
 /// A shell `size` wide and high with the stand-in holding `items` (read).
 pub fn open(cx: &mut TestAppContext, items: Vec<ItemCard>, size: (f32, f32)) -> TabsShell {
+    open_with(cx, items, size, ShellOptions::default())
+}
+
+/// [`open`], from `options`.
+pub fn open_with(
+    cx: &mut TestAppContext,
+    items: Vec<ItemCard>,
+    size: (f32, f32),
+    options: ShellOptions,
+) -> TabsShell {
     stand(|stand| {
         *stand = Stand {
             items,
@@ -294,7 +304,7 @@ pub fn open(cx: &mut TestAppContext, items: Vec<ItemCard>, size: (f32, f32)) -> 
     let mercury = agent("Mercury");
     let options = ShellOptions {
         features: Some(with_lists()),
-        ..ShellOptions::default()
+        ..options
     };
     let shell = open_tabs_shell_with(cx, options, size, &[&mercury], &[&mercury]);
     frame(cx, shell.window);

@@ -5,7 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, Sizable as _};
+use gpui_kit::component::{h_flex, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use helmsmith_theme::native::NativeTheme;
 
-use super::ids::{back_id, crumb_id, header_end_id, header_id, switcher_id};
+use super::ids::{back_id, crumb_id, header_end_id, header_id, hide_menu_id, switcher_id};
 use super::FullViewFrame;
 use crate::desktop_model::full_view_vm::Breadth;
 use crate::shell_state::FullViewAt;
@@ -66,6 +66,7 @@ pub(super) fn header(
             .items_center()
             .child(end)
     });
+    let option = hide_menu_option(frame, cx);
     h_flex()
         .id(header_id(view))
         .flex_none()
@@ -80,6 +81,33 @@ pub(super) fn header(
         .child(start)
         .child(div().flex_1())
         .children(end)
+        .child(option)
+        .into_any_element()
+}
+
+/// The option's words: its tooltip and accessible name.
+pub const HIDE_MENU_OPTION: &str = "Hide the left menu when this view opens";
+
+/// The toggle at the header's end that hides the left menu each time the
+/// view opens, pressed while on.
+fn hide_menu_option(frame: &FullViewFrame, cx: &mut Context<FullViewFrame>) -> AnyElement {
+    let view = frame.view;
+    let on = frame.services.chrome.read(cx).hides_left_menu(view);
+    Button::new(hide_menu_id(view))
+        .ghost()
+        .small()
+        .icon(IconName::PanelLeftClose)
+        .selected(on)
+        .toggled(on)
+        .tooltip(HIDE_MENU_OPTION)
+        .accessibility_label(HIDE_MENU_OPTION)
+        .on_click(cx.listener(move |frame: &mut FullViewFrame, _, _, cx| {
+            tracing::debug!(view, hides = !on, "full view hides the left menu");
+            frame
+                .services
+                .chrome
+                .update(cx, |chrome, cx| chrome.set_hides_left_menu(view, !on, cx));
+        }))
         .into_any_element()
 }
 
