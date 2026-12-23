@@ -193,6 +193,11 @@ path = "tests/routines_clock.rs"
 required-features = ["test-util"]
 
 [[test]]
+name = "routine_intents"
+path = "tests/routine_intents.rs"
+required-features = ["test-util"]
+
+[[test]]
 name = "plugin_actions"
 path = "tests/plugin_actions.rs"
 required-features = ["test-util"]

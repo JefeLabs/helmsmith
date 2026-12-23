@@ -473,6 +473,12 @@ impl IntentService {
         self.inner.starts.lock().await
     }
 
+    /// The start lock, held by a test as a slow Send holds it.
+    #[cfg(feature = "test-util")]
+    pub async fn hold_starts_for_test(&self) -> AsyncMutexGuard<'_, ()> {
+        self.lock_starts().await
+    }
+
     /// Sets the model polish passes ask the harness for (shared by all
     /// clones of this service).
     pub fn with_polish_model(self, model: Option<String>) -> Self {
@@ -564,6 +570,7 @@ mod lifecycle;
 pub mod polish;
 pub mod queue;
 pub mod record_intent;
+mod routine_intent;
 
 /// The intents' rows in the daemon's state database.
 pub mod rows {
@@ -589,3 +596,4 @@ pub use flow_start::{FlowStart, GuardRefusal, ResolveGuard, UnitCopy, UnitMade};
 pub use flow_step::{FlowSteps, NewStepIntent, StepBrief, StepRefusal};
 #[allow(unused_imports)]
 pub use lifecycle::*;
+pub use routine_intent::{NewRoutineIntent, Withdrawn};

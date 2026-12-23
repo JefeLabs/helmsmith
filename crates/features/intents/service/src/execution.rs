@@ -26,7 +26,7 @@ impl IntentService {
     pub async fn send(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.send_now(id).await
         })
         .await
@@ -244,7 +244,7 @@ impl IntentService {
         self.inner
             .tasks
             .run_detached(async move {
-                svc.refuse_step_intent_id(id).await?;
+                svc.refuse_owned_intent_id(id).await?;
                 svc.try_start(id).await
             })
             .await
@@ -467,7 +467,8 @@ impl IntentService {
         let gate = self.inner.agents.start_gate(program).await;
         let host_program = isolation != Isolation::Container
             && !sandbox.is_some_and(SandboxKind::runs_its_own_program);
-        let mut claim = self.admit_start(program, host_program).await?;
+        let automatic = intent.routine_origin().is_some_and(|run| run.automatic);
+        let mut claim = self.admit_start(program, host_program, automatic).await?;
         let env = self
             .inner
             .agents
@@ -721,10 +722,15 @@ impl IntentService {
     ///
     /// A start asks the hold twice: here, first, and again through
     /// [`Self::admit_again`] just before its agent is made.
+    ///
+    /// An `automatic` start (a routine's scheduled run) never tries a probing
+    /// program: its claim is given back unused and the start is held, by
+    /// class, so the intent waits `Queued`.
     async fn admit_start(
         &self,
         program: AgentProgram,
         host_program: bool,
+        automatic: bool,
     ) -> Result<Option<ProbeClaim>, IntentError> {
         let Some(programs) = self.inner.agents.programs() else {
             return Ok(None);
@@ -742,6 +748,10 @@ impl IntentService {
         }
         match programs.admit(program, Use::Start) {
             Ok(Admit::Free) => Ok(None),
+            Ok(Admit::Probe(claim)) if automatic => {
+                drop(claim);
+                Err(IntentError::ProgramHeld(PROGRAM_HELD_CLASS.to_owned()))
+            }
             Ok(Admit::Probe(claim)) => Ok(Some(claim)),
             Err(NotAdmitted::Held { sentence, .. }) => Err(IntentError::ProgramHeld(sentence)),
             Err(NotAdmitted::ProbeBusy) => {

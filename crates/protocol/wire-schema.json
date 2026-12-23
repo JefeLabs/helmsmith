@@ -15823,9 +15823,27 @@
               "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
               "type": "boolean"
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effort the run's agent is asked for; none keeps the program's own."
+            },
             "label": {
               "description": "The routine's label when the run was made.",
               "type": "string"
+            },
+            "model": {
+              "description": "The model the run's agent uses; none keeps the agent's default.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "record_count": {
               "description": "How many records were handed over in all.",
@@ -21403,9 +21421,27 @@
               "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
               "type": "boolean"
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effort the run's agent is asked for; none keeps the program's own."
+            },
             "label": {
               "description": "The routine's label when the run was made.",
               "type": "string"
+            },
+            "model": {
+              "description": "The model the run's agent uses; none keeps the agent's default.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "record_count": {
               "description": "How many records were handed over in all.",
@@ -23122,6 +23158,17 @@
           ],
           "type": "object"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "FeedbackFailure": {
           "properties": {
             "code": {
@@ -23748,9 +23795,27 @@
               "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
               "type": "boolean"
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effort the run's agent is asked for; none keeps the program's own."
+            },
             "label": {
               "description": "The routine's label when the run was made.",
               "type": "string"
+            },
+            "model": {
+              "description": "The model the run's agent uses; none keeps the agent's default.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "record_count": {
               "description": "How many records were handed over in all.",
@@ -27027,6 +27092,17 @@
           ],
           "type": "object"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "FeedbackOrigin": {
           "description": "Where an intent created by Submit came from.",
           "properties": {
@@ -27470,9 +27546,27 @@
               "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
               "type": "boolean"
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effort the run's agent is asked for; none keeps the program's own."
+            },
             "label": {
               "description": "The routine's label when the run was made.",
               "type": "string"
+            },
+            "model": {
+              "description": "The model the run's agent uses; none keeps the agent's default.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "record_count": {
               "description": "How many records were handed over in all.",
@@ -37063,6 +37157,17 @@
     },
     "RoutineRunOrigin": {
       "$defs": {
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "RecordRef": {
           "description": "A record of a plugin, by its address.\n\nThe three members are a plugin's text, and this type neither bounds nor\ncleans them: they are checked where they enter the daemon and shown\nonly through [`crate::text::line`].",
           "properties": {
@@ -37099,9 +37204,27 @@
           "description": "Whether its schedule started the run (on time or as a catch-up),\nrather than a person.",
           "type": "boolean"
         },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The effort the run's agent is asked for; none keeps the program's own."
+        },
         "label": {
           "description": "The routine's label when the run was made.",
           "type": "string"
+        },
+        "model": {
+          "description": "The model the run's agent uses; none keeps the agent's default.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "record_count": {
           "description": "How many records were handed over in all.",

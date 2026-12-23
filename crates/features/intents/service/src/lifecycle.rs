@@ -213,7 +213,7 @@ impl IntentService {
     pub async fn update(&self, id: IntentId, patch: Patch) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.update_now(id, patch).await
         })
         .await
@@ -332,7 +332,7 @@ impl IntentService {
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.set_program_now(id, program).await
         })
         .await
@@ -383,7 +383,7 @@ impl IntentService {
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.review_now(id, item_id, action).await
         })
         .await
@@ -494,6 +494,11 @@ impl IntentService {
                 crate::flow_step::NOT_A_DEPENDENCY.into(),
             ));
         }
+        if other.routine_origin().is_some() {
+            return Err(IntentError::Invalid(
+                crate::routine_intent::NOT_A_DEPENDENCY_ROUTINE.into(),
+            ));
+        }
         if other.repo_id != intent.repo_id {
             return Err(IntentError::DependencyCrossRepo);
         }
@@ -537,7 +542,7 @@ impl IntentService {
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.answer_now(id, question_id, answer).await
         })
         .await
@@ -591,7 +596,7 @@ impl IntentService {
     pub async fn retry_polish(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.retry_polish_now(id).await
         })
         .await
@@ -656,11 +661,26 @@ impl IntentService {
     }
 
     /// Marks a `Sent` intent `Resolved` (whatever its agent is doing), which
-    /// may let intents depending on it start.
+    /// may let intents depending on it start. A routine's intent waiting
+    /// `Queued` is resolved too, in one step under the start lock, so the
+    /// queue cannot start it in between; its run ends at its routine's next
+    /// pass.
     pub async fn resolve(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
             svc.refuse_step_intent_id(id).await?;
+            let waiting_routine =
+                svc.inner.store.get_intent(id).await?.is_some_and(|i| {
+                    i.routine_origin().is_some() && i.state == IntentState::Queued
+                });
+            if waiting_routine {
+                match svc.withdraw_and_resolve_now(id).await? {
+                    crate::Withdrawn::Ended(intent) => return Ok(intent),
+                    crate::Withdrawn::Gone => return Err(IntentError::NotFound),
+                    // The queue started it first: resolved as any sent intent is.
+                    crate::Withdrawn::NotWaiting(_) => {}
+                }
+            }
             svc.resolve_now(id).await
         })
         .await
