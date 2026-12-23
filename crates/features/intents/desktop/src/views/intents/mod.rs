@@ -42,14 +42,19 @@ pub use actions::{
     RESOLVE_TITLE_ID, SEND_ID, START_ERROR_ID, START_ERROR_SECRETS_ID,
 };
 pub use create::{
-    create_repo_item_id, kind_row_id, ChooseBug, ChooseEnhancement, ChooseMaintenance,
-    ChooseNewFeature, ChooseRefactor, CREATE_CLOSE_ID, CREATE_INPUT_ID, CREATE_KEY_CONTEXT,
-    CREATE_REPO_ID, CREATE_SCREEN_ID, CREATE_TITLE_ID, KIND_DESCRIPTION_ID, KIND_SHORTCUT_ID,
-    KIND_TITLE_ID,
+    create_reference_kind_item_id, create_reference_line_id, create_reference_remove_id,
+    create_reference_repo_item_id, create_repo_item_id, kind_row_id, ChooseBug, ChooseDesign,
+    ChooseEnhancement, ChooseMaintenance, ChooseNewFeature, ChoosePlan, ChooseRefactor,
+    CREATE_ADD_REFERENCE_ID, CREATE_CLOSE_ID, CREATE_INPUT_ID, CREATE_KEY_CONTEXT,
+    CREATE_REFERENCES_ID, CREATE_REFERENCE_ADD_ID, CREATE_REFERENCE_ANCHOR_ID,
+    CREATE_REFERENCE_ERROR_ID, CREATE_REFERENCE_KIND_ID, CREATE_REFERENCE_PATH_ID,
+    CREATE_REFERENCE_REPO_ID, CREATE_REPO_ID, CREATE_SCREEN_ID, CREATE_TITLE_ID,
+    KIND_DESCRIPTION_ID, KIND_NOTE_ID, KIND_SHORTCUT_ID, KIND_TITLE_ID,
 };
 pub(crate) use detail::intent_body;
 pub use detail::{
-    kind_item_id, DETAIL_BACK_ID, DETAIL_BODY_ID, DETAIL_KIND_ID, DETAIL_SCROLL_ID, DETAIL_SLUG_ID,
+    detail_reference_line_id, detail_reference_remove_id, kind_item_id, DETAIL_BACK_ID,
+    DETAIL_BODY_ID, DETAIL_KIND_ID, DETAIL_REFERENCES_ID, DETAIL_SCROLL_ID, DETAIL_SLUG_ID,
     DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, POLISHING_ID, POLISH_FAILED_ID,
     POLISH_SECRETS_ID, RETRY_ID,
 };
@@ -213,6 +218,8 @@ pub struct IntentsPane {
     picked_more: Vec<RepoId>,
     /// The kind of the create in flight, whose row shows the spinner.
     creating_kind: Option<IntentKind>,
+    /// The References the next intent is sent with, and the Add reference row.
+    new_references: create::ReferenceForm,
     /// The detail's scroll position; a new one for each detail opened.
     detail_scroll: ScrollHandle,
     /// The detail's title as a button (a tab stop), and the input that
@@ -248,6 +255,23 @@ pub struct IntentsPane {
 }
 
 impl IntentsPane {
+    /// A dropped connection gives up the command in flight: its answer will not come.
+    fn give_up_when_dropped(services: &ShellServices, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(
+            &services.connection,
+            |this, _, event: &ConnectionEvent, cx| {
+                if matches!(event, ConnectionEvent::Dropped) {
+                    tracing::warn!(
+                        busy = ?this.busy(),
+                        "the connection dropped while an intent command waited"
+                    );
+                    this.command_slot.give_up();
+                    cx.notify();
+                }
+            },
+        )
+    }
+
     pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let held_now = sign_in_holds(services.sign_ins().read(cx).sign_ins());
@@ -279,19 +303,7 @@ impl IntentsPane {
             // The cards' dots are drawn in the shown runtime's shape, and
             // their labels name it.
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
-            cx.subscribe(
-                &services.connection,
-                |this, _, event: &ConnectionEvent, cx| {
-                    if matches!(event, ConnectionEvent::Dropped) {
-                        tracing::warn!(
-                            busy = ?this.busy(),
-                            "the connection dropped while an intent command waited"
-                        );
-                        this.command_slot.give_up();
-                        cx.notify();
-                    }
-                },
-            ),
+            Self::give_up_when_dropped(&services, cx),
             // The kind rows follow whether the text is blank.
             cx.subscribe_in(&text_box, window, |_, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
@@ -340,6 +352,7 @@ impl IntentsPane {
             picked_repo: None,
             picked_more: Vec::new(),
             creating_kind: None,
+            new_references: create::ReferenceForm::new(window, cx),
             detail_scroll: ScrollHandle::new(),
             title_focus: cx.focus_handle().tab_stop(true),
             title_input,

@@ -17,6 +17,7 @@ use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::queue::QueueGroups;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::skill_packs::SkillPacks;
@@ -53,6 +54,9 @@ pub struct ShellCore {
     skill_packs_older: bool,
     /// Why the daemon refused the list last pushed, until a push is taken.
     skill_packs_refused: Option<String>,
+    /// The queue's groups and caps, as the daemon holds them; empty for a daemon
+    /// older than them.
+    queue_groups: Option<QueueGroups>,
 }
 
 /// The most characters of a refusal kept to show.
@@ -163,6 +167,12 @@ impl ShellCore {
     /// fails (the shell's `Action::SecretsUnknown`).
     pub fn secrets(&self) -> Option<&SecretsOverview> {
         self.secrets.as_ref()
+    }
+
+    /// The queue's groups and caps, while they are known: none for a daemon older than
+    /// them, which holds no intent by a group.
+    pub fn queue_groups(&self) -> Option<&QueueGroups> {
+        self.queue_groups.as_ref()
     }
 
     /// The runtime's skill packs, while they are known.
@@ -404,6 +414,21 @@ impl ShellCore {
         self.load_skill_packs(packs) || refused
     }
 
+    /// The queue's groups and caps as a read gives them.
+    pub fn load_queue_groups(&mut self, groups: QueueGroups) -> bool {
+        self.queue_groups.replace(groups.clone()) != Some(groups)
+    }
+
+    /// Drops the queue's groups, which could not be read.
+    pub fn forget_queue_groups(&mut self) -> bool {
+        self.queue_groups.take().is_some()
+    }
+
+    /// The daemon is older than the queue's groups: it holds none.
+    pub fn queue_groups_are_older(&mut self) -> bool {
+        self.load_queue_groups(QueueGroups::default())
+    }
+
     /// Drops the skill packs, which could not be read.
     pub fn forget_skill_packs(&mut self) -> bool {
         self.skill_packs.take().is_some()
@@ -514,6 +539,8 @@ impl ShellCore {
             // The skill packs' list and the artifacts are read again by
             // whoever shows them.
             EventKind::SkillPacksUpdated {} | EventKind::ArtifactAdded(_) => false,
+            // The link reads the queue's groups again on it.
+            EventKind::QueueGroupsUpdated {} => false,
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,

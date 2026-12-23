@@ -151,6 +151,9 @@ pub struct Agent {
     /// of `worktree_path` named by `working_copies`.
     #[serde(default)]
     pub has_set: bool,
+    /// The role the agent plays (its intent's), for its life; none: no role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::skill_packs::RoleName>,
 }
 
 /// The most working copies in one set.
@@ -1053,6 +1056,7 @@ mod tests {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            role: None,
         };
         let json = serde_json::to_string(&agent).unwrap();
         assert!(json.contains("\"working\""));
@@ -1095,6 +1099,7 @@ mod tests {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            role: None,
         }
     }
 

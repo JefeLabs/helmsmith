@@ -210,6 +210,33 @@ impl SkillPacksService {
             })
             .collect()
     }
+
+    /// The skills `names` names, each `<pack>:<skill>`, looked up in that
+    /// pack alone among the packs a turn takes (on and fetched), in the
+    /// order given: those found, and the names no such pack holds.
+    pub fn named_skills(&self, names: &[String]) -> (Vec<ResolvedSkill>, Vec<String>) {
+        let packs = self.turn_packs();
+        let mut found = Vec::new();
+        let mut missing = Vec::new();
+        for name in names {
+            let resolved = name.split_once(':').and_then(|(pack, skill)| {
+                let folder = packs.iter().find(|p| p.pack == pack)?;
+                find_skills(&folder.folder)
+                    .into_iter()
+                    .find(|s| s.name == skill)
+                    .map(|s| ResolvedSkill {
+                        pack: pack.to_owned(),
+                        name: s.name,
+                        file: s.file,
+                    })
+            });
+            match resolved {
+                Some(skill) => found.push(skill),
+                None => missing.push(name.clone()),
+            }
+        }
+        (found, missing)
+    }
 }
 
 #[cfg(test)]

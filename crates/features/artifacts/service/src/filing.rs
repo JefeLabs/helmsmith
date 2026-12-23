@@ -21,14 +21,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use helmsmith_agents_service::rows::agents::AgentRows;
+use helmsmith_agents_service::CopiesChanged;
 use helmsmith_kernel::store::StoreError;
 use helmsmith_protocol::agent::{Agent, AgentState, Isolation};
+use helmsmith_protocol::artifacts::ArtifactUse;
 use helmsmith_protocol::artifacts::{
     check_manifest, clean_title, is_file_name, Artifact, ArtifactKind, ArtifactSource,
     CheckedManifest, FileRefusal, GivenManifest, MadeBy, MANIFEST_MAX_BYTES, MAX_DIR_ENTRIES,
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::skill_packs::{RoleName, WorkRole};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -37,8 +40,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use crate::rows::total_bytes_in;
 use crate::staging::{open_dir_no_follow, Staging};
 use crate::{
-    ArtifactHeader, ArtifactsError, ArtifactsService, Committed, IntentGroup, Owner, SourceKey,
-    StorageLimits, RUNTIME_FULL,
+    mark_rank, ArtifactHeader, ArtifactsError, ArtifactsService, Committed, IntentGroup, Owner,
+    Remembered, SourceKey, StorageLimits, RUNTIME_FULL,
 };
 
 /// The folder an agent leaves its artifacts in, in its unit's `worktree/`.
@@ -138,6 +141,12 @@ enum Plan {
 struct Walking {
     id: AgentId,
     owner: Owner,
+    /// The agent's role, which each artifact's `made_by` names.
+    role: Option<RoleName>,
+    /// The agent reviews ([`reviews`]): its copies are checked again before each commit.
+    reviews: bool,
+    /// The mark every artifact of this filing gets: the strictest its checks found.
+    use_: ArtifactUse,
     folder: Arc<OwnedFd>,
     /// The bytes staged so far, against the filing's budget.
     spent: u64,
@@ -496,25 +505,54 @@ impl ArtifactsService {
     }
 
     async fn file_agent(&self, id: AgentId) -> Vec<Artifact> {
-        let Some(agent) = self.readable_agent(id).await else {
+        let Some(agent) = self.agent_at_its_turn_end(id).await else {
             return Vec::new();
         };
-        let Some(owner) = self.owner_of(&agent).await else {
-            return Vec::new();
+        // A reviewer's or a checker's findings are used only when its copies changed
+        // nothing. Asked at every turn's end, before anything else, findings or none, so
+        // what a turn saw is kept on the agent even when it filed nothing.
+        let reviews = reviews(&agent);
+        let use_ = if reviews {
+            use_of(self.inner.changes.copies_changed(id).await)
+        } else {
+            ArtifactUse::Used
+        };
+        let (mut added, seen) = self.file_folder(&agent, reviews, use_).await;
+        // Whatever the walk found, kept, refused or left waiting, and with no folder at all.
+        if reviews {
+            self.mark_the_agent_s_artifacts(id, seen, &mut added).await;
+        }
+        added
+    }
+
+    /// Files what `agent`'s folder holds, under the mark `use_`. Answers the artifacts
+    /// added and the strictest mark the filing saw.
+    async fn file_folder(
+        &self,
+        agent: &Agent,
+        reviews: bool,
+        use_: ArtifactUse,
+    ) -> (Vec<Artifact>, ArtifactUse) {
+        let id = agent.id;
+        let Some(owner) = self.owner_of(agent).await else {
+            return (Vec::new(), use_);
         };
         let worktree = agent.worktree_path.clone();
         let Ok(scan) = tokio::task::spawn_blocking(move || scan(&worktree)).await else {
-            return Vec::new();
+            return (Vec::new(), use_);
         };
         for note in &scan.notes {
             log_note(id, note);
         }
         let Some(folder) = scan.folder else {
-            return Vec::new();
+            return (Vec::new(), use_);
         };
         let mut walk = Walking {
             id,
             owner,
+            role: agent.role.clone(),
+            reviews,
+            use_,
             folder: Arc::new(folder),
             spent: 0,
             folders: 0,
@@ -537,7 +575,37 @@ impl ArtifactsService {
                 "a filing's budget was spent; the rest waits for the next turn's end"
             );
         }
-        walk.added
+        (walk.added, walk.use_)
+    }
+
+    /// The mark covers everything the reviewer made: once its filing is done, its copies
+    /// are checked once more, and when the strictest mark seen (at the turn's end, before a
+    /// commit, or now) is above used, every artifact the store says this agent made is raised
+    /// to it, in the store and on disk, with no new artifact
+    /// ([`ArtifactsService::raise_marks_of`]). No other maker's artifact is touched.
+    async fn mark_the_agent_s_artifacts(
+        &self,
+        id: AgentId,
+        seen: ArtifactUse,
+        added: &mut [Artifact],
+    ) {
+        let last = use_of(self.inner.changes.copies_changed(id).await);
+        let strictest = stricter(seen, last);
+        if strictest.is_used() {
+            return;
+        }
+        let raised = match self.raise_marks_of(id, strictest).await {
+            Ok(raised) => raised,
+            Err(e) => {
+                tracing::warn!(agent_id = %id, class = e.class(), "a reviewer's raised mark could not be kept");
+                return;
+            }
+        };
+        for artifact in added {
+            if raised.iter().any(|done| done.id == artifact.id) {
+                artifact.use_ = strictest;
+            }
+        }
     }
 
     /// Files one candidate of a filing, staging it only when it changed
@@ -564,8 +632,11 @@ impl ArtifactsService {
         };
         walk.folders += usize::from(is_folder);
         self.after_survey(&survey.key.stored());
-        let remembered = (walk.owner, survey.key.stored());
-        if self.fingerprint_of(&remembered) == Some(survey.fingerprint) {
+        let remembered = (walk.owner, survey.key.stored(), walk.id);
+        // The mark is not part of what is remembered: the same file is never filed again
+        // for a mark, which raises the artifact kept instead.
+        let fingerprint = survey.fingerprint;
+        if self.fingerprint_of(&remembered) == Some(fingerprint) {
             return true;
         }
         let budget = self.inner.limits.artifact_bytes;
@@ -576,7 +647,7 @@ impl ArtifactsService {
                 walk.id,
                 &Note::NotFiled("it is larger than an artifact may be"),
             );
-            self.remember(remembered, survey.fingerprint);
+            self.remember(remembered, fingerprint);
             return true;
         }
         if walk.spent.saturating_add(survey.bytes) > budget {
@@ -613,18 +684,47 @@ impl ArtifactsService {
             Err(NotStaged { why, for_content }) => {
                 log_note(walk.id, &Note::NotFiled(why));
                 if for_content {
-                    self.remember(remembered, survey.fingerprint);
+                    self.remember(remembered, fingerprint);
                 }
                 return true;
             }
         };
-        match self.commit_prepared(walk.id, walk.owner, prepared).await {
+        // Checked again after the staging, just before the commit: the stricter mark wins,
+        // and an agent back at work leaves the filing for its next turn's end.
+        if !self.check_again(walk).await {
+            return false;
+        }
+        let made_by = MadeBy {
+            agent: Some(walk.id),
+            role: walk.role.clone(),
+        };
+        match self
+            .commit_prepared(walk.id, walk.owner, (made_by, walk.use_), prepared)
+            .await
+        {
             Filed::Added(artifact) => {
-                self.remember(remembered, survey.fingerprint);
+                self.remember(remembered, fingerprint);
                 walk.added.push(*artifact);
             }
-            Filed::Unchanged | Filed::Refused => self.remember(remembered, survey.fingerprint),
+            Filed::Unchanged | Filed::Refused => self.remember(remembered, fingerprint),
             Filed::Failed => {}
+        }
+        true
+    }
+
+    /// A reviewer's copies checked again before a commit, its filing's mark made the stricter
+    /// of the two; then the agent read again. Answers whether the filing goes on: not when
+    /// the agent is back at work (or can no longer be read), whatever was staged dropped.
+    /// Anyone else's filing goes on unasked.
+    async fn check_again(&self, walk: &mut Walking) -> bool {
+        if !walk.reviews {
+            return true;
+        }
+        let now = use_of(self.inner.changes.copies_changed(walk.id).await);
+        walk.use_ = stricter(walk.use_, now);
+        if self.agent_to_read(walk.id).await.is_err() {
+            tracing::info!(agent_id = %walk.id, "a reviewer's filing was left: it is back at work");
+            return false;
         }
         true
     }
@@ -654,7 +754,7 @@ impl ArtifactsService {
     }
 
     /// The fingerprint `key` was last filed with.
-    fn fingerprint_of(&self, key: &(Owner, String)) -> Option<[u8; 32]> {
+    fn fingerprint_of(&self, key: &Remembered) -> Option<[u8; 32]> {
         self.inner
             .fingerprints
             .lock()
@@ -663,7 +763,7 @@ impl ArtifactsService {
             .copied()
     }
 
-    fn remember(&self, key: (Owner, String), fingerprint: [u8; 32]) {
+    fn remember(&self, key: Remembered, fingerprint: [u8; 32]) {
         self.inner
             .fingerprints
             .lock()
@@ -671,25 +771,53 @@ impl ArtifactsService {
             .insert(key, fingerprint);
     }
 
+    /// The agent `id` read again at its turn's end ([`Self::agent_to_read`]). A reviewer
+    /// or checker back at work before that end was checked has its mark kept unread, and
+    /// what it filed already raised to it: what the turn did is not known, so its mark can
+    /// never stay clean.
+    async fn agent_at_its_turn_end(&self, id: AgentId) -> Option<Agent> {
+        match self.agent_to_read(id).await {
+            Ok(agent) => Some(agent),
+            Err(Some(busy)) => {
+                if reviews(&busy) {
+                    tracing::info!(agent_id = %id, "a reviewer's turn end was not checked; its mark is kept unread");
+                    self.inner.changes.check_skipped(id).await;
+                    // What it filed already is raised now, not at a later filing that may
+                    // never come.
+                    if let Err(e) = self.raise_marks_of(id, ArtifactUse::ChangesUnread).await {
+                        tracing::warn!(agent_id = %id, class = e.class(), "a reviewer's raised mark could not be kept");
+                    }
+                }
+                None
+            }
+            Err(None) => None,
+        }
+    }
+
     /// The agent `id` read again, when its folder is one to read now: open,
     /// not mid-turn, an intent's agent with a set on this computer, and no
-    /// working copy named like the artifacts folder.
-    async fn readable_agent(&self, id: AgentId) -> Option<Agent> {
+    /// working copy named like the artifacts folder. `Err(Some(agent))` for an
+    /// open agent that is mid-turn; `Err(None)` for any other.
+    async fn agent_to_read(&self, id: AgentId) -> Result<Agent, Option<Box<Agent>>> {
         let agent = match self.inner.store.get_agent(id).await {
-            Ok(agent) => agent?,
+            Ok(Some(agent)) => agent,
+            Ok(None) => return Err(None),
             Err(e) => {
                 tracing::warn!(agent_id = %id, class = e.class(), "an agent could not be read to file its artifacts");
-                return None;
+                return Err(None);
             }
         };
-        if agent.closed_at.is_some() || is_busy(agent.state) || !reads_folder(&agent) {
-            return None;
+        if agent.closed_at.is_some() || !reads_folder(&agent) {
+            return Err(None);
+        }
+        if is_busy(agent.state) {
+            return Err(Some(Box::new(agent)));
         }
         if copy_takes_the_name(&agent) {
             tracing::info!(agent_id = %id, "a working copy has the artifacts folder's name");
-            return None;
+            return Err(None);
         }
-        Some(agent)
+        Ok(agent)
     }
 
     /// The owner of what `agent` files: its intent, and the intent's group.
@@ -718,7 +846,13 @@ impl ArtifactsService {
     }
 
     /// Commits one staged artifact of agent `id`.
-    async fn commit_prepared(&self, id: AgentId, owner: Owner, prepared: Prepared) -> Filed {
+    async fn commit_prepared(
+        &self,
+        id: AgentId,
+        owner: Owner,
+        (made_by, use_): (MadeBy, ArtifactUse),
+        prepared: Prepared,
+    ) -> Filed {
         let header = ArtifactHeader::new(
             prepared.kind,
             ArtifactSource::Folder,
@@ -726,11 +860,11 @@ impl ArtifactsService {
             prepared.step,
             prepared.criterion,
             owner,
-            MadeBy { agent: Some(id) },
+            made_by,
             Some(prepared.key),
         );
         let committed = match header {
-            Ok(header) => self.commit(prepared.staging, header).await,
+            Ok(header) => self.commit(prepared.staging, header.marked(use_)).await,
             Err(e) => Err(e),
         };
         match committed {
@@ -880,3 +1014,31 @@ impl ArtifactsService {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `agent` reviews: a reviewer or a checker, whose findings are marked by what its
+/// copies did.
+fn reviews(agent: &Agent) -> bool {
+    matches!(
+        agent.role.as_ref().and_then(RoleName::work_role),
+        Some(WorkRole::Reviewer | WorkRole::Checker)
+    )
+}
+
+/// The mark a reviewer's findings get for what its copies did.
+fn use_of(changed: CopiesChanged) -> ArtifactUse {
+    match changed {
+        CopiesChanged::Unchanged => ArtifactUse::Used,
+        CopiesChanged::Changed => ArtifactUse::ChangedFiles,
+        CopiesChanged::Unread => ArtifactUse::ChangesUnread,
+    }
+}
+
+/// The stricter of two marks, as the agents' service keeps them: changed files over
+/// unread copies, either over used.
+fn stricter(a: ArtifactUse, b: ArtifactUse) -> ArtifactUse {
+    if mark_rank(b) > mark_rank(a) {
+        b
+    } else {
+        a
+    }
+}

@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use common::scratch_git;
 use common::sets::{daemon_git, ReadOnly};
 use helmsmith_runtime::copy_settings::{
-    copy_local_settings, gather_deny, Gathered, LocalCopy, OtherCopy, LOCAL_SETTINGS,
-    PROJECT_SETTINGS, SETTINGS_FILE_MAX,
+    copy_local_settings, gather_deny, settings_hash, Gathered, LocalCopy, OtherCopy,
+    LOCAL_SETTINGS, PROJECT_SETTINGS, SETTINGS_FILE_MAX,
 };
 use helmsmith_runtime::working_copies::deny::{DENY_RULES_MAX, DENY_RULE_MAX_CHARS};
 
@@ -58,12 +58,19 @@ fn fx() -> Fx {
 #[tokio::test]
 async fn an_ignored_local_file_is_copied_new_and_private() {
     let f = fx();
-    assert_eq!(
-        copy_local_settings(&f.repo, &f.copy).await,
-        LocalCopy::Copied
-    );
+    let LocalCopy::Copied(hash) = copy_local_settings(&f.repo, &f.copy).await else {
+        panic!("not copied");
+    };
     let target = f.copy.join(LOCAL_SETTINGS);
     assert_eq!(std::fs::read(&target).unwrap(), RULE);
+    // The hash a working copy's row records is of what was written.
+    let expected: [u8; 32] = sha2::Digest::finalize(sha2::Digest::chain_update(
+        <sha2::Sha256 as sha2::Digest>::new(),
+        RULE,
+    ))
+    .into();
+    assert_eq!(hash, expected);
+    assert_eq!(settings_hash(&hash).len(), 64);
     assert_eq!(
         std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
         0o600
@@ -220,10 +227,10 @@ async fn a_copy_with_a_claude_folder_gets_the_file_beside_its_own() {
     let f = fx();
     std::fs::create_dir(f.copy.join(".claude")).unwrap();
     std::fs::write(f.copy.join(".claude/settings.json"), "{}").unwrap();
-    assert_eq!(
+    assert!(matches!(
         copy_local_settings(&f.repo, &f.copy).await,
-        LocalCopy::Copied
-    );
+        LocalCopy::Copied(_)
+    ));
     assert_eq!(std::fs::read(f.copy.join(LOCAL_SETTINGS)).unwrap(), RULE);
     assert_eq!(
         std::fs::read_to_string(f.copy.join(".claude/settings.json")).unwrap(),
@@ -289,10 +296,10 @@ async fn a_name_a_stopped_write_left_does_not_stop_the_next_copy() {
     let leftover = "settings.local.json.0b1c2d3e-0000-4000-8000-000000000000.partial";
     std::fs::write(holder.join(leftover), "{\"perm").unwrap();
     let before = names_in(&holder);
-    assert_eq!(
+    assert!(matches!(
         copy_local_settings(&f.repo, &f.copy).await,
-        LocalCopy::Copied
-    );
+        LocalCopy::Copied(_)
+    ));
     assert_eq!(std::fs::read(f.copy.join(LOCAL_SETTINGS)).unwrap(), RULE);
     assert_eq!(names_in(&f.copy.join(".claude")), ["settings.local.json"]);
     assert_eq!(names_in(&holder), before);

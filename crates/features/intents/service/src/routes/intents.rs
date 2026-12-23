@@ -10,6 +10,7 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::queue::QueueGroups;
 
 use crate::{AgentDefaultsRequest, IntentService};
 use helmsmith_isolation_service::routes::container_image::program_status;
@@ -60,6 +61,7 @@ pub fn routes(state: IntentRoutes) -> Router {
             get(get_agent_defaults).put(put_agent_defaults),
         )
         .route("/v1/limits", get(get_limits))
+        .route("/v1/queue-groups", get(get_queue_groups))
         .route("/v1/programs", get(get_programs))
         .route("/v1/programs/check", post(check_programs))
         .route("/v1/programs/{program}/try-again", post(try_again_program))
@@ -283,6 +285,14 @@ pub(super) async fn put_agent_defaults(
 /// sample: `limits_updated` is not published for the machine's numbers
 /// moving, so this is where a client reads them. The daemon always connects
 /// a monitor; a router built without one (tests only) answers 503.
+/// The queue's groups, by rank then id, and caps, by name. Read-only: the
+/// daemon's own coordination writes them.
+pub(super) async fn get_queue_groups(
+    State(s): State<IntentRoutes>,
+) -> Result<Json<QueueGroups>, ApiError> {
+    Ok(Json(s.intents.queue_groups().await?))
+}
+
 pub(super) async fn get_limits(
     State(s): State<IntentRoutes>,
 ) -> Result<Json<LimitsStatus>, ApiError> {

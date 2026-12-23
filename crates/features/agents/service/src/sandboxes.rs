@@ -472,6 +472,7 @@ impl AgentService {
                     work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
                     working_copies: Vec::new(),
                     has_set: false,
+                    role: opts.role.clone(),
                 };
                 Ok(Made {
                     agent,
