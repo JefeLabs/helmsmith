@@ -408,9 +408,20 @@ impl RoutinesView {
         {
             self.send_seen(routine.id, cx);
         }
-        let (draft, stored) = draft_for(routine.as_ref());
+        let app_zone = {
+            use crate::link::CommandSource as _;
+            self.services
+                .connection
+                .read(cx)
+                .given()
+                .get::<Rc<dyn crate::app_zone::AppZone>>()
+                .and_then(|zone| zone.name())
+        };
+        let zone_fallback = routine.is_none() && app_zone.is_none();
+        let (draft, stored) = draft_for(routine.as_ref(), app_zone.as_deref());
         let services = self.services.clone();
-        let form = cx.new(|cx| RoutineForm::new(services, draft, stored, window, cx));
+        let form =
+            cx.new(|cx| RoutineForm::new(services, draft, stored, zone_fallback, window, cx));
         let events = cx.subscribe_in(&form, window, |this, _, event: &FormEvent, window, cx| {
             this.form_event(*event, window, cx);
         });

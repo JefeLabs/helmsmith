@@ -37,20 +37,18 @@ use helmsmith_protocol::agent::{AgentProgram, Effort, Repo};
 use helmsmith_protocol::ids::{RepoId, RoutineId};
 use helmsmith_protocol::intent::{FlowType, IntentKind};
 use helmsmith_protocol::prompt_operation::CapSetting;
-use helmsmith_protocol::routine::{MissedRuns, Routine, RoutineField, DEFAULT_RUNS_A_DAY};
+use helmsmith_protocol::routine::{Routine, RoutineField, DEFAULT_RUNS_A_DAY};
 use helmsmith_routines_model::form_vm::{
     changed_since, edit_title, how_items, keep_runs_items, place_line, repository_items,
     FieldProblem, HowItem, RoutineDraft, When, ADVANCED_LABEL, CANCEL_LABEL,
-    CHANGED_ELSEWHERE_TEXT, CREW_ITEM, CUSTOM_HELP, CUSTOM_LABEL, DELETED_ELSEWHERE_TEXT,
-    FLEET_ITEM, FULL_ACCESS_TEXT, HOW_LABEL, KEEP_RUNS_LABEL, KIND_LABEL, LABEL_LABEL,
-    MISSED_LABEL, MISSED_ONCE_LABEL, MISSED_SKIP_LABEL, MODEL_LABEL, MORE_REPOSITORIES_LABEL,
+    CHANGED_ELSEWHERE_TEXT, CREW_ITEM, DELETED_ELSEWHERE_TEXT, FLEET_ITEM, FULL_ACCESS_TEXT,
+    HOW_LABEL, KEEP_RUNS_LABEL, KIND_LABEL, LABEL_LABEL, MODEL_LABEL, MORE_REPOSITORIES_LABEL,
     NEWER_FORM_TEXT, NEW_ROUTINE_TITLE, NO_LIMIT_TEXT, PROGRAM_LABEL, PROMPT_LABEL,
     REPOSITORY_LABEL, RUNS_A_DAY_CHOICES, RUNS_A_DAY_LABEL, RUNTIME_LABEL, SAVE_EDIT_LABEL,
-    SAVE_NEW_LABEL, SAVE_SILENT_TEXT, SOLO_ITEM, THINKING_LABEL, WHEN_LABEL, ZONE_LABEL,
+    SAVE_NEW_LABEL, SAVE_SILENT_TEXT, SOLO_ITEM, THINKING_LABEL,
 };
 use helmsmith_routines_model::list_vm::shown_label;
 use helmsmith_routines_model::list_vm::NEWER_TEXT;
-use helmsmith_routines_model::schedule_words::ON_DEMAND_TEXT;
 
 use crate::link::routines::RoutineCommandsOf;
 use crate::model::{Action, Connection};
@@ -58,6 +56,8 @@ use crate::routines::RoutinesAction;
 use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::answered;
+use crate::views::schedule_fields::ScheduleParts;
+pub use crate::views::schedule_fields::{CUSTOM_ID, MISSED_ID, WHEN_ID, ZONE_ID};
 
 gpui_kit::actions!(
     helmsmith_routines,
@@ -77,10 +77,6 @@ pub const FORM_TITLE_ID: &str = "routine-form-title";
 pub const LABEL_ID: &str = "routine-form-label";
 pub const PROMPT_ID: &str = "routine-form-prompt";
 pub const HOW_ID: &str = "routine-form-how";
-pub const WHEN_ID: &str = "routine-form-when";
-pub const CUSTOM_ID: &str = "routine-form-custom";
-pub const ZONE_ID: &str = "routine-form-zone";
-pub const MISSED_ID: &str = "routine-form-missed";
 pub const RUNTIME_ID: &str = "routine-form-runtime";
 pub const REPOSITORY_ID: &str = "routine-form-repository";
 pub const KIND_ID: &str = "routine-form-kind";
@@ -121,13 +117,19 @@ pub fn init(cx: &mut App) {
 }
 
 /// The draft of `routine`, or a new one, and the routine read for an edit.
-pub fn draft_for(routine: Option<&Routine>) -> (RoutineDraft, Option<Routine>) {
+pub fn draft_for(
+    routine: Option<&Routine>,
+    app_zone: Option<&str>,
+) -> (RoutineDraft, Option<Routine>) {
     match routine {
         Some(routine) => (
             helmsmith_routines_model::form_vm::draft_of(routine),
             Some(routine.clone()),
         ),
-        None => (helmsmith_routines_model::form_vm::new_draft("UTC"), None),
+        None => (
+            helmsmith_routines_model::form_vm::new_draft(app_zone.unwrap_or("UTC")),
+            None,
+        ),
     }
 }
 
@@ -144,18 +146,17 @@ pub enum FormEvent {
 
 /// A routine's form.
 pub struct RoutineForm {
-    services: ShellServices,
-    draft: RoutineDraft,
+    pub(crate) services: ShellServices,
+    pub(crate) draft: RoutineDraft,
     /// The routine as it was at the opening, for the menus' stored values.
     stored: Option<Routine>,
     label: Entity<InputState>,
     prompt: Entity<TextareaState>,
-    custom: Entity<TextareaState>,
-    zone: Entity<InputState>,
+    pub(crate) schedule: ScheduleParts,
     focus: FocusHandle,
     save_focus: FocusHandle,
     advanced: bool,
-    problems: Vec<FieldProblem>,
+    pub(crate) problems: Vec<FieldProblem>,
     said: Option<String>,
     saving: Option<Task<()>>,
     changed_elsewhere: bool,
@@ -177,6 +178,7 @@ impl RoutineForm {
         services: ShellServices,
         draft: RoutineDraft,
         stored: Option<Routine>,
+        zone_fallback: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -186,27 +188,18 @@ impl RoutineForm {
                 .auto_grow(3, PROMPT_MAX_ROWS)
                 .default_value(draft.prompt.clone())
         });
-        let custom_text = match &draft.when {
-            When::Custom(text) => text.clone(),
-            When::OnDemand => String::new(),
-        };
-        let custom = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(2, 8)
-                .default_value(custom_text)
-        });
-        let zone = cx.new(|cx| InputState::new(window, cx).default_value(draft.zone.clone()));
+        let schedule = ScheduleParts::new(&draft.when, &draft.zone, zone_fallback, window, cx);
+        let opens_scheduled = !matches!(draft.when, When::OnDemand);
         let subscriptions = vec![cx.observe(&services.routines(), |this, _, cx| {
             this.follow_the_routine(cx);
         })];
-        Self {
+        let mut form = Self {
             services,
             draft,
             stored,
             label,
             prompt,
-            custom,
-            zone,
+            schedule,
             focus: cx.focus_handle(),
             save_focus: cx.focus_handle(),
             advanced: false,
@@ -216,7 +209,13 @@ impl RoutineForm {
             changed_elsewhere: false,
             deleted_elsewhere: false,
             _subscriptions: subscriptions,
+        };
+        // An edit of a scheduled routine checks it once, for Next runs and
+        // the warnings.
+        if opens_scheduled {
+            form.send_check(cx);
         }
+        form
     }
 
     /// The Label box's focus, which the form takes when it opens.
@@ -232,6 +231,11 @@ impl RoutineForm {
     /// What the Label box holds.
     pub fn label_text(&self, cx: &App) -> String {
         self.label.read(cx).value().to_string()
+    }
+
+    /// What the Time zone box holds.
+    pub fn zone_text(&self, cx: &App) -> String {
+        self.schedule.zone_text(cx)
     }
 
     /// Save's focus.
@@ -282,10 +286,8 @@ impl RoutineForm {
     fn read_boxes(&mut self, cx: &App) {
         self.draft.label = self.label.read(cx).value().to_string();
         self.draft.prompt = self.prompt.read(cx).value().to_string();
-        self.draft.zone = self.zone.read(cx).value().to_string();
-        if let When::Custom(text) = &mut self.draft.when {
-            *text = self.custom.read(cx).value().to_string();
-        }
+        self.draft.zone = self.schedule.zone_text(cx);
+        self.draft.when = self.schedule.when(cx);
     }
 
     fn connected(&self, cx: &App) -> bool {
@@ -374,24 +376,6 @@ impl RoutineForm {
         }
     }
 
-    fn set_when(&mut self, custom: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.read_boxes(cx);
-        self.draft.when = if custom {
-            When::Custom(self.custom.read(cx).value().to_string())
-        } else {
-            When::OnDemand
-        };
-        if custom {
-            self.custom.read(cx).focus_handle(cx).focus(window, cx);
-        }
-        cx.notify();
-    }
-
-    fn set_missed(&mut self, missed: MissedRuns, _: &mut Window, cx: &mut Context<Self>) {
-        self.draft.missed = missed;
-        cx.notify();
-    }
-
     fn set_repository(
         &mut self,
         repository: Option<RepoId>,
@@ -450,7 +434,7 @@ impl RoutineForm {
 
     fn set_runs_a_day(&mut self, cap: CapSetting, _: &mut Window, cx: &mut Context<Self>) {
         self.draft.runs_a_day = cap;
-        cx.notify();
+        self.schedule_edited(cx);
     }
 
     fn set_keep_runs(&mut self, keep: u32, _: &mut Window, cx: &mut Context<Self>) {
@@ -471,7 +455,7 @@ impl RoutineForm {
     }
 
     /// The problem under `field`, if the app found one.
-    fn problem(&self, field: RoutineField, cx: &App) -> Option<AnyElement> {
+    pub(crate) fn problem(&self, field: RoutineField, cx: &App) -> Option<AnyElement> {
         let found = self
             .problems
             .iter()
@@ -518,35 +502,6 @@ impl RoutineForm {
             }
             menu
         })
-        .into_any_element()
-    }
-
-    fn when_menu(&self, off: bool, cx: &mut Context<Self>) -> AnyElement {
-        let custom = matches!(self.draft.when, When::Custom(_));
-        Menu::choice(
-            WHEN_ID,
-            vec![
-                (false, ON_DEMAND_TEXT.to_owned()),
-                (true, CUSTOM_LABEL.to_owned()),
-            ],
-            custom,
-            |form: &mut Self, custom, window, cx| form.set_when(custom, window, cx),
-        )
-        .button(off, cx.entity().downgrade())
-        .into_any_element()
-    }
-
-    fn missed_menu(&self, off: bool, cx: &mut Context<Self>) -> AnyElement {
-        Menu::choice(
-            MISSED_ID,
-            vec![
-                (MissedRuns::Once, MISSED_ONCE_LABEL.to_owned()),
-                (MissedRuns::Skip, MISSED_SKIP_LABEL.to_owned()),
-            ],
-            self.draft.missed,
-            |form: &mut Self, missed, window, cx| form.set_missed(missed, window, cx),
-        )
-        .button(off, cx.entity().downgrade())
         .into_any_element()
     }
 
@@ -771,7 +726,12 @@ impl RoutineForm {
                     .primary()
                     .label(label)
                     .track_focus(&self.save_focus)
-                    .disabled(self.newer() || self.saving.is_some() || !self.connected(cx))
+                    .disabled(
+                        self.newer()
+                            || self.saving.is_some()
+                            || !self.connected(cx)
+                            || self.schedule.holds_save(),
+                    )
                     .on_click(move |_, _, cx| {
                         let _ = save.update(cx, |form, cx| form.save(cx));
                     }),
@@ -795,7 +755,6 @@ impl RoutineForm {
 
     /// The fields, top to bottom, each problem under its field.
     fn fields(&self, off: bool, muted: Hsla, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let custom = matches!(self.draft.when, When::Custom(_));
         v_flex()
             .gap_3()
             .child(captioned(LABEL_LABEL, Input::new(&self.label).disabled(off), muted).w_full())
@@ -811,33 +770,7 @@ impl RoutineForm {
             .children(self.problem(RoutineField::Prompt, cx))
             .child(captioned(HOW_LABEL, self.how_menu(cx), muted))
             .children(self.problem(RoutineField::FlowType, cx))
-            .child(captioned(WHEN_LABEL, self.when_menu(off, cx), muted))
-            .when(custom, |this| {
-                this.child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .id(CUSTOM_ID)
-                                .test_support()
-                                .child(Textarea::new(&self.custom).disabled(off)),
-                        )
-                        .child(Label::new(CUSTOM_HELP).text_xs().text_color(muted)),
-                )
-            })
-            .children(self.problem(RoutineField::Times, cx))
-            .when(custom, |this| {
-                this.child(captioned(
-                    ZONE_LABEL,
-                    div()
-                        .id(ZONE_ID)
-                        .test_support()
-                        .child(Input::new(&self.zone).disabled(off)),
-                    muted,
-                ))
-                .children(self.problem(RoutineField::Zone, cx))
-                .child(captioned(MISSED_LABEL, self.missed_menu(off, cx), muted))
-            })
+            .children(self.schedule_fields(off, muted, cx))
             .child(captioned(
                 RUNTIME_LABEL,
                 div()
@@ -923,7 +856,11 @@ impl Render for RoutineForm {
 }
 
 /// A line of text with an element id, in `color`.
-fn line(id: impl Into<ElementId>, text: impl Into<SharedString>, color: Hsla) -> AnyElement {
+pub(crate) fn line(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    color: Hsla,
+) -> AnyElement {
     let text = text.into();
     div()
         .id(id.into())

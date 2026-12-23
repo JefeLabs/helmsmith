@@ -16,7 +16,7 @@ use helmsmith_protocol::routine::{
 
 use helmsmith_operations_model::operation_form_vm::repository_items_with;
 
-use crate::schedule_form::{schedule_of, when_of};
+use crate::schedule_form::{schedule_of, when_of, PresetDraft};
 
 /// The form's titles.
 pub const NEW_ROUTINE_TITLE: &str = "New routine";
@@ -114,6 +114,8 @@ pub enum When {
     OnDemand,
     /// Cron lines as typed, one per row.
     Custom(String),
+    /// One of the form's presets, its fields as typed.
+    Preset(PresetDraft),
 }
 
 /// A problem the app finds before any request, by field.

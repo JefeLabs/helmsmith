@@ -32,6 +32,7 @@ use crate::app::shell_state::{
 use crate::app::terminals::TerminalCommands;
 use crate::app::theme_adapter::SystemAppearanceSource;
 use crate::app::update::Updater;
+use helmsmith_routines_desktop::app_zone::AppZone;
 use helmsmith_theme::tokens::ThemeSet;
 
 /// How a test builds a [`Shell`](crate::app::shell::Shell): the shell's
@@ -68,6 +69,8 @@ pub struct ShellOptions {
     pub operation_commands: Option<Rc<dyn OperationCommands>>,
     /// The routines' commands (the list, a routine's changes, its runs).
     pub routine_commands: Option<Rc<dyn RoutineCommands>>,
+    /// This computer's zone name, for the routines' form; tests give a fixed one.
+    pub app_zone: Option<Rc<dyn AppZone>>,
     pub vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     pub chat_commands: Option<Rc<dyn ChatCommands>>,
     pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
@@ -121,6 +124,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             monitor_commands,
             operation_commands,
             routine_commands,
+            app_zone,
             vocabulary_commands,
             chat_commands,
             agent_tool_commands,
@@ -153,6 +157,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, monitor_commands);
         give(&mut given, operation_commands);
         give(&mut given, routine_commands);
+        give(&mut given, app_zone);
         give(&mut given, vocabulary_commands);
         give(&mut given, chat_commands);
         give(&mut given, agent_tool_commands);

@@ -5659,6 +5659,7 @@ dependencies = [
  "helmsmith-programs-model",
  "helmsmith-protocol",
  "helmsmith-routines-model",
+ "iana-time-zone",
  "tracing",
 ]
 
@@ -5668,7 +5669,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "helmsmith-desktop-model",
- "helmsmith-intents-model",
  "helmsmith-operations-model",
  "helmsmith-protocol",
  "serde_json",

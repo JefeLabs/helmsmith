@@ -144,6 +144,15 @@ pub const FEATURES: Features = Features {
     with_platform: |_| {},
 };
 
+/// What the app itself adds to a shell's `Given`, and a test never does:
+/// the feedback's screen capturer and file dialog, and this computer's zone
+/// name. The app's `main` alone gives it to the shells it opens.
+pub fn with_platform(given: &mut crate::app::shell_state::Given) {
+    crate::app::feedback::state::with_platform(given);
+    given.set(Rc::new(helmsmith_routines_desktop::app_zone::SystemZone)
+        as Rc<dyn helmsmith_routines_desktop::app_zone::AppZone>);
+}
+
 /// The full views, each a button on the left between the Workspace card and
 /// the agents, in the order drawn.
 pub fn register_full_views(registry: &mut Registry, services: &ShellServices) {

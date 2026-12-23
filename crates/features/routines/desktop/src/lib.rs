@@ -7,6 +7,8 @@
 //! name them (`crate::registry`, `crate::routines`, ...).
 
 use helmsmith_desktop::{model, registry};
+
+pub mod app_zone;
 use helmsmith_routines_model::routines;
 
 /// The feature's views, beside the shell's (`helmsmith_desktop::views`).
@@ -17,6 +19,7 @@ pub mod views {
     pub mod routine_row;
     pub mod routines_view;
     pub mod routines_watch;
+    pub mod schedule_fields;
 }
 
 /// The feature's state, beside the shell's (`helmsmith_desktop::shell_state`).

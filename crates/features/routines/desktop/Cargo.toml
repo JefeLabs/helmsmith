@@ -25,6 +25,8 @@ helmsmith-intents-model.workspace = true
 helmsmith-operations-model.workspace = true
 helmsmith-programs-model.workspace = true
 helmsmith-protocol.workspace = true
+# This computer's zone name, behind `AppZone`.
+iana-time-zone.workspace = true
 helmsmith-routines-model.workspace = true
 tracing.workspace = true
 
