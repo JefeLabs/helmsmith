@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use helmsmith_protocol::agent::{Repo, SourceControl};
-use helmsmith_protocol::ids::RepoId;
+use helmsmith_protocol::ids::{IntentId, RepoId};
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
@@ -124,7 +124,20 @@ pub trait RepoRows {
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
-    async fn held_plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError>;
+    async fn held_plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError> {
+        self.held_plain_repo_ids_except(None).await
+    }
+
+    /// As [`Self::held_plain_repo_ids`], leaving out the intent `except`: its folder is
+    /// not held by it (a caller resolves it first).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
+    async fn held_plain_repo_ids_except(
+        &self,
+        except: Option<IntentId>,
+    ) -> Result<HashSet<RepoId>, StoreError>;
 }
 
 #[async_trait]
@@ -208,7 +221,10 @@ impl RepoRows for Store {
         ids.iter().map(|id| parse_id(id)).collect()
     }
 
-    async fn held_plain_repo_ids(&self) -> Result<HashSet<RepoId>, StoreError> {
+    async fn held_plain_repo_ids_except(
+        &self,
+        except: Option<IntentId>,
+    ) -> Result<HashSet<RepoId>, StoreError> {
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT i.repo_id \
              FROM intents i \
@@ -216,8 +232,10 @@ impl RepoRows for Store {
              JOIN agents a ON a.id = i.agent_id \
              WHERE r.source_control IS NULL \
                AND i.state = 'sent' \
-               AND a.closed_at IS NULL",
+               AND a.closed_at IS NULL \
+               AND (?1 IS NULL OR i.id <> ?1)",
         )
+        .bind(except.map(|id| id.to_string()))
         .fetch_all(self.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()

@@ -23,15 +23,18 @@ use helmsmith_protocol::agent::{AddSourceControl, AgentProgram, Effort, Repo};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::{
-    AnswerInput, Content, Intent, IntentKind, IntentState, IntentVersion, Item, ItemStatus, Patch,
-    Phase, ReviewAction, RoutineRunOrigin, Seed, SeedSource, VersionAuthor,
+    AgentDefaults, AnswerInput, Content, Intent, IntentKind, IntentOrigin, IntentState,
+    IntentVersion, Item, ItemStatus, Patch, Phase, ReviewAction, RoutineRunOrigin, Seed,
+    SeedSource, VersionAuthor,
 };
+use helmsmith_protocol::limits::{DiskReading, Limits, MemoryReading, GIB};
 use helmsmith_protocol::program::HoldReason;
 use helmsmith_runtime::agents::rows::agents::AgentRows;
 use helmsmith_runtime::events::{DeltaHub, EventBus};
 use helmsmith_runtime::intents::rows::intents::{repository_users, IntentRows};
 use helmsmith_runtime::intents::{
-    IntentError, IntentService, IntentServiceConfig, NewRoutineIntent, PolishRunner, Withdrawn,
+    IntentError, IntentService, IntentServiceConfig, NewRoutineIntent, PolishRunner, StartCheck,
+    Withdrawn,
 };
 use helmsmith_runtime::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use helmsmith_runtime::paths::Paths;
@@ -148,11 +151,11 @@ impl PolishRunner for NoPolish {
 // The fixture
 
 struct Fx {
-    _tmp: TempDir,
+    tmp: TempDir,
     store: Store,
     bus: EventBus,
     h: Arc<GateHarness>,
-    _agents: AgentService,
+    agents: AgentService,
     svc: IntentService,
     sched: SchedulerHandle,
     programs: ProgramService,
@@ -160,7 +163,8 @@ struct Fx {
     repo: Repo,
     _plugins: PluginManager,
     _program_handle: ProgramServiceHandle,
-    _limits: LimitsMonitor,
+    limits: LimitsMonitor,
+    probe: ScriptedProbe,
     _tasks: TaskScope,
 }
 
@@ -236,12 +240,13 @@ async fn fx() -> Fx {
     ));
     let (plugins, programs) = program_status(tmp.path(), &store, &bus, &clock).await;
     let (kicker, sched_rx) = Scheduler::channel();
+    let probe = ScriptedProbe::starved();
     let limits = LimitsMonitor::new(
         store.clone(),
         repo_folders(&store),
         bus.clone(),
         paths.home.clone(),
-        Arc::new(ScriptedProbe::starved()),
+        Arc::new(probe.clone()),
         clock.clone(),
         Some(kicker.as_kick()),
     );
@@ -284,11 +289,11 @@ async fn fx() -> Fx {
     );
     let program_handle = programs.start(bus.clone(), CancellationToken::new());
     Fx {
-        _tmp: tmp,
+        tmp,
         store,
         bus,
         h,
-        _agents: agents,
+        agents,
         svc,
         sched,
         programs,
@@ -296,8 +301,16 @@ async fn fx() -> Fx {
         repo,
         _plugins: plugins,
         _program_handle: program_handle,
-        _limits: limits,
+        limits,
+        probe,
         _tasks: tasks,
+    }
+}
+
+fn disk_gib(free: u64) -> DiskReading {
+    DiskReading {
+        available_bytes: free * GIB,
+        total_bytes: 1000 * GIB,
     }
 }
 
@@ -389,6 +402,13 @@ impl Fx {
         intent
     }
 
+    async fn get_opt(&self, id: IntentId) -> Option<Intent> {
+        self.store
+            .get_intent(id)
+            .await
+            .unwrap_or_else(|e| panic!("reads the intent: {e}"))
+    }
+
     async fn get(&self, id: IntentId) -> Intent {
         self.store
             .get_intent(id)
@@ -404,6 +424,97 @@ impl Fx {
             .await
             .unwrap_or_else(|e| panic!("lists the agents: {e}"));
         all.iter().filter(|a| a.intent_id == Some(id)).count()
+    }
+
+    /// Another git repository beside the first.
+    async fn git_repo(&self, name: &str) -> Repo {
+        let dir = self.tmp.path().join(name);
+        common::init_repo(&dir);
+        self.agents
+            .add_repo(&dir, AddSourceControl::Git)
+            .await
+            .unwrap_or_else(|e| panic!("adds the repository: {e}"))
+    }
+
+    /// A folder with no source control.
+    async fn plain_repo(&self, name: &str) -> Repo {
+        let dir = self.tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("makes the folder: {e}"));
+        self.agents
+            .add_repo(&dir, AddSourceControl::None)
+            .await
+            .unwrap_or_else(|e| panic!("adds the folder: {e}"))
+    }
+
+    /// The agent defaults with `queue_limit` and `limits`.
+    async fn set_defaults(&self, queue_limit: Option<u32>, limits: Limits) {
+        self.svc
+            .set_agent_defaults(AgentDefaults {
+                queue_limit,
+                limits,
+                ..AgentDefaults::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("sets the defaults: {e}"));
+    }
+
+    /// The machine with plenty free, sampled.
+    async fn plenty(&self) {
+        self.probe.set_cpu(Some(10.0));
+        self.probe.set_memory(Some(MemoryReading {
+            available_bytes: 16 * GIB,
+            total_bytes: 32 * GIB,
+        }));
+        self.probe.set_disks(Some(disk_gib(500)));
+        self.limits.sample_now().await;
+    }
+
+    /// The intent a routine's run would make on `repo` (with `more` beside it), queued now:
+    /// never written.
+    fn candidate(&self, repo: &Repo, more: Vec<helmsmith_protocol::ids::RepoId>) -> Intent {
+        let at = Utc::now();
+        Intent {
+            id: IntentId::new(),
+            repo_id: repo.id,
+            more_repo_ids: more,
+            slug: "routine-20270111-6f1c2a".into(),
+            state: IntentState::Queued,
+            phase: Phase::Review,
+            seed: Seed {
+                kind: Some(IntentKind::Task),
+                source: SeedSource::Text,
+                text: "Plan my day".into(),
+            },
+            content: Content {
+                title: "Start of day · Jan 11".into(),
+                kind: IntentKind::Task,
+                current_behavior: String::new(),
+                questions: vec![],
+                preconditions: vec![],
+                criteria: vec![],
+                stories: vec![],
+                depends_on: vec![],
+            },
+            agent_id: None,
+            created_at: at,
+            updated_at: at,
+            queued_at: Some(at),
+            sent_at: None,
+            resolved_at: None,
+            last_start_error: None,
+            base_branch: None,
+            origin: Some(IntentOrigin::Routine(origin(true))),
+            program: Some(CLAUDE),
+            flow_run_id: None,
+            parent_intent_id: None,
+        }
+    }
+
+    async fn check(&self, candidate: &Intent, freeing: Option<IntentId>) -> StartCheck {
+        self.svc
+            .would_start_now(candidate, freeing)
+            .await
+            .unwrap_or_else(|e| panic!("the check reads: {e}"))
     }
 
     /// Claude Code held for 15 minutes from the clock's now.
@@ -782,4 +893,122 @@ async fn a_routine_run_s_model_and_effort_reach_its_agent() {
         "{}",
         first.prompt
     );
+}
+
+// ---------------------------------------------------------------------------
+// The queue's read-only start check
+
+#[tokio::test]
+async fn the_read_only_check_answers_as_send_would() {
+    let f = fx().await;
+    let seq = f.bus.latest_seq();
+    let before = f.store.queued_intents().await.unwrap_or_default().len();
+    let candidate = f.candidate(&f.repo, vec![]);
+    assert_eq!(f.check(&candidate, None).await, StartCheck::Now);
+
+    // One agent working, and "Agents working at once" 1.
+    f.h.hold();
+    let working = f.person_intent("working").await;
+    let sent = f.svc.send(working.id).await;
+    assert_eq!(sent.map(|i| i.state).ok(), Some(IntentState::Sent));
+    f.h.wait_turns(1).await;
+    f.set_defaults(Some(1), Limits::default()).await;
+    assert_eq!(
+        f.check(&candidate, None).await,
+        StartCheck::Waits { folder: false }
+    );
+
+    // A hold on every start: a memory floor over a starved machine.
+    f.set_defaults(
+        None,
+        Limits {
+            memory_min_free_gb: Some(4),
+            ..Limits::default()
+        },
+    )
+    .await;
+    f.limits.sample_now().await;
+    assert_eq!(
+        f.check(&candidate, None).await,
+        StartCheck::Waits { folder: false }
+    );
+
+    // A set whose second repository's disk is low; the minute of spacing after the last
+    // start is up.
+    let other = f.git_repo("shop-api").await;
+    f.clock.advance(TimeDelta::seconds(60));
+    f.plenty().await;
+    f.probe.set_disk(&other.path, Some(disk_gib(5)));
+    f.limits.sample_now().await;
+    f.set_defaults(
+        None,
+        Limits {
+            disk_min_free_gb: Some(10),
+            ..Limits::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        f.check(&f.candidate(&f.repo, vec![]), None).await,
+        StartCheck::Now
+    );
+    let set = f.candidate(&f.repo, vec![other.id]);
+    assert!(
+        matches!(f.check(&set, None).await, StartCheck::Waits { .. }),
+        "a set with a low disk waits"
+    );
+
+    // Nothing was written or published by the checks.
+    assert_eq!(
+        f.store.queued_intents().await.unwrap_or_default().len(),
+        before
+    );
+    assert!(f.get_opt(candidate.id).await.is_none());
+    assert_eq!(f.events_since(seq, candidate.id), (0, 0));
+    assert_eq!(f.events_since(seq, set.id), (0, 0));
+    f.h.release(1);
+}
+
+#[tokio::test]
+async fn a_folder_freed_by_the_last_run_is_not_held() {
+    let f = fx().await;
+    let folder = f.plain_repo("shop-docs").await;
+    let mut new = f.new_routine(true);
+    new.repo = folder.id;
+    let last = f
+        .svc
+        .make_routine_intent(new)
+        .await
+        .unwrap_or_else(|e| panic!("makes the last run's intent: {e}"));
+    let sent = f.svc.send_routine_intent(last.id).await;
+    assert_eq!(sent.map(|i| i.state).ok(), Some(IntentState::Sent));
+    f.h.wait_turns(1).await;
+    let agent = f
+        .get(last.id)
+        .await
+        .agent_id
+        .unwrap_or_else(|| panic!("an agent"));
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while f.agents.turn_in_flight(agent) {
+        assert!(tokio::time::Instant::now() < deadline, "the turn ended");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let candidate = f.candidate(&folder, vec![]);
+    assert_eq!(
+        f.check(&candidate, None).await,
+        StartCheck::Waits { folder: true }
+    );
+    assert_eq!(f.check(&candidate, Some(last.id)).await, StartCheck::Now);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_read_only_check_takes_no_lock() {
+    let f = fx().await;
+    let candidate = f.candidate(&f.repo, vec![]);
+    let _starts = f.svc.hold_starts_for_test().await;
+    let checked = tokio::time::timeout(WAIT, f.svc.would_start_now(&candidate, None)).await;
+    match checked {
+        Ok(Ok(StartCheck::Now)) => {}
+        other => panic!("it answers with the start lock held: {other:?}"),
+    }
 }

@@ -322,6 +322,18 @@ pub type StartHook = Arc<dyn Fn(IntentId) + Send + Sync>;
 pub type AfterEnvHook =
     Arc<dyn Fn(IntentId) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
 
+/// What the queue would do with an intent queued last now
+/// ([`IntentService::would_start_now`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartCheck {
+    /// It would start now.
+    Now,
+    /// It would wait. `folder`: only its plain folder is busy, so it holds
+    /// no other intent; false when older queued intents or a hold come
+    /// first, so every start waits alike.
+    Waits { folder: bool },
+}
+
 /// What [`IntentService::startable`] decides.
 #[derive(Debug)]
 pub(crate) struct Startable {

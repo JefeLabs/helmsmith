@@ -63,7 +63,12 @@ impl IntentService {
         let mut queued = store.queued_intents().await?;
         queued.push(candidate);
         let resolved = queue::resolved_ids(store).await?;
-        if self.startable(&queued, &resolved).await?.now.contains(&id) {
+        if self
+            .startable(&queued, &resolved, None)
+            .await?
+            .now
+            .contains(&id)
+        {
             return self
                 .start_reserved(intent)
                 .await
@@ -113,11 +118,13 @@ impl IntentService {
     /// spaced (so Send and the scheduler start the same, oldest intent); with
     /// a hold on every intent, none. `waiting` counts the ids of the first
     /// list that are not in the second. A gate that cannot read the store is
-    /// the store's error, and nothing starts.
+    /// the store's error, and nothing starts. `freeing` is a `Sent` intent
+    /// the caller resolves first: its plain folder is not held by it.
     pub(crate) async fn startable(
         &self,
         queued: &[Intent],
         resolved: &HashSet<IntentId>,
+        freeing: Option<IntentId>,
     ) -> Result<Startable, IntentError> {
         let running = queue::running_count(&self.inner.agents);
         let AgentDefaults {
@@ -127,7 +134,7 @@ impl IntentService {
             isolation,
             ..
         } = self.agent_defaults().await?;
-        let mut held = self.held_folders().await?;
+        let mut held = self.held_folders(freeing).await?;
         let programs = self
             .inner
             .agents
@@ -216,8 +223,12 @@ impl IntentService {
     /// agents work in the folder itself, so one intent has it at a time: a
     /// plain repository is held while a turn is in flight in it, or while
     /// one of its intents is `Sent` and that intent's agent is not closed.
-    /// Resolving the intent or closing its agent frees the folder.
-    pub(crate) async fn held_folders(&self) -> Result<HashSet<RepoId>, IntentError> {
+    /// Resolving the intent or closing its agent frees the folder. `except`
+    /// is an intent whose folder is not held by it.
+    pub(crate) async fn held_folders(
+        &self,
+        except: Option<IntentId>,
+    ) -> Result<HashSet<RepoId>, IntentError> {
         let store = &self.inner.store;
         let plain = store.plain_repo_ids().await?;
         if plain.is_empty() {
@@ -228,8 +239,44 @@ impl IntentService {
             .copied()
             .filter(|&repo| self.inner.agents.folder_busy(repo))
             .collect();
-        held.extend(store.held_plain_repo_ids().await?);
+        held.extend(store.held_plain_repo_ids_except(except).await?);
         Ok(held)
+    }
+
+    /// Whether the queue would start `candidate` now, were it queued last:
+    /// Send's decision ([`Self::startable`]), read only. `freeing` is a
+    /// `Sent` intent the caller resolves first: its plain folder is not held
+    /// by it. A candidate whose plain folder is held waits by its folder
+    /// alone (`folder`); one that waits for older intents or a hold waits as
+    /// every start would. Writes nothing, starts nothing and takes no lock,
+    /// neither the start lock nor a reservation.
+    ///
+    /// # Errors
+    ///
+    /// The store's, as [`Self::startable`]'s.
+    pub async fn would_start_now(
+        &self,
+        candidate: &Intent,
+        freeing: Option<IntentId>,
+    ) -> Result<StartCheck, IntentError> {
+        let store = &self.inner.store;
+        let held = self.held_folders(freeing).await?;
+        if held.contains(&candidate.repo_id) {
+            return Ok(StartCheck::Waits { folder: true });
+        }
+        let mut last = candidate.clone();
+        last.state = IntentState::Queued;
+        last.queued_at = Some(Utc::now());
+        let mut queued = store.queued_intents().await?;
+        queued.retain(|i| i.id != last.id);
+        queued.push(last);
+        let resolved = queue::resolved_ids(store).await?;
+        let startable = self.startable(&queued, &resolved, freeing).await?;
+        if startable.now.contains(&candidate.id) {
+            Ok(StartCheck::Now)
+        } else {
+            Ok(StartCheck::Waits { folder: false })
+        }
     }
 
     /// Starts the intent's agent now, from `Complete` (writing the `Send`

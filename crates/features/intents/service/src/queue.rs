@@ -454,7 +454,7 @@ impl Scheduler {
             // slot (and, in place, its folder) already, its start spaces the
             // next while starts are spaced, and any turn that ended meanwhile
             // has freed a slot.
-            let startable = self.intents.startable(&queued, &resolved).await?;
+            let startable = self.intents.startable(&queued, &resolved, None).await?;
             let Some(&id) = startable.now.first() else {
                 self.report_waiting(startable.waiting, startable.program_waiting);
                 return Ok(());
