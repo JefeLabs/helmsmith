@@ -216,8 +216,18 @@ enum Seen {
     Differs,
     /// Out of time, or stopped.
     OutOfTime,
-    /// Past [`MAX_DEPTH`].
+    /// Past [`MAX_DEPTH`], or out of descriptors (`EMFILE`, `ENFILE`): never a change.
     TooDeep,
+}
+
+/// What a failed open says: out of descriptors is nothing known ([`Seen::TooDeep`]),
+/// anything else is something the copy holds that git's would not.
+fn failed_open(e: rustix::io::Errno) -> Seen {
+    if e == rustix::io::Errno::MFILE || e == rustix::io::Errno::NFILE {
+        Seen::TooDeep
+    } else {
+        Seen::Differs
+    }
 }
 
 /// What an entry is, once looked at.
@@ -279,8 +289,9 @@ impl<'a> Walk<'a> {
 
     /// Every entry from `root` down, one folder level open at a time per depth.
     fn walk(&mut self, root: BorrowedFd<'_>) -> Seen {
-        let Ok(top) = reopen(root) else {
-            return Seen::Differs;
+        let top = match reopen(root) {
+            Ok(top) => top,
+            Err(e) => return failed_open(e),
         };
         let names = match self.names_in(top.as_fd()) {
             Ok(names) => names,
@@ -334,34 +345,59 @@ impl<'a> Walk<'a> {
 
     /// Whether the folder `dir`, `depth` levels down, holds anything but folders, at any
     /// depth: `Differs` when it does, `Same` when it holds only folders (git sees none).
-    /// Walked the same way, within the same bounds.
+    /// Walked the same way, within the same bounds: one descriptor per level, the next
+    /// folder opened only when it is entered.
     fn holds_a_file(&self, dir: OwnedFd, depth: usize) -> Seen {
-        let mut stack = vec![(dir, depth)];
-        while let Some((dir, depth)) = stack.pop() {
-            let names = match self.names_in(dir.as_fd()) {
+        let names = match self.names_in(dir.as_fd()) {
+            Ok(names) => names,
+            Err(seen) => return seen,
+        };
+        let mut stack = vec![Level {
+            dir,
+            prefix: Vec::new(),
+            names,
+            at: 0,
+        }];
+        while let Some(level) = stack.last_mut() {
+            if self.stopped() {
+                return Seen::OutOfTime;
+            }
+            let Some(name) = level.names.get(level.at).cloned() else {
+                stack.pop();
+                continue;
+            };
+            level.at += 1;
+            let level_depth = depth + stack.len();
+            let Some(level) = stack.last() else {
+                break;
+            };
+            let Ok(stat) = rustix::fs::statat(
+                &level.dir,
+                OsStr::from_bytes(&name),
+                AtFlags::SYMLINK_NOFOLLOW,
+            ) else {
+                return Seen::Differs;
+            };
+            if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+                return Seen::Differs;
+            }
+            if level_depth >= MAX_DEPTH {
+                return Seen::TooDeep;
+            }
+            let sub = match open_folder_at(level.dir.as_fd(), &name) {
+                Ok(sub) => sub,
+                Err(e) => return failed_open(e),
+            };
+            let names = match self.names_in(sub.as_fd()) {
                 Ok(names) => names,
                 Err(seen) => return seen,
             };
-            for name in names {
-                if self.stopped() {
-                    return Seen::OutOfTime;
-                }
-                let Ok(stat) =
-                    rustix::fs::statat(&dir, OsStr::from_bytes(&name), AtFlags::SYMLINK_NOFOLLOW)
-                else {
-                    return Seen::Differs;
-                };
-                if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
-                    return Seen::Differs;
-                }
-                if depth + 1 >= MAX_DEPTH {
-                    return Seen::TooDeep;
-                }
-                let Ok(sub) = open_folder_at(dir.as_fd(), &name) else {
-                    return Seen::Differs;
-                };
-                stack.push((sub, depth + 1));
-            }
+            stack.push(Level {
+                dir: sub,
+                prefix: Vec::new(),
+                names,
+                at: 0,
+            });
         }
         Seen::Same
     }
@@ -390,7 +426,7 @@ impl<'a> Walk<'a> {
                     path.push(b'/');
                     Step::Folder(sub, path)
                 }
-                Err(_) => Step::Seen(Seen::Differs),
+                Err(e) => Step::Seen(failed_open(e)),
             },
             FileType::RegularFile | FileType::Symlink => {
                 Step::Seen(self.file(dir, name, &path, (kind, &stat)))
@@ -447,9 +483,9 @@ impl<'a> Walk<'a> {
     /// The names in the folder `dir`, as raw bytes, without `.` and `..`, in a stable
     /// order; stopped as the walk is.
     fn names_in(&self, dir: BorrowedFd<'_>) -> Result<Vec<Vec<u8>>, Seen> {
-        let own = reopen(dir).map_err(|_| Seen::Differs)?;
+        let own = reopen(dir).map_err(failed_open)?;
         let mut names = Vec::new();
-        for entry in rustix::fs::Dir::read_from(&own).map_err(|_| Seen::Differs)? {
+        for entry in rustix::fs::Dir::read_from(&own).map_err(failed_open)? {
             if self.stopped() {
                 return Err(Seen::OutOfTime);
             }
@@ -495,8 +531,14 @@ fn file_blob_id(
 ) -> Result<Option<Vec<u8>>, Seen> {
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let Ok(file) = rustix::fs::openat(dir, OsStr::from_bytes(name), flags, Mode::empty()) else {
-        return Ok(None);
+    let file = match rustix::fs::openat(dir, OsStr::from_bytes(name), flags, Mode::empty()) {
+        Ok(file) => file,
+        Err(e) => {
+            return match failed_open(e) {
+                Seen::TooDeep => Err(Seen::TooDeep),
+                _ => Ok(None),
+            };
+        }
     };
     match rustix::fs::fstat(&file) {
         Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {}
@@ -710,6 +752,75 @@ mod tests {
             walked(tmp.path(), Instant::now() + Duration::from_secs(60)),
             ReviewChange::Unchanged
         );
+    }
+
+    /// The descriptors this process holds open.
+    fn open_descriptors() -> usize {
+        std::fs::read_dir("/dev/fd").map_or(0, Iterator::count)
+    }
+
+    /// Where a child of this test finds the wide folder it walks.
+    const WIDE_FOLDER: &str = "REVIEW_WALK_WIDE_FOLDER";
+    /// The child's descriptor limit: `48`, or `tight` (two more than it holds).
+    const WIDE_LIMIT: &str = "REVIEW_WALK_WIDE_LIMIT";
+
+    /// Runs this test again in a child, on `dir` with the descriptor limit `limit`.
+    fn wide_child(dir: &std::path::Path, limit: &str) {
+        let me = std::env::current_exe().unwrap_or_else(|e| panic!("this test: {e}"));
+        let child = std::process::Command::new(me)
+            .args([
+                "--exact",
+                "git::review::tests::a_wide_folder_under_a_low_descriptor_limit_is_never_a_change",
+                "--test-threads=1",
+            ])
+            .env(WIDE_FOLDER, dir)
+            .env(WIDE_LIMIT, limit)
+            .output()
+            .unwrap_or_else(|e| panic!("the child: {e}"));
+        let out = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && out.contains("1 passed"),
+            "{limit}: {out}"
+        );
+    }
+
+    #[test]
+    fn a_wide_folder_under_a_low_descriptor_limit_is_never_a_change() {
+        if let (Some(dir), Ok(limit)) = (std::env::var_os(WIDE_FOLDER), std::env::var(WIDE_LIMIT)) {
+            // The child: few descriptors, then the walk.
+            let before = open_descriptors();
+            let tight = limit == "tight";
+            let most = if tight { before as u64 + 2 } else { 48 };
+            rustix::process::setrlimit(
+                rustix::process::Resource::Nofile,
+                rustix::process::Rlimit {
+                    current: Some(most),
+                    maximum: None,
+                },
+            )
+            .unwrap_or_else(|e| panic!("the limit: {e}"));
+            let found = walked(
+                std::path::Path::new(&dir),
+                Instant::now() + Duration::from_secs(60),
+            );
+            if tight {
+                // Out of descriptors: nothing is known, never a change.
+                assert_eq!(found, ReviewChange::NotChecked);
+            } else {
+                // One descriptor per level is enough to walk it whole.
+                assert_eq!(found, ReviewChange::Unchanged);
+            }
+            assert_eq!(open_descriptors(), before, "no descriptor is left open");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("a folder: {e}"));
+        std::fs::write(tmp.path().join("app.txt"), b"one\n").unwrap_or_else(|e| panic!("{e}"));
+        for n in 0..3000 {
+            std::fs::create_dir_all(tmp.path().join("wide").join(n.to_string()))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        wide_child(tmp.path(), "48");
+        wide_child(tmp.path(), "tight");
     }
 
     #[test]
