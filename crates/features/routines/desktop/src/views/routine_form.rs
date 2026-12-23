@@ -655,8 +655,11 @@ impl RoutineForm {
     }
 
     fn kind_menu(&self, off: bool, cx: &mut Context<Self>) -> AnyElement {
+        // A routine's intent is never a document (a design or a plan): the
+        // daemon refuses those kinds on save.
         let mut items: Vec<(IntentKind, String)> = KIND_CHOICES
             .iter()
+            .filter(|choice| !choice.kind.is_document())
             .map(|choice| (choice.kind, kind_label(choice.kind).to_owned()))
             .collect();
         if !items.iter().any(|(kind, _)| *kind == self.draft.kind) {

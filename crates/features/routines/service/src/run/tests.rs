@@ -2356,6 +2356,38 @@ async fn a_late_refusal_ends_a_run_the_watchdog_marked_started() {
     no_lock_breach(&w);
 }
 
+/// A routine saved with a document kind before the save refused it: its
+/// run fails at once, makes no intent and holds no slot.
+#[tokio::test]
+async fn a_saved_document_kind_routine_fails_its_run_cleanly() {
+    let w = world().await;
+    let id = make(&w, "Design it", w.web, json!({})).await;
+    sqlx::query(
+        "UPDATE routines SET spec_json = json_set(spec_json, '$.kind', 'design') WHERE id = ?",
+    )
+    .bind(id.to_string())
+    .execute(w.store.writer())
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let row = w
+        .service
+        .run_now(id)
+        .await
+        .unwrap_or_else(|e| panic!("Run now: {e:?}"));
+    let row = if row.state == RunState::Starting {
+        settle_tasks(&w).await;
+        rows_of(&w, id).await.remove(0)
+    } else {
+        row
+    };
+    assert_eq!(
+        (row.state, row.reason_code),
+        (RunState::Failed, Some(RunReason::IntentNotMade))
+    );
+    assert_eq!(w.solo.made(), 0, "no intent is made");
+    assert_eq!(third_slot(&w).await, None, "it holds no slot");
+}
+
 #[tokio::test]
 async fn the_watchdog_ends_a_run_by_hand_too() {
     let w = world().await;

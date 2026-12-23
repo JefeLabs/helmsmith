@@ -205,6 +205,9 @@ async fn carried(
         Some(repo) => svc.store().get_repo(repo).await?,
         None => None,
     };
+    if let Some(refused) = document_kind(svc, &routine, &run).await? {
+        return Ok(refused);
+    }
     let plain = repo.as_ref().is_some_and(|r| r.is_plain());
     // 1. The plain folder's idle last run is resolved and its agent closed.
     if let (true, Some(freed), Some(repo)) = (plain, freeing, repo.as_ref()) {
@@ -293,6 +296,25 @@ async fn answered(
             }
         }
     }
+}
+
+/// A routine of a document kind (saved before the save refused it) makes no
+/// intent: its run fails at once, holding nothing. The row as it now is.
+async fn document_kind(
+    svc: &RoutineService,
+    routine: &StoredRoutine,
+    run: &RoutineRun,
+) -> Result<Option<RoutineRun>, StoreError> {
+    if !routine.spec.kind.is_document() {
+        return Ok(None);
+    }
+    tracing::info!(run = %run.id, "a routine of a document kind runs no intent");
+    let refused = ended(run, RunState::Failed, RunReason::IntentNotMade, svc);
+    Ok(Some(
+        write_run(svc, refused, RunState::Starting)
+            .await?
+            .unwrap_or_else(|| run.clone()),
+    ))
 }
 
 /// The carrier's answer `next` lost to another write: when the watchdog

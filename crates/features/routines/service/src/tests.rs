@@ -1063,3 +1063,26 @@ async fn the_preset_is_the_daemon_s_reading() {
     assert_eq!(preset(unrelated.id), None);
     assert_eq!(preset(on_demand.id), None);
 }
+
+/// A routine's intent is a Solo intent: a document kind (design, plan)
+/// would make a document intent, which its place may refuse. Refused at
+/// save, made or replaced.
+#[tokio::test]
+async fn a_document_kind_is_refused() {
+    let s = setup().await;
+    for kind in ["design", "plan"] {
+        let mut made = routine(json!({"label": "Design it", "prompt": "x"}));
+        made.kind = serde_json::from_value(json!(kind)).unwrap();
+        let (field, _) = bad(s.service.create(api(made)).await);
+        assert_eq!(field, RoutineField::Kind, "{kind}");
+    }
+    let kept = s
+        .service
+        .create(api(routine(json!({"label": "Fine", "prompt": "x"}))))
+        .await
+        .unwrap();
+    let mut changed = routine(json!({"label": "Fine", "prompt": "x"}));
+    changed.kind = serde_json::from_value(json!("design")).unwrap();
+    let (field, _) = bad(s.service.update(kept.id, api(changed)).await);
+    assert_eq!(field, RoutineField::Kind);
+}

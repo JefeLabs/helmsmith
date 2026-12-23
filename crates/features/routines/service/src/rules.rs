@@ -32,6 +32,8 @@ const NEEDS_PROGRAM: &str = "A model or a thinking level needs a program.";
 const ROLES_NOT_ENFORCED: &str = "Roles are not enforced yet.";
 const BAD_CAP: &str = "A routine's cap is 1 to 50 runs a day.";
 const BAD_KEEP_RUNS: &str = "A routine keeps 0 to 50 runs open.";
+/// A routine's intent is never a document intent.
+const DOCUMENT_KIND: &str = "A routine's intent cannot be a design or a plan.";
 /// A `{data.<name>}` placeholder's longest name.
 const DATA_NAME_MAX: usize = 40;
 
@@ -168,8 +170,11 @@ async fn check_more_repositories(store: &Store, spec: &NewRoutine) -> Result<(),
     Ok(())
 }
 
-/// The program's settings, the role and the caps.
+/// The program's settings, the kind, the role and the caps.
 fn check_settings(spec: &NewRoutine) -> Result<(), RoutineError> {
+    if spec.kind.is_document() {
+        return Err(RoutineError::bad(RoutineField::Kind, DOCUMENT_KIND));
+    }
     if spec.program.is_none() {
         if spec.model.is_some() {
             return Err(RoutineError::bad(RoutineField::Model, NEEDS_PROGRAM));
