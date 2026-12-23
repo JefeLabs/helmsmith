@@ -1747,6 +1747,7 @@ fn a_working_agent(tmp: &Path) -> (Repo, Agent) {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
     };
     (repo, agent)
 }
@@ -1911,6 +1912,7 @@ fn idle_agent(
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
     }
 }
 
@@ -2491,6 +2493,7 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
     };
     let sent = ChatMessage {
         id: MessageId::new(),
@@ -2505,6 +2508,7 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     };
     let event = |seq: u64, kind: EventKind| {
         Ok(Event {

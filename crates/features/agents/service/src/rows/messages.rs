@@ -158,6 +158,7 @@ fn message_from_row(
         open: r.try_get::<i64, _>("open")? != 0,
         rev: u64::try_from(r.try_get::<i64, _>("rev")?).map_err(corrupt)?,
         updated_at: opt_ts(r, "updated_at")?,
+        from_cli: false,
     })
 }
 

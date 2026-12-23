@@ -257,10 +257,11 @@ mod tests {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            in_cli: None,
         }
     }
 
-    const AGENT_JSON: &str = r#"{"id":"6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10","name":"Mercury","color":{"l":0.5,"c":0.25,"h":180.0},"repo_id":"2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35","worktree_path":"/tmp/wt/agent-mercury","branch":"agent/mercury-6f1d3a52","harness_session_id":"s1","state":"working","created_at":"2026-11-24T09:00:00Z","closed_at":null,"intent_id":null,"program":"claude_code","isolation":"worktree","delivery":null,"sandbox":null,"model":null,"effort":null,"work_session_id":null,"working_copies":[],"has_set":false}"#;
+    const AGENT_JSON: &str = r#"{"id":"6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10","name":"Mercury","color":{"l":0.5,"c":0.25,"h":180.0},"repo_id":"2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35","worktree_path":"/tmp/wt/agent-mercury","branch":"agent/mercury-6f1d3a52","harness_session_id":"s1","state":"working","created_at":"2026-11-24T09:00:00Z","closed_at":null,"intent_id":null,"program":"claude_code","isolation":"worktree","delivery":null,"sandbox":null,"model":null,"effort":null,"work_session_id":null,"working_copies":[],"has_set":false,"in_cli":null}"#;
 
     const INTENT_ID: &str = "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13";
 
@@ -626,6 +627,7 @@ mod tests {
             open: false,
             rev: 0,
             updated_at: None,
+            from_cli: false,
         }
     }
 
@@ -665,13 +667,13 @@ mod tests {
             (
                 EventKind::MessageAppended(message()),
                 format!(
-                    r#"{{"type":"message_appended","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":3,"role":"assistant","text":"Hi","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":null,"part":null,"open":false,"rev":0,"updated_at":null}}}}"#
+                    r#"{{"type":"message_appended","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":3,"role":"assistant","text":"Hi","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":null,"part":null,"open":false,"rev":0,"updated_at":null,"from_cli":false}}}}"#
                 ),
             ),
             (
                 EventKind::MessageUpdated(updated_message()),
                 format!(
-                    r#"{{"type":"message_updated","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":4,"role":"tool","text":"Bash: cargo test","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":"tool_call","part":{TOOL_CALL_PART},"open":true,"rev":1,"updated_at":"2026-11-24T09:31:00Z"}}}}"#
+                    r#"{{"type":"message_updated","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":4,"role":"tool","text":"Bash: cargo test","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":"tool_call","part":{TOOL_CALL_PART},"open":true,"rev":1,"updated_at":"2026-11-24T09:31:00Z","from_cli":false}}}}"#
                 ),
             ),
             (

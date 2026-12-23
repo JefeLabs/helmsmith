@@ -648,6 +648,7 @@ mod tests {
                 })
                 .collect(),
             has_set: true,
+            in_cli: None,
         }
     }
 

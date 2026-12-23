@@ -94,6 +94,7 @@ impl TerminalRoutes {
                 let env = agent_process_env(terminals.process_env(), &given, program, &rules, &[]);
                 Ok(Launch::Sidekick { env })
             }
+            TerminalKind::Cli => Err(TerminalRefusal::Unavailable),
         }
     }
 

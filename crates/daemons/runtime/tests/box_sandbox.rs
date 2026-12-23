@@ -1814,6 +1814,7 @@ impl Bx {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set,
+            in_cli: None,
         };
         self.store
             .insert_agent(&agent)

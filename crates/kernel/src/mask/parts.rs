@@ -574,6 +574,7 @@ mod tests {
                 meta: NoticeMeta {
                     source: "sandbox".into(),
                     more: false,
+                    cli: None,
                 },
             }),
         ]

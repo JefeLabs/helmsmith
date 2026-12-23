@@ -370,6 +370,11 @@
           "format": "date-time",
           "type": "string"
         },
+        "from_cli": {
+          "default": false,
+          "description": "Brought in from the agent's CLI.",
+          "type": "boolean"
+        },
         "id": {
           "$ref": "#/$defs/MessageId"
         },
@@ -443,6 +448,112 @@
         "created_at"
       ],
       "type": "object"
+    },
+    "CliNotice": {
+      "description": "What a notice brought in from CLI says.",
+      "oneOf": [
+        {
+          "description": "The divider before what one CLI did: when it was opened and when it ended.",
+          "properties": {
+            "ended_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "kind": {
+              "const": "session",
+              "type": "string"
+            },
+            "opened_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "opened_at",
+            "ended_at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The session was rewound in CLI: the agent no longer remembers the messages above.",
+          "properties": {
+            "kind": {
+              "const": "rewound",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The session's context was compacted in CLI.",
+          "properties": {
+            "kind": {
+              "const": "compacted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The context was cleared in CLI, and CLI went on in the session the log names.",
+          "properties": {
+            "kind": {
+              "const": "cleared",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "CLI left the agent's session for one its log does not name.",
+          "properties": {
+            "kind": {
+              "const": "moved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "CLI ended during a reply.",
+          "properties": {
+            "kind": {
+              "const": "cut",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "CLI's work could not be brought into the chat.",
+          "properties": {
+            "kind": {
+              "const": "gave_up",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ContentBlock": {
       "oneOf": [
@@ -692,6 +803,17 @@
     "NoticeMeta": {
       "description": "What is ours in a notice. No `Debug`, as with the other `_meta`s.",
       "properties": {
+        "cli": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliNotice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a notice brought in from CLI says; only on those."
+        },
         "more": {
           "type": "boolean"
         },

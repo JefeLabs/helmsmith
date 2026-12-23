@@ -52,6 +52,7 @@ fn agent(name: &str, min: u32) -> Agent {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
     }
 }
 
@@ -372,6 +373,7 @@ fn ignored_kinds_advance_seq_only() {
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     };
     assert!(m
         .apply(ev(2, EventKind::MessageAppended(msg.clone())))

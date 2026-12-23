@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::ids::{AgentId, IntentId, MessageId, RepoId, WorkSessionId};
+use crate::ids::{AgentId, IntentId, MessageId, RepoId, TerminalId, WorkSessionId};
 pub use crate::palette::next_color;
 use crate::palette::AgentColor;
 use crate::parts::{Part, PartError, PartKind};
@@ -151,6 +151,10 @@ pub struct Agent {
     /// of `worktree_path` named by `working_copies`.
     #[serde(default)]
     pub has_set: bool,
+    /// The terminal its CLI runs in, from the open until what CLI did is in the chat; `None`
+    /// while it is not in CLI mode.
+    #[serde(default)]
+    pub in_cli: Option<TerminalId>,
 }
 
 /// The most working copies in one set.
@@ -800,6 +804,9 @@ pub struct ChatMessage {
     /// When the part last changed.
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
+    /// Brought in from the agent's CLI.
+    #[serde(default)]
+    pub from_cli: bool,
 }
 
 /// `ChatMessage`'s schema: its fields as a derive would write them, and one
@@ -928,6 +935,14 @@ mod chat_message_schema {
                     "When the part last changed.",
                 ),
             );
+            properties.insert(
+                "from_cli".into(),
+                described(
+                    json!({"type": "boolean"}),
+                    json!(false),
+                    "Brought in from the agent's CLI.",
+                ),
+            );
             let mut each_kind = Vec::new();
             for kind in PartKind::ALL {
                 if let Some(part) = part_schema(kind, generator) {
@@ -1053,6 +1068,7 @@ mod tests {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            in_cli: None,
         };
         let json = serde_json::to_string(&agent).unwrap();
         assert!(json.contains("\"working\""));
@@ -1095,6 +1111,7 @@ mod tests {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            in_cli: None,
         }
     }
 
@@ -1620,6 +1637,7 @@ mod tests {
             open: true,
             rev: 1,
             updated_at: Some(Utc::now()),
+            from_cli: false,
         };
         assert!(matches!(
             message.decoded_part(),

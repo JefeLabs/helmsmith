@@ -139,6 +139,7 @@ pub mod agent;
 pub mod agent_files;
 pub mod artifacts;
 pub mod chat;
+pub mod cli;
 pub mod daemon;
 pub mod env;
 pub mod event;

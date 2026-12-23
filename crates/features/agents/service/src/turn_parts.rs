@@ -432,6 +432,7 @@ impl AgentService {
             meta: NoticeMeta {
                 source: source.to_owned(),
                 more: false,
+                cli: None,
             },
         });
         let part = Part::Notice(notice);

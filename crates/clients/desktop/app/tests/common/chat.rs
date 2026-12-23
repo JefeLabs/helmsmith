@@ -345,6 +345,7 @@ pub fn message(agent: AgentId, seq: u64, role: Role, text: &str) -> ChatMessage 
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     }
 }
 
@@ -378,6 +379,7 @@ pub fn notice(agent: AgentId, seq: u64, title: &str, severity: NoticeSeverity) -
         meta: NoticeMeta {
             source: "sign_in".to_owned(),
             more: false,
+            cli: None,
         },
     });
     part_message(agent, seq, title, &part)

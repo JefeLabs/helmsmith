@@ -79,6 +79,7 @@ fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
         // Filled by `Store::agents_with_copies`.
         working_copies: Vec::new(),
         has_set: r.try_get("has_set")?,
+        in_cli: None,
     })
 }
 

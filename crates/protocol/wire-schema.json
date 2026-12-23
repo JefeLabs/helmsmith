@@ -1908,6 +1908,10 @@
             }
           ]
         },
+        "TerminalId": {
+          "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
+        },
         "WorkSessionId": {
           "description": "Identifies a work session: the unit of work of an agent with no intent.",
           "type": "string"
@@ -1973,6 +1977,18 @@
         },
         "id": {
           "$ref": "#/$defs/AgentId"
+        },
+        "in_cli": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerminalId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The terminal its CLI runs in, from the open until what CLI did is in the chat; `None`\nwhile it is not in CLI mode."
         },
         "intent_id": {
           "anyOf": [
@@ -7209,6 +7225,11 @@
               "format": "date-time",
               "type": "string"
             },
+            "from_cli": {
+              "default": false,
+              "description": "Brought in from the agent's CLI.",
+              "type": "boolean"
+            },
             "id": {
               "$ref": "#/$defs/MessageId"
             },
@@ -7282,6 +7303,112 @@
             "created_at"
           ],
           "type": "object"
+        },
+        "CliNotice": {
+          "description": "What a notice brought in from CLI says.",
+          "oneOf": [
+            {
+              "description": "The divider before what one CLI did: when it was opened and when it ended.",
+              "properties": {
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "session",
+                  "type": "string"
+                },
+                "opened_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "opened_at",
+                "ended_at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session was rewound in CLI: the agent no longer remembers the messages above.",
+              "properties": {
+                "kind": {
+                  "const": "rewound",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session's context was compacted in CLI.",
+              "properties": {
+                "kind": {
+                  "const": "compacted",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The context was cleared in CLI, and CLI went on in the session the log names.",
+              "properties": {
+                "kind": {
+                  "const": "cleared",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI left the agent's session for one its log does not name.",
+              "properties": {
+                "kind": {
+                  "const": "moved",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI ended during a reply.",
+              "properties": {
+                "kind": {
+                  "const": "cut",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI's work could not be brought into the chat.",
+              "properties": {
+                "kind": {
+                  "const": "gave_up",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "ContentBlock": {
           "oneOf": [
@@ -7531,6 +7658,17 @@
         "NoticeMeta": {
           "description": "What is ours in a notice. No `Debug`, as with the other `_meta`s.",
           "properties": {
+            "cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CliNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a notice brought in from CLI says; only on those."
+            },
             "more": {
               "type": "boolean"
             },
@@ -8387,6 +8525,112 @@
           ],
           "type": "string"
         },
+        "CliNotice": {
+          "description": "What a notice brought in from CLI says.",
+          "oneOf": [
+            {
+              "description": "The divider before what one CLI did: when it was opened and when it ended.",
+              "properties": {
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "session",
+                  "type": "string"
+                },
+                "opened_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "opened_at",
+                "ended_at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session was rewound in CLI: the agent no longer remembers the messages above.",
+              "properties": {
+                "kind": {
+                  "const": "rewound",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session's context was compacted in CLI.",
+              "properties": {
+                "kind": {
+                  "const": "compacted",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The context was cleared in CLI, and CLI went on in the session the log names.",
+              "properties": {
+                "kind": {
+                  "const": "cleared",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI left the agent's session for one its log does not name.",
+              "properties": {
+                "kind": {
+                  "const": "moved",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI ended during a reply.",
+              "properties": {
+                "kind": {
+                  "const": "cut",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI's work could not be brought into the chat.",
+              "properties": {
+                "kind": {
+                  "const": "gave_up",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "ContentBlock": {
           "oneOf": [
             {
@@ -8627,6 +8871,17 @@
         "NoticeMeta": {
           "description": "What is ours in a notice. No `Debug`, as with the other `_meta`s.",
           "properties": {
+            "cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CliNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a notice brought in from CLI says; only on those."
+            },
             "more": {
               "type": "boolean"
             },
@@ -9390,6 +9645,11 @@
         "created_at": {
           "format": "date-time",
           "type": "string"
+        },
+        "from_cli": {
+          "default": false,
+          "description": "Brought in from the agent's CLI.",
+          "type": "boolean"
         },
         "id": {
           "$ref": "#/$defs/MessageId"
@@ -10241,6 +10501,18 @@
             "id": {
               "$ref": "#/$defs/AgentId"
             },
+            "in_cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TerminalId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The terminal its CLI runs in, from the open until what CLI did is in the chat; `None`\nwhile it is not in CLI mode."
+            },
             "intent_id": {
               "anyOf": [
                 {
@@ -10533,6 +10805,10 @@
               "type": "string"
             }
           ]
+        },
+        "TerminalId": {
+          "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
         },
         "WorkSessionId": {
           "description": "Identifies a work session: the unit of work of an agent with no intent.",
@@ -11092,6 +11368,18 @@
             },
             "id": {
               "$ref": "#/$defs/AgentId"
+            },
+            "in_cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TerminalId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The terminal its CLI runs in, from the open until what CLI did is in the chat; `None`\nwhile it is not in CLI mode."
             },
             "intent_id": {
               "anyOf": [
@@ -12177,6 +12465,11 @@
               "format": "date-time",
               "type": "string"
             },
+            "from_cli": {
+              "default": false,
+              "description": "Brought in from the agent's CLI.",
+              "type": "boolean"
+            },
             "id": {
               "$ref": "#/$defs/MessageId"
             },
@@ -12300,6 +12593,112 @@
             "columns"
           ],
           "type": "object"
+        },
+        "CliNotice": {
+          "description": "What a notice brought in from CLI says.",
+          "oneOf": [
+            {
+              "description": "The divider before what one CLI did: when it was opened and when it ended.",
+              "properties": {
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "session",
+                  "type": "string"
+                },
+                "opened_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "opened_at",
+                "ended_at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session was rewound in CLI: the agent no longer remembers the messages above.",
+              "properties": {
+                "kind": {
+                  "const": "rewound",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session's context was compacted in CLI.",
+              "properties": {
+                "kind": {
+                  "const": "compacted",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The context was cleared in CLI, and CLI went on in the session the log names.",
+              "properties": {
+                "kind": {
+                  "const": "cleared",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI left the agent's session for one its log does not name.",
+              "properties": {
+                "kind": {
+                  "const": "moved",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI ended during a reply.",
+              "properties": {
+                "kind": {
+                  "const": "cut",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI's work could not be brought into the chat.",
+              "properties": {
+                "kind": {
+                  "const": "gave_up",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "Compare": {
           "description": "Which way a `count` monitor's thresholds point.",
@@ -14647,6 +15046,17 @@
         "NoticeMeta": {
           "description": "What is ours in a notice. No `Debug`, as with the other `_meta`s.",
           "properties": {
+            "cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CliNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a notice brought in from CLI says; only on those."
+            },
             "more": {
               "type": "boolean"
             },
@@ -16518,6 +16928,10 @@
           ],
           "type": "object"
         },
+        "TerminalId": {
+          "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
+        },
         "Thought": {
           "description": "A thought (ACP's `agent_thought_chunk`), stored whole when it ends.",
           "properties": {
@@ -17214,6 +17628,18 @@
             },
             "id": {
               "$ref": "#/$defs/AgentId"
+            },
+            "in_cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TerminalId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The terminal its CLI runs in, from the open until what CLI did is in the chat; `None`\nwhile it is not in CLI mode."
             },
             "intent_id": {
               "anyOf": [
@@ -18299,6 +18725,11 @@
               "format": "date-time",
               "type": "string"
             },
+            "from_cli": {
+              "default": false,
+              "description": "Brought in from the agent's CLI.",
+              "type": "boolean"
+            },
             "id": {
               "$ref": "#/$defs/MessageId"
             },
@@ -18422,6 +18853,112 @@
             "columns"
           ],
           "type": "object"
+        },
+        "CliNotice": {
+          "description": "What a notice brought in from CLI says.",
+          "oneOf": [
+            {
+              "description": "The divider before what one CLI did: when it was opened and when it ended.",
+              "properties": {
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "session",
+                  "type": "string"
+                },
+                "opened_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "opened_at",
+                "ended_at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session was rewound in CLI: the agent no longer remembers the messages above.",
+              "properties": {
+                "kind": {
+                  "const": "rewound",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session's context was compacted in CLI.",
+              "properties": {
+                "kind": {
+                  "const": "compacted",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The context was cleared in CLI, and CLI went on in the session the log names.",
+              "properties": {
+                "kind": {
+                  "const": "cleared",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI left the agent's session for one its log does not name.",
+              "properties": {
+                "kind": {
+                  "const": "moved",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI ended during a reply.",
+              "properties": {
+                "kind": {
+                  "const": "cut",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI's work could not be brought into the chat.",
+              "properties": {
+                "kind": {
+                  "const": "gave_up",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "Compare": {
           "description": "Which way a `count` monitor's thresholds point.",
@@ -20273,6 +20810,17 @@
         "NoticeMeta": {
           "description": "What is ours in a notice. No `Debug`, as with the other `_meta`s.",
           "properties": {
+            "cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CliNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a notice brought in from CLI says; only on those."
+            },
             "more": {
               "type": "boolean"
             },
@@ -22143,6 +22691,10 @@
             "_meta"
           ],
           "type": "object"
+        },
+        "TerminalId": {
+          "description": "Identifies a terminal: a shell the daemon runs in an agent's folder.",
+          "type": "string"
         },
         "Thought": {
           "description": "A thought (ACP's `agent_thought_chunk`), stored whole when it ends.",
@@ -32123,9 +32675,126 @@
     },
     "Notice": {
       "$defs": {
+        "CliNotice": {
+          "description": "What a notice brought in from CLI says.",
+          "oneOf": [
+            {
+              "description": "The divider before what one CLI did: when it was opened and when it ended.",
+              "properties": {
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "session",
+                  "type": "string"
+                },
+                "opened_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "opened_at",
+                "ended_at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session was rewound in CLI: the agent no longer remembers the messages above.",
+              "properties": {
+                "kind": {
+                  "const": "rewound",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The session's context was compacted in CLI.",
+              "properties": {
+                "kind": {
+                  "const": "compacted",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The context was cleared in CLI, and CLI went on in the session the log names.",
+              "properties": {
+                "kind": {
+                  "const": "cleared",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI left the agent's session for one its log does not name.",
+              "properties": {
+                "kind": {
+                  "const": "moved",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI ended during a reply.",
+              "properties": {
+                "kind": {
+                  "const": "cut",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CLI's work could not be brought into the chat.",
+              "properties": {
+                "kind": {
+                  "const": "gave_up",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "NoticeMeta": {
           "description": "What is ours in a notice. No `Debug`, as with the other `_meta`s.",
           "properties": {
+            "cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CliNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a notice brought in from CLI says; only on those."
+            },
             "more": {
               "type": "boolean"
             },
@@ -32255,12 +32924,21 @@
     "OpenTerminalRequest": {
       "$defs": {
         "TerminalKind": {
-          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
-          "enum": [
-            "shell",
-            "sidekick"
-          ],
-          "type": "string"
+          "description": "What a terminal runs: a shell, a sidekick (a fresh, interactive Claude Code session in the\nagent's folder, with the runtime's Claude Code sign-in), or the agent's CLI. A sidekick is\nnot the agent: it shares only the folder's files. A CLI is the agent's own session, at most\none per agent, built by the daemon as a turn's process is.",
+          "oneOf": [
+            {
+              "enum": [
+                "shell",
+                "sidekick"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "cli",
+              "description": "The agent's own Claude Code session, run as the interactive program (CLI mode).",
+              "type": "string"
+            }
+          ]
         },
         "TerminalSize": {
           "description": "A terminal's size, in character cells.",
@@ -43443,12 +44121,21 @@
           "type": "string"
         },
         "TerminalKind": {
-          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
-          "enum": [
-            "shell",
-            "sidekick"
-          ],
-          "type": "string"
+          "description": "What a terminal runs: a shell, a sidekick (a fresh, interactive Claude Code session in the\nagent's folder, with the runtime's Claude Code sign-in), or the agent's CLI. A sidekick is\nnot the agent: it shares only the folder's files. A CLI is the agent's own session, at most\none per agent, built by the daemon as a turn's process is.",
+          "oneOf": [
+            {
+              "enum": [
+                "shell",
+                "sidekick"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "cli",
+              "description": "The agent's own Claude Code session, run as the interactive program (CLI mode).",
+              "type": "string"
+            }
+          ]
         },
         "TerminalSize": {
           "description": "A terminal's size, in character cells.",
@@ -43552,13 +44239,22 @@
     },
     "TerminalKind": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
-      "enum": [
-        "shell",
-        "sidekick"
+      "description": "What a terminal runs: a shell, a sidekick (a fresh, interactive Claude Code session in the\nagent's folder, with the runtime's Claude Code sign-in), or the agent's CLI. A sidekick is\nnot the agent: it shares only the folder's files. A CLI is the agent's own session, at most\none per agent, built by the daemon as a turn's process is.",
+      "oneOf": [
+        {
+          "enum": [
+            "shell",
+            "sidekick"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "cli",
+          "description": "The agent's own Claude Code session, run as the interactive program (CLI mode).",
+          "type": "string"
+        }
       ],
-      "title": "TerminalKind",
-      "type": "string"
+      "title": "TerminalKind"
     },
     "TerminalList": {
       "$defs": {
@@ -43607,12 +44303,21 @@
           "type": "string"
         },
         "TerminalKind": {
-          "description": "What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in\nthe agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it\nshares only the folder's files.",
-          "enum": [
-            "shell",
-            "sidekick"
-          ],
-          "type": "string"
+          "description": "What a terminal runs: a shell, a sidekick (a fresh, interactive Claude Code session in the\nagent's folder, with the runtime's Claude Code sign-in), or the agent's CLI. A sidekick is\nnot the agent: it shares only the folder's files. A CLI is the agent's own session, at most\none per agent, built by the daemon as a turn's process is.",
+          "oneOf": [
+            {
+              "enum": [
+                "shell",
+                "sidekick"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "cli",
+              "description": "The agent's own Claude Code session, run as the interactive program (CLI mode).",
+              "type": "string"
+            }
+          ]
         },
         "TerminalSize": {
           "description": "A terminal's size, in character cells.",

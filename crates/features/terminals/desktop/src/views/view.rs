@@ -142,6 +142,7 @@ fn ended_text(kind: TerminalKind, code: Option<i32>) -> String {
     let what = match kind {
         TerminalKind::Shell => "shell",
         TerminalKind::Sidekick => "sidekick",
+        TerminalKind::Cli => "cli",
     };
     match code {
         Some(code) => format!("The {what} ended (exit {code}). Press Enter to start a new one."),
@@ -366,7 +367,7 @@ impl TerminalView {
     pub fn bar_text(&self) -> Option<SharedString> {
         match &self.state {
             TerminalState::Starting => Some(match self.kind {
-                TerminalKind::Shell => STARTING.into(),
+                TerminalKind::Shell | TerminalKind::Cli => STARTING.into(),
                 TerminalKind::Sidekick => SIDEKICK_STARTING.into(),
             }),
             TerminalState::Reconnecting => Some(RECONNECTING.into()),

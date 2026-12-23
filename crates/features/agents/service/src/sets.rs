@@ -842,6 +842,7 @@ impl AgentService {
                     work_session_id: session,
                     working_copies: Vec::new(),
                     has_set: true,
+                    in_cli: None,
                 };
                 self.inner
                     .store

@@ -39,6 +39,7 @@ fn message(agent: AgentId, id: MessageId) -> ChatMessage {
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     }
 }
 
