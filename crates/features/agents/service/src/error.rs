@@ -210,7 +210,9 @@ impl TerminalRefusal {
                     | TerminalError::FolderGone
                     | TerminalError::InputFull
                     | TerminalError::TakenOver
-                    | TerminalError::SidekickUnavailable => S::CONFLICT,
+                    | TerminalError::SidekickUnavailable
+                    | TerminalError::SidekickInFolder
+                    | TerminalError::FolderInCli => S::CONFLICT,
                     TerminalError::NotStarted(_) => S::INTERNAL_SERVER_ERROR,
                     TerminalError::Stopping => S::SERVICE_UNAVAILABLE,
                 };

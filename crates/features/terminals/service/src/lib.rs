@@ -34,7 +34,7 @@ use helmsmith_protocol::terminal::{
     MAX_TERMINAL_SIDE, REPLAY_BYTES,
 };
 use tokio::sync::broadcast::{self, error::RecvError};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -63,7 +63,7 @@ pub struct TerminalConfig {
 }
 
 /// What a new terminal runs.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum Launch {
     /// The shell, as a login shell.
     Shell,
@@ -71,6 +71,16 @@ pub enum Launch {
     /// shell's ([`TerminalService::process_env`]) made a turn's of Claude Code, with its
     /// sign-in. Never logged: the values are secrets.
     Sidekick { env: Vec<(OsString, OsString)> },
+    /// A program its caller built: `file` with `args`, `env` as its whole environment, in the
+    /// terminal's folder. `keep` is held until the program has been reaped (the files its
+    /// line names, for one). Never logged: the arguments and values can be secrets.
+    Program {
+        kind: TerminalKind,
+        file: PathBuf,
+        args: Vec<OsString>,
+        env: Vec<(OsString, OsString)>,
+        keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    },
 }
 
 impl Launch {
@@ -79,21 +89,97 @@ impl Launch {
         match self {
             Self::Shell => TerminalKind::Shell,
             Self::Sidekick { .. } => TerminalKind::Sidekick,
+            Self::Program { kind, .. } => *kind,
         }
     }
 }
 
 impl std::fmt::Debug for Launch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // A sidekick's variables are secrets: only their count is shown.
+        // A sidekick's variables are secrets, and a program's arguments may be: only their
+        // counts are shown.
         match self {
             Self::Shell => f.write_str("Shell"),
             Self::Sidekick { env } => f
                 .debug_struct("Sidekick")
                 .field("variables", &env.len())
                 .finish(),
+            Self::Program {
+                kind, args, env, ..
+            } => f
+                .debug_struct("Program")
+                .field("kind", &kind_word(*kind))
+                .field("arguments", &args.len())
+                .field("variables", &env.len())
+                .finish_non_exhaustive(),
         }
     }
+}
+
+/// The word the wire names `kind` by.
+fn kind_word(kind: TerminalKind) -> &'static str {
+    match kind {
+        TerminalKind::Shell => "shell",
+        TerminalKind::Sidekick => "sidekick",
+        TerminalKind::Cli => "cli",
+    }
+}
+
+/// Why a terminal ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndCause {
+    /// Its program ended, or let its terminal go. `code`: its exit code, when no signal
+    /// ended it.
+    ByItself { code: Option<i32> },
+    /// It was closed: asked to, its agent closed, or nothing attached for too long.
+    Closed,
+    /// The daemon stops ([`TerminalService::shutdown`]); a terminal that ends in any way
+    /// once that has begun reads this.
+    Shutdown,
+}
+
+/// How and when a terminal ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    pub cause: EndCause,
+    pub at: DateTime<Utc>,
+}
+
+/// A terminal's end, to wait for: told once its process has been reaped.
+pub struct TerminalEnd(Option<watch::Receiver<Option<Ended>>>);
+
+impl TerminalEnd {
+    /// How and when the terminal ended, once it has; at once, as closed now, for a terminal
+    /// that is gone.
+    pub async fn ended(self) -> Ended {
+        let gone = || Ended {
+            cause: EndCause::Closed,
+            at: Utc::now(),
+        };
+        let Some(mut told) = self.0 else {
+            return gone();
+        };
+        let told = told.wait_for(Option::is_some).await.map(|ended| *ended);
+        match told {
+            Ok(Some(ended)) => ended,
+            Ok(None) | Err(_) => gone(),
+        }
+    }
+}
+
+impl std::fmt::Debug for TerminalEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TerminalEnd")
+    }
+}
+
+/// A terminal just opened, with what tells its end and the process it runs (which leads
+/// its group).
+#[derive(Debug)]
+pub struct Watched {
+    pub terminal: Terminal,
+    pub end: TerminalEnd,
+    pub leader: Option<u32>,
 }
 
 /// How many terminals there may be, and how much of each is kept for how long.
@@ -151,6 +237,14 @@ pub enum TerminalError {
     /// held or cannot be resolved, or this daemon has no program for it.
     #[error("claude code is not ready on this runtime")]
     SidekickUnavailable,
+    /// A CLI was asked for in a folder a sidekick runs in, or one that holds it or is held
+    /// by it.
+    #[error("a sidekick runs in this folder")]
+    SidekickInFolder,
+    /// A sidekick was asked for in a folder a CLI runs in, or one that holds it or is held
+    /// by it.
+    #[error("this folder is in CLI mode")]
+    FolderInCli,
 }
 
 impl TerminalError {
@@ -166,6 +260,8 @@ impl TerminalError {
             Self::NotStarted(_) => "terminal_not_started",
             Self::Stopping => "terminals_unavailable",
             Self::SidekickUnavailable => "sidekick_unavailable",
+            Self::SidekickInFolder => helmsmith_protocol::cli::CLI_UNAVAILABLE,
+            Self::FolderInCli => helmsmith_protocol::cli::SIDEKICK_IN_CLI,
         }
     }
 }
@@ -178,6 +274,10 @@ struct Entry {
     control: mpsc::Sender<Control>,
     input: TerminalInput,
     kind: TerminalKind,
+    /// The folder it was opened in, made absolute with `.` and `..` taken out.
+    folder: PathBuf,
+    /// Told once it has ended.
+    end: watch::Receiver<Option<Ended>>,
     _slot: Arc<Slot>,
 }
 
@@ -200,7 +300,7 @@ struct Inner {
     table: Mutex<Vec<Entry>>,
     counts: Arc<Counts>,
     /// Set under the table's lock when the daemon begins to stop.
-    stopping: AtomicBool,
+    stopping: Arc<AtomicBool>,
 }
 
 impl Inner {
@@ -220,7 +320,7 @@ impl TerminalService {
             config,
             table: Mutex::default(),
             counts: Arc::default(),
-            stopping: AtomicBool::new(false),
+            stopping: Arc::new(AtomicBool::new(false)),
         }))
     }
 
@@ -234,10 +334,7 @@ impl TerminalService {
     ///
     /// # Errors
     ///
-    /// [`TerminalError::InvalidSize`], [`TerminalError::FolderGone`],
-    /// [`TerminalError::AgentLimit`] and [`TerminalError::Limit`] when nothing was started,
-    /// in this order, [`TerminalError::Stopping`] once the daemon has begun to stop, and
-    /// [`TerminalError::NotStarted`] when the system refused to.
+    /// As [`Self::open_watched`].
     pub fn open(
         &self,
         agent: AgentId,
@@ -245,6 +342,29 @@ impl TerminalService {
         size: TerminalSize,
         launch: &Launch,
     ) -> Result<Terminal, TerminalError> {
+        self.open_watched(agent, folder, size, launch)
+            .map(|watched| watched.terminal)
+    }
+
+    /// Starts what `launch` runs in `folder`, for `agent`, on the current tokio runtime, and
+    /// answers it with its end and its process. A CLI and a sidekick never run in the same
+    /// folder, nor in one that holds the other's: that is decided under the table's lock, so
+    /// two opens at once cannot both pass.
+    ///
+    /// # Errors
+    ///
+    /// [`TerminalError::InvalidSize`], [`TerminalError::FolderGone`],
+    /// [`TerminalError::SidekickInFolder`] or [`TerminalError::FolderInCli`],
+    /// [`TerminalError::AgentLimit`] and [`TerminalError::Limit`] when nothing was started,
+    /// in this order, [`TerminalError::Stopping`] once the daemon has begun to stop, and
+    /// [`TerminalError::NotStarted`] when the system refused to.
+    pub fn open_watched(
+        &self,
+        agent: AgentId,
+        folder: &Path,
+        size: TerminalSize,
+        launch: &Launch,
+    ) -> Result<Watched, TerminalError> {
         if !size.is_valid() {
             return Err(TerminalError::InvalidSize);
         }
@@ -262,6 +382,8 @@ impl TerminalService {
         if self.0.stopping.load(Ordering::SeqCst) {
             return Err(TerminalError::Stopping);
         }
+        let plain = plain_folder(folder);
+        folder_rule(&table, launch.kind(), &plain)?;
         let of_agent = table.iter().filter(|entry| entry.agent == agent).count();
         if of_agent >= config.limits.per_agent {
             return Err(TerminalError::AgentLimit);
@@ -274,7 +396,12 @@ impl TerminalService {
                 inner.table().retain(|entry| entry.id != id);
             }
         };
-        let (control, input) = session::spawn(config, id, folder, size, launch, &slot, on_end)
+        let (told, end) = watch::channel(None);
+        let watch = session::Watch {
+            told,
+            stopping: Arc::clone(&self.0.stopping),
+        };
+        let started = session::spawn(config, id, folder, size, launch, &slot, watch, on_end)
             .map_err(|refused| match refused {
                 NotStarted::FolderGone => TerminalError::FolderGone,
                 NotStarted::Failed(kind) => {
@@ -286,19 +413,27 @@ impl TerminalService {
             id,
             agent,
             created_at: Utc::now(),
-            control,
-            input,
+            control: started.control,
+            input: started.input,
             kind: launch.kind(),
+            folder: plain,
+            end: end.clone(),
             _slot: slot,
         };
         let terminal = entry.terminal();
         table.push(entry);
-        let kind = match launch {
-            Launch::Shell => "shell",
-            Launch::Sidekick { .. } => "sidekick",
-        };
-        tracing::info!(agent_id = %agent, terminal_id = %id, kind, "a terminal opened");
-        Ok(terminal)
+        let kind = kind_word(launch.kind());
+        tracing::info!(agent_id = %agent, terminal_id = %id, kind, pid = ?started.leader, "a terminal opened");
+        Ok(Watched {
+            terminal,
+            end: TerminalEnd(Some(end)),
+            leader: started.leader,
+        })
+    }
+
+    /// The end of `agent`'s terminal `id`, to wait for; one that is gone answers at once.
+    pub fn end_of(&self, agent: AgentId, id: TerminalId) -> TerminalEnd {
+        TerminalEnd(self.of(agent, id, |entry| entry.end.clone()))
     }
 
     /// The running terminals of `agent`, oldest first.
@@ -445,6 +580,42 @@ impl TerminalService {
     pub(crate) fn threads_running(&self) -> usize {
         self.0.counts.threads()
     }
+}
+
+/// `folder` made absolute (from the daemon's own folder) with `.` and `..` taken out, by its
+/// names alone: no link is read.
+fn plain_folder(folder: &Path) -> PathBuf {
+    use std::path::Component;
+    let absolute = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+    let mut plain = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            other => plain.push(other),
+        }
+    }
+    plain
+}
+
+/// A CLI and a sidekick never run in one folder, nor in a folder that holds the other's:
+/// `kind` opening in `folder` is refused when `table` has the other there.
+fn folder_rule(table: &[Entry], kind: TerminalKind, folder: &Path) -> Result<(), TerminalError> {
+    let (other, refused) = match kind {
+        TerminalKind::Cli => (TerminalKind::Sidekick, TerminalError::SidekickInFolder),
+        TerminalKind::Sidekick => (TerminalKind::Cli, TerminalError::FolderInCli),
+        TerminalKind::Shell => return Ok(()),
+    };
+    let shared = |entry: &Entry| {
+        entry.kind == other
+            && (entry.folder.starts_with(folder) || folder.starts_with(&entry.folder))
+    };
+    if table.iter().any(shared) {
+        return Err(refused);
+    }
+    Ok(())
 }
 
 /// Asks a terminal to end and waits until it has. One that is ending already drops the

@@ -514,11 +514,96 @@ pub struct ProcessMark {
     pub started: String,
 }
 
+impl ProcessMark {
+    /// The mark of the process `pid` now: its start time from `/proc/<pid>/stat` on Linux,
+    /// from the system's own `ps` elsewhere. `None` when it cannot be read (no such process,
+    /// for one). Blocking: an async caller runs it with `spawn_blocking`.
+    pub fn read(pid: u32) -> Option<ProcessMark> {
+        let started = start_time_of(pid)?;
+        Some(ProcessMark { pid, started })
+    }
+
+    /// Whether the process this mark names still runs: a process has its id, and that
+    /// process started when the mark says. Blocking, as [`Self::read`].
+    pub fn is_running(&self) -> bool {
+        process_exists(self.pid) && start_time_of(self.pid).is_some_and(|now| now == self.started)
+    }
+}
+
+/// Whether a process has the id `pid` (one that is not ours counts).
+fn process_exists(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        use rustix::process::{test_kill_process, Pid};
+        let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+            return false;
+        };
+        match test_kill_process(pid) {
+            Ok(()) => true,
+            Err(e) => e == rustix::io::Errno::PERM,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// The start time of the process `pid`, as the system reports it; `None` when it cannot be
+/// read.
+fn start_time_of(pid: u32) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The program's name, in parentheses, may hold spaces: the fields after it are
+        // counted from its closing one. The start time is field 22, the 20th after it.
+        let after = stat.get(stat.rfind(')')? + 1..)?;
+        return after.split_whitespace().nth(19).map(str::to_owned);
+    }
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let started = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !started.is_empty()).then_some(started)
+}
+
 impl std::fmt::Debug for ProcessMark {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProcessMark")
             .field("pid", &self.pid)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod process_mark_tests {
+    use super::ProcessMark;
+
+    #[test]
+    fn a_process_mark_matches_its_own_process_only() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 30"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mark = ProcessMark::read(pid).unwrap_or_else(|| panic!("the child's mark is read"));
+        assert_eq!(mark.pid, pid);
+        assert!(mark.is_running(), "its own mark");
+        let other = ProcessMark {
+            pid,
+            started: "Thu Jan  1 00:00:00 1970".into(),
+        };
+        assert!(!other.is_running(), "another start time");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!mark.is_running(), "a reaped process");
+        assert!(ProcessMark::read(pid).is_none() || !mark.is_running());
+        assert!(!format!("{mark:?}").contains(&mark.started));
     }
 }
 
