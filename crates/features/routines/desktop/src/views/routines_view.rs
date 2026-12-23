@@ -835,11 +835,11 @@ impl RoutinesView {
     }
 
     /// Try again: the routines are marked to be read, and the watch reads.
-    fn try_again(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn try_again(&mut self, cx: &mut Context<Self>) {
         ShellDispatcher::dispatch(&self.services, Action::feature(RoutinesAction::Stale), cx);
     }
 
-    fn runtime_name(&self, cx: &App) -> String {
+    pub(crate) fn runtime_name(&self, cx: &App) -> String {
         self.services
             .meta
             .read(cx)
@@ -1133,6 +1133,63 @@ impl RoutinesView {
 }
 
 impl RoutinesView {
+    /// The shell's services this view reads.
+    pub(crate) fn services(&self) -> &ShellServices {
+        &self.services
+    }
+
+    /// The watch of the selected routine's work.
+    pub(crate) fn work_watch(&self) -> &Entity<WorkWatch> {
+        &self.work
+    }
+
+    /// The routines listed, by label.
+    pub(crate) fn listed_rows(&self, cx: &App) -> Vec<RoutineRowVm> {
+        self.rows(cx)
+    }
+
+    /// What the page shows: `New routine` or the edited routine's label with
+    /// a form shown, else the selected routine's label; none with neither.
+    pub(crate) fn page_title(&self, cx: &App) -> Option<String> {
+        if let Some(form) = self.form() {
+            return Some(match form.read(cx).edit_of() {
+                None => NEW_ROUTINE_LABEL.to_owned(),
+                Some(id) => self.label_of(id, cx)?,
+            });
+        }
+        self.label_of(self.selected?, cx)
+    }
+
+    fn label_of(&self, id: RoutineId, cx: &App) -> Option<String> {
+        self.services
+            .routines()
+            .read(cx)
+            .model()
+            .routine(id)
+            .map(|routine| shown_label(&routine.spec.label))
+    }
+
+    /// A card, the switcher or a step opened routine `id`: a shown form is
+    /// hidden as Escape hides it, an open preview is closed as Cancel closes
+    /// it, and `id` is selected.
+    pub(crate) fn open_routine(&mut self, id: RoutineId, cx: &mut Context<Self>) {
+        if let Some(kept) = self.form.as_mut() {
+            kept.shown = false;
+        }
+        self.preview = None;
+        self.select(id, cx);
+        cx.notify();
+    }
+
+    /// The add card: nothing selected, and New routine's form, with the
+    /// keyboard on its label.
+    pub(crate) fn add_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview = None;
+        self.selected = None;
+        self.keep_history(cx);
+        self.open_form(Opener::New, window, cx);
+    }
+
     /// The view's colours, read through the center's region.
     fn paint(&self, cx: &App) -> crate::views::routines_paint::RoutinesPaint {
         crate::views::routines_paint::RoutinesPaint::of(&self.services, cx)

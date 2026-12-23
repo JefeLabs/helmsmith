@@ -31,6 +31,7 @@ pub mod link {
 /// The feature's views: the Flows view.
 pub mod views {
     pub mod flow_files;
+    pub mod flow_items;
     pub mod flow_panel;
     mod flow_panel_view;
     pub mod flow_picker;
