@@ -81,6 +81,7 @@ use helmsmith_protocol::prompt_operation::{
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
     PromptOperation, PromptOperationOrigin,
 };
+use helmsmith_protocol::queue::{QueueCap, QueueGroup, QueueGroups};
 use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
@@ -409,6 +410,9 @@ macro_rules! wire_types {
             PromptOperationOrigin,
             PullRequestDraft,
             PutSkillPacksRequest,
+            QueueCap,
+            QueueGroup,
+            QueueGroups,
             RecordIntentRequest,
             RecordLinks,
             RecordLinksQuery,

@@ -1404,3 +1404,81 @@ mod review_mark {
         );
     }
 }
+
+// ---- the queue's groups ----
+
+mod queue_groups {
+    use helmsmith_protocol::event::EventKind;
+    use helmsmith_protocol::ids::GroupId;
+    use helmsmith_protocol::queue::{QueueCap, QueueGroup, MAX_GROUPS};
+    use helmsmith_runtime::intents::IntentError;
+
+    use super::Must;
+    use crate::common::sets::SetFx;
+
+    fn group(rank: u32) -> QueueGroup {
+        QueueGroup {
+            id: GroupId::new(),
+            rank,
+            cap: None,
+            hold: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn put_and_remove_publish_and_kick() {
+        let fx = SetFx::new().await;
+        let mut events = fx.bus.subscribe(None).must().live;
+        let g = group(3);
+        fx.intents.put_queue_group(g.clone()).await.must();
+        fx.intents
+            .put_queue_cap(QueueCap {
+                name: "share".into(),
+                max: 2,
+                label: "the share".into(),
+            })
+            .await
+            .must();
+        fx.intents.remove_queue_group(g.id).await.must();
+        fx.intents.remove_queue_cap("share").await.must();
+        let mut updates = 0;
+        while let Ok(event) = events.try_recv() {
+            if matches!(event.kind, EventKind::QueueGroupsUpdated {}) {
+                updates += 1;
+            }
+        }
+        assert_eq!(updates, 4);
+        let read = fx.intents.queue_groups().await.must();
+        assert!(read.groups.is_empty() && read.caps.is_empty());
+        // A bad cap is refused before anything is written.
+        let bad = fx
+            .intents
+            .put_queue_cap(QueueCap {
+                name: "share".into(),
+                max: 0,
+                label: "x".into(),
+            })
+            .await;
+        assert!(matches!(bad, Err(IntentError::Invalid(_))), "{bad:?}");
+    }
+
+    #[tokio::test]
+    async fn the_sixty_fifth_group_is_refused() {
+        let fx = SetFx::new().await;
+        for rank in 0..MAX_GROUPS {
+            fx.intents
+                .put_queue_group(group(u32::try_from(rank).must()))
+                .await
+                .must();
+        }
+        let more = fx.intents.put_queue_group(group(99)).await;
+        assert!(matches!(more, Err(IntentError::Invalid(_))), "{more:?}");
+        assert_eq!(
+            fx.intents.queue_groups().await.must().groups.len(),
+            MAX_GROUPS
+        );
+        // A group already there is put again freely.
+        let first = fx.intents.queue_groups().await.must().groups[0].clone();
+        fx.intents.put_queue_group(first).await.must();
+    }
+}

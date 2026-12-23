@@ -209,6 +209,7 @@ impl Seed {
             EventKind::FlowRunUpdated {
                 run: Box::new(flow_run()),
             },
+            EventKind::QueueGroupsUpdated {},
         ]
     }
 }
@@ -267,7 +268,8 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
         | EventKind::FlowsChanged {}
-        | EventKind::FlowRunUpdated { .. } => NONE,
+        | EventKind::FlowRunUpdated { .. }
+        | EventKind::QueueGroupsUpdated {} => NONE,
     }
 }
 

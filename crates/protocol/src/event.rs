@@ -120,13 +120,16 @@ pub enum EventKind {
     FlowRunUpdated {
         run: Box<FlowRun>,
     },
+    /// The queue's groups or caps changed. It carries nothing; a client reads
+    /// `GET /v1/queue-groups`.
+    QueueGroupsUpdated {},
 }
 
 impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 24] = [
+    pub const TYPES: [&'static str; 25] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -151,6 +154,7 @@ impl EventKind {
         "operation_call_updated",
         "flows_changed",
         "flow_run_updated",
+        "queue_groups_updated",
     ];
 
     /// The `type` this kind is sent with.
@@ -180,6 +184,7 @@ impl EventKind {
             EventKind::OperationCallUpdated(_) => "operation_call_updated",
             EventKind::FlowsChanged {} => "flows_changed",
             EventKind::FlowRunUpdated { .. } => "flow_run_updated",
+            EventKind::QueueGroupsUpdated {} => "queue_groups_updated",
         }
     }
 }
@@ -808,6 +813,10 @@ mod tests {
             .chain(operation_kinds())
             .chain(run_kinds())
             .chain(artifact_kinds())
+            .chain([(
+                EventKind::QueueGroupsUpdated {},
+                r#"{"type":"queue_groups_updated","data":{}}"#.to_owned(),
+            )])
         {
             let event = Event {
                 seq: 7,
@@ -828,6 +837,10 @@ mod tests {
             .chain(operation_kinds())
             .chain(run_kinds())
             .chain(artifact_kinds())
+            .chain([(
+                EventKind::QueueGroupsUpdated {},
+                r#"{"type":"queue_groups_updated","data":{}}"#.to_owned(),
+            )])
         {
             let value = serde_json::to_value(&kind).unwrap();
             assert_eq!(value["type"], Value::from(kind.type_name()));

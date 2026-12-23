@@ -702,6 +702,7 @@ fn every_kind_poisoned() -> Vec<EventKind> {
         },
         EventKind::LimitsUpdated(limits(3, 0, 0, 0)),
         EventKind::AgentClosed { agent_id: agent.id },
+        EventKind::QueueGroupsUpdated {},
     ]
 }
 

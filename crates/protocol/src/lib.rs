@@ -146,6 +146,7 @@ pub mod parts;
 pub mod plugin;
 pub mod program;
 pub mod prompt_operation;
+pub mod queue;
 pub mod references;
 pub mod sandbox;
 pub mod secret_files;

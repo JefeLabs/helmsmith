@@ -514,6 +514,8 @@ impl ShellCore {
             // The skill packs' list and the artifacts are read again by
             // whoever shows them.
             EventKind::SkillPacksUpdated {} | EventKind::ArtifactAdded(_) => false,
+            // The link reads the queue's groups again on it.
+            EventKind::QueueGroupsUpdated {} => false,
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,

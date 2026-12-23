@@ -487,6 +487,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/queue-groups"
+    },
+    {
+      "method": "GET",
       "path": "/v1/records"
     },
     {
@@ -13172,6 +13176,23 @@
                 "data"
               ],
               "type": "object"
+            },
+            {
+              "description": "The queue's groups or caps changed. It carries nothing; a client reads\n`GET /v1/queue-groups`.",
+              "properties": {
+                "data": {
+                  "type": "object"
+                },
+                "type": {
+                  "const": "queue_groups_updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -22798,6 +22819,23 @@
             },
             "type": {
               "const": "flow_run_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The queue's groups or caps changed. It carries nothing; a client reads\n`GET /v1/queue-groups`.",
+          "properties": {
+            "data": {
+              "type": "object"
+            },
+            "type": {
+              "const": "queue_groups_updated",
               "type": "string"
             }
           },
@@ -35105,6 +35143,158 @@
         "packs"
       ],
       "title": "PutSkillPacksRequest",
+      "type": "object"
+    },
+    "QueueCap": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A cap shared by the groups that name it: at most `max` of their agents\nwork at once.",
+      "properties": {
+        "label": {
+          "description": "What the app calls it.",
+          "type": "string"
+        },
+        "max": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "max",
+        "label"
+      ],
+      "title": "QueueCap",
+      "type": "object"
+    },
+    "QueueGroup": {
+      "$defs": {
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A group of intents the queue starts in its rank's order among grouped\nintents, under a cap shared with other groups, and not at all while it\nhas a hold.",
+      "properties": {
+        "cap": {
+          "description": "The name of the cap its intents count against; none: no cap.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hold": {
+          "description": "While set, its intents wait, with this sentence.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/GroupId"
+        },
+        "rank": {
+          "description": "Lower starts first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "rank"
+      ],
+      "title": "QueueGroup",
+      "type": "object"
+    },
+    "QueueGroups": {
+      "$defs": {
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
+        },
+        "QueueCap": {
+          "description": "A cap shared by the groups that name it: at most `max` of their agents\nwork at once.",
+          "properties": {
+            "label": {
+              "description": "What the app calls it.",
+              "type": "string"
+            },
+            "max": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "max",
+            "label"
+          ],
+          "type": "object"
+        },
+        "QueueGroup": {
+          "description": "A group of intents the queue starts in its rank's order among grouped\nintents, under a cap shared with other groups, and not at all while it\nhas a hold.",
+          "properties": {
+            "cap": {
+              "description": "The name of the cap its intents count against; none: no cap.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hold": {
+              "description": "While set, its intents wait, with this sentence.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/GroupId"
+            },
+            "rank": {
+              "description": "Lower starts first.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "rank"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `GET /v1/queue-groups`: the groups by rank, then id; the\ncaps by name.",
+      "properties": {
+        "caps": {
+          "items": {
+            "$ref": "#/$defs/QueueCap"
+          },
+          "type": "array"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/QueueGroup"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "groups",
+        "caps"
+      ],
+      "title": "QueueGroups",
       "type": "object"
     },
     "RecordIntentRequest": {

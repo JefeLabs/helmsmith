@@ -3857,3 +3857,52 @@ async fn a_probing_limit_hold_stays_when_the_gone_guard_refuses_the_probes_start
     assert_eq!(held.probing, [CLAUDE].into());
     assert!(held.blocked.is_empty(), "the claim was dropped: {held:?}");
 }
+
+#[tokio::test]
+async fn send_and_the_scheduler_order_alike() {
+    use helmsmith_protocol::ids::GroupId;
+    use helmsmith_protocol::queue::{QueueCap, QueueGroup};
+
+    let f = fx().await;
+    let (low, high) = (GroupId::new(), GroupId::new());
+    f.svc
+        .put_queue_cap(QueueCap {
+            name: "share".into(),
+            max: 1,
+            label: "the share".into(),
+        })
+        .await
+        .unwrap();
+    for (id, rank) in [(low, 9), (high, 1)] {
+        f.svc
+            .put_queue_group(QueueGroup {
+                id,
+                rank,
+                cap: Some("share".into()),
+                hold: None,
+            })
+            .await
+            .unwrap();
+    }
+    // The higher-ranked intent waits queued, queued after the one Send is given.
+    let ranked = f.intent("ranked", &[]).await;
+    let mut row = f.get(ranked.id).await;
+    row.group_id = Some(high);
+    row.state = IntentState::Queued;
+    row.queued_at = Some(Utc::now() + TimeDelta::hours(1));
+    f.store.save_intent(&row).await.unwrap();
+    let lower = f.intent("lower", &[]).await;
+    let mut row = f.get(lower.id).await;
+    row.group_id = Some(low);
+    f.store.save_intent(&row).await.unwrap();
+
+    let sent = f.svc.send(lower.id).await.unwrap();
+
+    assert_eq!(
+        sent.state,
+        IntentState::Queued,
+        "Send orders by rank, as the scheduler"
+    );
+    f.wait_sent(ranked.id).await;
+    assert_eq!(f.state(lower.id).await, IntentState::Queued);
+}

@@ -128,6 +128,9 @@ impl IntentService {
             ..
         } = self.agent_defaults().await?;
         let mut held = self.held_folders().await?;
+        // The queue's groups, read once: Send and the scheduler order and cap
+        // alike.
+        let gate = self.group_gate().await?;
         let programs = self
             .inner
             .agents
@@ -138,9 +141,10 @@ impl IntentService {
             queued,
             default_program,
             &programs,
-            ready_to_start(resolved, &held),
+            ready_to_start(resolved, &held, &gate),
+            &gate,
         );
-        let free = queue::next_startable(&open, resolved, running, limit, &held);
+        let free = queue::next_startable(&open, resolved, running, limit, &held, &gate);
         let Some(monitor) = self.inner.agents.limits().filter(|_| !limits.is_off()) else {
             return Ok(Startable {
                 now: free,
@@ -148,27 +152,28 @@ impl IntentService {
                 program_waiting,
             });
         };
-        let gate = monitor.gate().await?;
-        let mut now = if gate.all.is_empty() {
+        let limits_gate = monitor.gate().await?;
+        let mut now = if limits_gate.all.is_empty() {
             // A repository whose disk is under the floor waits as a held
             // folder does: its intents take no slot.
-            held.extend(gate.repos.iter().copied());
+            held.extend(limits_gate.repos.iter().copied());
             // The same for a program a plan hold keeps waiting: its intents
             // (under the intent's own program, else the default) take no slot.
             let (mut open, _) = queue::apply_program_holds(
                 queued,
                 default_program,
                 &programs,
-                ready_to_start(resolved, &held),
+                ready_to_start(resolved, &held, &gate),
+                &gate,
             );
             open.retain(|i| {
-                !gate
+                !limits_gate
                     .programs
                     .contains(&i.program.unwrap_or(default_program))
             });
-            self.hold_sets_on_low_disks(&mut open, &gate.repos, &isolation)
+            self.hold_sets_on_low_disks(&mut open, &limits_gate.repos, &isolation)
                 .await?;
-            queue::next_startable(&open, resolved, running, limit, &held)
+            queue::next_startable(&open, resolved, running, limit, &held, &gate)
         } else {
             Vec::new()
         };
@@ -1322,12 +1327,19 @@ pub(super) fn repeats_start_error(intent: &Intent, message: &str) -> bool {
 }
 
 /// What `next_startable` accepts of an intent besides the program holds: its
-/// accepted dependencies are resolved and its folder is not held.
+/// accepted dependencies are resolved, its folder is not held, and its
+/// group lets it start ([`queue::group_ready`]), so a capped or held intent
+/// is never a probing program's pick.
 fn ready_to_start<'a>(
     resolved: &'a HashSet<IntentId>,
     held: &'a HashSet<RepoId>,
+    gate: &'a queue::GroupGate,
 ) -> impl Fn(&Intent) -> bool + 'a {
-    move |i| queue::dependencies_resolved(i, resolved) && !held.contains(&i.repo_id)
+    move |i| {
+        queue::dependencies_resolved(i, resolved)
+            && !held.contains(&i.repo_id)
+            && queue::group_ready(i, gate)
+    }
 }
 
 /// `InvalidState` for an intent outside `expected_phase`: names the phase

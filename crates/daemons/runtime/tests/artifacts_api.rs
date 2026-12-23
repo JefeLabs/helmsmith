@@ -1067,3 +1067,40 @@ async fn an_intent_agent_s_design_md_is_filed_after_its_turn() {
     assert!(again.is_err(), "a second artifact_added came");
     tasks.cancel();
 }
+
+#[tokio::test]
+async fn an_artifact_s_group_is_its_intent_s() {
+    let fx = Fx::new(StorageLimits::default()).await;
+    let intent = fx.intent().await;
+    let group = GroupId::new();
+    let mut row = fx
+        .store
+        .get_intent(intent)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("no intent"));
+    row.group_id = Some(group);
+    fx.store
+        .save_intent(&row)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let with = |g: GroupId| {
+        let mut m: Value =
+            serde_json::from_slice(&manifest("design", &["design.md"], Some(intent))).unwrap();
+        m["group"] = json!(g);
+        m.to_string().into_bytes()
+    };
+    let (status, body) = fx
+        .post(&[("manifest", &with(group)), ("design.md", b"# Flow")])
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["group"], json!(group));
+    let (status, body) = fx
+        .post(&[
+            ("manifest", &with(GroupId::new())),
+            ("design.md", b"# Flow"),
+        ])
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(message(&body), "That group is not the intent's.");
+}

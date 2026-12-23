@@ -594,6 +594,7 @@ mod error;
 mod execution;
 mod flow_start;
 mod flow_step;
+mod groups;
 mod intent_polish;
 mod lifecycle;
 pub mod polish;
@@ -604,6 +605,7 @@ mod references;
 /// The intents' rows in the daemon's state database.
 pub mod rows {
     pub mod intents;
+    pub mod queue_groups;
 }
 
 /// The intents' routes.
