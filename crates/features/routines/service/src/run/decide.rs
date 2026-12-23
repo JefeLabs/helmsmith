@@ -13,9 +13,10 @@ use helmsmith_operations_service::GateRefusal;
 use helmsmith_protocol::ids::{IntentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::prompt_operation::CapSetting;
-use helmsmith_protocol::routine::{RunReason, RunState, StartedBy, DEFAULT_RUNS_A_DAY};
+use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState, StartedBy, DEFAULT_RUNS_A_DAY};
 use helmsmith_repositories_service::rows::repos::RepoRows;
 
+use super::carry::carry;
 use super::ports::{FolderHolder, RunParts};
 use crate::rows::{RoutineRows, StoredRoutine};
 use crate::service::RoutineService;
@@ -319,7 +320,6 @@ impl RoutineRuns {
     }
 
     /// The intent to free that `routine`'s starting verdict carried, taken.
-    #[allow(dead_code)] // REMOVE-WHEN-WIRED
     pub(crate) fn take_freeing(&self, routine: RoutineId) -> Option<IntentId> {
         self.freeing
             .lock()
@@ -351,5 +351,20 @@ impl DueRuns for RoutineRuns {
                 .insert(routine.id, verdict.freeing);
         }
         Ok(verdict.decision)
+    }
+
+    /// Each `starting` row's carrier goes on in the daemon's task scope,
+    /// never awaited here: one slow start never stalls the clock.
+    async fn committed(&self, runs: &[RoutineRun]) {
+        let Some(parts) = self.service.run_parts() else {
+            return;
+        };
+        for run in runs.iter().filter(|r| r.state == RunState::Starting) {
+            let freeing = self.take_freeing(run.routine_id);
+            let (svc, parts, run) = (self.service.clone(), parts.clone(), run.clone());
+            parts.tasks.clone().spawn(async move {
+                carry(&svc, &parts, run, freeing).await;
+            });
+        }
     }
 }

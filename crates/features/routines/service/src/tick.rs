@@ -288,10 +288,9 @@ impl RoutineClock {
         report
     }
 
-    /// After a tick's commits: `committed`, a log line and an event for each
-    /// row, one `routines_changed`, and the count again.
+    /// After a tick's commits: a log line and an event for each row, one
+    /// `routines_changed`, the count again, then `committed`.
     async fn announce(&self, written: &[RoutineRun]) {
-        self.parts.due_runs.committed(written).await;
         for run in written {
             tracing::info!(
                 routine = %run.routine_id,
@@ -310,6 +309,9 @@ impl RoutineClock {
             self.service.bus().publish(EventKind::RoutinesChanged {});
         }
         self.service.recount().await;
+        // After the rows are published: a run's `starting` event always comes
+        // before its carrier's `started`.
+        self.parts.due_runs.committed(written).await;
     }
 
     /// One routine's turn: its plan, its decisions, then one transaction.

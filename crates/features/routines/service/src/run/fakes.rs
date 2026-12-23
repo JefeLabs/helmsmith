@@ -239,6 +239,9 @@ pub struct FakeSolo {
     withdraw_gate: Mutex<Option<Arc<Semaphore>>>,
     calls: Mutex<Vec<SoloCall>>,
     lock_breaches: AtomicUsize,
+    /// When set, a sent intent and its agent are written here too, so the
+    /// store's joins see them.
+    store: Mutex<Option<Store>>,
 }
 
 /// An answer a withdraw gives whatever the intent is.
@@ -265,7 +268,18 @@ impl FakeSolo {
             withdraw_gate: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
             lock_breaches: AtomicUsize::new(0),
+            store: Mutex::new(None),
         })
+    }
+
+    /// Sent intents and their agents are written to `store` too.
+    pub fn write_to(&self, store: Store) {
+        *lock(&self.store) = Some(store);
+    }
+
+    /// Keeps `intent`, made elsewhere (in a store), as its own.
+    pub fn adopt(&self, intent: Intent) {
+        lock(&self.intents).insert(intent.id, intent);
     }
 
     /// The starts lock that must be free in every call that writes an intent.
@@ -391,6 +405,35 @@ impl FakeSolo {
     }
 }
 
+/// Writes a sent `intent` and its open agent to `store`.
+async fn write_sent(store: &Store, intent: &Intent, agent: AgentId) {
+    use helmsmith_agents_service::fixtures::agent_with_no_set;
+    use helmsmith_agents_service::rows::agents::AgentRows;
+    use helmsmith_intents_service::rows::intents::IntentRows;
+    use helmsmith_protocol::intent::{IntentVersion, VersionAuthor};
+    use helmsmith_repositories_service::rows::repos::RepoRows;
+    let Ok(Some(repo)) = store.get_repo(intent.repo_id).await else {
+        return;
+    };
+    let mut row = agent_with_no_set(&repo, std::path::PathBuf::from("/wt/run"));
+    row.id = agent;
+    row.intent_id = Some(intent.id);
+    let version = IntentVersion {
+        intent_id: intent.id,
+        version: 1,
+        author: VersionAuthor::Seed,
+        content: intent.content.clone(),
+        at: intent.created_at,
+    };
+    let written = match store.insert_agent(&row).await {
+        Ok(()) => store.insert_intent(intent, &version).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = written {
+        panic!("the fake could not write the sent intent: {e}");
+    }
+}
+
 /// An intent the fake keeps.
 fn fake_intent(
     id: IntentId,
@@ -406,7 +449,7 @@ fn fake_intent(
         id,
         repo_id: repo,
         more_repo_ids: vec![],
-        slug: "routine".into(),
+        slug: format!("routine-{id}"),
         state,
         phase: Phase::Review,
         seed: Seed {
@@ -493,7 +536,7 @@ impl SoloRuns for FakeSolo {
             SendAnswer::Queued => (IntentState::Queued, None),
             SendAnswer::Refused => (IntentState::Complete, None),
         };
-        let intent = fake_intent(
+        let mut intent = fake_intent(
             id,
             new.repo,
             state,
@@ -502,7 +545,15 @@ impl SoloRuns for FakeSolo {
             &new.message,
             &new.title,
         );
+        if answer == SendAnswer::Refused {
+            // What Send said is the intent's own, never the run's.
+            intent.last_start_error = Some("POISON: a made-up refusal".into());
+        }
         lock(&self.intents).insert(id, intent.clone());
+        let store = lock(&self.store).clone();
+        if let (Some(store), Some(agent)) = (store, agent) {
+            write_sent(&store, &intent, agent).await;
+        }
         match answer {
             SendAnswer::Sent => SoloStart::Sent(intent),
             SendAnswer::Queued => SoloStart::Queued(intent),

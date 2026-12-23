@@ -894,7 +894,6 @@ pub(crate) async fn insert_run_in(
 /// # Errors
 ///
 /// [`StoreError::Sqlx`] when it cannot be written.
-#[allow(dead_code)] // REMOVE-WHEN-WIRED
 pub(crate) async fn update_run_from_in(
     conn: &mut SqliteConnection,
     run: &RoutineRun,
@@ -907,7 +906,6 @@ pub(crate) async fn update_run_from_in(
 
 /// The update of a run's changing columns, while its state is `from` when
 /// one is given.
-#[allow(dead_code)] // REMOVE-WHEN-WIRED
 fn run_update(
     run: &RoutineRun,
     from: Option<String>,

@@ -1,6 +1,8 @@
 //! A routine's runs: the shared gate's checks, the Solo carrier, held runs and
 //! Run now.
 
+pub(crate) mod carry;
+pub(crate) mod compose;
 pub(crate) mod decide;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fakes;

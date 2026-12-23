@@ -56,13 +56,13 @@ fn t(text: &str) -> DateTime<Utc> {
 pub(super) struct World {
     pub service: RoutineService,
     pub store: Store,
-    #[allow(dead_code)] // REMOVE-WHEN-WIRED
     pub bus: EventBus,
     pub clock: Arc<FakeTickClock>,
     pub gate: Arc<FakeGate>,
     pub solo: Arc<FakeSolo>,
-    pub runs: Arc<RoutineRuns>,
     pub rc: Option<RoutineClock>,
+    /// Where the carriers run.
+    pub tasks: TaskScope,
     pub web: RepoId,
     pub docs: RepoId,
     _frozen: Frozen,
@@ -116,16 +116,16 @@ pub(super) async fn world() -> World {
     let solo = FakeSolo::new();
     solo.watch_starts(gate.starts_lock());
     gate.count_from(store.clone(), Arc::clone(&solo));
+    let tasks = TaskScope::new();
     service.set_runs(RunParts {
         gate: gate.clone(),
         solo: solo.clone(),
-        tasks: TaskScope::new(),
+        tasks: tasks.clone(),
     });
-    let runs = Arc::new(RoutineRuns::new(service.clone()));
     let mut rc = RoutineClock::new(
         service.clone(),
         ClockParts {
-            due_runs: runs.clone(),
+            due_runs: Arc::new(RoutineRuns::new(service.clone())),
             starts: Some(gate.starts_lock()),
         },
     );
@@ -137,8 +137,8 @@ pub(super) async fn world() -> World {
         clock,
         gate,
         solo,
-        runs,
         rc: Some(rc),
+        tasks,
         web,
         docs,
         _frozen: frozen,
@@ -566,10 +566,11 @@ async fn plain_folder_runs() {
     // Idle and sent: it starts, and frees the last run's intent first.
     let mut w = world().await;
     let id = make(&w, "Start of day", w.docs, json!({})).await;
-    let (last, _) = holding(&w, id, false, false).await;
+    let (last, agent) = holding(&w, id, false, false).await;
     to_due(&mut w).await;
-    assert_eq!(due_row(&w, id).await.state, RunState::Starting);
-    assert_eq!(w.runs.take_freeing(id), Some(last));
+    assert_eq!(carried(&w, id).await.state, RunState::Started);
+    assert_eq!(closed(&w), vec![last], "the last run is freed first");
+    assert!(w.solo.is_closed(agent));
     // The person's own intent there: not run at once, never held.
     let mut w = world().await;
     let id = make(&w, "Start of day", w.docs, json!({})).await;
@@ -608,13 +609,12 @@ async fn plain_folder_runs() {
     let other = make(&w, "Nightly deps", w.web, json!({})).await;
     let (theirs, _) = holding(&w, other, false, false).await;
     to_due(&mut w).await;
-    let row = rows_of(&w, id)
-        .await
-        .into_iter()
-        .find(|r| r.due_at.is_some())
-        .unwrap_or_else(|| panic!("a row"));
-    assert_eq!(row.state, RunState::Starting);
-    assert_eq!(w.runs.take_freeing(id), Some(theirs));
+    assert_eq!(carried(&w, id).await.state, RunState::Started);
+    assert_eq!(
+        closed(&w),
+        vec![theirs],
+        "the other routine's idle run is freed"
+    );
     let _ = agent;
 }
 
@@ -751,4 +751,475 @@ async fn the_starts_lock_is_held_across_decide_and_claim() {
         w.gate.calls() > before,
         "the gate was asked once the lock was free"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The carrier
+
+use super::compose::{compose_message, run_slug, run_title};
+use super::fakes::{SendAnswer, SoloCall};
+use crate::schedule::due::Schedule;
+use helmsmith_kernel::test_log::Log;
+use helmsmith_protocol::event::EventKind;
+use helmsmith_protocol::routine::{MissedRuns, RoutineSchedule};
+
+fn new_york() -> Schedule {
+    Schedule::parse(&RoutineSchedule {
+        zone: "America/New_York".into(),
+        times: vec!["50 8 * * 1-5".into()],
+        missed: MissedRuns::Once,
+    })
+    .unwrap_or_else(|e| panic!("the schedule reads: {e:?}"))
+}
+
+/// Yields until `id`'s due row is no longer `starting` and every carrier has
+/// ended.
+pub(super) async fn carried(w: &World, id: RoutineId) -> RoutineRun {
+    for _ in 0..10_000 {
+        let row = due_row(w, id).await;
+        if row.state != RunState::Starting && w.tasks.active_count() == 0 {
+            return row;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the run's carrier did not end");
+}
+
+/// An intent stored in the world's store (and kept by the fake Solo runs) of
+/// `routine`'s run `run`, on `repo`, in `state`, with an open agent when
+/// `agent`.
+pub(super) async fn stored_intent(
+    w: &World,
+    routine: RoutineId,
+    run: Option<RoutineRunId>,
+    repo: RepoId,
+    state: IntentState,
+    agent: bool,
+) -> (IntentId, Option<helmsmith_protocol::ids::AgentId>) {
+    use helmsmith_agents_service::fixtures::{agent_with_no_set, intent_in};
+    use helmsmith_agents_service::rows::agents::AgentRows;
+    use helmsmith_intents_service::rows::intents::IntentRows;
+    use helmsmith_protocol::intent::{
+        IntentOrigin, IntentVersion, RoutineRunOrigin, VersionAuthor,
+    };
+    let read = w
+        .store
+        .get_repo(repo)
+        .await
+        .unwrap_or_else(|e| panic!("reads: {e}"))
+        .unwrap_or_else(|| panic!("the repository"));
+    let mut intent = intent_in(repo, &format!("old-{}", IntentId::new()), state, false);
+    intent.origin = Some(IntentOrigin::Routine(RoutineRunOrigin {
+        run_id: run.unwrap_or_default(),
+        routine_id: routine,
+        label: "Start of day".into(),
+        automatic: true,
+        records: vec![],
+        record_count: 0,
+        model: None,
+        effort: None,
+    }));
+    if agent {
+        let mut row = agent_with_no_set(&read, PathBuf::from("/wt/old"));
+        row.intent_id = Some(intent.id);
+        w.store
+            .insert_agent(&row)
+            .await
+            .unwrap_or_else(|e| panic!("writes the agent: {e}"));
+        intent.agent_id = Some(row.id);
+    }
+    let version = IntentVersion {
+        intent_id: intent.id,
+        version: 1,
+        author: VersionAuthor::Seed,
+        content: intent.content.clone(),
+        at: intent.created_at,
+    };
+    w.store
+        .insert_intent(&intent, &version)
+        .await
+        .unwrap_or_else(|e| panic!("writes the intent: {e}"));
+    w.solo.adopt(intent.clone());
+    (intent.id, intent.agent_id)
+}
+
+/// A `started` run of `routine`, `hours` before the start, with a stored
+/// intent in `state` (an open agent when `agent`).
+async fn old_run(
+    w: &World,
+    routine: RoutineId,
+    repo: RepoId,
+    hours: i64,
+    state: IntentState,
+    agent: bool,
+) -> (
+    RoutineRun,
+    IntentId,
+    Option<helmsmith_protocol::ids::AgentId>,
+) {
+    let mut run = run_row(routine, RunState::Started, StartedBy::Schedule);
+    run.due_at = Some(t(START) - TimeDelta::hours(hours));
+    run.started_at = Some(t(START) - TimeDelta::hours(hours));
+    run.created_at = t(START) - TimeDelta::hours(hours);
+    let (intent, agent) = stored_intent(w, routine, Some(run.id), repo, state, agent).await;
+    run.intent_id = Some(intent);
+    insert(w, &run).await;
+    (run, intent, agent)
+}
+
+fn closed(w: &World) -> Vec<IntentId> {
+    w.solo
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            SoloCall::ResolveAndClose(intent, _) => Some(intent),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn compose_fills_now_and_last_run_only() {
+    let ny = new_york();
+    let prompt = r#"At {now}, since {last_run}: {name} {"a":1}"#;
+    assert_eq!(
+        compose_message(
+            prompt,
+            t("2027-01-11T13:50:00Z"),
+            Some(t("2027-01-08T13:50:00Z")),
+            Some(&ny)
+        ),
+        r#"At 2027-01-11 08:50 America/New_York, since 2027-01-08 08:50 America/New_York: {name} {"a":1}"#
+    );
+    assert_eq!(
+        compose_message("{last_run}", t("2027-01-11T13:50:00Z"), None, Some(&ny)),
+        "never"
+    );
+    assert_eq!(
+        compose_message("{now}", t("2027-01-11T13:50:00Z"), None, None),
+        "2027-01-11 13:50 UTC"
+    );
+}
+
+#[test]
+fn a_run_s_title_is_its_label_and_date() {
+    assert_eq!(
+        run_title("Start of day", t("2027-01-11T13:50:00Z"), Some(&new_york())),
+        "Start of day · Jan 11"
+    );
+    // Late on the 11th in New York is the 12th in UTC.
+    assert_eq!(
+        run_title("Start of day", t("2027-01-12T03:00:00Z"), Some(&new_york())),
+        "Start of day · Jan 11"
+    );
+}
+
+#[test]
+fn a_run_s_slug_is_free_at_once() {
+    let run = RoutineRunId::new();
+    let hex: String = run
+        .to_string()
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(6)
+        .collect();
+    let slug = run_slug(t("2027-01-11T13:50:00Z"), Some(&new_york()), run);
+    assert_eq!(slug, format!("routine-20270111-{hex}"));
+    assert_eq!(slug.len(), 23);
+    for label in ["x".repeat(200), "朝の計画".to_owned()] {
+        let title = run_title(&label, t("2027-01-11T13:50:00Z"), None);
+        assert!(title.starts_with(&label));
+        assert!(!slug.contains(&label));
+    }
+}
+
+#[tokio::test]
+async fn a_started_run_has_its_intent() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    let row = carried(&w, id).await;
+    assert_eq!(row.state, RunState::Started);
+    let calls = w.solo.calls();
+    assert_eq!(calls.len(), 1);
+    let SoloCall::MakeAndSend {
+        origin,
+        title,
+        slug,
+        message,
+        repo,
+    } = &calls[0]
+    else {
+        panic!("a make-and-send: {calls:?}");
+    };
+    assert_eq!(
+        (origin.run_id, origin.routine_id, origin.label.as_str()),
+        (row.id, id, "Start of day")
+    );
+    assert!(origin.automatic && origin.records.is_empty() && origin.record_count == 0);
+    assert_eq!(
+        (title.as_str(), message.as_str(), *repo),
+        ("Start of day · Jan 11", "Plan my day", w.web)
+    );
+    assert!(slug.starts_with("routine-20270111-"));
+    let intent = row
+        .intent_id
+        .unwrap_or_else(|| panic!("the run names its intent"));
+    assert_eq!(
+        w.solo.intent(intent).map(|i| i.state),
+        Some(IntentState::Sent)
+    );
+    let states: Vec<RunState> = w
+        .bus
+        .subscribe(Some(0))
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .backlog
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::RoutineRunUpdated(run) if run.id == row.id => Some(run.state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states, [RunState::Starting, RunState::Started]);
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn a_queued_answer_is_a_started_run_that_counts_as_going() {
+    let mut w = world().await;
+    *w.solo.answer.lock().unwrap_or_else(|e| e.into_inner()) = SendAnswer::Queued;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    let row = carried(&w, id).await;
+    assert_eq!(row.state, RunState::Started);
+    assert!(row.intent_id.is_some());
+    // Tuesday's due time: the last run is going, waiting to start.
+    tokio::time::advance(Duration::from_secs(24 * 3600)).await;
+    tick(&mut w).await;
+    let next = due_row(&w, id).await;
+    assert_eq!(
+        (next.state, next.reason_code),
+        (RunState::Skipped, Some(RunReason::LastRunQueued))
+    );
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn a_refused_send_resolves_the_intent_and_fails_the_run() {
+    let mut w = world().await;
+    *w.solo.answer.lock().unwrap_or_else(|e| e.into_inner()) = SendAnswer::Refused;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    let row = carried(&w, id).await;
+    assert_eq!(
+        verdict_of(&row),
+        (
+            RunState::Failed,
+            Some(RunReason::SendRefused),
+            own(RunReason::SendRefused)
+        )
+    );
+    let intent = row
+        .intent_id
+        .unwrap_or_else(|| panic!("the run names its intent"));
+    assert!(w.solo.calls().contains(&SoloCall::ResolveMade(intent)));
+    assert!(!row.reason.unwrap_or_default().contains("POISON"));
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn an_intent_not_made_fails_the_run() {
+    let mut w = world().await;
+    *w.solo.answer.lock().unwrap_or_else(|e| e.into_inner()) = SendAnswer::NotMade;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    assert_eq!(
+        verdict_of(&carried(&w, id).await),
+        (
+            RunState::Failed,
+            Some(RunReason::IntentNotMade),
+            own(RunReason::IntentNotMade)
+        )
+    );
+}
+
+#[tokio::test]
+async fn old_runs_past_keep_runs_are_tidied_when_idle() {
+    let mut w = world().await;
+    w.solo.write_to(w.store.clone());
+    let id = make(&w, "Start of day", w.web, json!({"keep_runs": 2})).await;
+    let mut old = Vec::new();
+    for hours in [5, 4, 3, 2, 1] {
+        old.push(old_run(&w, id, w.web, hours, IntentState::Sent, true).await);
+    }
+    // R3 (the third oldest) mid-turn, R4 waiting for the person.
+    w.solo.set_turn(old[2].2.unwrap_or_default(), true);
+    w.solo.set_waiting(old[3].2.unwrap_or_default(), true);
+    to_due(&mut w).await;
+    assert_eq!(carried(&w, id).await.state, RunState::Started);
+    assert_eq!(
+        closed(&w),
+        vec![old[1].1, old[0].1],
+        "the two oldest, newest first"
+    );
+    no_lock_breach(&w);
+
+    // A refusal is logged by its code and the run's id.
+    let mut w = world().await;
+    w.solo.write_to(w.store.clone());
+    *w.solo
+        .close_refusal
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some("work_undelivered");
+    let id = make(&w, "Start of day", w.web, json!({"keep_runs": 0})).await;
+    let (refused, _, _) = old_run(&w, id, w.web, 2, IntentState::Sent, true).await;
+    let (log, _capturing) = Log::capture();
+    to_due(&mut w).await;
+    assert_eq!(carried(&w, id).await.state, RunState::Started);
+    let lines = log.lines("work_undelivered");
+    assert!(
+        lines.iter().any(|l| l.contains(&refused.id.to_string())),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_carrier_never_runs_under_the_clock() {
+    let mut w = world().await;
+    let made = w.solo.hold_make();
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tick(&mut w).await;
+    assert_eq!(due_row(&w, id).await.state, RunState::Starting);
+    made.add_permits(1);
+    assert_eq!(carried(&w, id).await.state, RunState::Started);
+}
+
+#[tokio::test]
+async fn a_made_but_unsent_intent_is_resolved_at_start() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let (unsent, unsent_intent, _) = old_run(&w, id, w.web, 3, IntentState::Complete, false).await;
+    let (queued, _, _) = old_run(&w, id, w.web, 2, IntentState::Queued, false).await;
+    let (sent, _, _) = old_run(&w, id, w.web, 1, IntentState::Sent, true).await;
+    let changed = w
+        .service
+        .settle_runs_at_start()
+        .await
+        .unwrap_or_else(|e| panic!("settles: {e:?}"));
+    assert_eq!(changed.len(), 1);
+    assert_eq!(
+        (changed[0].id, changed[0].state, changed[0].reason_code),
+        (
+            unsent.id,
+            RunState::Failed,
+            Some(RunReason::StoppedWhileStarting)
+        )
+    );
+    assert!(w
+        .solo
+        .calls()
+        .contains(&SoloCall::ResolveMade(unsent_intent)));
+    let rows = rows_of(&w, id).await;
+    for left in [queued.id, sent.id] {
+        assert_eq!(
+            rows.iter().find(|r| r.id == left).map(|r| r.state),
+            Some(RunState::Started)
+        );
+    }
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn a_crash_after_a_claim_is_settled() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let released = run_row(id, RunState::Starting, StartedBy::Schedule);
+    insert(&w, &released).await;
+    let by_hand = run_row(id, RunState::Starting, StartedBy::Person);
+    insert(&w, &by_hand).await;
+    let mut made = run_row(id, RunState::Starting, StartedBy::Person);
+    made.created_at -= TimeDelta::minutes(5);
+    let (intent, _) =
+        stored_intent(&w, id, Some(made.id), w.web, IntentState::Complete, false).await;
+    insert(&w, &made).await;
+    w.service
+        .settle_at_start()
+        .await
+        .unwrap_or_else(|e| panic!("1a settles: {e:?}"));
+    w.service
+        .settle_runs_at_start()
+        .await
+        .unwrap_or_else(|e| panic!("settles: {e:?}"));
+    let rows = rows_of(&w, id).await;
+    for run in [released.id, by_hand.id, made.id] {
+        let row = rows
+            .iter()
+            .find(|r| r.id == run)
+            .unwrap_or_else(|| panic!("the row"));
+        assert_eq!(
+            (row.state, row.reason_code),
+            (RunState::Failed, Some(RunReason::StoppedWhileStarting))
+        );
+    }
+    assert!(w.solo.calls().contains(&SoloCall::ResolveMade(intent)));
+}
+
+#[tokio::test]
+async fn keep_runs_zero_keeps_the_run_just_started() {
+    let mut w = world().await;
+    w.solo.write_to(w.store.clone());
+    let id = make(&w, "Start of day", w.web, json!({"keep_runs": 0})).await;
+    let (_, older, _) = old_run(&w, id, w.web, 2, IntentState::Sent, true).await;
+    to_due(&mut w).await;
+    let row = carried(&w, id).await;
+    assert_eq!(row.state, RunState::Started);
+    assert_eq!(
+        closed(&w),
+        vec![older],
+        "the older is tidied, the new one is not"
+    );
+}
+
+#[tokio::test]
+async fn the_carrier_frees_only_the_decided_intent() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    // Its last run was on the plain folder, before its repository changed.
+    let (_, intent, agent) = old_run(&w, id, w.docs, 2, IntentState::Sent, true).await;
+    w.solo.set_holder(
+        w.docs,
+        Some(FolderHolder::Routine {
+            routine: id,
+            intent,
+            agent,
+        }),
+    );
+    to_due(&mut w).await;
+    assert_eq!(carried(&w, id).await.state, RunState::Started);
+    assert!(closed(&w).is_empty(), "the old run is left alone");
+}
+
+#[tokio::test]
+async fn no_prompt_label_or_message_in_the_carrier_s_logs() {
+    let (log, _capturing) = Log::capture();
+    for answer in [SendAnswer::Sent, SendAnswer::Refused] {
+        let mut w = world().await;
+        *w.solo.answer.lock().unwrap_or_else(|e| e.into_inner()) = answer;
+        let id = make(
+            &w,
+            "Start of day POISON-L",
+            w.web,
+            json!({"prompt": "Plan POISON-P at {now}"}),
+        )
+        .await;
+        to_due(&mut w).await;
+        carried(&w, id).await;
+    }
+    assert!(log.lines("POISON").is_empty(), "{:?}", log.lines("POISON"));
+    assert!(!log.lines("a routine's run changed").is_empty());
 }
