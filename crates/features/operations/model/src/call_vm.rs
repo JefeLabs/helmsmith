@@ -60,7 +60,8 @@ pub fn automatic_notice(call: &OperationCall) -> Option<CallNotice> {
             .unwrap_or_else(|| NO_REASON_TEXT.to_owned())
     };
     let (kind, title, text) = match call.state {
-        CallState::Starting => return None,
+        // A call still starting, or waiting for a free slot, has not ended.
+        CallState::Starting | CallState::Waiting => return None,
         CallState::Started => (
             CallNoticeKind::Started,
             format!("Started by an alert: {label}"),

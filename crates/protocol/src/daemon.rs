@@ -677,6 +677,12 @@ pub struct Health {
     #[serde(default)]
     pub latest_seq: u64,
     pub running_agents: usize,
+    /// Work in flight besides agents' turns: running submissions, action
+    /// runs, installs, the scheduler's pass and the task scope's tasks
+    /// (polish passes, operations' runs, routine carriers, an agent being
+    /// made under Send). `None` from a daemon before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<usize>,
     pub ws_clients: usize,
     /// Whether the daemon could run git the last time something asked for
     /// git (adding or switching a repository); `None` until then, since the

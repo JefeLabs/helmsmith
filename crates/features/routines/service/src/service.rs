@@ -8,14 +8,14 @@
 //! inside it would wait for itself.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Utc};
 use helmsmith_kernel::events::EventBus;
 use helmsmith_kernel::store::{enum_to_str, ts, Store, StoreError};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
-use helmsmith_protocol::intent::FlowTypeName;
+use helmsmith_protocol::intent::{FlowType, FlowTypeName};
 use helmsmith_protocol::routine::{
     ChangedBy, Routine, RoutineField, RoutineRun, RoutineRunsPage, Routines, RunReason, RunState,
     SaveRoutine, ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES, RUNS_PAGE_DEFAULT,
@@ -28,7 +28,9 @@ use crate::rows::{
     count_in, label_taken_in, read_routine_in, runs_in_state_in, RoutineRows, StoredRoutine,
 };
 use crate::rules;
+use crate::run::RunParts;
 use crate::schedule::check::{check_schedule, counted_a_day, CheckInput};
+use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// What the routines service needs.
 pub struct RoutinesConfig {
@@ -48,6 +50,9 @@ struct Inner {
     /// Enabled, scheduled routines not made by a newer build, plus held
     /// runs: what keeps the daemon up once keep-alive is wired.
     keep_alive: AtomicUsize,
+    /// What the runs are wired with, set once; until then due times are
+    /// recorded and not run.
+    runs: OnceLock<RunParts>,
 }
 
 fn log_store_failure(e: &StoreError, what: &'static str) {
@@ -65,11 +70,22 @@ impl RoutineService {
             inner: Arc::new(Inner {
                 config,
                 keep_alive: AtomicUsize::new(0),
+                runs: OnceLock::new(),
             }),
         };
         let count = service.count_keeping_up().await?;
         service.inner.keep_alive.store(count, Ordering::Relaxed);
         Ok(service)
+    }
+
+    /// Wires the runs, once; a second call is ignored.
+    pub fn set_runs(&self, parts: RunParts) {
+        let _ = self.inner.runs.set(parts);
+    }
+
+    /// What the runs are wired with; `None` until they are.
+    pub fn run_parts(&self) -> Option<&RunParts> {
+        self.inner.runs.get()
     }
 
     pub(crate) fn store(&self) -> &Store {
@@ -431,21 +447,34 @@ impl RoutineService {
         }))
     }
 
-    /// The enabled, scheduled routines not made by a newer build, plus the
-    /// held runs, as last counted.
+    /// The enabled, scheduled routines not made by a newer build that can
+    /// start (run Solo, on a repository still added), plus the held runs, as
+    /// last counted.
     pub fn keeping_up(&self) -> usize {
         self.inner.keep_alive.load(Ordering::Relaxed)
     }
 
     async fn count_keeping_up(&self) -> Result<usize, StoreError> {
         let store = self.store();
-        let scheduled = store
-            .routines()
-            .await?
-            .iter()
-            .filter(|r| r.is_kept_by_the_clock())
-            .count();
+        let mut scheduled = 0;
+        for routine in store.routines().await? {
+            if routine.is_kept_by_the_clock() && self.can_start(&routine).await? {
+                scheduled += 1;
+            }
+        }
         Ok(scheduled + store.held_count().await?)
+    }
+
+    /// Whether a run of `routine` could ever start: it runs Solo, and its
+    /// repository is still added. One that cannot never keeps the daemon up.
+    async fn can_start(&self, routine: &StoredRoutine) -> Result<bool, StoreError> {
+        if routine.spec.flow_type != FlowType::Solo {
+            return Ok(false);
+        }
+        match routine.spec.repository {
+            Some(repo) => Ok(self.store().get_repo(repo).await?.is_some()),
+            None => Ok(false),
+        }
     }
 
     /// Counts what keeps the daemon up again.

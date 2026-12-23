@@ -51,7 +51,7 @@ impl FlowRuns {
             if step.state == IntentState::Resolved {
                 continue;
             }
-            if let Err(e) = intents.resolve_step(step.id).await {
+            if let Err(e) = intents.resolve_owned(step.id).await {
                 tracing::warn!(intent_id = %intent, code = e.code(), "a step intent could not be resolved");
             }
         }
@@ -142,7 +142,7 @@ async fn steps_of(
 /// Each of `steps` resolved.
 async fn resolve_all(intents: &IntentService, id: FlowRunId, steps: &[Intent]) {
     for step in steps {
-        if let Err(e) = intents.resolve_step(step.id).await {
+        if let Err(e) = intents.resolve_owned(step.id).await {
             tracing::warn!(run_id = %id, code = e.code(), "a step intent could not be resolved at its run's end");
         }
     }

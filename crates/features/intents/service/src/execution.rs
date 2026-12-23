@@ -9,6 +9,7 @@ use helmsmith_agents_service::{
     could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate,
 };
 use helmsmith_protocol::agent::AgentPatch;
+use helmsmith_protocol::intent::RoutineRunOrigin;
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::{ReadableRepos, RepoRows};
 
@@ -26,7 +27,7 @@ impl IntentService {
     pub async fn send(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.send_now(id).await
         })
         .await
@@ -62,7 +63,12 @@ impl IntentService {
         let mut queued = store.queued_intents().await?;
         queued.push(candidate);
         let resolved = queue::resolved_ids(store).await?;
-        if self.startable(&queued, &resolved).await?.now.contains(&id) {
+        if self
+            .startable(&queued, &resolved, None)
+            .await?
+            .now
+            .contains(&id)
+        {
             return self
                 .start_reserved(intent)
                 .await
@@ -112,11 +118,13 @@ impl IntentService {
     /// spaced (so Send and the scheduler start the same, oldest intent); with
     /// a hold on every intent, none. `waiting` counts the ids of the first
     /// list that are not in the second. A gate that cannot read the store is
-    /// the store's error, and nothing starts.
+    /// the store's error, and nothing starts. `freeing` is a `Sent` intent
+    /// the caller resolves first: its plain folder is not held by it.
     pub(crate) async fn startable(
         &self,
         queued: &[Intent],
         resolved: &HashSet<IntentId>,
+        freeing: Option<IntentId>,
     ) -> Result<Startable, IntentError> {
         let running = queue::running_count(&self.inner.agents);
         let AgentDefaults {
@@ -126,7 +134,7 @@ impl IntentService {
             isolation,
             ..
         } = self.agent_defaults().await?;
-        let mut held = self.held_folders().await?;
+        let mut held = self.held_folders(freeing).await?;
         let programs = self
             .inner
             .agents
@@ -215,8 +223,12 @@ impl IntentService {
     /// agents work in the folder itself, so one intent has it at a time: a
     /// plain repository is held while a turn is in flight in it, or while
     /// one of its intents is `Sent` and that intent's agent is not closed.
-    /// Resolving the intent or closing its agent frees the folder.
-    pub(crate) async fn held_folders(&self) -> Result<HashSet<RepoId>, IntentError> {
+    /// Resolving the intent or closing its agent frees the folder. `except`
+    /// is an intent whose folder is not held by it.
+    pub(crate) async fn held_folders(
+        &self,
+        except: Option<IntentId>,
+    ) -> Result<HashSet<RepoId>, IntentError> {
         let store = &self.inner.store;
         let plain = store.plain_repo_ids().await?;
         if plain.is_empty() {
@@ -227,8 +239,44 @@ impl IntentService {
             .copied()
             .filter(|&repo| self.inner.agents.folder_busy(repo))
             .collect();
-        held.extend(store.held_plain_repo_ids().await?);
+        held.extend(store.held_plain_repo_ids_except(except).await?);
         Ok(held)
+    }
+
+    /// Whether the queue would start `candidate` now, were it queued last:
+    /// Send's decision ([`Self::startable`]), read only. `freeing` is a
+    /// `Sent` intent the caller resolves first: its plain folder is not held
+    /// by it. A candidate whose plain folder is held waits by its folder
+    /// alone (`folder`); one that waits for older intents or a hold waits as
+    /// every start would. Writes nothing, starts nothing and takes no lock,
+    /// neither the start lock nor a reservation.
+    ///
+    /// # Errors
+    ///
+    /// The store's, as [`Self::startable`]'s.
+    pub async fn would_start_now(
+        &self,
+        candidate: &Intent,
+        freeing: Option<IntentId>,
+    ) -> Result<StartCheck, IntentError> {
+        let store = &self.inner.store;
+        let held = self.held_folders(freeing).await?;
+        if held.contains(&candidate.repo_id) {
+            return Ok(StartCheck::Waits { folder: true });
+        }
+        let mut last = candidate.clone();
+        last.state = IntentState::Queued;
+        last.queued_at = Some(Utc::now());
+        let mut queued = store.queued_intents().await?;
+        queued.retain(|i| i.id != last.id);
+        queued.push(last);
+        let resolved = queue::resolved_ids(store).await?;
+        let startable = self.startable(&queued, &resolved, freeing).await?;
+        if startable.now.contains(&candidate.id) {
+            Ok(StartCheck::Now)
+        } else {
+            Ok(StartCheck::Waits { folder: false })
+        }
     }
 
     /// Starts the intent's agent now, from `Complete` (writing the `Send`
@@ -244,7 +292,7 @@ impl IntentService {
         self.inner
             .tasks
             .run_detached(async move {
-                svc.refuse_step_intent_id(id).await?;
+                svc.refuse_owned_intent_id(id).await?;
                 svc.try_start(id).await
             })
             .await
@@ -467,7 +515,8 @@ impl IntentService {
         let gate = self.inner.agents.start_gate(program).await;
         let host_program = isolation != Isolation::Container
             && !sandbox.is_some_and(SandboxKind::runs_its_own_program);
-        let mut claim = self.admit_start(program, host_program).await?;
+        let automatic = intent.routine_origin().is_some_and(|run| run.automatic);
+        let mut claim = self.admit_start(program, host_program, automatic).await?;
         let env = self
             .inner
             .agents
@@ -524,7 +573,13 @@ impl IntentService {
             claim.bind(agent.id);
         }
         if let Err(e) = self
-            .send_first(agent.id, brief.first_message, env, step)
+            .send_first(
+                agent.id,
+                brief.first_message,
+                env,
+                step,
+                intent.routine_origin(),
+            )
             .await
         {
             self.discard_agent(agent.id).await;
@@ -684,16 +739,25 @@ impl IntentService {
     /// The first message of an intent's agent, given the environment its
     /// start resolved. A flow step's (`step`) takes the brief's model and
     /// effort first, and is sent once under the brief's id: sent already
-    /// counts as sent.
+    /// counts as sent. A routine's run's (`routine`) takes the run's model
+    /// and effort first, when either is set.
     async fn send_first(
         &self,
         agent: AgentId,
         text: String,
         env: AgentEnv,
         step: Option<&StepBrief>,
+        routine: Option<&RoutineRunOrigin>,
     ) -> Result<(), IntentError> {
         let agents = &self.inner.agents;
         let Some(step) = step else {
+            if let Some(run) = routine.filter(|r| r.model.is_some() || r.effort.is_some()) {
+                let patch = AgentPatch {
+                    model: run.model.clone().map(Some),
+                    effort: run.effort.map(Some),
+                };
+                agents.update_agent(agent, patch).await?;
+            }
             agents.send_message_with(agent, text, env).await?;
             return Ok(());
         };
@@ -721,10 +785,15 @@ impl IntentService {
     ///
     /// A start asks the hold twice: here, first, and again through
     /// [`Self::admit_again`] just before its agent is made.
+    ///
+    /// An `automatic` start (a routine's scheduled run) never tries a probing
+    /// program: its claim is given back unused and the start is held, by
+    /// class, so the intent waits `Queued`.
     async fn admit_start(
         &self,
         program: AgentProgram,
         host_program: bool,
+        automatic: bool,
     ) -> Result<Option<ProbeClaim>, IntentError> {
         let Some(programs) = self.inner.agents.programs() else {
             return Ok(None);
@@ -742,6 +811,10 @@ impl IntentService {
         }
         match programs.admit(program, Use::Start) {
             Ok(Admit::Free) => Ok(None),
+            Ok(Admit::Probe(claim)) if automatic => {
+                drop(claim);
+                Err(IntentError::ProgramHeld(PROGRAM_HELD_CLASS.to_owned()))
+            }
             Ok(Admit::Probe(claim)) => Ok(Some(claim)),
             Err(NotAdmitted::Held { sentence, .. }) => Err(IntentError::ProgramHeld(sentence)),
             Err(NotAdmitted::ProbeBusy) => {

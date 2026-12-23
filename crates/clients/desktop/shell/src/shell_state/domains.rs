@@ -432,6 +432,9 @@ pub struct ConnectionState {
     error_watch: Option<Task<()>>,
     meta: Entity<WorkspaceMeta>,
     compat: Option<WeakEntity<ShellState>>,
+    /// The person answered a restart's question "Not now": the banner keeps
+    /// Restart alone until the Workspace is opened again.
+    not_now: bool,
 }
 
 impl EventEmitter<ConnectionEvent> for ConnectionState {}
@@ -479,9 +482,29 @@ impl ConnectionState {
             error_watch: None,
             meta,
             compat,
+            not_now: false,
         };
         state.link_error = state.current_link_error();
         state
+    }
+
+    /// Restart (or Retry) in the banner: the link tries again with one stop
+    /// of the local daemon allowed, the person's own.
+    pub fn restart_daemon(&mut self, cx: &mut Context<Self>) {
+        self.not_now = false;
+        if let Some(link) = &self.link {
+            link.press_restart();
+        }
+        // The question is gone while the restart goes.
+        self.link_error = self.current_link_error();
+        cx.notify();
+    }
+
+    /// Not now in the banner: nothing is stopped, and the banner keeps
+    /// Restart alone.
+    pub fn not_now(&mut self, cx: &mut Context<Self>) {
+        self.not_now = true;
+        cx.notify();
     }
 
     pub fn compat_weak(&self) -> Option<WeakEntity<ShellState>> {
@@ -629,7 +652,24 @@ impl ConnectionState {
                 text: note.clone(),
                 severity: crate::view_models::BannerSeverity::Warning,
                 hint: None,
+                actions: Vec::new(),
             });
+        }
+        if let (
+            true,
+            Some(LinkFailure::RestartAsked {
+                running_agents,
+                busy,
+                order,
+            }),
+        ) = (self.not_now, &self.link_error)
+        {
+            return Some(crate::desktop_model::banners::restart_banner(
+                *running_agents,
+                *busy,
+                *order,
+                true,
+            ));
         }
         let runtime_name = self.meta.read(cx).runtime_name();
         connection_banner(runtime_name, &self.connection, self.link_error.as_ref())

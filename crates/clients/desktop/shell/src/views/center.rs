@@ -24,14 +24,28 @@ use crate::views::banner::banner;
 use crate::views::tab_strip::empty_strip;
 use crate::views::tabs_area::{toggle_agents, TabsArea};
 
-/// The connection banner of `vm`: what the center draws over its tabs,
-/// and the shell over a full view.
+/// The connection banner of `vm`, its buttons answered by the connection
+/// domain: what the center draws over its tabs, and the shell over a full
+/// view.
 pub fn connection_banner(
-    _services: &ShellServices,
+    services: &ShellServices,
     vm: &crate::view_models::BannerVm,
     cx: &App,
 ) -> impl IntoElement {
-    banner(vm, cx)
+    let connection = services.connection.clone();
+    let pressed: crate::views::banner::BannerPressed =
+        std::rc::Rc::new(move |action, _window, cx| {
+            connection.update(cx, |state, cx| match action {
+                crate::desktop_model::banners::BannerAction::NotNow => {
+                    state.not_now(cx);
+                }
+                crate::desktop_model::banners::BannerAction::RestartDaemon
+                | crate::desktop_model::banners::BannerAction::RetryRestart => {
+                    state.restart_daemon(cx);
+                }
+            });
+        });
+    banner(vm, &pressed, cx)
 }
 
 /// Element id of the center panel's root.

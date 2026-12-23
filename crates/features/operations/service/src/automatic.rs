@@ -13,31 +13,32 @@ use std::future::Future;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
-use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{AlertId, OperationCallId, RepoId};
 use helmsmith_protocol::intent::{AgentDefaults, Phase};
-use helmsmith_protocol::limits::Hold;
 use helmsmith_protocol::monitor::{Alert, Monitor};
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_protocol::prompt_operation::{
     CallStarter, CallState, CapSetting, OnAlert, OperationCall, OperationOutcome, PromptOperation,
-    AUTOMATIC_AT_ONCE, AUTOMATIC_RUNS_A_DAY, MAX_CALL_RECORDS_SHOWN,
+    AUTOMATIC_AT_ONCE, MAX_CALL_RECORDS_SHOWN,
 };
 
+#[path = "waiting.rs"]
+pub(crate) mod waiting;
+
 use super::compose::handed_refs;
+use super::gate::{AutomaticGate, GateRefusal, SlotUser, REPO_DISK};
 use super::records::{gather_for_alert, Gather};
 use super::rules::{
     applies_to_monitor, automatic_place, check_call_prompt, NO_LONGER_APPLIES, OPERATION_GONE,
 };
-use super::runner::{self, probing_sentence, Found, Prepared};
+use super::runner::{self, Found, Prepared};
 use super::service::{ChatPlace, OperationService};
 use super::OperationError;
 use crate::rows::operations::{AutomaticInFlight, OperationRows};
 use helmsmith_intents_service::rows::intents::IntentRows;
 use helmsmith_kernel::store::StoreError;
 use helmsmith_kernel::tasks::TaskScope;
-use helmsmith_limits_service::program_hold::hold_sentence;
 use helmsmith_monitors_service::AlertFollowUps;
 
 const NO_INTENTS: &str = "an automatic run of this operation makes no intent on this daemon; \
@@ -48,24 +49,28 @@ const PLACE: &str = "an automatic run starts an agent only in a container, or in
                      worktree agent; this daemon's new agents of this repository work in a \
                      folder of this computer";
 const STILL_STARTING: &str = "another automatic run is still starting its agent";
-const REPO_DISK: &str = "the free disk space of this repository's folder is under the limit";
 const POLISHING: &str = "intents made by automatic runs are already being polished on this \
                          daemon, the most it polishes at once";
-const AT_ONCE: &str =
-    "automatic runs are already starting or working on this daemon, the most it runs at once";
 
 /// The automatic runs of the monitors' operations.
 #[derive(Clone)]
 pub struct AutomaticRuns {
     svc: OperationService,
+    /// The shared gate: its lock, the slot, the day and the holds every
+    /// automatic start on this daemon passes.
+    gate: AutomaticGate,
     /// Where each claimed run goes on, off the evaluation lock.
     tasks: TaskScope,
 }
 
 impl AutomaticRuns {
     /// The daemon's task scope is where each claimed run goes on.
-    pub fn new(svc: OperationService, tasks: TaskScope) -> AutomaticRuns {
-        AutomaticRuns { svc, tasks }
+    pub fn new(gate: AutomaticGate, tasks: TaskScope) -> AutomaticRuns {
+        AutomaticRuns {
+            svc: gate.service().clone(),
+            gate,
+            tasks,
+        }
     }
 }
 
@@ -90,6 +95,17 @@ impl Refused {
             "limits_hold",
             format!("this daemon's limits hold new agents now: {what}"),
         )
+    }
+
+    /// The slot's refusal of a `chat` run: the call waits for a free slot
+    /// rather than ending `not_run`.
+    fn waits(&self) -> bool {
+        matches!(self.code, "automatic_at_once" | "queue_limit")
+    }
+
+    /// The shared gate's refusal, by its own code and sentence.
+    fn gate(refused: GateRefusal) -> Refused {
+        Refused::new(refused.code, refused.sentence)
     }
 
     /// A refusal of the agent service or of the operations, by its own code
@@ -130,7 +146,11 @@ impl Called {
 #[async_trait]
 impl AlertFollowUps for AutomaticRuns {
     async fn opened(&self, monitor: &Monitor, alert: &Alert, now: DateTime<Utc>) {
-        let checked: Result<(), OperationError> = async {
+        // Taken under the monitors' lock, never the other way: the checks and
+        // the claim (or the `not_run` write) are one step for every automatic
+        // start on this daemon.
+        let starts = self.gate.starts().mutex().lock_owned().await;
+        let checked: Result<(), OperationError> = async move {
             let Some(on_alert) = self.follow_up_of(monitor).await? else {
                 return Ok(());
             };
@@ -150,19 +170,20 @@ impl AlertFollowUps for AutomaticRuns {
                 }
                 other => other?,
             };
-            let refused = match self
-                .refusal_before_claim(monitor, &op, record.as_ref(), now)
-                .await?
-            {
-                Some(refused) => Some(refused),
-                None => self.cap_refusal(monitor, &on_alert, now).await?,
-            };
+            let refused = self
+                .first_refusal(monitor, &on_alert, &op, record.as_ref(), now, None)
+                .await?;
             match refused {
+                // Refused by the slot alone: it waits, tried again each minute.
+                Some(refused) if op.outcome == OperationOutcome::Chat && refused.waits() => {
+                    self.waiting(monitor, alert, Called::of(&op), record, refused, now)
+                        .await
+                }
                 Some(refused) => {
                     self.not_run(monitor, alert, Called::of(&op), record, refused, now)
                         .await
                 }
-                None => self.claim(monitor, alert, op, record, now).await,
+                None => self.claim(monitor, alert, op, record, now, starts).await,
             }
         }
         .await;
@@ -174,6 +195,10 @@ impl AlertFollowUps for AutomaticRuns {
                 "a monitor's operation could not be recorded"
             );
         }
+    }
+
+    async fn minute(&self, open: &[(Monitor, Alert)], now: DateTime<Utc>) {
+        self.retry_waiting(open, now).await;
     }
 }
 
@@ -192,17 +217,48 @@ impl AutomaticRuns {
         }
     }
 
+    /// The first refusal of an automatic run of `op`: every check before the
+    /// claim, then the run cap and the day's 50. A slot refusal the caps
+    /// would refuse as well is the caps': a call that could not start with a
+    /// free slot never waits for one.
+    async fn first_refusal(
+        &self,
+        monitor: &Monitor,
+        on_alert: &OnAlert,
+        op: &PromptOperation,
+        record: Option<&RecordRef>,
+        now: DateTime<Utc>,
+        except: Option<OperationCallId>,
+    ) -> Result<Option<Refused>, OperationError> {
+        match self
+            .refusal_before_claim(monitor, op, record, now, except)
+            .await?
+        {
+            Some(slot) if slot.waits() => Ok(Some(
+                self.cap_refusal(monitor, on_alert, now)
+                    .await?
+                    .unwrap_or(slot),
+            )),
+            Some(refused) => Ok(Some(refused)),
+            None => self.cap_refusal(monitor, on_alert, now).await,
+        }
+    }
+
     /// The first check that refuses an automatic run of `op` on `monitor`'s
     /// alert, which names `record` when the monitor is an `each` one: the
     /// operation's fit, automatic intents, the record's run of the day, the
     /// place, for an intent whether its program polishes, the program's
     /// hold, the limits, then the slot.
+    ///
+    /// `except` is a waiting call tried again: its own row is not the
+    /// record's run of the day.
     async fn refusal_before_claim(
         &self,
         monitor: &Monitor,
         op: &PromptOperation,
         record: Option<&RecordRef>,
         now: DateTime<Utc>,
+        except: Option<OperationCallId>,
     ) -> Result<Option<Refused>, OperationError> {
         let day_ago = now - TimeDelta::hours(24);
         let watched = self.svc.plugins.monitor_inputs().0;
@@ -219,7 +275,7 @@ impl AutomaticRuns {
             if self
                 .svc
                 .store
-                .automatic_run_on_record(&op.id, record, day_ago)
+                .automatic_run_on_record(&op.id, record, day_ago, except)
                 .await?
             {
                 return Ok(Some(Refused::new("record_ran_today", RAN_TODAY)));
@@ -241,17 +297,27 @@ impl AutomaticRuns {
                 return Ok(Some(Refused::of(e)));
             }
         }
-        if let Some(refused) = self.program_refusal(program) {
-            return Ok(Some(refused));
+        if let Some(refused) = self.gate.program_refusal(program) {
+            return Ok(Some(Refused::gate(refused)));
         }
         let inflight = self.svc.store.automatic_in_flight(day_ago).await?;
+        if let Some(refused) = self.gate.limits_refusal(program, op.repository).await? {
+            return Ok(Some(Refused::gate(refused)));
+        }
         if let Some(refused) = self
-            .limits_refusal(op, program, &defaults, &inflight)
+            .spacing_refusal(op.outcome, &defaults, &inflight)
             .await?
         {
             return Ok(Some(refused));
         }
-        self.slot_refusal(op, &defaults, &inflight).await
+        match op.outcome {
+            OperationOutcome::Intent => self.polishing_refusal(&inflight).await,
+            OperationOutcome::Chat => Ok(self
+                .gate
+                .slot_refusal(now, SlotUser::Alert)
+                .await?
+                .map(Refused::gate)),
+        }
     }
 
     /// A `chat` run's place, when it is known without the records: the
@@ -270,109 +336,51 @@ impl AutomaticRuns {
         })
     }
 
-    /// Any hold on `program`: an automatic run never probes one.
-    fn program_refusal(&self, program: AgentProgram) -> Option<Refused> {
-        let hold = self.svc.agents.programs()?.hold_record(program)?;
-        let sentence = if hold.probing {
-            probing_sentence(program)
-        } else {
-            hold_sentence(program, hold.reason, hold.owned())
-        };
-        Some(Refused::new("program_held", sentence))
-    }
-
-    /// The limits as last sampled: a hold on every start, `program`'s plan,
-    /// the disk of the operation's own repository; then, for `chat` while
-    /// this daemon's limits space starts, another automatic run still
-    /// starting its agent.
-    async fn limits_refusal(
+    /// For `chat` while this daemon's limits space starts: another automatic
+    /// run still starting its agent, an operation's or another feature's.
+    async fn spacing_refusal(
         &self,
-        op: &PromptOperation,
-        program: AgentProgram,
+        outcome: OperationOutcome,
         defaults: &AgentDefaults,
         inflight: &AutomaticInFlight,
     ) -> Result<Option<Refused>, OperationError> {
-        if let Some(limits) = self.svc.agents.limits() {
-            let gate = limits.gate().await?;
-            if let Some(hold) = gate.all.first() {
-                return Ok(Some(Refused::by_limits(&limit_words(hold))));
-            }
-            if gate.programs.contains(&program) {
-                return Ok(Some(Refused::by_limits(&plan_words(program))));
-            }
-            if op.repository.is_some_and(|repo| gate.repos.contains(&repo)) {
-                return Ok(Some(Refused::by_limits(REPO_DISK)));
-            }
+        if outcome != OperationOutcome::Chat || !defaults.limits.spaces_starts() {
+            return Ok(None);
         }
-        let spaced = defaults.limits.spaces_starts() && inflight.starting_chat > 0;
-        Ok((op.outcome == OperationOutcome::Chat && spaced)
-            .then(|| Refused::by_limits(STILL_STARTING)))
+        let starting = inflight
+            .starting_chat
+            .saturating_add(self.gate.other_starting().await?);
+        Ok((starting > 0).then(|| Refused::gate(GateRefusal::by_limits(STILL_STARTING, true))))
     }
 
-    /// The slot: for `chat`, the automatic runs starting or working against
-    /// [`AUTOMATIC_AT_ONCE`], then this daemon's limit on agents working at
-    /// once; for `intent`, the automatic runs' intents starting or being
-    /// polished against [`AUTOMATIC_AT_ONCE`].
-    async fn slot_refusal(
+    /// The `intent` outcome's own slot: the automatic runs' intents starting
+    /// or being polished against [`AUTOMATIC_AT_ONCE`]. Another feature's
+    /// starts never count in it.
+    async fn polishing_refusal(
         &self,
-        op: &PromptOperation,
-        defaults: &AgentDefaults,
         inflight: &AutomaticInFlight,
     ) -> Result<Option<Refused>, OperationError> {
         let at_once = count(AUTOMATIC_AT_ONCE);
-        if op.outcome == OperationOutcome::Intent {
-            let mut polishing = count(inflight.starting_intent);
-            for id in &inflight.intents {
-                if polishing >= at_once {
-                    break;
-                }
-                let holds = match self.svc.store.get_intent(*id).await {
-                    Ok(intent) => {
-                        intent.is_some_and(|i| matches!(i.phase, Phase::Polishing { .. }))
-                    }
-                    // One that cannot be read holds its place, as a call
-                    // whose intent's id cannot be read does.
-                    Err(StoreError::Corrupt(_)) => true,
-                    Err(e) => return Err(e.into()),
-                };
-                if holds {
-                    polishing += 1;
-                }
+        let mut polishing = count(inflight.starting_intent);
+        for id in &inflight.intents {
+            if polishing >= at_once {
+                break;
             }
-            return Ok((polishing >= at_once).then(|| {
-                Refused::new(
-                    "polishing_at_once",
-                    format!("{AUTOMATIC_AT_ONCE} {POLISHING}"),
-                )
-            }));
+            let holds = match self.svc.store.get_intent(*id).await {
+                Ok(intent) => intent.is_some_and(|i| matches!(i.phase, Phase::Polishing { .. })),
+                // One that cannot be read holds its place, as a call
+                // whose intent's id cannot be read does.
+                Err(StoreError::Corrupt(_)) => true,
+                Err(e) => return Err(e.into()),
+            };
+            if holds {
+                polishing += 1;
+            }
         }
-        let starting = count(inflight.starting_chat);
-        let working = inflight
-            .chat_agents
-            .iter()
-            .filter(|id| self.svc.agents.turn_in_flight(**id))
-            .count();
-        if starting.saturating_add(working) >= at_once {
-            let sentence = format!("{AUTOMATIC_AT_ONCE} {AT_ONCE}");
-            return Ok(Some(Refused::new("automatic_at_once", sentence)));
-        }
-        let Some(limit) = defaults.queue_limit.filter(|n| *n > 0) else {
-            return Ok(None);
-        };
-        // The agents working, never the limit: with agents a person started,
-        // it can be past it.
-        let busy = self
-            .svc
-            .agents
-            .running_agent_count()
-            .saturating_add(starting);
-        Ok((busy >= count(limit)).then(|| {
+        Ok((polishing >= at_once).then(|| {
             Refused::new(
-                "queue_limit",
-                format!(
-                    "this daemon already has {busy} agents working, its limit on agents working \
-                     at once"
-                ),
+                "polishing_at_once",
+                format!("{AUTOMATIC_AT_ONCE} {POLISHING}"),
             )
         }))
     }
@@ -405,16 +413,7 @@ impl AutomaticRuns {
                 return Ok(Some(Refused::new("run_cap", sentence)));
             }
         }
-        let runs = self.svc.store.automatic_runs_since(None, day_ago).await?;
-        Ok((runs >= AUTOMATIC_RUNS_A_DAY).then(|| {
-            Refused::new(
-                "automatic_ceiling",
-                format!(
-                    "this daemon already started {AUTOMATIC_RUNS_A_DAY} automatic runs in the \
-                     last 24 hours, the most it starts"
-                ),
-            )
-        }))
+        Ok(self.gate.day_refusal(now).await?.map(Refused::gate))
     }
 
     /// Writes the alert's automatic call `not_run` with `refused`'s reason,
@@ -442,15 +441,52 @@ impl AutomaticRuns {
         }
         let id = call.id;
         self.svc.bus.publish(EventKind::OperationCallUpdated(call));
-        logged_not_run(monitor, alert, id, refused.code);
+        logged_not_run(&monitor.id, alert.id, id, refused.code);
+        Ok(())
+    }
+
+    /// Writes the alert's automatic call `waiting` for a free slot, with
+    /// `refused`'s sentence after "waits for a free slot: ", then publishes
+    /// and logs it. It counts in no cap, day or slot while it waits, and only
+    /// the monitors' minute ends it. An automatic call of the alert stored
+    /// already is left as it is.
+    async fn waiting(
+        &self,
+        monitor: &Monitor,
+        alert: &Alert,
+        called: Called,
+        record: Option<RecordRef>,
+        refused: Refused,
+        now: DateTime<Utc>,
+    ) -> Result<(), OperationError> {
+        let mut call = automatic_call(monitor, alert, called, record, now);
+        call.state = CallState::Waiting;
+        call.reason = Some(format!("waits for a free slot: {}", refused.sentence));
+        if !self
+            .svc
+            .store
+            .insert_call(&call, &call.records, true)
+            .await?
+        {
+            return Ok(());
+        }
+        let id = call.id;
+        self.svc.bus.publish(EventKind::OperationCallUpdated(call));
+        tracing::info!(
+            monitor = %monitor.id,
+            alert = %alert.id,
+            call = %id,
+            reason = refused.code,
+            "a monitor's operation waits for a free slot"
+        );
         Ok(())
     }
 
     /// Claims the alert's run: its call written `starting`, with the record
     /// that alerted (none for a `count` monitor), holds its slot and counts
     /// in the caps until it settles; then the run goes on in the daemon's
-    /// task scope, off the evaluation lock. An alert that has its call
-    /// already claims nothing.
+    /// task scope, off the evaluation lock and with `starts` given back. An
+    /// alert that has its call already claims nothing.
     async fn claim(
         &self,
         monitor: &Monitor,
@@ -458,6 +494,7 @@ impl AutomaticRuns {
         op: PromptOperation,
         record: Option<RecordRef>,
         now: DateTime<Utc>,
+        starts: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<(), OperationError> {
         let call = automatic_call(monitor, alert, Called::of(&op), record, now);
         if !self
@@ -477,17 +514,24 @@ impl AutomaticRuns {
             call = %call.id,
             "a monitor's operation started"
         );
-        let (monitor_id, alert_id, id) = (monitor.id.clone(), alert.id, call.id);
         let claimed = Claimed {
             monitor: monitor.clone(),
             alert: alert.clone(),
             op,
             now,
         };
+        drop(starts);
+        self.go_on(claimed, call);
+        Ok(())
+    }
+
+    /// The claimed `call`'s run goes on in the daemon's task scope, off the
+    /// evaluation lock, supervised.
+    fn go_on(&self, claimed: Claimed, call: OperationCall) {
+        let (monitor_id, alert_id, id) = (claimed.monitor.id.clone(), claimed.alert.id, call.id);
         let run = self.clone().run(claimed, call);
         self.tasks
             .spawn(self.clone().supervise(monitor_id, alert_id, id, run));
-        Ok(())
     }
 
     /// Runs the claimed call `call`'s `run` in the daemon's task scope and
@@ -677,7 +721,7 @@ impl AutomaticRuns {
         self.svc.store.update_call(&call).await?;
         let id = call.id;
         self.svc.bus.publish(EventKind::OperationCallUpdated(call));
-        logged_not_run(&claimed.monitor, &claimed.alert, id, refused.code);
+        logged_not_run(&claimed.monitor.id, claimed.alert.id, id, refused.code);
         Ok(())
     }
 }
@@ -724,10 +768,10 @@ fn automatic_call(
 }
 
 /// Logs that the alert's call `call` was not run, by `code`.
-fn logged_not_run(monitor: &Monitor, alert: &Alert, call: OperationCallId, code: &'static str) {
+fn logged_not_run(monitor: &str, alert: AlertId, call: OperationCallId, code: &'static str) {
     tracing::info!(
-        monitor = %monitor.id,
-        alert = %alert.id,
+        monitor = %monitor,
+        alert = %alert,
         call = %call,
         reason = code,
         "a monitor's operation was not run"
@@ -739,28 +783,8 @@ fn count(n: u32) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX)
 }
 
-/// What a limits hold on every start says it holds.
-fn limit_words(hold: &Hold) -> String {
-    match hold {
-        Hold::TokensDay { .. } => "today's token budget is used".to_owned(),
-        Hold::TokensWeek { .. } => "this week's token budget is used".to_owned(),
-        Hold::Disk { repo_id: None, .. } => "the free disk space is under the limit".to_owned(),
-        Hold::Disk {
-            repo_id: Some(_), ..
-        } => REPO_DISK.to_owned(),
-        Hold::Memory { .. } => "the free memory is under the limit".to_owned(),
-        Hold::Cpu { .. } => "CPU use is over the limit".to_owned(),
-        Hold::Spacing { .. } => "an agent started less than a minute ago".to_owned(),
-        Hold::Plan { program, .. } => plan_words(*program),
-    }
-}
-
-fn plan_words(program: AgentProgram) -> String {
-    format!("{}'s plan limit is reached", program.name())
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -786,10 +810,25 @@ mod tests {
 
     const UNRECORDED: &str = "the operation's run ended without recording its outcome";
 
-    /// Automatic runs over a store in memory, with no plugin, no program
-    /// status and no limits, and a repository with no source control in the
-    /// test's folder, whose new agents work in a folder of it.
+    /// The operations over a store in memory, with no plugin, no program
+    /// status and no limits.
+    pub(crate) async fn service() -> (TempDir, OperationService) {
+        let (tmp, svc, _tasks, _repo) = parts().await;
+        (tmp, svc)
+    }
+
+    /// Automatic runs over [`service`]'s, and a repository with no source
+    /// control in the test's folder, whose new agents work in a folder of it.
     async fn runs() -> (TempDir, AutomaticRuns, Repo) {
+        let (tmp, svc, tasks, repo) = parts().await;
+        (
+            tmp,
+            AutomaticRuns::new(AutomaticGate::new(svc), tasks),
+            repo,
+        )
+    }
+
+    async fn parts() -> (TempDir, OperationService, TaskScope, Repo) {
         let tmp = TempDir::new().unwrap_or_else(|e| panic!("no folder: {e}"));
         let store = Store::open_in_memory()
             .await
@@ -842,7 +881,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("the repository was not added: {e}"));
         let svc = OperationService::new(store, bus, plugins, agents, intents, None);
-        (tmp, AutomaticRuns::new(svc, tasks), repo)
+        (tmp, svc, tasks, repo)
     }
 
     /// An automatic call of monitor `m1` with `outcome`, claimed `starting`,
@@ -1037,6 +1076,73 @@ mod tests {
             (settled.state, settled.intent_id, settled.reason.as_deref()),
             (CallState::Failed, None, Some(UNRECORDED))
         );
+    }
+
+    /// Automatic runs whose gate counts a fake other feature's starts.
+    async fn runs_with_other() -> (TempDir, AutomaticRuns, Arc<crate::gate::tests::FakeOther>) {
+        let (tmp, svc, tasks, _repo) = parts().await;
+        let gate = AutomaticGate::new(svc);
+        let other = Arc::new(crate::gate::tests::FakeOther::default());
+        gate.set_other(other.clone());
+        (tmp, AutomaticRuns::new(gate, tasks), other)
+    }
+
+    #[tokio::test]
+    async fn another_feature_s_starting_runs_space_an_alert_s_chat_run() {
+        use std::sync::atomic::Ordering;
+        let (_tmp, runs, other) = runs_with_other().await;
+        let spaced = AgentDefaults {
+            limits: helmsmith_protocol::limits::Limits {
+                memory_min_free_gb: Some(4),
+                ..helmsmith_protocol::limits::Limits::default()
+            },
+            ..AgentDefaults::default()
+        };
+        let none = AutomaticInFlight::default();
+        let refused = |r: Result<Option<Refused>, OperationError>| {
+            r.unwrap_or_else(|e| panic!("the check did not read: {e:?}"))
+                .map(|r| (r.code, r.sentence))
+        };
+        assert_eq!(
+            refused(
+                runs.spacing_refusal(OperationOutcome::Chat, &spaced, &none)
+                    .await
+            ),
+            None
+        );
+        other.starting.store(1, Ordering::SeqCst);
+        assert_eq!(
+            refused(
+                runs.spacing_refusal(OperationOutcome::Chat, &spaced, &none)
+                    .await
+            ),
+            Some((
+                "limits_hold",
+                format!("this daemon's limits hold new agents now: {STILL_STARTING}")
+            ))
+        );
+        // With no spacing, a start still starting spaces nothing.
+        let unspaced = AgentDefaults::default();
+        assert_eq!(
+            refused(
+                runs.spacing_refusal(OperationOutcome::Chat, &unspaced, &none)
+                    .await
+            ),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn the_polishing_slot_ignores_other_starts() {
+        use std::sync::atomic::Ordering;
+        let (_tmp, runs, other) = runs_with_other().await;
+        other.in_slot.store(3, Ordering::SeqCst);
+        other.starting.store(3, Ordering::SeqCst);
+        let refused = runs
+            .polishing_refusal(&AutomaticInFlight::default())
+            .await
+            .unwrap_or_else(|e| panic!("the slot did not read: {e:?}"));
+        assert!(refused.is_none(), "nothing is polishing");
     }
 
     /// A log written into memory.

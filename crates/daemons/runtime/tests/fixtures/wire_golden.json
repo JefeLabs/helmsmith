@@ -374,6 +374,7 @@
     }
   ],
   "health": {
+    "busy": 0,
     "git": true,
     "host": {
       "arch": "aarch64",
@@ -383,9 +384,9 @@
     "instance_id": "instance-golden",
     "latest_seq": 13,
     "pid": 4242,
-    "protocol": 34,
+    "protocol": 35,
     "running_agents": 1,
-    "schema_hash": "be879e5db7a3e8f5",
+    "schema_hash": "af640d18ff39a930",
     "version": "0.1.0",
     "ws_clients": 0
   },

@@ -110,6 +110,7 @@ pub fn alert_line(call: &OperationCall) -> String {
     };
     let what = match call.state {
         CallState::Starting => "starting.".to_owned(),
+        CallState::Waiting => "waits for a free slot.".to_owned(),
         CallState::Started if call.intent_id.is_some() => "made an intent.".to_owned(),
         CallState::Started => "started an agent.".to_owned(),
         CallState::NotRun => reason().unwrap_or_else(|| "not run.".to_owned()),

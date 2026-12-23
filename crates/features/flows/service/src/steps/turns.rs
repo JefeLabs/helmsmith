@@ -592,7 +592,7 @@ impl FlowStepRunner {
             _ => return,
         };
         if intent.state == IntentState::Queued {
-            if let Err(e) = self.parts.intents.withdraw_step(intent.id).await {
+            if let Err(e) = self.parts.intents.withdraw_owned(intent.id).await {
                 tracing::warn!(run_id = %run, code = e.code(), "a queued step could not be withdrawn");
             }
             return;

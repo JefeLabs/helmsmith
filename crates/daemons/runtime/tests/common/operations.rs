@@ -60,7 +60,7 @@ use helmsmith_runtime::monitors::rows::monitors::{AlertsQuery, MonitorRows, Stor
 use helmsmith_runtime::monitors::MonitorService;
 use helmsmith_runtime::operations::rows::operations::OperationRows;
 use helmsmith_runtime::operations::{
-    gather, AutomaticRuns, Gather, Gathered, OperationError, OperationService,
+    gather, AutomaticGate, AutomaticRuns, Gather, Gathered, OperationError, OperationService,
 };
 use helmsmith_runtime::paths::Paths;
 use helmsmith_runtime::plugins::rows::plugins::PluginRows;
@@ -830,6 +830,8 @@ fn limits_monitor(
 #[derive(Clone)]
 struct FollowedBy {
     runs: AutomaticRuns,
+    /// The runs' gate: a test sets another feature's counts on it, or holds its lock.
+    gate: AutomaticGate,
     clock: Arc<FixedClock>,
 }
 
@@ -841,7 +843,7 @@ fn monitor_service(
     plugins: &PluginManager,
     followed: Option<FollowedBy>,
 ) -> MonitorService {
-    let Some(FollowedBy { runs, clock }) = followed else {
+    let Some(FollowedBy { runs, clock, .. }) = followed else {
         return MonitorService::new(store.clone(), bus.clone(), Arc::new(plugins.clone()));
     };
     MonitorService::with_clock(
@@ -986,9 +988,13 @@ fn operation_services(
             monitors,
         )
     };
-    let followed = follow_ups.map(|f| FollowedBy {
-        runs: AutomaticRuns::new(switched(made(None), f.automatic_intents), tasks.clone()),
-        clock: Arc::new(FixedClock::new(Utc::now() - TimeDelta::hours(25), utc())),
+    let followed = follow_ups.map(|f| {
+        let gate = AutomaticGate::new(switched(made(None), f.automatic_intents));
+        FollowedBy {
+            runs: AutomaticRuns::new(gate.clone(), tasks.clone()),
+            gate,
+            clock: Arc::new(FixedClock::new(Utc::now() - TimeDelta::hours(25), utc())),
+        }
     });
     let monitors = monitor_service(store, bus, plugins, followed.clone());
     let ops = made(Some(monitors.clone()));
@@ -1134,6 +1140,14 @@ impl OpsFx {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The follow-ups' gate: only a follow-ups fixture has one.
+    pub fn gate(&self) -> AutomaticGate {
+        self.followed
+            .as_ref()
+            .map(|f| f.gate.clone())
+            .unwrap_or_else(|| panic!("only a follow-ups fixture has a gate"))
     }
 
     /// A new monitor service over the same store, clock and follow-ups, as

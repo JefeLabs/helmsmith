@@ -1,6 +1,6 @@
 //! The routines' routes: list, make, change, delete, pause and resume a
-//! routine, mark it or the history seen, read its runs, and check a
-//! schedule.
+//! routine, mark it or the history seen, read its runs, check a schedule,
+//! run it now (or preview the run) and cancel a run waiting to start.
 //!
 //! Every change runs detached, so a client that gives up never ends one
 //! midway. A refusal is a `RoutineErrorBody`: its code, its sentence and,
@@ -20,8 +20,9 @@ use helmsmith_kernel::http::{
 use helmsmith_kernel::tasks::{DetachedError, TaskScope};
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
-    EnabledRequest, Routine, RoutineErrorBody, RoutineRunsPage, Routines, RunsSeenRequest,
-    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES,
+    EnabledRequest, Routine, RoutineErrorBody, RoutineField, RoutineRun, RoutineRunsPage, Routines,
+    RunNowAnswer, RunNowRequest, RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest,
+    MAX_ROUTINES,
 };
 use serde::de::DeserializeOwned;
 
@@ -37,6 +38,8 @@ const UNAVAILABLE: &str = "routines are not available on this runtime";
 const NEWER: &str = "This routine was made by a newer Helmsmith. Update this app to change it.";
 const STORE_FAILED: &str = "the routines could not be read or written";
 const UNKNOWN_QUERY_KEY: &str = "a routine's runs take only before and limit";
+const NOT_HELD: &str = "Only a run waiting to start can be cancelled.";
+const NOT_A_RUN_NOW: &str = "the body is not a run: it takes only preview, true or false";
 
 /// What the routines' routes use.
 #[derive(Clone)]
@@ -69,6 +72,8 @@ pub fn routes(state: RoutineRoutes) -> Router {
         .route("/v1/routines/{id}/enabled", post(set_enabled))
         .route("/v1/routines/{id}/seen", post(routine_seen))
         .route("/v1/routines/{id}/runs", get(routine_runs))
+        .route("/v1/routines/{id}/run", post(run_routine))
+        .route("/v1/routines/{id}/runs/{run}/cancel", post(cancel_run))
         .with_state(state)
 }
 
@@ -137,6 +142,18 @@ impl From<RoutineError> for Refusal {
                 "routines_full",
                 format!("This runtime keeps at most {MAX_ROUTINES} routines."),
             ),
+            RoutineError::RunNotHeld => Refusal::new(S::CONFLICT, "run_not_held", NOT_HELD),
+            RoutineError::Working(message) => Refusal::new(S::CONFLICT, "routine_working", message),
+            RoutineError::Cap { message, own: true } => {
+                with_field(S::CONFLICT, "routine_cap", RoutineField::RunsADay, message)
+            }
+            RoutineError::Cap {
+                message,
+                own: false,
+            } => Refusal::new(S::CONFLICT, "routine_cap", message),
+            RoutineError::RunsUnavailable => {
+                Refusal::new(S::SERVICE_UNAVAILABLE, "routines_unavailable", UNAVAILABLE)
+            }
             RoutineError::Store(store) => {
                 tracing::error!(
                     reason = %store.class(),
@@ -313,4 +330,44 @@ async fn check_schedule(
     let ApiBytes(body) = body?;
     let request: ScheduleCheckRequest = body_of(&body, "bad_request", NOT_A_CHECK)?;
     Ok(Json(routines.check_schedule(request).await?))
+}
+
+/// `POST /v1/routines/{id}/run`: a preview (`preview: true`) or a run now.
+async fn run_routine(
+    State(s): State<RoutineRoutes>,
+    ApiPath(id): ApiPath<String>,
+    body: Result<ApiBytes, ApiError>,
+) -> Result<Json<RunNowAnswer>, Refusal> {
+    let routines = service(&s)?;
+    let id = routine_id(&id)?;
+    let ApiBytes(body) = body?;
+    let request: RunNowRequest = if body.is_empty() {
+        RunNowRequest::default()
+    } else {
+        body_of(&body, "bad_request", NOT_A_RUN_NOW)?
+    };
+    if request.preview {
+        let preview = routines.preview_run(id).await?;
+        return Ok(Json(RunNowAnswer {
+            preview: Some(preview),
+            run: None,
+        }));
+    }
+    let run = detached(&s.tasks, async move { routines.run_now(id).await }).await?;
+    Ok(Json(RunNowAnswer {
+        preview: None,
+        run: Some(run),
+    }))
+}
+
+/// `POST /v1/routines/{id}/runs/{run}/cancel`: a run waiting to start ends.
+async fn cancel_run(
+    State(s): State<RoutineRoutes>,
+    ApiPath((id, run)): ApiPath<(String, String)>,
+) -> Result<Json<RoutineRun>, Refusal> {
+    let routines = service(&s)?;
+    let id = routine_id(&id)?;
+    let run: RoutineRunId = path_id(&run, "run")?;
+    let cancelled = detached(&s.tasks, async move { routines.cancel_run(id, run).await }).await?;
+    Ok(Json(cancelled))
 }

@@ -474,11 +474,11 @@ async fn an_automatic_run_on_a_record_is_found_by_operation_and_day() {
     let since = now - TimeDelta::hours(24);
     // Not run, or too old.
     assert!(!store
-        .automatic_run_on_record("a", &t1, since)
+        .automatic_run_on_record("a", &t1, since, None)
         .await
         .unwrap());
     assert!(store
-        .automatic_run_on_record("b", &t1, since)
+        .automatic_run_on_record("b", &t1, since, None)
         .await
         .unwrap());
     store
@@ -491,14 +491,14 @@ async fn an_automatic_run_on_a_record_is_found_by_operation_and_day() {
         .unwrap();
     // A failed run counts.
     assert!(store
-        .automatic_run_on_record("a", &t1, since)
+        .automatic_run_on_record("a", &t1, since, None)
         .await
         .unwrap());
     // A dataset run is claimed with no records and given them once gathered.
     let claimed = auto("c", CallState::Starting, 0);
     store.insert_call(&claimed, &[], true).await.unwrap();
     assert!(!store
-        .automatic_run_on_record("c", &t1, since)
+        .automatic_run_on_record("c", &t1, since, None)
         .await
         .unwrap());
     store
@@ -506,7 +506,7 @@ async fn an_automatic_run_on_a_record_is_found_by_operation_and_day() {
         .await
         .unwrap();
     assert!(store
-        .automatic_run_on_record("c", &t1, since)
+        .automatic_run_on_record("c", &t1, since, None)
         .await
         .unwrap());
     let t2 = RecordRef {
@@ -519,7 +519,7 @@ async fn an_automatic_run_on_a_record_is_found_by_operation_and_day() {
         .await
         .unwrap();
     assert!(!store
-        .automatic_run_on_record("c", &t2, since)
+        .automatic_run_on_record("c", &t2, since, None)
         .await
         .unwrap());
 }

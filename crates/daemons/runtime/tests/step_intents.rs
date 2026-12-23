@@ -520,7 +520,7 @@ async fn withdraw_takes_a_queued_step_intent_out_of_the_queue() {
     s.fx.first_request().await;
     let queued = s.fx.intents.send_step(id).await.must();
     assert_eq!(queued.state, IntentState::Queued);
-    let withdrawn = s.fx.intents.withdraw_step(id).await.must();
+    let withdrawn = s.fx.intents.withdraw_owned(id).await.must();
     assert_eq!(withdrawn.state, IntentState::Complete);
     s.fx.harness.end_pending_turn(vec![HarnessEvent::Failed {
         message: "ended".into(),
@@ -653,7 +653,7 @@ async fn a_step_intent_cannot_be_a_dependency() {
 async fn resolve_step_resolves_from_any_state() {
     // Complete.
     let (s, _parent, id) = sent_world(&[]).await;
-    let resolved = s.fx.intents.resolve_step(id).await.must();
+    let resolved = s.fx.intents.resolve_owned(id).await.must();
     assert_eq!(resolved.state, IntentState::Resolved);
     // Queued: no seam, so it waits.
     let s = StepWorld::new().await;
@@ -664,7 +664,7 @@ async fn resolve_step_resolves_from_any_state() {
         IntentState::Queued
     );
     assert_eq!(
-        s.fx.intents.resolve_step(id).await.must().state,
+        s.fx.intents.resolve_owned(id).await.must().state,
         IntentState::Resolved
     );
     // Sent: its copies stay.
@@ -673,7 +673,7 @@ async fn resolve_step_resolves_from_any_state() {
     let agent = s.fx.intents.send_step(id).await.must().agent_id.must();
     turn_ended(&s, agent).await;
     assert_eq!(
-        s.fx.intents.resolve_step(id).await.must().state,
+        s.fx.intents.resolve_owned(id).await.must().state,
         IntentState::Resolved
     );
     assert!(s.copy(id, "shop-web").is_dir(), "no copy was removed");

@@ -8,6 +8,7 @@ mod api;
 mod ensure;
 mod error;
 pub mod live;
+pub mod restart;
 
 pub use api::{
     AlertFilter, AlertStates, Client, EventStream, FeedbackFile, Health, PluginItemsParams,
@@ -23,3 +24,7 @@ pub use ensure::{
     UNKNOWN_VERSION,
 };
 pub use error::{ClientError, EventStreamError, TerminalStreamError};
+pub use restart::{
+    build_order, ensure_daemon_restarting, BuildOrder, DaemonStop, Ensured, LoginItem,
+    LoginItemState, NoLoginItem, RestartOlder, RestartParts, SignalStop, RESTART_STOP_WITHIN,
+};

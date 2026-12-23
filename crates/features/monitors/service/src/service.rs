@@ -495,22 +495,48 @@ impl MonitorService {
     /// The minute's work, in this order: the mutes whose time has passed
     /// are cleared, each enabled monitor that depends on time, holds a
     /// `for` or changed its `stale` mark is evaluated, the alerts due for a
-    /// reminder are announced again, and, an hour after the last time, the
-    /// history is purged. A step that fails does not stop the others; the
-    /// first failure is answered. The engine alone calls it.
+    /// reminder are announced again, the follow-ups are given the open
+    /// alerts, and, an hour after the last time, the history is purged. A
+    /// step that fails does not stop the others; the first failure is
+    /// answered. The engine calls it each minute; a test may call it.
     ///
     /// # Errors
     ///
     /// [`MonitorError::Store`] when the store fails.
-    pub(crate) async fn minute(&self) -> Result<(), MonitorError> {
+    pub async fn minute(&self) -> Result<(), MonitorError> {
         let _held = self.lock.lock().await;
         let now = self.now();
         let loaded = self.load().await?;
         let ended = self.end_mutes(&loaded, now).await;
         self.reevaluate(&loaded, now).await;
         let reminded = self.renotify(&loaded, now).await;
+        let followed = self.follow_up_minute(now).await;
         let purged = self.purge(&loaded, now).await;
-        ended.and(reminded).and(purged)
+        ended.and(reminded).and(followed).and(purged)
+    }
+
+    /// Gives the follow-ups the enabled monitors' open alerts, each with the
+    /// mute that applies to it, as read after this minute's evaluations.
+    async fn follow_up_minute(&self, now: DateTime<Utc>) -> Result<(), MonitorError> {
+        let Some(follow_ups) = &self.follow_ups else {
+            return Ok(());
+        };
+        let loaded = self.load().await?;
+        let enabled: HashMap<String, Monitor> = loaded
+            .enabled_monitors()
+            .into_iter()
+            .map(|m| (m.id.clone(), m))
+            .collect();
+        let mut open = Vec::new();
+        for stored in self.store.open_alerts().await? {
+            let Some(monitor) = enabled.get(&stored.alert.monitor_id) else {
+                continue;
+            };
+            let mute = Mute::of_row(loaded.rows.get(&monitor.id), now);
+            open.push((monitor.clone(), present(stored.alert, mute, now)));
+        }
+        follow_ups.minute(&open, now).await;
+        Ok(())
     }
 
     /// One evaluation with the lock held; its update is published when

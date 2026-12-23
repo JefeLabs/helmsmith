@@ -321,6 +321,9 @@ pub struct Store {
     /// shared by a store's clones, so two services over one store never
     /// interleave their reads and writes.
     operation_writes: Arc<tokio::sync::Mutex<()>>,
+    /// The lock every automatic start (a monitor's operation, a routine's
+    /// run) checks and claims under, shared by a store's clones.
+    automatic_starts: Arc<tokio::sync::Mutex<()>>,
     /// Whether a new agent's read-back fails, for the creators' tests.
     #[cfg(any(test, feature = "test-util"))]
     read_backs_fail: Arc<std::sync::atomic::AtomicBool>,
@@ -380,6 +383,7 @@ impl Store {
             unreadable_routines: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            automatic_starts: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
             read_backs_fail: Arc::default(),
         })
@@ -415,6 +419,7 @@ impl Store {
             unreadable_routines: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            automatic_starts: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
             read_backs_fail: Arc::default(),
         })
@@ -430,6 +435,12 @@ impl Store {
     /// for this store and its clones, whichever service holds it.
     pub fn operation_writes(&self) -> Arc<tokio::sync::Mutex<()>> {
         Arc::clone(&self.operation_writes)
+    }
+
+    /// The lock every automatic start checks and claims under: one for this
+    /// store and its clones, whichever service holds it.
+    pub fn automatic_starts(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.automatic_starts)
     }
 
     /// The state database's read-only connections.

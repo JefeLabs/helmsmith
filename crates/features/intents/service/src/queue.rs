@@ -121,8 +121,9 @@ pub fn apply_program_holds(
 }
 
 /// The one intent each probing program lets through: its oldest queued intent
-/// (by `queued_at`, then id) that `ready` accepts. `ready` is asked only of
-/// the intents of a probing program.
+/// (by `queued_at`, then id) that `ready` accepts and that no routine's
+/// automatic run made. `ready` is asked only of the intents of a probing
+/// program.
 fn probe_intents(
     queued: &[Intent],
     default: AgentProgram,
@@ -135,6 +136,10 @@ fn probe_intents(
         let program = intent.program.unwrap_or(default);
         if intent.state != IntentState::Queued || !held.probing.contains(&program) || !ready(intent)
         {
+            continue;
+        }
+        // A routine's automatic run never tries a probing program: it waits.
+        if intent.routine_origin().is_some_and(|run| run.automatic) {
             continue;
         }
         let kept = oldest.entry(program).or_insert(intent);
@@ -449,7 +454,7 @@ impl Scheduler {
             // slot (and, in place, its folder) already, its start spaces the
             // next while starts are spaced, and any turn that ended meanwhile
             // has freed a slot.
-            let startable = self.intents.startable(&queued, &resolved).await?;
+            let startable = self.intents.startable(&queued, &resolved, None).await?;
             let Some(&id) = startable.now.first() else {
                 self.report_waiting(startable.waiting, startable.program_waiting);
                 return Ok(());
@@ -793,6 +798,44 @@ mod tests {
         let others = [of(CLAUDE, 1), of(CODEX, 2)];
         apply_program_holds(&others, CLAUDE, &held(&[], &[CODEX], &[]), counting);
         assert_eq!(asked.get(), 1);
+    }
+
+    /// A queued intent of `program` made by a routine's run, started by its schedule
+    /// (`automatic`) or by a person.
+    fn of_routine(program: AgentProgram, secs: i64, automatic: bool) -> Intent {
+        use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
+        use helmsmith_protocol::intent::{IntentOrigin, RoutineRunOrigin};
+        Intent {
+            origin: Some(IntentOrigin::Routine(RoutineRunOrigin {
+                run_id: RoutineRunId::new(),
+                routine_id: RoutineId::new(),
+                label: "Start of day".into(),
+                automatic,
+                records: vec![],
+                record_count: 0,
+                model: None,
+                effort: None,
+            })),
+            ..of(program, secs)
+        }
+    }
+
+    #[test]
+    fn an_automatic_routine_intent_is_never_the_probe() {
+        let probing = held(&[], &[CODEX], &[]);
+        let routine = of_routine(CODEX, 1, true);
+        let person = of(CODEX, 2);
+        let all = [routine.clone(), person.clone()];
+        let (open, _) = apply_program_holds(&all, CLAUDE, &probing, |_| true);
+        assert_eq!(ids_of(&open), vec![person.id], "the younger is the probe");
+        // Only the routine's is ready: no probe, and both wait.
+        let only_routine = |i: &Intent| i.id == routine.id;
+        let (open, _) = apply_program_holds(&all, CLAUDE, &probing, only_routine);
+        assert!(open.is_empty(), "{:?}", ids_of(&open));
+        // A run by hand may be the probe.
+        let by_hand = of_routine(CODEX, 1, false);
+        let (open, _) = apply_program_holds(&[by_hand.clone(), person], CLAUDE, &probing, |_| true);
+        assert_eq!(ids_of(&open), vec![by_hand.id]);
     }
 
     #[test]
