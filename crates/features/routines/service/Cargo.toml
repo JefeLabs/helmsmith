@@ -30,10 +30,13 @@ serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 # The kernel's test log, and a paused clock.
 helmsmith-kernel = { workspace = true, features = ["test-util"] }
+# A file store for the clock's crash test.
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

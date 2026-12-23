@@ -75,7 +75,8 @@ use helmsmith_runtime::queue::Scheduler;
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repo_lock::RepoLocks;
 use helmsmith_runtime::repositories::rows::repos::repo_folders;
-use helmsmith_runtime::routines::{RoutineService, RoutinesConfig, SystemTickClock};
+use helmsmith_runtime::routines::tick::{ClockParts, NotBuiltYet};
+use helmsmith_runtime::routines::{RoutineError, RoutineService, RoutinesConfig, SystemTickClock};
 use helmsmith_runtime::sandbox::lookup::sandbox_dirs;
 use helmsmith_runtime::sandbox::machine::Machine;
 use helmsmith_runtime::sandbox::record_store::spawn_pruning;
@@ -709,6 +710,18 @@ async fn run(
         &tasks,
         AutomaticRuns::new(operations, tasks.clone()),
     );
+    // Runs a routine's stopped daemon left starting are settled by the
+    // intents made, before the clock's first tick and the scheduler's first
+    // pass.
+    if let Some(routines) = &routines {
+        if let Err(e) = routines.settle_at_start().await {
+            let kind = match &e {
+                RoutineError::Store(e) => e.class(),
+                _ => "other",
+            };
+            tracing::warn!(kind, "the routines' runs could not be settled at the start");
+        }
+    }
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.
     let scheduler = Scheduler::spawn(
@@ -718,6 +731,17 @@ async fn run(
         store.clone(),
         bus.clone(),
     );
+    // Runs are not built yet: the clock records each due time as not run.
+    // It is not one of the daemon's tasks, so it never keeps it up.
+    let routine_clock = routines.as_ref().map(|routines| {
+        routines.start_clock(
+            ClockParts {
+                due_runs: Arc::new(NotBuiltYet),
+                starts: None,
+            },
+            tasks.child_token(),
+        )
+    });
     let sampler = limits.spawn_sampler();
     let ws_clients = Arc::new(AtomicUsize::new(0));
     let feedback = FeedbackService::new(
@@ -885,6 +909,9 @@ async fn run(
     }
     program_handle.shutdown().await;
     monitor_engine.shutdown().await;
+    if let Some(routine_clock) = routine_clock {
+        routine_clock.shutdown().await;
+    }
     // A check in flight is dropped and its process group killed; none is
     // waited for, and none outlives the store.
     sign_in_handle.shutdown().await;

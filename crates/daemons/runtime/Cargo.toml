@@ -188,6 +188,11 @@ path = "tests/routines_api.rs"
 required-features = ["test-util"]
 
 [[test]]
+name = "routines_clock"
+path = "tests/routines_clock.rs"
+required-features = ["test-util"]
+
+[[test]]
 name = "plugin_actions"
 path = "tests/plugin_actions.rs"
 required-features = ["test-util"]

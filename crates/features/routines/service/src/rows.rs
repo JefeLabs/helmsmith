@@ -540,10 +540,6 @@ fn stored_count(n: u64) -> i64 {
 /// # Errors
 ///
 /// [`StoreError::Sqlx`] when it cannot be written.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the routine clock writes its runs through it")
-)]
 pub(crate) async fn insert_run_in(
     conn: &mut SqliteConnection,
     run: &RoutineRun,
@@ -581,6 +577,27 @@ pub(crate) async fn insert_run_in(
     .execute(&mut *conn)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Moves a routine's `considered_until` and `next_due_at`, inside the
+/// transaction that wrote its runs.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlx`] when it cannot be written.
+pub(crate) async fn advance_in(
+    conn: &mut SqliteConnection,
+    id: RoutineId,
+    considered_until: DateTime<Utc>,
+    next_due_at: Option<DateTime<Utc>>,
+) -> Result<(), StoreError> {
+    sqlx::query("UPDATE routines SET considered_until = ?, next_due_at = ? WHERE id = ?")
+        .bind(ts(considered_until))
+        .bind(opt_ts(next_due_at))
+        .bind(id.to_string())
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// How many routines are stored, read or not.
