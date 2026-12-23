@@ -7,5 +7,6 @@ pub mod agent_card_vm;
 pub mod agent_rows_vm;
 pub mod agent_tools_vm;
 pub mod chat_vm;
+pub mod cli_vm;
 pub mod document_vm;
 pub mod working_copies_vm;

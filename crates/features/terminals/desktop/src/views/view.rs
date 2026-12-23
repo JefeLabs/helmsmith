@@ -137,12 +137,21 @@ const RETRY_WAITS: [Duration; 3] = [
     Duration::from_secs(5),
 ];
 
-/// The terminal's text when the shell ended.
+/// The slot a CLI's view uses for its element ids: it is the chat tab's own view, never a
+/// terminal tab, so it takes no slot of the agent's terminals.
+pub const CLI_SLOT: u8 = u8::MAX;
+/// A CLI refused (`cli_unavailable`) with no sentence of the daemon's.
+pub const CLI_NOT_OPEN: &str = "CLI mode could not open.";
+/// A sidekick refused while its folder is in CLI mode (`sidekick_in_cli`).
+pub const SIDEKICK_IN_CLI: &str = helmsmith_protocol::cli::SIDEKICK_IN_CLI_SENTENCE;
+
+/// The terminal's text when the shell ended. A CLI's is empty: its last screen stays, and the
+/// chat draws its own line over it.
 fn ended_text(kind: TerminalKind, code: Option<i32>) -> String {
     let what = match kind {
         TerminalKind::Shell => "shell",
         TerminalKind::Sidekick => "sidekick",
-        TerminalKind::Cli => "cli",
+        TerminalKind::Cli => return String::new(),
     };
     match code {
         Some(code) => format!("The {what} ended (exit {code}). Press Enter to start a new one."),
@@ -157,6 +166,8 @@ pub fn refusal_text(code: &str) -> &'static str {
         "terminal_limit" => TOO_MANY,
         "terminal_folder_gone" => FOLDER_GONE,
         "terminal_flow_step" => FLOW_STEP,
+        "cli_unavailable" => CLI_NOT_OPEN,
+        "sidekick_in_cli" => SIDEKICK_IN_CLI,
         _ => COULD_NOT_START,
     }
 }
@@ -224,6 +235,8 @@ struct Attached {
 pub struct TerminalView {
     agent: AgentId,
     slot: u8,
+    /// Whether it may open a terminal of its own: a CLI's view made to attach never does.
+    opens: bool,
     /// What it runs: a shell, or a sidekick.
     kind: TerminalKind,
     services: ShellServices,
@@ -307,6 +320,7 @@ impl TerminalView {
         let mut this = Self {
             agent,
             slot,
+            opens: kind != TerminalKind::Cli || saved.is_none(),
             kind,
             services,
             screen: Screen::new(GridSize { cols: 80, rows: 24 }, palette),
@@ -412,12 +426,35 @@ impl TerminalView {
         &self.screen
     }
 
-    /// The tab this view is.
+    /// The tab this view is: a CLI's is its agent's chat.
     pub fn tab(&self) -> CenterTab {
+        if self.kind == TerminalKind::Cli {
+            return CenterTab::Chat(self.agent);
+        }
         CenterTab::Terminal {
             agent: self.agent,
             slot: self.slot,
         }
+    }
+
+    /// Agent `agent`'s CLI, in its chat tab: attached to `saved` at once, else a new CLI once
+    /// it has a size. One made to attach never opens one of its own.
+    pub fn new_cli(
+        agent: AgentId,
+        saved: Option<TerminalId>,
+        services: ShellServices,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(
+            agent,
+            CLI_SLOT,
+            saved,
+            TerminalKind::Cli,
+            services,
+            window,
+            cx,
+        )
     }
 
     fn set_state(&mut self, state: TerminalState, cx: &mut Context<Self>) {
@@ -431,6 +468,9 @@ impl TerminalView {
     /// Opens a new terminal of the size measured, then attaches to it; nothing until the grid
     /// has a size, or while an open is in flight.
     pub fn start(&mut self, cx: &mut Context<Self>) {
+        if !self.opens {
+            return;
+        }
         let Some(size) = self.measured else {
             return;
         };
@@ -518,6 +558,13 @@ impl TerminalView {
     /// waits for Enter.
     fn gone(&mut self, cx: &mut Context<Self>) {
         self.terminal = None;
+        // A CLI that ended is never started again by itself: its end is the chat's.
+        if self.kind == TerminalKind::Cli {
+            tracing::info!(agent = %self.agent, "the CLI had ended");
+            self.opens = false;
+            self.set_state(TerminalState::Ended { code: None }, cx);
+            return;
+        }
         if self.kind == TerminalKind::Sidekick {
             tracing::info!(agent = %self.agent, "the sidekick had ended; waiting for Enter");
             self.set_state(TerminalState::Failed(SIDEKICK_GONE), cx);
@@ -884,7 +931,7 @@ impl TerminalView {
             self.state,
             TerminalState::Ended { .. } | TerminalState::Failed(_)
         );
-        if over && keystroke.key == "enter" {
+        if over && keystroke.key == "enter" && self.kind != TerminalKind::Cli {
             self.terminal = None;
             self.notice = None;
             self.set_state(TerminalState::Starting, cx);
@@ -1278,7 +1325,9 @@ impl TerminalView {
 impl TerminalView {
     /// The bar above the grid: the state's text or the notice, with `Use here` when taken over.
     fn bar(&self, muted: gpui_kit::Hsla, cx: &mut Context<Self>) -> impl IntoElement {
-        let taken = self.state == TerminalState::TakenOver;
+        // A CLI's bar offers neither: its chat decides who holds it, and it opens no other.
+        let cli = self.kind == TerminalKind::Cli;
+        let taken = self.state == TerminalState::TakenOver && !cli;
         let text = self.bar_text();
         let next = self.next_slot(cx);
         let (agent, services) = (self.agent, self.services.clone());
@@ -1331,7 +1380,7 @@ impl TerminalView {
                         .on_click(cx.listener(|this, _, _, cx| this.use_here(cx))),
                 )
             })
-            .child(new)
+            .when(!cli, |bar| bar.child(new))
     }
 
     /// The lowest slot of the agent's with no open tab, below the most an agent has.
@@ -1660,5 +1709,28 @@ impl EntityInputHandler for TerminalView {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         None
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use helmsmith_protocol::terminal::TerminalKind;
+
+    use super::{ended_text, refusal_text, CLI_NOT_OPEN, SIDEKICK_IN_CLI};
+
+    #[test]
+    fn the_sidekick_in_cli_refusal_has_its_sentence() {
+        assert_eq!(
+            refusal_text("sidekick_in_cli"),
+            "A sidekick cannot open while this folder is in CLI mode."
+        );
+        assert_eq!(SIDEKICK_IN_CLI, refusal_text("sidekick_in_cli"));
+        assert_eq!(refusal_text("cli_unavailable"), CLI_NOT_OPEN);
+    }
+
+    #[test]
+    fn a_cli_s_end_says_nothing_of_its_own() {
+        assert_eq!(ended_text(TerminalKind::Cli, Some(2)), "");
+        assert!(ended_text(TerminalKind::Shell, None).contains("Press Enter"));
     }
 }

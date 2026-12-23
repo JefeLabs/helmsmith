@@ -4550,6 +4550,7 @@ dependencies = [
 name = "helmsmith-agents-model"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "helmsmith-client",
  "helmsmith-desktop-model",
  "helmsmith-plugins-model",
@@ -4557,6 +4558,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-repositories-model",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

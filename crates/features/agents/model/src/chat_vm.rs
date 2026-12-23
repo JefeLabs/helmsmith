@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::ops::Bound;
 
 use helmsmith_protocol::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
+use helmsmith_protocol::cli::CliNotice;
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
 use helmsmith_protocol::program::{ProgramStatus, ProgramsStatus};
@@ -285,6 +286,23 @@ impl Transcript {
     /// and for a notice with no title to read.
     pub fn notice(&self, seq: u64) -> Option<(&str, NoticeSeverity)> {
         self.messages.get(&seq).and_then(notice_of)
+    }
+
+    /// Whether the stored message `seq` was brought in from the agent's CLI.
+    pub fn from_cli(&self, seq: u64) -> bool {
+        self.messages
+            .get(&seq)
+            .is_some_and(|message| message.from_cli)
+    }
+
+    /// The stored message `seq`'s CLI notice (a divider, a rewind, …): `None` for any other.
+    pub fn cli_notice(&self, seq: u64) -> Option<CliNotice> {
+        let message = self.messages.get(&seq)?;
+        if message.role != Role::Tool || message.kind != Some(PartKind::Notice) {
+            return None;
+        }
+        let meta = message.part.as_ref()?.get("_meta")?.get("cli")?;
+        CliNotice::deserialize(meta).ok()
     }
 
     /// The mode of the person's last stored message, one stored with none
