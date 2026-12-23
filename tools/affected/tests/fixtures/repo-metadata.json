@@ -2797,6 +2797,12 @@
       ]
     },
     {
+      "name": "helmsmith-routines-service",
+      "manifest_path": "/path/to/repo/crates/features/routines/service/Cargo.toml",
+      "features": {},
+      "dependencies": []
+    },
+    {
       "name": "helmsmith-capture",
       "manifest_path": "/path/to/repo/crates/clients/desktop/capture/Cargo.toml",
       "features": {},
