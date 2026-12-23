@@ -244,35 +244,52 @@ async fn carried(
         program: routine.spec.program,
     };
     // 4. The run, by the answer.
-    let solo = &parts.solo;
-    let next = match solo.make_and_send(new).await {
+    let next = answered(svc, parts, &run, parts.solo.make_and_send(new).await).await;
+    let Some(written) = write_run(svc, next.clone(), RunState::Starting).await? else {
+        return late(svc, run, next).await;
+    };
+    // 5. Elsewhere than a plain folder, the runs past `keep_runs` are tidied.
+    // The run started whatever the tidy comes to: a tidy that fails is
+    // logged and left for the next run's.
+    if written.state == RunState::Started && !plain {
+        if let Err(e) = tidy(svc, parts, &routine, written.id).await {
+            tracing::warn!(
+                run = %written.id,
+                class = e.class(),
+                "a routine's old runs could not be tidied"
+            );
+        }
+    }
+    Ok(written)
+}
+
+/// The run as its make-and-send `start` answered: `started` with its
+/// intent, or `failed`. A refused intent (made, never started) is resolved
+/// and keeps its own start error.
+async fn answered(
+    svc: &RoutineService,
+    parts: &RunParts,
+    run: &RoutineRun,
+    start: SoloStart,
+) -> RoutineRun {
+    match start {
         SoloStart::Sent(intent) | SoloStart::Queued(intent) => RoutineRun {
             state: RunState::Started,
             intent_id: Some(intent.id),
             updated_at: svc.now(),
             ..run.clone()
         },
-        SoloStart::NotMade => ended(&run, RunState::Failed, RunReason::IntentNotMade, svc),
+        SoloStart::NotMade => ended(run, RunState::Failed, RunReason::IntentNotMade, svc),
         SoloStart::Refused(intent) => {
-            // Made and never started: it is resolved, and the intent keeps its
-            // own start error.
-            if let Err(e) = solo.resolve_made(intent.id).await {
+            if let Err(e) = parts.solo.resolve_made(intent.id).await {
                 tracing::warn!(run = %run.id, class = e.class(), "a refused run's intent could not be resolved");
             }
             RoutineRun {
                 intent_id: Some(intent.id),
-                ..ended(&run, RunState::Failed, RunReason::SendRefused, svc)
+                ..ended(run, RunState::Failed, RunReason::SendRefused, svc)
             }
         }
-    };
-    let Some(written) = write_run(svc, next.clone(), RunState::Starting).await? else {
-        return late(svc, run, next).await;
-    };
-    // 5. Elsewhere than a plain folder, the runs past `keep_runs` are tidied.
-    if written.state == RunState::Started && !plain {
-        tidy(svc, parts, &routine, written.id).await?;
     }
-    Ok(written)
 }
 
 /// The carrier's answer `next` lost to another write: when the watchdog

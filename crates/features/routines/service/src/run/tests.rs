@@ -2437,3 +2437,31 @@ async fn another_routine_s_queued_run_holds_its_plain_folder() {
     );
     assert_eq!(w.solo.made(), 0);
 }
+
+#[tokio::test]
+async fn a_tidy_that_fails_leaves_the_run_started() {
+    let w = world().await;
+    w.solo.write_to(w.store.clone());
+    let id = make(&w, "Start of day", w.web, json!({"keep_runs": 0})).await;
+    old_run(&w, id, w.web, 2, IntentState::Sent, true).await;
+    w.solo
+        .fail_intent_of_off_lock
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (log, _capturing) = Log::capture();
+    let row = w
+        .service
+        .run_now(id)
+        .await
+        .unwrap_or_else(|e| panic!("runs: {e:?}"));
+    assert_eq!(
+        row.state,
+        RunState::Started,
+        "Run now answers the run started"
+    );
+    assert!(row.intent_id.is_some());
+    let lines = log.lines("tidied");
+    assert!(
+        lines.iter().any(|l| l.contains(&row.id.to_string())),
+        "{lines:?}"
+    );
+}

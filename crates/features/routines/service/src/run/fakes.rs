@@ -257,6 +257,9 @@ pub struct FakeSolo {
     /// While set, the next folder read made off the starts lock (a
     /// carrier's) fails, once.
     pub fail_holder_off_lock: AtomicBool,
+    /// While set, the next intent read made off the starts lock (a
+    /// carrier's tidy) fails, once.
+    pub fail_intent_of_off_lock: AtomicBool,
     /// While set, a make-and-send panics.
     pub panic_make: AtomicBool,
 }
@@ -289,6 +292,7 @@ impl FakeSolo {
             new_turns: AtomicBool::new(false),
             on_queue: Mutex::new(None),
             fail_holder_off_lock: AtomicBool::new(false),
+            fail_intent_of_off_lock: AtomicBool::new(false),
             panic_make: AtomicBool::new(false),
         })
     }
@@ -514,6 +518,9 @@ fn fake_intent(
 #[async_trait]
 impl SoloRuns for FakeSolo {
     async fn intent_of(&self, id: IntentId) -> Result<Option<RunIntent>, StoreError> {
+        if self.starts_free() && self.fail_intent_of_off_lock.swap(false, Ordering::SeqCst) {
+            return Err(StoreError::Corrupt("a made-up fault".into()));
+        }
         let closed = lock(&self.closed).clone();
         Ok(lock(&self.intents).get(&id).map(|i| RunIntent {
             state: i.state,
