@@ -66,7 +66,7 @@ fn main() {
     // The real screen capturer and file dialog: given here and nowhere
     // else, so no test's shell has them.
     let features = Features {
-        with_platform: platform_parts,
+        with_platform: helmsmith_desktop_app::platform::platform_parts,
         ..helmsmith_desktop_app::FEATURES
     };
     // The document tabs' web engine, built once the GPUI app exists, over the built pages
@@ -75,13 +75,6 @@ fn main() {
         eprintln!("helmsmith: {e}");
         std::process::exit(1);
     }
-}
-
-/// The platform's parts a shell gets from `main` alone: feedback's screen capturer and file
-/// dialog, then the flows' file dialogs.
-fn platform_parts(given: &mut helmsmith_desktop_app::app::shell_state::Given) {
-    helmsmith_desktop_app::app::feedback::state::with_platform(given);
-    helmsmith_flows_desktop::with_platform(given);
 }
 
 /// The center tabs' host. On macOS with the built pages found, the web engine, which the

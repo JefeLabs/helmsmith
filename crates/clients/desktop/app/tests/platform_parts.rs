@@ -239,13 +239,43 @@ fn no_test_names_what_makes_the_platform_s_parts() {
     let main = std::fs::read_to_string(root.join("crates/clients/desktop/app/src/main.rs"))
         .unwrap_or_else(|e| panic!("could not read main.rs: {e}"));
     assert!(
-        main.contains("feedback::state::with_platform"),
+        main.contains("platform::platform_parts"),
         "main gives the platform's parts"
+    );
+    let composed = std::fs::read_to_string(root.join("crates/clients/desktop/app/src/platform.rs"))
+        .unwrap_or_else(|e| panic!("could not read platform.rs: {e}"));
+    assert!(
+        composed.contains("feedback::state::with_platform"),
+        "the parts are composed in one place"
     );
     let register = std::fs::read_to_string(root.join("crates/clients/desktop/app/src/register.rs"))
         .unwrap_or_else(|e| panic!("could not read register.rs: {e}"));
     assert!(
         !register.contains("feedback::state::with_platform"),
         "the features every test opens a shell with give the platform's parts"
+    );
+}
+
+/// The app's platform parts, as `main` gives them, hold each feature's: feedback's capturer
+/// and file dialog, and the flows' Import and Export dialogs. Built on a bare `Given`, with no
+/// shell: nothing is captured and no dialog opens. A feature's part dropped from the one place
+/// that composes them turns this red.
+#[test]
+fn the_app_s_platform_parts_hold_each_feature_s() {
+    use helmsmith_desktop_app::app::feedback::state::FeedbackOptions;
+    use helmsmith_desktop_app::app::shell_state::Given;
+    let mut given = Given::default();
+    given.set(FeedbackOptions::default());
+    helmsmith_desktop_app::platform::platform_parts(&mut given);
+    let feedback = given
+        .get::<FeedbackOptions>()
+        .unwrap_or_else(|| panic!("feedback's options are kept"));
+    assert!(feedback.capturer.is_some(), "feedback's screen capturer");
+    assert!(feedback.picker.is_some(), "feedback's file dialog");
+    assert!(
+        given
+            .get::<helmsmith_flows_desktop::FlowFileDialogs>()
+            .is_some(),
+        "the flows' Import and Export dialogs"
     );
 }
