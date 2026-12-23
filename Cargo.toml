@@ -114,6 +114,10 @@ cognitive_complexity = "warn"
 
 [workspace.dependencies]
 aho-corasick = "1.1.5"
+# Time zones for the routines' schedules, with the zone data built in
+# (jiff-tzdb), so a machine with no zone data still knows every zone. Read
+# only through `TimeZoneDatabase::bundled()`.
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 tokio = { version = "1.54.1", features = ["full"] }
 axum = { version = "0.8.9", features = ["ws", "multipart"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "chrono", "uuid"] }

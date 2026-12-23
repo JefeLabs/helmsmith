@@ -5642,6 +5642,12 @@ dependencies = [
 [[package]]
 name = "helmsmith-routines-service"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-protocol",
+ "jiff",
+ "tracing",
+]
 
 [[package]]
 name = "helmsmith-runtime"
@@ -6635,6 +6641,7 @@ checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "js-sys",
  "log",

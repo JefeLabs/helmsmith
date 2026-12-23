@@ -14,3 +14,7 @@ workspace = true
 # routes. It depends on the protocol, the kernel and the lower features
 # only.
 [dependencies]
+helmsmith-protocol.workspace = true
+chrono.workspace = true
+jiff.workspace = true
+tracing.workspace = true
