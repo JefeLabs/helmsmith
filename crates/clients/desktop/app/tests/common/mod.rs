@@ -16,6 +16,7 @@
 //! [`terminals`] opens terminal tabs on a stand-in panel.
 //! [`pages`] stands in for the app's web pages, so a test can speak as a page.
 //! [`full_view_lists`] is a stand-in full view that opens on cards.
+//! [`skills`] opens the Skills view on fake skill packs commands.
 #![allow(dead_code)]
 
 pub mod action_runs;
@@ -45,6 +46,7 @@ pub mod sandbox_part;
 pub mod sandboxes;
 pub mod secrets;
 pub mod sign_ins;
+pub mod skills;
 pub mod steps;
 pub mod tab_groups;
 pub mod terminals;

@@ -36,12 +36,15 @@ pub const FETCH_ID: &str = "skill-packs-fetch";
 pub const NOT_NOW_ID: &str = "skill-packs-not-now";
 
 /// What the shown runtime holds of the skill packs, as the shell's actions
-/// say: the list and where each pack stands, or that its daemon is older.
-/// Observed by Settings' Skill packs section.
+/// say: the list and where each pack stands, that its daemon is older, or
+/// that the list could not be read. Observed by Settings' Skill packs
+/// section and the Skills view.
 #[derive(Default)]
 pub struct SkillPacksState {
     packs: Option<SkillPacks>,
     older: bool,
+    /// The list could not be read at connect, and has not been since.
+    unknown: bool,
     /// The daemon's refusal of the list last pushed, until a push is taken.
     refused: Option<String>,
 }
@@ -55,6 +58,12 @@ impl SkillPacksState {
     /// Whether the runtime's daemon is older than skill packs.
     pub fn older(&self) -> bool {
         self.older
+    }
+
+    /// Whether the list could not be read at connect, and has not been
+    /// since.
+    pub fn unknown(&self) -> bool {
+        self.unknown
     }
 
     /// What the runtime's info area is told of the skill packs: whether
@@ -78,23 +87,27 @@ impl SkillPacksState {
 
     fn apply_action(&mut self, action: Action) -> bool {
         let refused_before = self.refused.clone();
-        let (packs, older) = match action {
-            Action::SkillPacksLoaded(packs) => (Some(packs), false),
+        let (packs, older, unknown) = match action {
+            Action::SkillPacksLoaded(packs) => (Some(packs), false, false),
             Action::SkillPacksPushed(packs) => {
                 self.refused = None;
-                (Some(packs), false)
+                (Some(packs), false, false)
             }
-            Action::SkillPacksUnknown => (None, false),
-            Action::SkillPacksOlder => (None, true),
+            Action::SkillPacksUnknown => (None, false, true),
+            Action::SkillPacksOlder => (None, true, false),
             Action::SkillPacksRefused(sentence) => {
                 self.refused = Some(sentence);
                 return self.refused != refused_before;
             }
             _ => return false,
         };
-        let changed = self.packs != packs || self.older != older || self.refused != refused_before;
+        let changed = self.packs != packs
+            || self.older != older
+            || self.unknown != unknown
+            || self.refused != refused_before;
         self.packs = packs;
         self.older = older;
+        self.unknown = unknown;
         changed
     }
 }

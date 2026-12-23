@@ -153,9 +153,11 @@ fn given(folder: &std::path::Path, runtime: &crate::app::workspaces::RuntimeId) 
     helmsmith_flows_desktop::shell_given(given, folder, runtime)
 }
 
-/// The full views, each a button on the left between the Workspace card and
-/// the agents, in the order drawn: Flows, then Routines.
+/// The full views, in the order the left menu's Configs list draws them:
+/// Skills, Flows, then Routines (a Runtimes view would come first, and
+/// Views and Boards after Routines).
 pub fn register_full_views(registry: &mut Registry, services: &ShellServices) {
+    helmsmith_skill_packs_desktop::register_full_view(registry, services);
     helmsmith_flows_desktop::register_full_view(registry, services);
     registry.full_view(crate::app::views::routines_view::full_view(services));
 }
@@ -313,6 +315,7 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     provide_pull_request_reads(parts, cx);
     crate::app::shell_state::intents::provide(parts, cx);
     provide_agent_view_reads(parts, cx);
+    provide_skills_view_reads(parts, cx);
     crate::app::shell_state::plugins::provide(parts, cx);
     crate::app::shell_state::monitors::host(parts, cx);
     crate::app::shell_state::operations::host(parts, cx);
@@ -352,6 +355,23 @@ fn provide_agent_view_reads(parts: &StateParts<'_>, cx: &mut App) {
         }),
         programs: Read::new(&intents, |intents| intents.programs(), cx),
     });
+}
+
+/// What the Skills view reads of the agents' and the intents' states: the
+/// open agents and the intents, for where a pack is used.
+fn provide_skills_view_reads(parts: &StateParts<'_>, cx: &mut App) {
+    let Some(agents) = parts.parts().expect::<Entity<WorkspaceAgentsState>>() else {
+        return;
+    };
+    let Some(intents) = parts.parts().expect::<Entity<IntentsState>>() else {
+        return;
+    };
+    parts
+        .parts()
+        .provide(helmsmith_skill_packs_desktop::SkillsViewReads {
+            agents: Read::new(&agents, |agents| Some(agents.open_agents()), cx),
+            intents: Read::new(&intents, |intents| Some(intents.intent_list()), cx),
+        });
 }
 
 /// Registers the route of each feature's actions, each feature's

@@ -28,9 +28,10 @@ use helmsmith_desktop_app::app::shell_state::{PushSkillPacks, ShellState, SkillP
 use helmsmith_desktop_app::app::views::settings::skill_packs::row_id;
 use helmsmith_desktop_app::register::runtime_info_parts;
 use helmsmith_desktop_app::ShellOptions;
+use helmsmith_protocol::agent_files::FileText;
 use helmsmith_protocol::skill_packs::{
-    default_choices, FetchAnswer, FetchSkillPacksRequest, PackRef, PackTags, SkillPackChoice,
-    SkillPackState, SkillPackStatus, SkillPacks,
+    default_choices, FetchAnswer, FetchSkillPacksRequest, PackRef, PackTags, SkillCatalog,
+    SkillPackChoice, SkillPackState, SkillPackStatus, SkillPacks,
 };
 
 /// What a fake command was asked.
@@ -51,12 +52,21 @@ impl Reply {
     fn answer(self) -> Result<SkillPacks, LinkError> {
         match self {
             Reply::List(list) => Ok(list),
-            Reply::Status(status, code, message) => Err(LinkError::Client(ClientError::Api {
-                status,
-                code: code.to_owned(),
-                message: message.to_owned(),
-            })),
+            status => status.fail(),
         }
+    }
+
+    /// A status's failure, as any command answers it; a list fails as a 500.
+    fn fail<T>(self) -> Result<T, LinkError> {
+        let (status, code, message) = match self {
+            Reply::Status(status, code, message) => (status, code, message),
+            Reply::List(_) => (500, "internal", "a list where a failure was asked"),
+        };
+        Err(LinkError::Client(ClientError::Api {
+            status,
+            code: code.to_owned(),
+            message: message.to_owned(),
+        }))
     }
 }
 
@@ -95,6 +105,15 @@ impl SkillPackCommands for FakeSkillPacks {
 
     fn skill_pack_tags(&self, _: String) -> SkillPackAnswer<PackTags> {
         future::ready(Ok(PackTags { tags: Vec::new() })).boxed_local()
+    }
+
+    fn skill_catalog(&self) -> SkillPackAnswer<SkillCatalog> {
+        future::ready(Ok(SkillCatalog { packs: Vec::new() })).boxed_local()
+    }
+
+    fn skill_text(&self, _: String, _: String) -> SkillPackAnswer<FileText> {
+        future::ready(Reply::Status(404, "skill_not_found", "This skill is not listed.").fail())
+            .boxed_local()
     }
 }
 
