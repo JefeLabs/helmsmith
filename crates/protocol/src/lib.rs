@@ -127,7 +127,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// codes; an intent's routine origin's model and effort; an operation call's
 /// state waiting; Health's busy; the errors routine_working, routine_cap,
 /// run_not_held and made_by_routine.
-pub const PROTOCOL: u32 = 35;
+/// 36: CLI mode: a terminal's kind cli, an agent's in_cli, a chat message's
+/// from_cli, a notice's cli, and the errors cli_unavailable and
+/// sidekick_in_cli.
+pub const PROTOCOL: u32 = 36;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
