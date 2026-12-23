@@ -23,10 +23,11 @@ use helmsmith_desktop_app::app::model::{Action, ShellModel};
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::shell_state::ShellState;
 use helmsmith_desktop_app::app::views::intents::{
-    also_works_in_item_id, create_reference_line_id, create_reference_remove_id,
-    create_repo_item_id, kind_row_id, Busy, IntentsPane, Screen, ALSO_WORKS_IN_ID,
-    CREATE_ADD_REFERENCE_ID, CREATE_CLOSE_ID, CREATE_INPUT_ID, CREATE_REFERENCE_ADD_ID,
-    CREATE_REFERENCE_ERROR_ID, CREATE_REFERENCE_PATH_ID, CREATE_REPO_ID, CREATE_SCREEN_ID,
+    also_works_in_item_id, create_reference_kind_item_id, create_reference_line_id,
+    create_reference_remove_id, create_reference_repo_item_id, create_repo_item_id, kind_row_id,
+    Busy, IntentsPane, Screen, ALSO_WORKS_IN_ID, CREATE_ADD_REFERENCE_ID, CREATE_CLOSE_ID,
+    CREATE_INPUT_ID, CREATE_REFERENCE_ADD_ID, CREATE_REFERENCE_ERROR_ID, CREATE_REFERENCE_KIND_ID,
+    CREATE_REFERENCE_PATH_ID, CREATE_REFERENCE_REPO_ID, CREATE_REPO_ID, CREATE_SCREEN_ID,
     DETAIL_BACK_ID, INTENTS_NEW_ID, INTENT_ERROR_ID, KIND_DESCRIPTION_ID, KIND_NOTE_ID,
     KIND_SHORTCUT_ID, KIND_TITLE_ID,
 };
@@ -1318,4 +1319,28 @@ fn references_are_cleared_with_the_text(cx: &mut TestAppContext) {
         "the references went with the text"
     );
     let _ = create_reference_remove_id(0);
+}
+
+#[gpui_kit::test]
+fn a_reference_s_kind_and_repository_are_picked_from_their_menus(cx: &mut TestAppContext) {
+    let (web, api) = (
+        repo("/path/to/shop-web", "20"),
+        repo("/path/to/shop-api", "21"),
+    );
+    let opened = open(cx, vec![web.clone(), api.clone()]);
+    let window = opened.window;
+    click(cx, window, CREATE_ADD_REFERENCE_ID);
+    click(cx, window, CREATE_REFERENCE_KIND_ID);
+    click(
+        cx,
+        window,
+        create_reference_kind_item_id(helmsmith_protocol::references::ReferenceKind::Adr),
+    );
+    click(cx, window, CREATE_REFERENCE_REPO_ID);
+    click(cx, window, create_reference_repo_item_id(api.id));
+    add_reference(cx, window, "adr/0001-queues.md");
+    assert_eq!(
+        label_of(cx, window, create_reference_line_id(0)).as_deref(),
+        Some("0001-queues.md · ADR · shop-api")
+    );
 }

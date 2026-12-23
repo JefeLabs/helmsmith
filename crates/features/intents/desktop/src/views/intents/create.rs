@@ -31,7 +31,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use gpui_kit::{
     div, rems, AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Role,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
 use helmsmith_protocol::ids::RepoId;
@@ -743,7 +743,7 @@ impl IntentsPane {
                 for (id, title) in &repo_choices {
                     let (id, pane) = (*id, pane.clone());
                     menu = menu.item(
-                        PopupMenuItem::new(title.clone())
+                        named_item(create_reference_repo_item_id(id), title.clone().into())
                             .checked(Some(id) == chosen_repo)
                             .on_click(move |_, _, cx| {
                                 let _ = pane.update(cx, |pane, cx| {
@@ -842,20 +842,36 @@ fn reference_kind_menu(
         move |mut menu, _, _| {
             for (kind, label) in REFERENCE_KINDS {
                 let pane = pane.clone();
-                menu = menu.item(PopupMenuItem::new(label).checked(kind == chosen).on_click(
-                    move |_, _, cx| {
-                        let _ = pane.update(cx, |pane, cx| {
-                            if let Some(row) = pane.new_references.row.as_mut() {
-                                row.kind = kind;
-                            }
-                            cx.notify();
-                        });
-                    },
-                ));
+                menu = menu.item(
+                    named_item(create_reference_kind_item_id(kind), label.into())
+                        .checked(kind == chosen)
+                        .on_click(move |_, _, cx| {
+                            let _ = pane.update(cx, |pane, cx| {
+                                if let Some(row) = pane.new_references.row.as_mut() {
+                                    row.kind = kind;
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
             }
             menu
         },
     )
+}
+
+/// A menu entry that is one line of `text`, on a node of its own with the id `id` (an
+/// element item's own node has no name), named by its text.
+fn named_item(id: ElementId, text: SharedString) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .id(id.clone())
+            .role(Role::Group)
+            .test_support()
+            .aria_label(text.clone())
+            .text_sm()
+            .child(text.clone())
+    })
 }
 
 /// The repository menu: one entry per repository, its folder's name over
