@@ -871,8 +871,10 @@ async fn work_of_an_unknown_routine_is_404() {
     assert_eq!(body["error"], "routine_not_found");
 }
 
+/// The empty answer, as the wire has it. That an answer with runs holds no
+/// path is `routines_runs.rs`' `a_closed_run_s_committed_worktree_is_work_waiting`.
 #[tokio::test]
-async fn the_work_answer_holds_no_path() {
+async fn an_empty_work_answer_reads_as_the_wire_says() {
     let fx = Fx::new().await;
     let (_, made) = fx
         .call(Method::POST, "/v1/routines", Some(fx.routine("A")))
@@ -886,6 +888,4 @@ async fn the_work_answer_holds_no_path() {
         body,
         serde_json::json!({"waiting": [], "unread": [], "looked_at": 0, "more": false})
     );
-    let text = body.to_string();
-    assert!(!text.contains('/'), "no path in the answer");
 }

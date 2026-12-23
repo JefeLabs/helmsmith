@@ -2574,7 +2574,7 @@ async fn a_routine_that_is_not_solo_never_runs() {
 
 mod work {
     use super::*;
-    use crate::run::{WorkSeen, WORK_READ_WITHIN};
+    use crate::run::WorkSeen;
     use helmsmith_protocol::ids::AgentId;
     use helmsmith_protocol::intent::IntentState;
     use helmsmith_protocol::routine::WORK_RUNS_MAX;
@@ -2714,21 +2714,25 @@ mod work {
         let (_, fine) = started(&w, id, w.web, 1).await;
         w.work.hold(slow);
         w.work.set(fine, WorkSeen::Waiting);
-        let started_at = tokio::time::Instant::now();
         let service = w.service.clone();
         let read = tokio::spawn(async move { service.work(id).await });
         // The paused clock is moved by hand, a step at a time, while the
-        // store answers from its own thread.
-        for _ in 0..40 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            tokio::task::yield_now().await;
-            tokio::time::advance(std::time::Duration::from_millis(500)).await;
-        }
+        // store answers from its own thread: not answered at 9.5 s ...
+        let step = |n: u32| async move {
+            for _ in 0..n {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                tokio::task::yield_now().await;
+                tokio::time::advance(std::time::Duration::from_millis(500)).await;
+            }
+        };
+        step(19).await;
+        assert!(!read.is_finished(), "nothing answers before the deadline");
+        // ... answered once the 10 s are up.
+        step(21).await;
         let work = read
             .await
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(tokio::time::Instant::now() - started_at >= WORK_READ_WITHIN);
         assert_eq!(
             work.unread.iter().map(|r| r.run).collect::<Vec<_>>(),
             [slow_run]

@@ -413,6 +413,19 @@ async fn a_closed_run_s_committed_worktree_is_work_waiting() {
         (first_intent.id, first_agent)
     );
     assert!(!counted.agent_open);
+    // The answer as the route sends it holds ids, times and counts only:
+    // never the scratch home's path, the worktree's or its file's name.
+    let body = serde_json::to_string(&work).unwrap_or_else(|e| panic!("{e}"));
+    for private in [
+        w.tmp.path().display().to_string(),
+        worktree.display().to_string(),
+        "notes.md".to_owned(),
+    ] {
+        assert!(
+            !body.contains(&private),
+            "the work answer holds a path or a name"
+        );
+    }
 
     let bare = w.tmp.path().join("origin.git");
     std::fs::create_dir_all(&bare).unwrap_or_else(|e| panic!("{e}"));

@@ -455,11 +455,12 @@ fn restart_holds_the_open_workspace_s_link_off(cx: &mut TestAppContext) {
     until(cx, "the restart to begin", |_| fake.restarts() == 1);
     cx.run_until_parked();
     let state = shell_state(cx, &root);
+    // A test shell is offline, so it has no link to stop: the hold is what
+    // can be seen.
     let held = state.read_with(cx, |state, cx| {
-        let connection = state.services().connection.read(cx);
-        (connection.held().is_some(), connection.link().is_none())
+        state.services().connection.read(cx).held().is_some()
     });
-    assert_eq!(held, (true, true), "the link is held off while it runs");
+    assert!(held, "the link is held off while it runs");
     assert!(!ended(cx, window));
     let _ = answer.send(Ok(true));
     until_ended(cx, window);
