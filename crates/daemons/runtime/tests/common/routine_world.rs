@@ -3,8 +3,8 @@
 //! counted in it), the Solo runs (`RuntimeSoloRuns`), and the routine clock
 //! ticked by hand on a fake tick clock at Monday 2027-01-11, 08:00 in New
 //! York. A harness whose turns the test holds and releases stands in for
-//! every program: no real program and no model turn runs. Each test binary
-//! uses a part of it.
+//! every program: no real program and no model turn runs. The Solo runs
+//! carry one fault a test may arm. Each test binary uses a part of it.
 #![allow(dead_code)]
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,15 +18,17 @@ use helmsmith_contracts::agent::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
 };
 use helmsmith_plugin_host::StaticSecrets;
-use helmsmith_protocol::agent::{AddSourceControl, Repo};
-use helmsmith_protocol::ids::{IntentId, RoutineId};
+use helmsmith_protocol::agent::{AddSourceControl, Isolation, Repo};
+use helmsmith_protocol::ids::{AgentId, IntentId, RepoId, RoutineId};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::limits::{DiskReading, Limits, MemoryReading, GIB};
 use helmsmith_protocol::routine::{ChangedBy, RoutineRun, RunState, SaveRoutine};
 use helmsmith_runtime::events::{DeltaHub, EventBus};
 use helmsmith_runtime::intents::rows::intents::repository_users;
 use helmsmith_runtime::intents::{IntentService, IntentServiceConfig, PolishRunner};
+use helmsmith_runtime::intents::{NewRoutineIntent, Withdrawn};
 use helmsmith_runtime::limits::{FixedClock, LimitsMonitor, ScriptedProbe};
+use helmsmith_runtime::operations::GateRefusal;
 use helmsmith_runtime::operations::{AutomaticGate, OperationService};
 use helmsmith_runtime::paths::Paths;
 use helmsmith_runtime::plugins::{ManagerConfig, PluginManager};
@@ -36,11 +38,15 @@ use helmsmith_runtime::repositories::rows::repos::repo_folders;
 use helmsmith_runtime::routine_runs::RuntimeSoloRuns;
 use helmsmith_runtime::routines::clock::FakeTickClock;
 use helmsmith_runtime::routines::rows::RoutineRows;
-use helmsmith_runtime::routines::run::{RoutineRuns, RunParts};
+use helmsmith_runtime::routines::rows::StoredRoutine;
+use helmsmith_runtime::routines::run::{
+    FolderHolder, RoutineRuns, RunIntent, RunParts, SoloRuns, SoloStart,
+};
 use helmsmith_runtime::routines::tick::{ClockParts, RoutineClock};
 use helmsmith_runtime::routines::{RoutineService, RoutinesConfig};
 use helmsmith_runtime::service::{AgentService, AgentServiceConfig};
 use helmsmith_runtime::store::Store;
+use helmsmith_runtime::store::StoreError;
 use helmsmith_runtime::tasks::TaskScope;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -116,6 +122,68 @@ impl Harness for Turns {
     }
 }
 
+/// The daemon's Solo runs, with a fault the test arms: while
+/// `panic_make` is set, a make-and-send panics.
+pub struct FaultySolo {
+    inner: RuntimeSoloRuns,
+    pub panic_make: AtomicBool,
+}
+
+#[async_trait]
+impl SoloRuns for FaultySolo {
+    async fn intent_of(&self, id: IntentId) -> Result<Option<RunIntent>, StoreError> {
+        self.inner.intent_of(id).await
+    }
+
+    fn turn_in_flight(&self, agent: AgentId) -> bool {
+        self.inner.turn_in_flight(agent)
+    }
+
+    fn waits_for_person(&self, agent: AgentId) -> bool {
+        self.inner.waits_for_person(agent)
+    }
+
+    async fn folder_holder(&self, repo: RepoId) -> Result<Option<FolderHolder>, StoreError> {
+        self.inner.folder_holder(repo).await
+    }
+
+    async fn queue_refusal(
+        &self,
+        routine: &StoredRoutine,
+        freeing: Option<IntentId>,
+    ) -> Result<Option<GateRefusal>, StoreError> {
+        self.inner.queue_refusal(routine, freeing).await
+    }
+
+    async fn make_and_send(&self, new: NewRoutineIntent) -> SoloStart {
+        assert!(
+            !self.panic_make.load(Ordering::SeqCst),
+            "a made-up panic in a make-and-send"
+        );
+        self.inner.make_and_send(new).await
+    }
+
+    async fn withdraw_and_resolve(&self, id: IntentId) -> Result<Withdrawn, StoreError> {
+        self.inner.withdraw_and_resolve(id).await
+    }
+
+    async fn resolve_made(&self, id: IntentId) -> Result<(), StoreError> {
+        self.inner.resolve_made(id).await
+    }
+
+    async fn resolve_and_close(
+        &self,
+        id: IntentId,
+        agent: Option<AgentId>,
+    ) -> Result<(), &'static str> {
+        self.inner.resolve_and_close(id, agent).await
+    }
+
+    async fn place_of(&self, routine: &StoredRoutine) -> Result<Isolation, StoreError> {
+        self.inner.place_of(routine).await
+    }
+}
+
 struct NoPolish;
 
 impl PolishRunner for NoPolish {
@@ -137,6 +205,7 @@ pub struct RunWorld {
     pub probe: ScriptedProbe,
     pub limits: LimitsMonitor,
     pub tasks: TaskScope,
+    pub solo: Arc<FaultySolo>,
     _sched: SchedulerHandle,
     _plugins: PluginManager,
 }
@@ -151,7 +220,7 @@ async fn wired(
     intents: &IntentService,
     tasks: &TaskScope,
     ticks: &Arc<FakeTickClock>,
-) -> (RoutineService, AutomaticGate) {
+) -> (RoutineService, AutomaticGate, Arc<FaultySolo>) {
     let operations = OperationService::new(
         store.clone(),
         bus.clone(),
@@ -168,17 +237,21 @@ async fn wired(
     })
     .await
     .unwrap_or_else(|e| panic!("opens the routines: {e}"));
-    routines.set_runs(RunParts {
-        gate: Arc::new(gate.clone()),
-        solo: Arc::new(RuntimeSoloRuns {
+    let solo = Arc::new(FaultySolo {
+        inner: RuntimeSoloRuns {
             intents: intents.clone(),
             agents: agents.clone(),
             store: store.clone(),
-        }),
+        },
+        panic_make: AtomicBool::new(false),
+    });
+    routines.set_runs(RunParts {
+        gate: Arc::new(gate.clone()),
+        solo: solo.clone(),
         tasks: tasks.clone(),
     });
     gate.set_other(Arc::new(routines.clone()));
-    (routines, gate)
+    (routines, gate, solo)
 }
 
 fn agent_service(
@@ -271,7 +344,8 @@ pub async fn world() -> RunWorld {
     .await
     .unwrap_or_else(|e| panic!("starts the plugins: {e}"));
     let ticks = FakeTickClock::new(t(START));
-    let (routines, gate) = wired(&store, &bus, &plugins, &agents, &intents, &tasks, &ticks).await;
+    let (routines, gate, solo) =
+        wired(&store, &bus, &plugins, &agents, &intents, &tasks, &ticks).await;
     let mut rc = RoutineClock::new(
         routines.clone(),
         ClockParts {
@@ -295,6 +369,7 @@ pub async fn world() -> RunWorld {
         probe,
         limits,
         tasks,
+        solo,
         _sched: sched,
         _plugins: plugins,
     }

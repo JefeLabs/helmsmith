@@ -254,6 +254,11 @@ pub struct FakeSolo {
     /// Run once in the next queue check, between a release's decision and its
     /// claim: a statement on the store.
     on_queue: Mutex<Option<(Store, &'static str)>>,
+    /// While set, the next folder read made off the starts lock (a
+    /// carrier's) fails, once.
+    pub fail_holder_off_lock: AtomicBool,
+    /// While set, a make-and-send panics.
+    pub panic_make: AtomicBool,
 }
 
 /// An answer a withdraw gives whatever the intent is.
@@ -283,6 +288,8 @@ impl FakeSolo {
             store: Mutex::new(None),
             new_turns: AtomicBool::new(false),
             on_queue: Mutex::new(None),
+            fail_holder_off_lock: AtomicBool::new(false),
+            panic_make: AtomicBool::new(false),
         })
     }
 
@@ -312,12 +319,15 @@ impl FakeSolo {
     }
 
     fn check_starts_free(&self) {
-        let starts = lock(&self.starts).clone();
-        if let Some(starts) = starts {
-            if starts.try_lock().is_err() {
-                self.lock_breaches.fetch_add(1, Ordering::SeqCst);
-            }
+        if !self.starts_free() {
+            self.lock_breaches.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Whether the watched starts lock is free now (true with none watched).
+    fn starts_free(&self) -> bool {
+        let starts = lock(&self.starts).clone();
+        starts.is_none_or(|starts| starts.try_lock().is_ok())
     }
 
     pub fn calls(&self) -> Vec<SoloCall> {
@@ -521,6 +531,9 @@ impl SoloRuns for FakeSolo {
     }
 
     async fn folder_holder(&self, repo: RepoId) -> Result<Option<FolderHolder>, StoreError> {
+        if self.starts_free() && self.fail_holder_off_lock.swap(false, Ordering::SeqCst) {
+            return Err(StoreError::Corrupt("a made-up fault".into()));
+        }
         Ok(lock(&self.holders).get(&repo).copied())
     }
 
@@ -551,6 +564,10 @@ impl SoloRuns for FakeSolo {
             }
         }
         self.check_starts_free();
+        assert!(
+            !self.panic_make.load(Ordering::SeqCst),
+            "a made-up panic in a make-and-send"
+        );
         let answer = *lock(&self.answer);
         let id = IntentId::new();
         let (state, agent) = match answer {

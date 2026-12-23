@@ -769,7 +769,7 @@ impl RoutineService {
 /// The newest intent whose origin names the routine's run `?`. An origin
 /// that is not JSON names none: the `CASE`, which SQLite does not reorder,
 /// keeps `json_extract` from reading it.
-const NEWEST_INTENT_NAMING_RUN: &str = "SELECT i.id FROM intents i      WHERE i.origin_json IS NOT NULL AND CASE WHEN json_valid(i.origin_json) THEN      json_extract(i.origin_json, '$.routine.run_id') = ? ELSE 0 END      ORDER BY i.created_at DESC, i.id DESC LIMIT 1";
+pub(crate) const NEWEST_INTENT_NAMING_RUN: &str = "SELECT i.id FROM intents i      WHERE i.origin_json IS NOT NULL AND CASE WHEN json_valid(i.origin_json) THEN      json_extract(i.origin_json, '$.routine.run_id') = ? ELSE 0 END      ORDER BY i.created_at DESC, i.id DESC LIMIT 1";
 
 /// Every run in `state`, read inside a transaction.
 async fn all_in_state_in(

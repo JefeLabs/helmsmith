@@ -347,3 +347,22 @@ async fn an_alert_is_written_while_a_send_holds_the_intents_start_lock() {
         (RunState::NotRun, Some(RunReason::QueuedTooLong))
     );
 }
+
+#[tokio::test]
+async fn a_carrier_that_panics_leaves_its_slot_to_an_alert_at_once() {
+    let mut w = world().await;
+    let id = w.make("Start of day", &w.web.clone(), json!({})).await;
+    let now = w.routines_now();
+    calls(&w, 2, CallState::Starting, now).await;
+    w.solo
+        .panic_make
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    w.pass_to_due().await;
+    let row = w.settled(id).await;
+    assert_eq!(
+        (row.state, row.reason_code),
+        (RunState::NotRun, Some(RunReason::CouldNotStart))
+    );
+    // The two calls and nothing else: an alert's run may start now.
+    assert_eq!(slot_code(&w, SlotUser::Alert).await, None);
+}

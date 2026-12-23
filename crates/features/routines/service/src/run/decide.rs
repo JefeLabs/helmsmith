@@ -17,7 +17,7 @@ use helmsmith_protocol::prompt_operation::CapSetting;
 use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState, StartedBy, DEFAULT_RUNS_A_DAY};
 use helmsmith_repositories_service::rows::repos::RepoRows;
 
-use super::carry::carry;
+use super::carry::carry_watched;
 use super::ports::{FolderHolder, RunParts};
 use crate::rows::{RoutineRows, StoredRoutine};
 use crate::service::RoutineService;
@@ -390,7 +390,7 @@ impl DueRuns for RoutineRuns {
             let freeing = self.take_freeing(run.routine_id);
             let (svc, parts, run) = (self.service.clone(), parts.clone(), run.clone());
             parts.tasks.clone().spawn(async move {
-                carry(&svc, &parts, run, freeing).await;
+                carry_watched(&svc, &parts, run, freeing).await;
             });
         }
     }

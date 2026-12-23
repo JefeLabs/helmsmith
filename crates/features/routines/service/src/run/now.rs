@@ -2,7 +2,7 @@
 //! the routine's own cap and the day's 50, and another routine's run on its
 //! folder, under the starts lock; it is never held and never counts in the
 //! slot of 3. Its row is written `starting` under the lock, then the lock is
-//! let go and its carrier runs, awaited. A refusal writes no row.
+//! let go and its carrier runs, watched and awaited. A refusal writes no row.
 
 use chrono::Utc;
 use helmsmith_kernel::store::StoreError;
@@ -14,7 +14,7 @@ use helmsmith_protocol::routine::{
     RoutineField, RoutineRun, RunPreview, RunReason, RunState, StartedBy, DEFAULT_RUNS_A_DAY,
 };
 
-use super::carry::carry;
+use super::carry::carry_watched;
 use super::compose::compose_message;
 use super::decide::{decide, Starter, Verdict};
 use crate::error::RoutineError;
@@ -106,7 +106,7 @@ impl RoutineService {
                 .publish(EventKind::RoutineRunUpdated(Box::new(row.clone())));
             (row, verdict.freeing)
         };
-        Ok(carry(self, parts, row, freeing).await)
+        Ok(carry_watched(self, parts, row, freeing).await)
     }
 
     /// A person's refusal for a decision that does not start.

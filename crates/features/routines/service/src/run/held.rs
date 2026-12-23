@@ -18,7 +18,7 @@ use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState};
 
-use super::carry::{carry, write_run};
+use super::carry::{carry_watched, write_run};
 use super::decide::{decide, RoutineRuns, Starter};
 use super::ports::RunParts;
 use crate::error::RoutineError;
@@ -213,7 +213,7 @@ impl RoutineRuns {
                     self.set_last_release(mono);
                     let (svc_c, parts_c) = (svc.clone(), parts.clone());
                     parts.tasks.spawn(async move {
-                        carry(&svc_c, &parts_c, run, freeing).await;
+                        carry_watched(&svc_c, &parts_c, run, freeing).await;
                     });
                 }
                 self.after_pass(svc, &written).await;

@@ -2167,3 +2167,100 @@ async fn run_now_resolves_the_folder_s_idle_last_run_first() {
         .unwrap_or_else(|| panic!("the intent was made"));
     assert!(freed < made, "freed before the new intent was made");
 }
+
+// ---------------------------------------------------------------------------
+// A carrier that fails
+
+use super::carry::{CARRIER_FAILED, CARRIER_STOPPED};
+use super::ports::RunGate;
+
+/// The fake gate's slot for a routine, with two operations of its own
+/// starting: free when no routine's run holds the third.
+async fn third_slot(w: &World) -> Option<&'static str> {
+    w.gate
+        .operations
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    let now = w.service.now();
+    let refused = w
+        .gate
+        .slot_refusal(now)
+        .await
+        .unwrap_or_else(|e| panic!("checks the slot: {e}"));
+    w.gate
+        .operations
+        .store(0, std::sync::atomic::Ordering::SeqCst);
+    refused.map(|r| r.code)
+}
+
+#[tokio::test]
+async fn a_carrier_that_errs_frees_its_slot_at_once() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.docs, json!({})).await;
+    // Another routine's idle run holds the plain folder: the carrier reads
+    // the folder again before it frees it, and that read fails.
+    let other = RoutineId::new();
+    let (intent, agent) = w
+        .solo
+        .add_intent(Some(other), w.docs, IntentState::Sent, true);
+    w.solo.set_holder(
+        w.docs,
+        Some(FolderHolder::Routine {
+            routine: other,
+            intent,
+            agent,
+        }),
+    );
+    w.solo
+        .fail_holder_off_lock
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    to_due(&mut w).await;
+    let row = carried(&w, id).await;
+    assert_eq!(
+        (row.state, row.reason_code, row.reason.as_deref()),
+        (
+            RunState::NotRun,
+            Some(RunReason::CouldNotStart),
+            Some(CARRIER_FAILED)
+        )
+    );
+    assert_eq!(w.solo.made(), 0);
+    assert_eq!(third_slot(&w).await, None, "the slot is free again");
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn a_carrier_that_panics_frees_its_slot_at_once() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    w.solo
+        .panic_make
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    to_due(&mut w).await;
+    let row = carried(&w, id).await;
+    assert_eq!(
+        (row.state, row.reason_code, row.reason.as_deref()),
+        (
+            RunState::NotRun,
+            Some(RunReason::CouldNotStart),
+            Some(CARRIER_STOPPED)
+        )
+    );
+    assert_eq!(third_slot(&w).await, None, "the slot is free again");
+    // Run now's carrier is watched alike: its run ends, and Run now answers
+    // with that row.
+    let w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    w.solo
+        .panic_make
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let row = w
+        .service
+        .run_now(id)
+        .await
+        .unwrap_or_else(|e| panic!("runs: {e:?}"));
+    assert_eq!(
+        (row.state, row.reason.as_deref()),
+        (RunState::NotRun, Some(CARRIER_STOPPED))
+    );
+    assert_eq!(rows_of(&w, id).await[0].state, RunState::NotRun);
+}

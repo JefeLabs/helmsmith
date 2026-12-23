@@ -18,6 +18,14 @@ use super::ports::{FolderHolder, RunParts, SoloStart};
 use crate::error::RoutineError;
 use crate::rows::{update_run_from_in, RoutineRows, StoredRoutine};
 use crate::service::RoutineService;
+use crate::tick::NEWEST_INTENT_NAMING_RUN;
+
+/// A run whose carrier failed on the store: a fixed sentence, never the
+/// cause's detail.
+pub(crate) const CARRIER_FAILED: &str =
+    "couldn't start: the daemon could not read or write what it needed";
+/// A run whose carrier stopped part way (a panic).
+pub(crate) const CARRIER_STOPPED: &str = "couldn't start: its start stopped part way";
 
 /// Writes `run` while its stored row is still in `from`, and publishes it;
 /// the row as it now is (unchanged when the write lost to another).
@@ -32,6 +40,11 @@ pub(crate) async fn write_run(
     if !written {
         return Ok(None);
     }
+    Ok(Some(changed(svc, run)))
+}
+
+/// A run's row written: logged by its ids, state and code, and published.
+fn changed(svc: &RoutineService, run: RoutineRun) -> RoutineRun {
     tracing::info!(
         routine = %run.routine_id,
         run = %run.id,
@@ -42,7 +55,59 @@ pub(crate) async fn write_run(
     );
     svc.bus()
         .publish(EventKind::RoutineRunUpdated(Box::new(run.clone())));
-    Ok(Some(run))
+    run
+}
+
+/// Ends `run`, still `starting`, whose carrier failed or never finished, in
+/// one transaction of its own, which frees its slot: `started` with an
+/// intent that names it already (as the settle at start does), else
+/// `not_run` for `could_not_start` with `sentence`. Published; `None` when
+/// the row was no longer `starting`.
+pub(crate) async fn end_unstarted(
+    svc: &RoutineService,
+    run: &RoutineRun,
+    sentence: &'static str,
+) -> Result<Option<RoutineRun>, StoreError> {
+    let mut tx = svc.store().begin_write().await?;
+    let named: Option<String> = sqlx::query_scalar(NEWEST_INTENT_NAMING_RUN)
+        .bind(run.id.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+    let row = match named.and_then(|id| id.parse().ok()) {
+        Some(intent) => RoutineRun {
+            state: RunState::Started,
+            intent_id: Some(intent),
+            updated_at: svc.now(),
+            ..run.clone()
+        },
+        None => RoutineRun {
+            reason: Some(sentence.to_owned()),
+            ..ended(run, RunState::NotRun, RunReason::CouldNotStart, svc)
+        },
+    };
+    let written = update_run_from_in(&mut tx, &row, RunState::Starting).await?;
+    tx.commit().await?;
+    Ok(written.then(|| changed(svc, row)))
+}
+
+/// [`end_unstarted`], its failure logged by its class (the watchdog ends the
+/// run then); the row as it now is.
+async fn ended_unstarted(
+    svc: &RoutineService,
+    run: &RoutineRun,
+    sentence: &'static str,
+) -> RoutineRun {
+    match end_unstarted(svc, run, sentence).await {
+        Ok(row) => row.unwrap_or_else(|| run.clone()),
+        Err(e) => {
+            tracing::warn!(
+                run = %run.id,
+                class = e.class(),
+                "a run that could not start could not be ended; the watchdog ends it"
+            );
+            run.clone()
+        }
+    }
 }
 
 /// `run` ended in `state` for `reason`, its sentence the reason's own.
@@ -59,7 +124,7 @@ fn ended(run: &RoutineRun, state: RunState, reason: RunReason, svc: &RoutineServ
 /// A `starting` run's carrier. `freeing` is its decision's: the idle run on
 /// its plain folder to resolve first. Writes and publishes each change; the
 /// row as it ends.
-pub(crate) async fn carry(
+async fn carry(
     svc: &RoutineService,
     parts: &RunParts,
     run: RoutineRun,
@@ -73,14 +138,48 @@ pub(crate) async fn carry(
             tracing::warn!(
                 run = %id,
                 class = e.class(),
-                "a routine's run could not be carried; it is settled at the next start"
+                "a routine's run could not be carried"
             );
-            run
+            ended_unstarted(svc, &run, CARRIER_FAILED).await
         }
     };
     svc.bus().publish(EventKind::RoutinesChanged {});
     svc.recount().await;
     row
+}
+
+/// [`carry`] in a task of its own, watched: a carrier that panics ends its
+/// run as [`end_unstarted`] does, at once. A carrier cancelled with the
+/// daemon's tasks leaves its run to the settle at the next start.
+pub(crate) async fn carry_watched(
+    svc: &RoutineService,
+    parts: &RunParts,
+    run: RoutineRun,
+    freeing: Option<IntentId>,
+) -> RoutineRun {
+    let (svc_c, parts_c, run_c) = (svc.clone(), parts.clone(), run.clone());
+    let joined = parts
+        .tasks
+        .spawn(async move { carry(&svc_c, &parts_c, run_c, freeing).await })
+        .await;
+    match joined {
+        Ok(row) => row,
+        Err(e) if e.is_panic() => {
+            // Never the panic's words: only that it panicked.
+            tracing::warn!(run = %run.id, "a routine's run's carrier panicked");
+            let row = ended_unstarted(svc, &run, CARRIER_STOPPED).await;
+            svc.bus().publish(EventKind::RoutinesChanged {});
+            svc.recount().await;
+            row
+        }
+        Err(_) => {
+            tracing::info!(
+                run = %run.id,
+                "a routine's run's carrier was cancelled; it is settled at the next start"
+            );
+            run
+        }
+    }
 }
 
 async fn carried(

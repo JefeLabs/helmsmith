@@ -269,11 +269,12 @@ pub enum RunReason {
     QueuedTooLong,
     RoutinePaused,
     RoutineChanged,
+    CouldNotStart,
 }
 
 impl RunReason {
     /// Every reason.
-    pub const ALL: [RunReason; 29] = [
+    pub const ALL: [RunReason; 30] = [
         RunReason::RunsNotBuilt,
         RunReason::NotRunning,
         RunReason::Asleep,
@@ -303,6 +304,7 @@ impl RunReason {
         RunReason::QueuedTooLong,
         RunReason::RoutinePaused,
         RunReason::RoutineChanged,
+        RunReason::CouldNotStart,
     ];
 
     /// The code on the wire and in a log line.
@@ -337,6 +339,7 @@ impl RunReason {
             RunReason::QueuedTooLong => "queued_too_long",
             RunReason::RoutinePaused => "routine_paused",
             RunReason::RoutineChanged => "routine_changed",
+            RunReason::CouldNotStart => "could_not_start",
         }
     }
 
@@ -383,6 +386,9 @@ impl RunReason {
             RunReason::QueuedTooLong => "this run's intent waited in the queue past its bound",
             RunReason::RoutinePaused => "the routine was paused before this run could start",
             RunReason::RoutineChanged => "the routine was changed and no longer runs on a schedule",
+            RunReason::CouldNotStart => {
+                "couldn't start: something went wrong while it was starting"
+            }
         }
     }
 }
@@ -1055,6 +1061,11 @@ mod tests {
                 RunReason::RoutineChanged,
                 "routine_changed",
                 "the routine was changed and no longer runs on a schedule",
+            ),
+            (
+                RunReason::CouldNotStart,
+                "could_not_start",
+                "couldn't start: something went wrong while it was starting",
             ),
         ]
     }
