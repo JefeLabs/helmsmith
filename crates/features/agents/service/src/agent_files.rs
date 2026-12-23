@@ -1569,7 +1569,9 @@ impl AgentService {
             match review_copy(&copy, time).await {
                 Some(git::ReviewChange::Unchanged) => {}
                 Some(git::ReviewChange::Changed) => changed = true,
-                Some(git::ReviewChange::BaseUnknown) | None => unread = true,
+                Some(git::ReviewChange::BaseUnknown | git::ReviewChange::NotChecked) | None => {
+                    unread = true;
+                }
             }
         }
         Ok(if changed {

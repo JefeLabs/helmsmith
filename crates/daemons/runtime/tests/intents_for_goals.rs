@@ -1668,6 +1668,36 @@ mod review_mark {
     }
 
     #[tokio::test]
+    async fn a_base_holding_a_gitlink_is_unread() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        // A commit holding a gitlink (a nested repository's commit), never checked out.
+        scratch_git(
+            &web.path,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000,0123456789abcdef0123456789abcdef01234567,vendor/lib",
+            ],
+        );
+        scratch_git(&web.path, &["commit", "-q", "-m", "a nested repository"]);
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let agent = fx.start(id).await;
+        turn_over(&fx, agent.id).await;
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unread
+        );
+    }
+
+    #[tokio::test]
     async fn a_reviewer_that_resets_its_head_changed_files() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;

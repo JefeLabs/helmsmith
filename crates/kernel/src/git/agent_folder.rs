@@ -831,6 +831,9 @@ pub enum ReviewChange {
     Changed,
     /// That commit is not there: nothing is known.
     BaseUnknown,
+    /// The check cannot stand on its own here: that commit holds a gitlink (a nested
+    /// repository, which the check never enters). Nothing is known.
+    NotChecked,
 }
 
 /// What the copy in `folder` did since `base`, the full commit id the daemon recorded when
@@ -906,16 +909,38 @@ async fn compare_with_index(
         Err(e) => return Err(not_started_in(folder, e).await),
     };
     read.ok()?;
-    let nested: &[&str] = if guard.is_some() {
-        &["--ignore-submodules=dirty"]
-    } else {
-        &[]
+    // A nested repository is never entered, so a commit that holds one cannot be checked:
+    // as `without_gitlinks` does for a removal, from the fresh index alone.
+    let staged = run(
+        with_index(&["ls-files", "-s", "-z"]),
+        local_timeout(),
+        None,
+        OUTPUT_MAX,
+    )
+    .await;
+    let staged = match staged {
+        Ok(ran) => ran,
+        Err(e) => return Err(not_started_in(folder, e).await),
     };
-    let diff: Vec<&str> = ["diff", "--quiet", "--no-ext-diff", "--no-textconv"]
-        .into_iter()
-        .chain(nested.iter().copied())
-        .chain([base, "--"])
-        .collect();
+    if !staged.status.success()
+        || staged.stdout.len() as u64 >= OUTPUT_MAX
+        || staged
+            .stdout
+            .split(|b| *b == 0)
+            .any(|entry| entry.starts_with(b"160000 "))
+    {
+        return Ok(ReviewChange::NotChecked);
+    }
+    // No gitlink is left to look into, and none is ever entered, in either mode.
+    let diff = [
+        "diff",
+        "--quiet",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=all",
+        base,
+        "--",
+    ];
     let compared = run(with_index(&diff), local_timeout(), None, OUTPUT_MAX).await;
     let compared = match compared {
         Ok(ran) => ran,
