@@ -1589,6 +1589,32 @@ mod review_mark {
     }
 
     #[tokio::test]
+    async fn a_reviewer_that_resets_its_head_changed_files() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        // A second commit that changes no file: a reset to the first leaves the same tree.
+        scratch_git(
+            &web.path,
+            &["commit", "-q", "--allow-empty", "-m", "second"],
+        );
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let agent = fx.start(id).await;
+        turn_over(&fx, agent.id).await;
+        let copy = agent.worktree_path.join("shop-web");
+        scratch_git(&copy, &["reset", "-q", "--hard", "HEAD~1"]);
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
     async fn copies_changed_says_unread_for_a_gone_copy() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;

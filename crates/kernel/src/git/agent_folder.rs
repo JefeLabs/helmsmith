@@ -829,13 +829,13 @@ pub enum ReviewChange {
     /// A commit, a changed or removed file, or any file that commit does not hold (ignored
     /// ones too, and one whose name is not UTF-8).
     Changed,
-    /// That commit is not there, or shares no commit with `HEAD`: nothing is known.
+    /// That commit is not there: nothing is known.
     BaseUnknown,
 }
 
 /// What the copy in `folder` did since `base`, the full commit id the daemon recorded when
-/// it cut the copy: a check of its own, not the panels' listing. `HEAD` must still be
-/// `base`. The work tree is compared with `base` through a fresh index built from it in a
+/// it cut the copy: a check of its own, not the panels' listing, with no merge base. `HEAD`
+/// must still be `base`. The work tree is compared with `base` through a fresh index built from it in a
 /// file of its own (`GIT_INDEX_FILE`), so nothing the copy's own index says (assume-unchanged,
 /// skip-worktree) hides a change; every file that index does not hold is a change, ignored
 /// ones too, with no exclude of the copy's, but `daemon_files` (paths from the copy's top the
@@ -867,15 +867,10 @@ pub async fn review_changes(
     if !found.status.success() {
         return Ok(ReviewChange::BaseUnknown);
     }
+    // Compared with the recorded commit itself, never through a merge base: a `HEAD` that
+    // moved (a commit, a reset, an orphan branch) is a change.
     let head = read_only(folder, guard, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
-    if !head.status.success() {
-        return Ok(ReviewChange::BaseUnknown);
-    }
-    let shared = read_only(folder, guard, &["merge-base", base, "HEAD"]).await?;
-    if !shared.status.success() {
-        return Ok(ReviewChange::BaseUnknown);
-    }
-    if head.stdout_text() != base {
+    if !head.status.success() || head.stdout_text() != base {
         return Ok(ReviewChange::Changed);
     }
     let index =
