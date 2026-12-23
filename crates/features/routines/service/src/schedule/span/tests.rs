@@ -764,7 +764,9 @@ fn a_week_at_both_caps_is_under_its_size() {
     let bytes = serde_json::to_vec(&span)
         .unwrap_or_else(|e| panic!("{e}"))
         .len();
-    assert!(bytes < SCHEDULE_ANSWER_MAX_BYTES, "{bytes} bytes");
+    // At least 15% of the cap is left for fields added later.
+    let most = SCHEDULE_ANSWER_MAX_BYTES / 100 * 85;
+    assert!(bytes <= most, "{bytes} bytes, over {most}");
 }
 
 // ---------------------------------------------------------------------------

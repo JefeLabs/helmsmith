@@ -808,8 +808,9 @@ pub const SCHEDULE_DAY_MAX_HOURS: i64 = 26;
 pub const SCHEDULE_TIMES_MAX: usize = 10_000;
 /// The most runs in a week's answer: at the longest labels (80 characters
 /// of four bytes each) and reasons, with every id set, they and
-/// [`SCHEDULE_TIMES_MAX`] times stay under [`SCHEDULE_ANSWER_MAX_BYTES`].
-pub const SCHEDULE_RUNS_MAX: usize = 1_500;
+/// [`SCHEDULE_TIMES_MAX`] times leave at least 15% of
+/// [`SCHEDULE_ANSWER_MAX_BYTES`] free.
+pub const SCHEDULE_RUNS_MAX: usize = 1_200;
 /// A week's whole answer, at both caps, stays under this many bytes.
 pub const SCHEDULE_ANSWER_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// The most times one read counts for the days' facts.
