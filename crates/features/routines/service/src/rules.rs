@@ -22,7 +22,7 @@ const BAD_LABEL: &str = "A label is 1 to 80 characters on one line, with no hidd
 const BAD_PROMPT: &str =
     "A prompt is 1 byte to 32 KiB of text, not only spaces, with no hidden characters.";
 const UNKNOWN_FLOW_TYPE: &str = "This runtime does not know that flow type.";
-const SOLO_ONLY: &str = "This runtime runs routines Solo for now.";
+pub(crate) const SOLO_ONLY: &str = "This runtime runs routines Solo for now.";
 const FLEET_NEEDS_FLOWS: &str = "Fleet routines need flows to run in the app first.";
 const NEEDS_REPOSITORY: &str = "A scheduled routine needs a repository.";
 const NO_REPOSITORY: &str = "This repository is not added to this runtime.";

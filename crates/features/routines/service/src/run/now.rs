@@ -8,7 +8,7 @@ use chrono::Utc;
 use helmsmith_kernel::store::StoreError;
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
-use helmsmith_protocol::intent::FlowTypeName;
+use helmsmith_protocol::intent::{FlowType, FlowTypeName};
 use helmsmith_protocol::prompt_operation::CapSetting;
 use helmsmith_protocol::routine::{
     RoutineField, RoutineRun, RunPreview, RunReason, RunState, StartedBy, DEFAULT_RUNS_A_DAY,
@@ -19,6 +19,7 @@ use super::compose::compose_message;
 use super::decide::{decide, Starter, Verdict};
 use crate::error::RoutineError;
 use crate::rows::{insert_run_in, RoutineRows, StoredRoutine};
+use crate::rules::SOLO_ONLY;
 use crate::service::RoutineService;
 
 const REPOSITORY_GONE: &str = "This repository is not added to this runtime.";
@@ -32,7 +33,7 @@ const CEILING: &str = "This daemon has started 50 routine runs and automatic ope
                        last 24 hours, its ceiling.";
 
 impl RoutineService {
-    /// The routine `id` as stored, read here (not newer).
+    /// The routine `id` as stored, read here (not newer), and run Solo.
     async fn runnable(&self, id: RoutineId) -> Result<StoredRoutine, RoutineError> {
         let routine = self
             .store()
@@ -41,6 +42,9 @@ impl RoutineService {
             .ok_or(RoutineError::NotFound)?;
         if routine.newer {
             return Err(RoutineError::Newer);
+        }
+        if routine.spec.flow_type != FlowType::Solo {
+            return Err(RoutineError::bad(RoutineField::FlowType, SOLO_ONLY));
         }
         Ok(routine)
     }

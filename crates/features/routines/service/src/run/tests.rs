@@ -2465,3 +2465,35 @@ async fn a_tidy_that_fails_leaves_the_run_started() {
         "{lines:?}"
     );
 }
+
+#[tokio::test]
+async fn a_routine_that_is_not_solo_never_runs() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    // Only a later build's database could hold one: saving it is refused.
+    sqlx::query(
+        "UPDATE routines SET spec_json = json_set(spec_json, '$.flow_type', \
+         json('{\"type\":\"crew\",\"as\":\"goal\"}')) WHERE id = ?",
+    )
+    .bind(id.to_string())
+    .execute(w.store.writer())
+    .await
+    .unwrap_or_else(|e| panic!("makes it Crew: {e}"));
+    match w.service.run_now(id).await {
+        Err(RoutineError::Bad { field, message }) => assert_eq!(
+            (field, message.as_str()),
+            (
+                helmsmith_protocol::routine::RoutineField::FlowType,
+                "This runtime runs routines Solo for now."
+            )
+        ),
+        other => panic!("expected a refusal on its flow type, got {other:?}"),
+    }
+    to_due(&mut w).await;
+    let row = due_row(&w, id).await;
+    assert_eq!(
+        (row.state, row.reason_code),
+        (RunState::NotRun, Some(RunReason::RoutineChanged))
+    );
+    assert_eq!(w.solo.made(), 0);
+}

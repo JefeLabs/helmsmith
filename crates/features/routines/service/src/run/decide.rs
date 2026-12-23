@@ -12,7 +12,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_kernel::store::StoreError;
 use helmsmith_operations_service::GateRefusal;
 use helmsmith_protocol::ids::{IntentId, RoutineId, RoutineRunId};
-use helmsmith_protocol::intent::IntentState;
+use helmsmith_protocol::intent::{FlowType, IntentState};
 use helmsmith_protocol::prompt_operation::CapSetting;
 use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState, StartedBy, DEFAULT_RUNS_A_DAY};
 use helmsmith_repositories_service::rows::repos::RepoRows;
@@ -105,6 +105,15 @@ pub(crate) async fn decide(
     now: DateTime<Utc>,
     except: Option<RoutineRunId>,
 ) -> Result<Verdict, StoreError> {
+    // A flow type this build does not run (only a later build's database
+    // holds one: saving it is refused) never starts as Solo.
+    if routine.spec.flow_type != FlowType::Solo {
+        return Ok(Verdict::of(
+            RunState::NotRun,
+            RunReason::RoutineChanged,
+            None,
+        ));
+    }
     if starter == Starter::CatchUp {
         return Ok(Verdict::of(RunState::Held, RunReason::CatchingUp, None));
     }
