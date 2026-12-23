@@ -25,10 +25,10 @@ use gpui_kit::{Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::app_root::AppRootOptions;
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::{NextItem, PreviousItem, Shell};
-use helmsmith_desktop_app::app::views::agents::LEFT_PANE_CONTENT_ID;
 use helmsmith_desktop_app::app::views::full_view_frame::ids::{
     add_card_id, card_id, crumb_id, explainer_id, heading_id, notes_id, switcher_id, try_again_id,
 };
+use helmsmith_desktop_app::app::views::left_menu::LEFT_MENU_CONFIGS_TOGGLE_ID;
 use helmsmith_desktop_app::app::views::routine_form::FORM_ID;
 use helmsmith_desktop_app::app::views::routines_view::{
     RoutinesView, DETAIL_DELETE_ID, DETAIL_EDIT_ID, DETAIL_LABEL_ID, DETAIL_PAUSE_ID,
@@ -146,7 +146,7 @@ fn weekdays(label: &str) -> Routine {
 }
 
 #[gpui_kit::test]
-fn the_routines_button_sits_between_the_card_and_the_agents(cx: &mut TestAppContext) {
+fn the_routines_button_is_in_the_configs_list_under_the_card(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
     let (shells, _) = offline_shells(home.path(), |_| Vec::new());
     let (window, root) = open_root(
@@ -161,16 +161,27 @@ fn the_routines_button_sits_between_the_card_and_the_agents(cx: &mut TestAppCont
     );
     frame(cx, window);
     let _ = current_shell(cx, &root);
+    assert!(
+        !drawn(cx, window, BUTTON),
+        "the button waits for the Configs toggle"
+    );
+    click(cx, window, LEFT_MENU_CONFIGS_TOGGLE_ID);
     let card = bounds(cx, window, CARD_ID);
     let button = bounds(cx, window, BUTTON);
-    let agents = bounds(cx, window, LEFT_PANE_CONTENT_ID);
     assert!(
         card.bottom() <= button.top() + gpui_kit::px(0.5),
         "{card:?} over {button:?}"
     );
+    let shell = current_shell(cx, &root);
+    let opened = Opened {
+        window,
+        shell,
+        fake: FakeRoutines::default(),
+    };
+    open_view(cx, &opened);
     assert!(
-        button.bottom() <= agents.top() + gpui_kit::px(0.5),
-        "{button:?} over {agents:?}"
+        drawn(cx, window, add_card_id(ROUTINES)),
+        "the button opens the view"
     );
 }
 

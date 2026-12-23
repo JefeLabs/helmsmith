@@ -496,6 +496,11 @@ fn the_view_opens_on_its_cards_and_shows_no_flow_by_itself(cx: &mut TestAppConte
     for id in ["alpha", "beta", "zeta"] {
         assert!(drawn(cx, view.window(), card(id)), "{id}'s card");
     }
+    assert_eq!(
+        view.cursor(cx),
+        1,
+        "the first card, once the list read after the view opened is in"
+    );
     assert_eq!(view.reads_of("beta") + view.reads_of("zeta"), 0);
     assert!(view.pages_opened().is_empty());
 }
