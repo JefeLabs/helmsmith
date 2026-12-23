@@ -1369,6 +1369,47 @@ mod review_mark {
         tasks.cancel();
     }
 
+    /// The repository's common git folder of `repo`'s folder.
+    fn common_git(repo: &std::path::Path) -> std::path::PathBuf {
+        repo.join(".git")
+    }
+
+    #[tokio::test]
+    async fn a_unit_a_sandboxed_builder_worked_in_is_read_guarded_for_its_reviewer() {
+        use helmsmith_kernel::store::fixtures;
+        use helmsmith_protocol::sandbox::{AgentSandbox, SandboxKind};
+        use helmsmith_runtime::agents::rows::agents::AgentRows;
+
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        // A builder of the same unit ran in a sandbox, and is closed.
+        let mut builder = fixtures::agent(web.id, "builder");
+        builder.intent_id = Some(id);
+        builder.sandbox = Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: None,
+        });
+        builder.closed_at = Some(chrono::Utc::now());
+        fx.store.insert_agent(&builder).await.must();
+        let reviewer = fx.start(id).await;
+        turn_over(&fx, reviewer.id).await;
+        // A guarded read refuses a repository whose own attributes file is not empty; a
+        // trusted read would not look.
+        write_file(&common_git(&web.path).join("info/attributes"), b"* -diff\n");
+
+        assert_eq!(
+            fx.agents.copies_changed(reviewer.id).await.must(),
+            CopiesChanged::Unread
+        );
+    }
+
     #[tokio::test]
     async fn copies_changed_says_unread_for_a_gone_copy() {
         let fx = SetFx::new().await;
