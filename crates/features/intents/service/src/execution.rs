@@ -9,6 +9,7 @@ use helmsmith_agents_service::{
     could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate,
 };
 use helmsmith_protocol::agent::AgentPatch;
+use helmsmith_protocol::intent::RoutineRunOrigin;
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::{ReadableRepos, RepoRows};
 
@@ -525,7 +526,13 @@ impl IntentService {
             claim.bind(agent.id);
         }
         if let Err(e) = self
-            .send_first(agent.id, brief.first_message, env, step)
+            .send_first(
+                agent.id,
+                brief.first_message,
+                env,
+                step,
+                intent.routine_origin(),
+            )
             .await
         {
             self.discard_agent(agent.id).await;
@@ -685,16 +692,25 @@ impl IntentService {
     /// The first message of an intent's agent, given the environment its
     /// start resolved. A flow step's (`step`) takes the brief's model and
     /// effort first, and is sent once under the brief's id: sent already
-    /// counts as sent.
+    /// counts as sent. A routine's run's (`routine`) takes the run's model
+    /// and effort first, when either is set.
     async fn send_first(
         &self,
         agent: AgentId,
         text: String,
         env: AgentEnv,
         step: Option<&StepBrief>,
+        routine: Option<&RoutineRunOrigin>,
     ) -> Result<(), IntentError> {
         let agents = &self.inner.agents;
         let Some(step) = step else {
+            if let Some(run) = routine.filter(|r| r.model.is_some() || r.effort.is_some()) {
+                let patch = AgentPatch {
+                    model: run.model.clone().map(Some),
+                    effort: run.effort.map(Some),
+                };
+                agents.update_agent(agent, patch).await?;
+            }
             agents.send_message_with(agent, text, env).await?;
             return Ok(());
         };

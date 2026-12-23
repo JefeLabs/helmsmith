@@ -8,7 +8,7 @@ mod common;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -19,7 +19,7 @@ use helmsmith_contracts::agent::{
 };
 use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
 use helmsmith_programs_service::{ProgramService, ProgramServiceHandle};
-use helmsmith_protocol::agent::{AddSourceControl, AgentProgram, Repo};
+use helmsmith_protocol::agent::{AddSourceControl, AgentProgram, Effort, Repo};
 use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{IntentId, ItemId, QuestionId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::{
@@ -55,11 +55,12 @@ const CLAUDE: AgentProgram = AgentProgram::ClaudeCode;
 
 /// Turns under the test's control: a turn is one `TurnCompleted`. While [`Self::hold`] is
 /// on, a turn started from then waits for a [`Self::release`] first, so its agent stays
-/// working.
+/// working. Every request is kept.
 struct GateHarness {
     held: AtomicBool,
     gate: Arc<Semaphore>,
     turns: AtomicUsize,
+    requests: Mutex<Vec<TurnRequest>>,
 }
 
 impl GateHarness {
@@ -68,7 +69,15 @@ impl GateHarness {
             held: AtomicBool::new(false),
             gate: Arc::new(Semaphore::new(0)),
             turns: AtomicUsize::new(0),
+            requests: Mutex::new(Vec::new()),
         }
+    }
+
+    fn requests(&self) -> Vec<TurnRequest> {
+        self.requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn hold(&self) {
@@ -97,9 +106,13 @@ impl GateHarness {
 impl Harness for GateHarness {
     async fn run_turn(
         &self,
-        _req: TurnRequest,
+        req: TurnRequest,
     ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
         let gate = self.held.load(Ordering::SeqCst).then(|| self.gate.clone());
+        self.requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(req);
         self.turns.fetch_add(1, Ordering::SeqCst);
         Ok(stream::once(async move {
             if let Some(gate) = gate {
@@ -734,4 +747,39 @@ async fn a_raced_queued_routine_intent_is_never_the_probe() {
     assert_eq!(f.get(routine.id).await.state, IntentState::Queued);
     f.h.release(1);
     f.h.wait_turns(1).await;
+}
+
+#[tokio::test]
+async fn a_routine_run_s_model_and_effort_reach_its_agent() {
+    let f = fx().await;
+    let mut new = f.new_routine(true);
+    new.origin.model = Some("opus".into());
+    new.origin.effort = Some(Effort::High);
+    let made = f
+        .svc
+        .make_routine_intent(new)
+        .await
+        .unwrap_or_else(|e| panic!("makes it: {e}"));
+    let sent = f
+        .svc
+        .send_routine_intent(made.id)
+        .await
+        .unwrap_or_else(|e| panic!("sends it: {e}"));
+    assert_eq!(sent.state, IntentState::Sent);
+    f.h.wait_turns(1).await;
+    let first =
+        f.h.requests()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("a turn ran"));
+    assert_eq!(
+        (first.model.as_deref(), first.effort),
+        (Some("opus"), Some(Effort::High)),
+        "the first message's turn already has them"
+    );
+    assert!(
+        first.prompt.contains("## Request\n\nPlan my day"),
+        "{}",
+        first.prompt
+    );
 }
