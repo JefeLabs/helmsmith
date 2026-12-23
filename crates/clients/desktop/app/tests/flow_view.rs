@@ -8,7 +8,7 @@ mod common;
 
 use common::flow_view::*;
 use common::flows::{list, summary, FlowCall, FlowReply};
-use common::steps::{click, drawn, frame, with_window};
+use common::steps::{click, disabled, drawn, frame, with_window};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use helmsmith_center_host::{HostCall, PageMessage, PageNews};
@@ -34,7 +34,7 @@ fn a_flow_is_read_and_opened_in_its_page(cx: &mut TestAppContext) {
         [FlowCall::List, FlowCall::Read(RS.into())]
     );
     assert_eq!(view.last_open(), (1, A()));
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
     assert_eq!(view.texts_in(cx, FLOW_PLACE_ID), ["main"]);
 }
 
@@ -55,7 +55,7 @@ fn save_asks_the_page_then_puts_with_the_revision(cx: &mut TestAppContext) {
             }
         )]
     );
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
     assert!(view.draft(cx, RS).is_none(), "saved: no draft");
 }
 
@@ -201,13 +201,22 @@ fn flows_changed_without_edits_shows_the_new_version(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_header_marks_unsaved_edits(cx: &mut TestAppContext) {
+fn the_header_names_the_flow_and_marks_unsaved_edits(cx: &mut TestAppContext) {
     let view = on_a(cx);
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
+    assert!(disabled(cx, view.window(), FLOW_DISCARD_ID));
     view.edit(cx, 1, B());
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship •"));
+    assert_eq!(
+        view.title(cx).as_deref(),
+        Some("review-and-ship"),
+        "the crumb names the flow alone"
+    );
+    assert!(
+        !disabled(cx, view.window(), FLOW_DISCARD_ID),
+        "edits to discard"
+    );
     click(cx, view.window(), FLOW_DISCARD_ID);
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert!(disabled(cx, view.window(), FLOW_DISCARD_ID));
     assert_eq!(
         view.last_open(),
         (2, A()),
@@ -357,7 +366,7 @@ fn a_late_edit_of_the_last_flow_never_lands_on_this_one(cx: &mut TestAppContext)
         Some(edited),
         "nor on the last one's draft"
     );
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
 }
 
 #[gpui_kit::test]
@@ -512,7 +521,7 @@ fn opening_again_shows_the_cards_and_keeps_the_flow_it_held(cx: &mut TestAppCont
     view.press(cx, "enter");
     assert!(view.on_page(cx));
     assert_eq!(view.pages_opened().len(), 2, "the same page");
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
     assert!(view.reads_of(RS) >= 2, "read again as it opens");
 }
 

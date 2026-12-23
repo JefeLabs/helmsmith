@@ -53,8 +53,9 @@ impl FullViewItems for FlowItems {
         self.panel.read(cx).shown_id().map(str::to_owned)
     }
 
+    /// The flow's name for the header, after "Flows": a flow has no name of its own, so its id.
     fn page_title(&self, cx: &App) -> Option<String> {
-        self.panel.read(cx).shown_vm(cx).map(|vm| vm.title)
+        self.panel.read(cx).shown_id().map(str::to_owned)
     }
 
     fn open(&self, id: &str, window: &mut Window, cx: &mut App) -> OpenAnswer {

@@ -85,10 +85,7 @@ fn focus_switcher(cx: &mut TestAppContext, view: &View) {
 #[gpui_kit::test]
 fn a_card_shows_its_flow(cx: &mut TestAppContext) {
     let view = on_two(cx);
-    assert_eq!(
-        view.title(cx).as_deref(),
-        Some("Flow: implement-and-review")
-    );
+    assert_eq!(view.title(cx).as_deref(), Some("implement-and-review"));
     click(cx, view.window(), crumb_id(FLOWS));
     assert!(!view.on_page(cx), "the crumb goes back to the cards");
     view.fake.queue(FlowReply::Record(record(A(), "r1")));
@@ -97,7 +94,7 @@ fn a_card_shows_its_flow(cx: &mut TestAppContext) {
     view.ready(cx);
     assert!(view.on_page(cx));
     assert_eq!(view.last_open(), (1, A()));
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
 
     click(cx, view.window(), switcher_id(FLOWS));
     view.fake
@@ -106,10 +103,7 @@ fn a_card_shows_its_flow(cx: &mut TestAppContext) {
     answer_last(cx, &view, A());
     view.ready(cx);
     assert!(!drawn(cx, view.window(), switcher_list_id(FLOWS)));
-    assert_eq!(
-        view.title(cx).as_deref(),
-        Some("Flow: implement-and-review")
-    );
+    assert_eq!(view.title(cx).as_deref(), Some("implement-and-review"));
 }
 
 #[gpui_kit::test]
@@ -622,14 +616,14 @@ fn a_switch_the_editor_holds_keeps_the_page_and_names_the_flow_shown(cx: &mut Te
     assert!(!view.closed_page(first));
     assert_eq!(
         view.title(cx).as_deref(),
-        Some("Flow: implement-and-review"),
+        Some("implement-and-review"),
         "the switcher names the flow still shown"
     );
     view.fake.queue(FlowReply::Record(record(A(), "r1")));
     view.answer(cx, &kind, 1, ask, version(IR, &["start"]), false);
     view.ready(cx);
     assert!(view.closed_page(first));
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
 }
 
 #[gpui_kit::test]
@@ -640,7 +634,7 @@ fn cmd_brackets_from_the_description_field_step_through_the_flows(cx: &mut TestA
     view.press(cx, "cmd-]");
     answer_last(cx, &view, version(IR, &["start"]));
     view.ready(cx);
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
     view.fake
         .queue(FlowReply::Record(record(version(IR, &["start"]), "r1")));
     view.press(cx, "cmd-[");
@@ -648,7 +642,7 @@ fn cmd_brackets_from_the_description_field_step_through_the_flows(cx: &mut TestA
     view.ready(cx);
     assert_eq!(
         view.title(cx).as_deref(),
-        Some("Flow: implement-and-review"),
+        Some("implement-and-review"),
         "⌘[ wraps back"
     );
 }
@@ -663,7 +657,7 @@ fn open_flow_from_elsewhere_opens_its_page(cx: &mut TestAppContext) {
     answer_last(cx, &view, version(IR, &["start"]));
     view.ready(cx);
     assert!(view.on_page(cx), "the view opens on its page");
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: review-and-ship"));
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
 }
 
 #[gpui_kit::test]
@@ -734,7 +728,7 @@ fn new_flow_from_the_cards_while_a_flow_is_held_gives_its_page_the_keyboard(
     answer_last(cx, &view, version(IR, &["start"]));
     view.ready(cx);
     assert!(view.on_page(cx), "the new draft's page shows");
-    assert_eq!(view.title(cx).as_deref(), Some("Flow: made •"));
+    assert_eq!(view.title(cx).as_deref(), Some("made"));
     assert!(
         focused(cx, &view, FLOW_VIEW_ID),
         "the page has the keyboard"
