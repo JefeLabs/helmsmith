@@ -2800,7 +2800,16 @@
       "name": "helmsmith-routines-service",
       "manifest_path": "/path/to/repo/crates/features/routines/service/Cargo.toml",
       "features": {},
-      "dependencies": []
+      "dependencies": [
+        {
+          "name": "helmsmith-protocol",
+          "rename": null,
+          "kind": null,
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/crates/protocol"
+        }
+      ]
     },
     {
       "name": "helmsmith-capture",
