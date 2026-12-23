@@ -1450,6 +1450,37 @@ mod tests {
     }
 }
 
+/// What `copy` did since the commit recorded when it was cut ([`git::review_changes`]),
+/// within `time`, its folder opened from the agent's by name and never through a link; the
+/// daemon's own settings copy is not the reviewer's. `None` when it cannot be checked: no
+/// commit recorded, no source control, a folder not there, git failing or past its time
+/// (logged by class).
+async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewChange> {
+    let start = copy.start_commit.as_deref()?;
+    if !copy.git {
+        return None;
+    }
+    let (from, segments) = copy.opened_as();
+    let folder = open_folder(from, &segments).await.ok()?;
+    let checked = git::review_changes(
+        &folder.path,
+        start,
+        &[crate::copy_settings::LOCAL_SETTINGS],
+        &copy.content,
+    );
+    match tokio::time::timeout(time, checked).await {
+        Ok(Ok(change)) => Some(change),
+        Ok(Err(e)) => {
+            tracing::warn!(
+                "a reviewer's copy could not be checked: {}",
+                ServiceError::Git(e).logged()
+            );
+            None
+        }
+        Err(_) => None,
+    }
+}
+
 /// What a reviewer's working copies did, read for what it files
 /// ([`AgentService::copies_changed`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1492,25 +1523,22 @@ impl AgentService {
         if copies.is_empty() {
             return Ok(CopiesChanged::Unread);
         }
-        // Counted from the commit the daemon recorded when it cut each copy, never from a
-        // branch the agent can move; a copy with none recorded is not known.
-        let mut counted = Vec::with_capacity(copies.len());
-        for mut copy in copies {
-            let Some(start) = copy.start_commit.clone() else {
-                return Ok(CopiesChanged::Unread);
-            };
-            copy.base = Some(start);
-            counted.push(copy);
+        // A check of its own, not the panels' listing: each copy compared with the commit
+        // the daemon recorded when it cut it, never with a branch the agent can move; a copy
+        // with none recorded, or one that cannot be checked, is not known.
+        let time = git::local_timeout().min(COPY_READ_TIME);
+        let mut changed = false;
+        let mut unread = false;
+        for copy in copies {
+            match review_copy(&copy, time).await {
+                Some(git::ReviewChange::Unchanged) => {}
+                Some(git::ReviewChange::Changed) => changed = true,
+                Some(git::ReviewChange::BaseUnknown) | None => unread = true,
+            }
         }
-        let changes = changes_of(id, counted).await?;
-        if changes.copies.iter().any(|c| !c.files.is_empty()) {
+        if changed {
             return Ok(CopiesChanged::Changed);
         }
-        // A recorded commit that does not resolve there, or shares no commit with `HEAD`,
-        // was counted from `HEAD`: not known.
-        let unread = changes.copies.iter().any(|c| {
-            !c.git || c.state != CopyState::Read || c.note.as_deref() == Some(FROM_HEAD_SENTENCE)
-        });
         Ok(if unread {
             CopiesChanged::Unread
         } else {

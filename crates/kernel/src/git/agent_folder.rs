@@ -819,6 +819,141 @@ pub async fn start_from(
     })
 }
 
+/// What a reviewer's copy did since the commit its branch was cut from
+/// ([`review_changes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewChange {
+    /// Its `HEAD` is that commit, and its work tree holds that commit's files and nothing
+    /// else.
+    Unchanged,
+    /// A commit, a changed or removed file, or any file that commit does not hold (ignored
+    /// ones too, and one whose name is not UTF-8).
+    Changed,
+    /// That commit is not there, or shares no commit with `HEAD`: nothing is known.
+    BaseUnknown,
+}
+
+/// What the copy in `folder` did since `base`, the full commit id the daemon recorded when
+/// it cut the copy: a check of its own, not the panels' listing. `HEAD` must still be
+/// `base`. The work tree is compared with `base` through a fresh index built from it in a
+/// file of its own (`GIT_INDEX_FILE`), so nothing the copy's own index says (assume-unchanged,
+/// skip-worktree) hides a change; every file that index does not hold is a change, ignored
+/// ones too, with no exclude of the copy's, but `daemon_files` (paths from the copy's top the
+/// daemon itself writes there). No text conversion or external diff runs. `content` says how
+/// the copy's content is treated ([`ContentGit`]).
+///
+/// # Errors
+///
+/// `UnsafeArgument` for a `base` that is not a full commit id; otherwise as [`start_of`];
+/// an output past what git may print here.
+pub async fn review_changes(
+    folder: &Path,
+    base: &str,
+    daemon_files: &[&str],
+    content: &ContentGit,
+) -> Result<ReviewChange, GitError> {
+    if !is_commit_id(base) {
+        return Err(GitError::UnsafeArgument);
+    }
+    let guard = content.guard(folder, folder).await?;
+    let guard = guard.as_ref();
+    let commit = format!("{base}^{{commit}}");
+    let found = read_only(
+        folder,
+        guard,
+        &["rev-parse", "--verify", "--quiet", &commit],
+    )
+    .await?;
+    if !found.status.success() {
+        return Ok(ReviewChange::BaseUnknown);
+    }
+    let head = read_only(folder, guard, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    if !head.status.success() {
+        return Ok(ReviewChange::BaseUnknown);
+    }
+    let shared = read_only(folder, guard, &["merge-base", base, "HEAD"]).await?;
+    if !shared.status.success() {
+        return Ok(ReviewChange::BaseUnknown);
+    }
+    if head.stdout_text() != base {
+        return Ok(ReviewChange::Changed);
+    }
+    let index =
+        std::env::temp_dir().join(format!("helmsmith-review-{}.index", uuid::Uuid::new_v4()));
+    let checked = compare_with_index(folder, guard, base, daemon_files, &index).await;
+    let _ = tokio::fs::remove_file(&index).await;
+    checked
+}
+
+/// [`review_changes`]' comparison, with the fresh index at `index`.
+async fn compare_with_index(
+    folder: &Path,
+    guard: Option<&Guard>,
+    base: &str,
+    daemon_files: &[&str],
+    index: &Path,
+) -> Result<ReviewChange, GitError> {
+    let with_index = |args: &[&str]| {
+        let mut cmd = guarded_command(folder, guard, args);
+        stop_above(&mut cmd, folder);
+        cmd.env("GIT_INDEX_FILE", index);
+        cmd
+    };
+    let read = run(
+        with_index(&["read-tree", base]),
+        local_timeout(),
+        None,
+        OUTPUT_MAX,
+    )
+    .await;
+    let read = match read {
+        Ok(ran) => ran,
+        Err(e) => return Err(not_started_in(folder, e).await),
+    };
+    read.ok()?;
+    let nested: &[&str] = if guard.is_some() {
+        &["--ignore-submodules=dirty"]
+    } else {
+        &[]
+    };
+    let diff: Vec<&str> = ["diff", "--quiet", "--no-ext-diff", "--no-textconv"]
+        .into_iter()
+        .chain(nested.iter().copied())
+        .chain([base, "--"])
+        .collect();
+    let compared = run(with_index(&diff), local_timeout(), None, OUTPUT_MAX).await;
+    let compared = match compared {
+        Ok(ran) => ran,
+        Err(e) => return Err(not_started_in(folder, e).await),
+    };
+    match compared.status.code() {
+        Some(0) => {}
+        Some(1) => return Ok(ReviewChange::Changed),
+        status => return Err(GitError::Failed { status }),
+    }
+    // Every file the fresh index does not hold, ignored ones too: no `--exclude-standard`,
+    // only the daemon's own files left out.
+    let excludes: Vec<String> = daemon_files
+        .iter()
+        .map(|f| format!("--exclude=/{f}"))
+        .collect();
+    let others: Vec<&str> = ["ls-files", "--others", "-z"]
+        .into_iter()
+        .chain(excludes.iter().map(String::as_str))
+        .collect();
+    let listed = run(with_index(&others), local_timeout(), None, OUTPUT_MAX).await;
+    let listed = match listed {
+        Ok(ran) => ran,
+        Err(e) => return Err(not_started_in(folder, e).await),
+    };
+    listed.ok()?;
+    Ok(if listed.stdout.is_empty() {
+        ReviewChange::Unchanged
+    } else {
+        ReviewChange::Changed
+    })
+}
+
 /// Whether `folder`'s `HEAD` names a branch with no commit yet: it names a branch
 /// (`symbolic-ref -q`), and that branch names nothing (`rev-parse --verify -q`). A `HEAD`
 /// naming a commit that is not there resolves, and is not one.

@@ -1521,6 +1521,74 @@ mod review_mark {
     }
 
     #[tokio::test]
+    async fn an_ignored_file_a_reviewer_added_is_a_change() {
+        let fx = SetFx::new().await;
+        let (web, agent) = reviewer(&fx).await;
+        let copy = agent.worktree_path.join("shop-web");
+        // The repository ignores build output; the reviewer left some.
+        std::fs::write(web.path.join(".git/info/exclude"), "target/\n").must();
+        write_file(&copy.join("target/out.bin"), b"built\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_skip_worktree_edit_is_a_change() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        crate::common::sets::commit_file(&web.path, "app.txt", "one\n");
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let agent = fx.start(id).await;
+        turn_over(&fx, agent.id).await;
+        let copy = agent.worktree_path.join("shop-web");
+        // Hidden from `git status` and `git diff` by the copy's own index.
+        scratch_git(&copy, &["update-index", "--skip-worktree", "app.txt"]);
+        write_file(&copy.join("app.txt"), b"two\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_whose_name_is_not_utf8_is_a_change() {
+        use std::os::unix::ffi::OsStrExt;
+        let fx = SetFx::new().await;
+        let (_, agent) = reviewer(&fx).await;
+        let copy = agent.worktree_path.join("shop-web");
+        // A file system that refuses a name that is not UTF-8 (APFS) gets one git must quote
+        // instead: a line break and a tab in it.
+        let name = std::ffi::OsStr::from_bytes(b"notes-\xff.txt");
+        if std::fs::write(copy.join(name), b"x").is_err() {
+            std::fs::write(copy.join("notes-\n\t.txt"), b"x").must();
+        }
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn the_daemon_s_own_settings_copy_is_not_a_change() {
+        let fx = SetFx::new().await;
+        let (_, agent) = reviewer(&fx).await;
+        let copy = agent.worktree_path.join("shop-web");
+        write_file(&copy.join(".claude/settings.local.json"), b"{}");
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unchanged
+        );
+    }
+
+    #[tokio::test]
     async fn copies_changed_says_unread_for_a_gone_copy() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;
