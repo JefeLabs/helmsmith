@@ -525,7 +525,7 @@ impl IntentService {
             ),
             ..brief::BriefExtras::default()
         };
-        let (brief, plan) = self
+        let (brief, plan, references) = self
             .plan_and_compose(intent, &repo, base.as_deref(), (place, set), step, extras)
             .await?;
         // Asked again: a hold made while the environment resolved stops the
@@ -540,6 +540,7 @@ impl IntentService {
             sandbox,
             env: &env,
             plan,
+            references,
         };
         let agent = self.create_intent_agent(intent, made).await?;
         // A probe's claim is bound to the agent it made, so another run's end
@@ -568,6 +569,7 @@ impl IntentService {
     /// start [`AgentService::plan_sandbox_intent_set`]), and the brief then
     /// names each copy on the unit's branch. `base` is the intent's base
     /// branch, checked.
+    #[allow(clippy::too_many_lines)]
     async fn plan_and_compose(
         &self,
         intent: &Intent,
@@ -576,16 +578,17 @@ impl IntentService {
         (place, set): (Place, bool),
         step: Option<&StepBrief>,
         extras: brief::BriefExtras,
-    ) -> Result<(brief::Brief, Option<SetPlan>), IntentError> {
+    ) -> Result<Composed, IntentError> {
         let deps = self.dep_summaries(intent).await?;
-        let words_only = brief::BriefExtras {
-            references: self.references_not_copied(intent).await?,
-            ..extras
-        };
         if !set {
             let left_out = self.left_out_names(intent).await;
-            let brief = brief::compose_with(intent, &deps, place, &left_out, &words_only);
-            return Ok((brief, None));
+            let given = self.resolve_references(intent, &place, None).await.given;
+            let words = brief::BriefExtras {
+                references: given,
+                ..extras
+            };
+            let brief = brief::compose_with(intent, &deps, place, &left_out, &words);
+            return Ok((brief, None, None));
         }
         // A Docker Sandboxes start's set is cloned in its sandbox; one that
         // would hold the primary alone is the sandbox's own copy, as before.
@@ -598,16 +601,29 @@ impl IntentService {
                 .map_err(|e| start_failed(intent, base.is_some(), e))?;
             let Some(plan) = planned else {
                 let left_out = self.left_out_names(intent).await;
-                let brief = brief::compose_with(intent, &deps, place, &left_out, &words_only);
-                return Ok((brief, None));
+                let given = self.resolve_references(intent, &place, None).await.given;
+                let words = brief::BriefExtras {
+                    references: given,
+                    ..extras
+                };
+                let brief = brief::compose_with(intent, &deps, place, &left_out, &words);
+                return Ok((brief, None, None));
             };
             let branch = plan.branch.clone().unwrap_or_default();
             let set = Place::SandboxSet {
                 repository: repository.clone(),
                 set: plan.brief(&branch),
             };
-            let brief = brief::compose_with(intent, &deps, set, &[], &words_only);
-            return Ok((brief, Some(plan)));
+            let given = self
+                .resolve_references(intent, &set, Some(&plan))
+                .await
+                .given;
+            let words = brief::BriefExtras {
+                references: given,
+                ..extras
+            };
+            let brief = brief::compose_with(intent, &deps, set, &[], &words);
+            return Ok((brief, Some(plan), None));
         }
         // A Strands Box start's set is made on this computer, as a worktree
         // agent's, and its program runs in the folder that holds the copies.
@@ -621,16 +637,23 @@ impl IntentService {
         let branch = plan.branch.clone().unwrap_or_default();
         let set = plan.brief(&branch);
         if let Some(step) = step {
-            return Ok((brief::step_brief(&set, step), Some(plan)));
+            return Ok((brief::step_brief(&set, step), Some(plan), None));
         }
         let place = if boxed {
             Place::BoxSet(set)
         } else {
             Place::Set(set)
         };
-        let extras = self.brief_extras(intent, &place, words_only).await?;
+        // Read before anything is made, under the start lock and its budget;
+        // the brief may say `Copied`, since a write that fails makes no agent.
+        let resolved = self.resolve_references(intent, &place, Some(&plan)).await;
+        let words = brief::BriefExtras {
+            references: resolved.given,
+            ..extras
+        };
+        let extras = self.brief_extras(intent, &place, words).await?;
         let brief = brief::compose_with(intent, &deps, place, &[], &extras);
-        Ok((brief, Some(plan)))
+        Ok((brief, Some(plan), Some(resolved.copies)))
     }
 
     /// What `intent`'s start in `place` adds to its brief: for a design or
@@ -684,6 +707,7 @@ impl IntentService {
             sandbox,
             env,
             plan,
+            references,
         } = made;
         let agents = &self.inner.agents;
         let options = |branch: Option<String>| CreateAgentOptions {
@@ -704,6 +728,7 @@ impl IntentService {
             env: (isolation == Isolation::Container || sandbox.is_some()).then(|| env.clone()),
             sandbox,
             role: intent.role.clone(),
+            references: references.clone(),
         };
         let created = match isolation {
             Isolation::Folder => agents.create_agent_with(repo.id, options(None)).await,
@@ -983,7 +1008,18 @@ struct NewIntentAgent<'a> {
     env: &'a AgentEnv,
     /// The plan of its set, for a start that makes one.
     plan: Option<SetPlan>,
+    /// The copies of its References a set with no sandbox writes; `None`
+    /// for every other start.
+    references: Option<helmsmith_agents_service::ReferenceCopies>,
 }
+
+/// A start's brief, its set's plan when it makes one, and the copies of its
+/// References its set writes.
+type Composed = (
+    brief::Brief,
+    Option<SetPlan>,
+    Option<helmsmith_agents_service::ReferenceCopies>,
+);
 
 /// `e`, met while `intent`'s agent was made or its set planned, as the
 /// start's error. What git said of a branch the user's repository holds is
@@ -1272,7 +1308,10 @@ pub(super) fn agent_start_error(e: &IntentError) -> String {
         IntentError::Service(ServiceError::Set(refusal)) => set_start_error(refusal),
         // A flow step refused for a sandbox: the run's own sentence.
         // A document intent refused for its place: its own sentence.
-        IntentError::FlowIsolation(_) | IntentError::DocumentPlace => e.to_string(),
+        // References that could not be copied: their own sentence.
+        IntentError::FlowIsolation(_)
+        | IntentError::DocumentPlace
+        | IntentError::Service(ServiceError::ReferencesNotCopied(_)) => e.to_string(),
         _ => could_not_start(e),
     }
 }

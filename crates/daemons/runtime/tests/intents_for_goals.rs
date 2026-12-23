@@ -51,7 +51,11 @@ async fn intent_of(fx: &SetFx, repo: &Repo, kind: IntentKind, state: IntentState
         .await
         .must()
         .unwrap_or_else(|| panic!("no intent"));
-    intent.slug = format!("write-the-{}", kind.wire_name());
+    intent.slug = format!(
+        "write-the-{}-{}",
+        kind.wire_name(),
+        &made.id.0.simple().to_string()[..6]
+    );
     intent.phase = Phase::Review;
     intent.state = state;
     if state == IntentState::Queued {
@@ -626,4 +630,667 @@ async fn a_complete_intent_with_a_bad_reference_is_refused() {
         .await
         .must()
         .is_empty());
+}
+
+// ---- .references/ copies ----
+
+mod copies {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use helmsmith_protocol::agent::Repo;
+    use helmsmith_protocol::artifacts::MadeBy;
+    use helmsmith_protocol::event::EventKind;
+    use helmsmith_protocol::ids::{ArtifactId, IntentId, RepoId};
+    use helmsmith_protocol::intent::{Intent, IntentKind, IntentState};
+    use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
+    use helmsmith_runtime::agents::rows::agents::AgentRows;
+    use helmsmith_runtime::artifacts::{ArtifactsConfig, ArtifactsService, Owner, StorageLimits};
+    use helmsmith_runtime::brief::{Given, Place};
+    use helmsmith_runtime::intent_groups::RuntimeIntentGroups;
+    use helmsmith_runtime::intents::rows::intents::IntentRows;
+    use helmsmith_runtime::paths::UnitKey;
+    use helmsmith_runtime::tasks::TaskScope;
+
+    use super::{intent_of, Must};
+    use crate::common::logs::logs;
+    use crate::common::scratch_git;
+    use crate::common::sets::{commit_file, write_file, SetFx};
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// A Reference of `kind` design to `path` of `repo`, at `commit` when given.
+    fn to_file(repo: RepoId, path: &str, commit: Option<&str>) -> Reference {
+        Reference {
+            kind: ReferenceKind::Design,
+            at: ReferenceAt::Repo {
+                repo_id: repo,
+                path: path.into(),
+                commit: commit.map(str::to_owned),
+            },
+            anchor: None,
+            label: None,
+        }
+    }
+
+    fn to_artifact(id: ArtifactId, file: &str) -> Reference {
+        Reference {
+            kind: ReferenceKind::Doc,
+            at: ReferenceAt::Artifact {
+                artifact_id: id,
+                file: file.into(),
+            },
+            anchor: None,
+            label: None,
+        }
+    }
+
+    /// The tip of `main` in the repository at `dir`.
+    fn tip(dir: &Path) -> String {
+        scratch_git(dir, &["rev-parse", "main"]).trim().to_owned()
+    }
+
+    /// The world: shop-web (the intent's own) and shop-docs (no intent names it), each with
+    /// `docs/design.md`, and the artifacts kept here.
+    struct World {
+        fx: SetFx,
+        web: Repo,
+        docs: Repo,
+        artifacts: ArtifactsService,
+        _tasks: TaskScope,
+    }
+
+    async fn world() -> World {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        commit_file(&web.path, "docs/design.md", "# Web design\n");
+        let docs = fx.repo("shop-docs").await;
+        commit_file(&docs.path, "docs/design.md", "# Docs design\n");
+        let tasks = TaskScope::new();
+        let artifacts = ArtifactsService::open(ArtifactsConfig {
+            store: fx.store.clone(),
+            paths: fx.paths.clone(),
+            bus: fx.bus.clone(),
+            tasks: tasks.clone(),
+            intents: Arc::new(RuntimeIntentGroups {
+                store: fx.store.clone(),
+            }),
+            limits: StorageLimits::default(),
+        })
+        .await
+        .must();
+        fx.intents.set_artifacts(Some(artifacts.clone()));
+        World {
+            fx,
+            web,
+            docs,
+            artifacts,
+            _tasks: tasks,
+        }
+    }
+
+    impl World {
+        /// A Complete bug intent of shop-web holding `refs`.
+        async fn intent(&self, refs: Vec<Reference>) -> Intent {
+            let id = intent_of(&self.fx, &self.web, IntentKind::Bug, IntentState::Complete).await;
+            let mut row = self.fx.store.get_intent(id).await.must().must();
+            row.references = refs;
+            self.fx.store.save_intent(&row).await.must();
+            row
+        }
+
+        /// `intent`'s References as a start in its set (a worktree, no sandbox) gives them.
+        async fn in_set(&self, intent: &Intent) -> helmsmith_runtime::intents::Resolved {
+            let plan = self
+                .fx
+                .agents
+                .plan_intent_set(intent, &self.web, None, false)
+                .await
+                .must();
+            let place = Place::Set(plan.brief("intent/x"));
+            self.fx
+                .intents
+                .resolve_references(intent, &place, Some(&plan))
+                .await
+        }
+
+        /// A decision kept for `intent`.
+        async fn decision(&self, intent: IntentId, text: &str) -> ArtifactId {
+            self.artifacts
+                .add_decision(
+                    Owner::of(Some(intent), None).must(),
+                    MadeBy {
+                        agent: None,
+                        role: None,
+                    },
+                    text,
+                )
+                .await
+                .must()
+                .id
+        }
+
+        /// The unit's `worktree/` of `intent`.
+        fn worktree(&self, intent: IntentId) -> PathBuf {
+            self.fx.paths.unit_worktree_dir(&UnitKey::Intent(intent))
+        }
+    }
+
+    fn given(r: &helmsmith_runtime::intents::Resolved) -> Vec<Given> {
+        r.given.iter().map(|g| g.given.clone()).collect()
+    }
+
+    fn not_given(why: &str) -> Given {
+        Given::NotGiven(why.into())
+    }
+
+    #[tokio::test]
+    async fn an_in_copy_reference_is_named_in_its_copy_and_not_copied() {
+        let w = world().await;
+        let i = w
+            .intent(vec![to_file(w.web.id, "docs/design.md", None)])
+            .await;
+        let r = w.in_set(&i).await;
+        assert_eq!(given(&r), [Given::InCopy("docs/design.md".into())]);
+        assert!(r.copies.copies.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reference_with_a_commit_is_copied_as_it_was_at_that_commit() {
+        let w = world().await;
+        let at = tip(&w.docs.path);
+        commit_file(&w.docs.path, "docs/design.md", "# Docs design, changed\n");
+        let i = w
+            .intent(vec![to_file(w.docs.id, "docs/design.md", Some(&at))])
+            .await;
+        let r = w.in_set(&i).await;
+        assert_eq!(
+            given(&r),
+            [Given::Copied {
+                path: "../.references/01/design.md".into(),
+                note: format!("at {}", &at[..8]),
+            }]
+        );
+        assert_eq!(r.copies.copies.len(), 1);
+        let copy = &r.copies.copies[0];
+        assert_eq!((copy.number, copy.name.as_str()), (1, "design.md"));
+        assert_eq!(copy.text, "# Docs design\n");
+        let seconds: u64 = scratch_git(&w.docs.path, &["show", "-s", "--format=%ct", &at])
+            .trim()
+            .parse()
+            .must();
+        assert_eq!(
+            copy.modified,
+            std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reference_without_a_commit_names_the_default_branch_s_commit() {
+        let w = world().await;
+        let i = w
+            .intent(vec![to_file(w.docs.id, "docs/design.md", None)])
+            .await;
+        let r = w.in_set(&i).await;
+        assert_eq!(
+            given(&r),
+            [Given::Copied {
+                path: "../.references/01/design.md".into(),
+                note: format!("at {}", &tip(&w.docs.path)[..8]),
+            }]
+        );
+        assert_eq!(r.copies.copies[0].text, "# Docs design\n");
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_or_a_folder_is_not_found_at_its_commit() {
+        let w = world().await;
+        let i = w
+            .intent(vec![
+                to_file(w.docs.id, "docs/none.md", None),
+                to_file(w.docs.id, "docs", None),
+            ])
+            .await;
+        let r = w.in_set(&i).await;
+        let at = format!("not found at {}", &tip(&w.docs.path)[..8]);
+        assert_eq!(given(&r), [not_given(&at), not_given(&at)]);
+        assert!(r.copies.copies.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_plain_reference_with_a_commit_is_not_found() {
+        let w = world().await;
+        let plain = w.fx.plain("shop-notes").await;
+        write_file(&plain.path.join("notes.md"), b"notes\n");
+        let i = w
+            .intent(vec![
+                to_file(plain.id, "notes.md", Some(&"a".repeat(40))),
+                to_file(plain.id, "notes.md", None),
+            ])
+            .await;
+        let r = w.in_set(&i).await;
+        assert_eq!(
+            given(&r)[0],
+            not_given("not found: this folder has no history")
+        );
+        assert!(
+            matches!(&given(&r)[1], Given::Copied { path, .. } if path == "../.references/02/notes.md")
+        );
+        assert_eq!(r.copies.copies[0].text, "notes\n");
+    }
+
+    #[tokio::test]
+    async fn a_pipe_named_by_a_reference_is_not_given_and_nothing_waits() {
+        let w = world().await;
+        let plain = w.fx.plain("shop-pipes").await;
+        let pipe = plain.path.join("pipe.md");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .must();
+        assert!(made.success());
+        let i = w.intent(vec![to_file(plain.id, "pipe.md", None)]).await;
+        let resolved = tokio::time::timeout(WAIT, w.in_set(&i)).await;
+        let Ok(r) = resolved else {
+            // Ends the red run: the open that waits for a writer is given one.
+            let _ = std::fs::OpenOptions::new().write(true).open(&pipe);
+            panic!("the read of a pipe waited");
+        };
+        assert_eq!(given(&r), [not_given("not a file")]);
+    }
+
+    #[tokio::test]
+    async fn a_file_past_one_mib_is_cut_with_its_line() {
+        let w = world().await;
+        let plain = w.fx.plain("shop-big").await;
+        let big = "é".repeat(600 * 1024);
+        write_file(&plain.path.join("big.md"), big.as_bytes());
+        let i = w.intent(vec![to_file(plain.id, "big.md", None)]).await;
+        let r = w.in_set(&i).await;
+        let text = &r.copies.copies[0].text;
+        assert!(
+            text.ends_with("\n\n(Cut at 1 MiB.)"),
+            "{}",
+            &text[text.len() - 40..]
+        );
+        let kept = text.trim_end_matches("\n\n(Cut at 1 MiB.)");
+        assert!(kept.len() <= 1024 * 1024);
+        assert!(kept.chars().all(|c| c == 'é'));
+    }
+
+    #[tokio::test]
+    async fn the_total_stops_at_eight_mib() {
+        let w = world().await;
+        w.fx.intents
+            .set_reference_limits(20, Duration::from_secs(30));
+        let i = w
+            .intent(vec![
+                to_file(w.docs.id, "docs/design.md", None),
+                to_file(w.docs.id, "docs/design.md", None),
+            ])
+            .await;
+        let r = w.in_set(&i).await;
+        assert!(matches!(&given(&r)[0], Given::Copied { .. }));
+        assert_eq!(
+            given(&r)[1],
+            not_given("not copied: the references' room (8 MiB) is used")
+        );
+        assert_eq!(r.copies.copies.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_artifact_reference_is_copied_from_the_artifacts_store() {
+        let w = world().await;
+        let other = w.intent(vec![]).await;
+        let decision = w.decision(other.id, "Keep the queue per runtime.").await;
+        let made_at = w.artifacts.get(decision).await.must().must().made_at;
+        let i = w.intent(vec![to_artifact(decision, "decision.md")]).await;
+        let r = w.in_set(&i).await;
+        assert_eq!(
+            given(&r),
+            [Given::Copied {
+                path: "../.references/01/decision.md".into(),
+                note: format!("filed {}", made_at.format("%Y-%m-%d %H:%M UTC")),
+            }]
+        );
+        assert!(r.copies.copies[0]
+            .text
+            .contains("Keep the queue per runtime."));
+        // With no artifacts here, none is given.
+        w.fx.intents.set_artifacts(None);
+        let r = w.in_set(&i).await;
+        assert_eq!(
+            given(&r),
+            [not_given("not given: this runtime keeps no artifacts")]
+        );
+        // An artifact that is gone.
+        w.fx.intents.set_artifacts(Some(w.artifacts.clone()));
+        let gone = w
+            .intent(vec![to_artifact(ArtifactId::new(), "design.md")])
+            .await;
+        let r = w.in_set(&gone).await;
+        assert_eq!(given(&r), [not_given("not found on this runtime")]);
+    }
+
+    #[tokio::test]
+    async fn a_superseded_draft_reference_copies_the_newest_and_says_so() {
+        let w = world().await;
+        // A designer's intent, started, whose folder files two drafts.
+        let designed = intent_of(&w.fx, &w.docs, IntentKind::Design, IntentState::Complete).await;
+        let agent = w.fx.start(designed).await;
+        tokio::time::timeout(WAIT, async {
+            while w.fx.agents.turn_in_flight(agent.id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .must();
+        let folder = agent.worktree_path.join(".artifacts");
+        write_file(&folder.join("design.md"), b"# Draft one\n");
+        let first = w.artifacts.file_from(&agent).await;
+        assert_eq!(first.len(), 1, "the first draft was not filed");
+        write_file(&folder.join("design.md"), b"# Draft two\n");
+        let second = w.artifacts.file_from(&agent).await;
+        assert_eq!(second.len(), 1, "the second draft was not filed");
+
+        let i = w.intent(vec![to_artifact(first[0].id, "design.md")]).await;
+        let r = w.in_set(&i).await;
+        assert_eq!(
+            given(&r),
+            [Given::Copied {
+                path: "../.references/01/design.md".into(),
+                note: format!(
+                    "the newest version, filed {}",
+                    second[0].made_at.format("%Y-%m-%d %H:%M UTC")
+                ),
+            }]
+        );
+        assert_eq!(r.copies.copies[0].text, "# Draft two\n");
+    }
+
+    #[tokio::test]
+    async fn places_other_than_a_set_copy_nothing() {
+        let w = world().await;
+        let decision = w.decision(IntentId::new(), "x").await;
+        let i = w
+            .intent(vec![
+                to_file(w.web.id, "docs/design.md", None),
+                to_file(w.docs.id, "docs/design.md", None),
+                to_artifact(decision, "decision.md"),
+            ])
+            .await;
+        let plan =
+            w.fx.agents
+                .plan_intent_set(&i, &w.web, None, false)
+                .await
+                .must();
+        let set = plan.brief("intent/x");
+        let elsewhere = [
+            not_given("shop-docs: docs/design.md (not copied here)"),
+            not_given("an artifact's decision.md (not copied here)"),
+        ];
+        let places = [
+            (Place::BoxSet(set.clone()), "shop-web/docs/design.md"),
+            (
+                Place::SandboxSet {
+                    repository: "/home/agent/shop-web".into(),
+                    set: set.clone(),
+                },
+                "shop-web/docs/design.md",
+            ),
+            (Place::Container, "docs/design.md"),
+            (
+                Place::SandboxCopy {
+                    repository: "/home/agent/shop-web".into(),
+                },
+                "docs/design.md",
+            ),
+            (Place::Worktree, "docs/design.md"),
+        ];
+        for (place, own) in places {
+            let r =
+                w.fx.intents
+                    .resolve_references(&i, &place, Some(&plan))
+                    .await;
+            assert!(r.copies.copies.is_empty(), "{place:?}");
+            let got = given(&r);
+            assert_eq!(got[0], Given::InCopy(own.into()), "{place:?}");
+            assert_eq!(got[1..], elsewhere, "{place:?}");
+        }
+        // A plain folder's own file, checked in the folder.
+        let plain = w.fx.plain("shop-plain").await;
+        write_file(&plain.path.join("notes.md"), b"n");
+        let mut p = w.intent(vec![]).await;
+        p.repo_id = plain.id;
+        p.references = vec![
+            to_file(plain.id, "notes.md", None),
+            to_file(plain.id, "gone.md", None),
+        ];
+        let r =
+            w.fx.intents
+                .resolve_references(&p, &Place::Folder, None)
+                .await;
+        assert_eq!(
+            given(&r),
+            [
+                Given::InCopy("notes.md".into()),
+                not_given("not found in your copy")
+            ]
+        );
+        assert!(r.copies.copies.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_working_copy_named_references_stops_every_copy() {
+        let w = world().await;
+        let i = w
+            .intent(vec![
+                to_file(w.web.id, "docs/design.md", None),
+                to_file(w.docs.id, "docs/design.md", None),
+            ])
+            .await;
+        let mut plan =
+            w.fx.agents
+                .plan_intent_set(&i, &w.web, None, false)
+                .await
+                .must();
+        plan.members[0].name = ".References".into();
+        let place = Place::Set(plan.brief("intent/x"));
+        let r =
+            w.fx.intents
+                .resolve_references(&i, &place, Some(&plan))
+                .await;
+        assert!(r.copies.copies.is_empty());
+        assert_eq!(
+            given(&r)[1],
+            not_given("not copied: a working copy has the references folder's name")
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_logged_of_a_path_or_a_label() {
+        let _from_now = logs();
+        let w = world().await;
+        let mut poisoned = to_file(w.docs.id, "docs/POISON-PATH.md", None);
+        poisoned.label = Some("POISON-LABEL".into());
+        let mut secret = to_file(w.docs.id, "POISON-DIR/.env", None);
+        secret.anchor = Some("POISON-ANCHOR".into());
+        let i = w.intent(vec![poisoned, secret]).await;
+        let r = w.in_set(&i).await;
+        assert_eq!(given(&r)[1], not_given("not copied: a secret file"));
+        let id = i.id.to_string();
+        assert!(
+            !logs().lines_with(&[&id]).is_empty(),
+            "the reads are logged by the intent's id"
+        );
+        assert!(logs().lines_with(&["POISON"]).is_empty());
+    }
+
+    // -- the start --
+
+    #[tokio::test]
+    async fn a_set_agent_s_brief_names_its_copied_reference_and_the_file_is_there() {
+        let w = world().await;
+        let i = w
+            .intent(vec![to_file(w.docs.id, "docs/design.md", None)])
+            .await;
+        let agent = w.fx.start(i.id).await;
+        let first = w.fx.first_request().await;
+        assert!(
+            first.prompt.contains("`../.references/01/design.md` (at "),
+            "{}",
+            first.prompt
+        );
+        let copied = w.worktree(i.id).join(".references/01/design.md");
+        assert_eq!(std::fs::read_to_string(&copied).must(), "# Docs design\n");
+        let home = w.fx.tmp.path().to_string_lossy().into_owned();
+        assert!(
+            !first.prompt.contains(&home),
+            "no absolute path in the brief"
+        );
+        assert_eq!(agent.worktree_path, w.worktree(i.id));
+    }
+
+    #[tokio::test]
+    async fn a_secret_file_reference_is_refused_and_never_copied() {
+        let w = world().await;
+        commit_file(&w.docs.path, ".env", "SECRET=1\n");
+        commit_file(&w.docs.path, ".env.example", "SECRET=\n");
+        let at = tip(&w.docs.path);
+        let plain = w.fx.plain("shop-keys").await;
+        write_file(&plain.path.join("id_ed25519"), b"KEY\n");
+        let i = w
+            .intent(vec![
+                to_file(w.docs.id, ".env", Some(&at)),
+                to_file(plain.id, "id_ed25519", None),
+                to_file(w.docs.id, "x/.git/config", None),
+                to_file(w.docs.id, ".env.example", None),
+            ])
+            .await;
+        w.fx.start(i.id).await;
+        let prompt = w.fx.first_request().await.prompt;
+        assert!(
+            prompt.contains("- .env (design): not copied: a secret file"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("- id_ed25519 (design): not copied: a secret file"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("- config (design): not copied: git's own files"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("`../.references/04/.env.example`"),
+            "{prompt}"
+        );
+        let refs = w.worktree(i.id).join(".references");
+        let held: Vec<String> = std::fs::read_dir(&refs)
+            .must()
+            .map(|e| e.must().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(held, ["04"]);
+        assert_eq!(
+            std::fs::read_to_string(refs.join("04/.env.example")).must(),
+            "SECRET=\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_references_write_refuses_the_start_and_makes_no_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = world().await;
+        let i = w
+            .intent(vec![to_file(w.docs.id, "docs/design.md", None)])
+            .await;
+        let mut row = w.fx.store.get_intent(i.id).await.must().must();
+        row.state = IntentState::Queued;
+        row.queued_at = Some(chrono::Utc::now());
+        w.fx.store.save_intent(&row).await.must();
+        // An old `.references` whose removal fails: a folder that cannot be written.
+        let locked = w.worktree(i.id).join(".references");
+        write_file(&locked.join("kept.md"), b"k");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).must();
+        let mut events = w.fx.bus.subscribe(None).must().live;
+
+        let first = w.fx.intents.start(i.id).await;
+        let second = w.fx.intents.start(i.id).await;
+
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).must();
+        let sentence = "The references could not be copied into the agent's folder, so the agent was not made. The next start tries again.";
+        for refused in [first, second] {
+            let Err(e) = refused else {
+                panic!("the start made an agent");
+            };
+            assert_eq!(e.to_string(), sentence);
+        }
+        let now = w.fx.intents.get(i.id).await.must();
+        assert_eq!(now.state, IntentState::Queued);
+        assert_eq!(now.last_start_error.as_deref(), Some(sentence));
+        assert!(w.fx.store.list_agents(true).await.must().is_empty());
+        let mut updates = 0;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while let Ok(Ok(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
+            match event.kind {
+                EventKind::AgentClosed { .. } | EventKind::AgentUpdated(_) => {
+                    panic!("an agent event was published")
+                }
+                EventKind::IntentUpdated(_) => updates += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(updates, 1, "the same error is recorded once");
+        assert!(w.worktree(i.id).join(".references/kept.md").exists());
+    }
+
+    #[tokio::test]
+    async fn an_in_copy_reference_missing_from_the_copy_is_not_given() {
+        let w = world().await;
+        let i = w
+            .intent(vec![to_file(w.web.id, "docs/missing.md", None)])
+            .await;
+        w.fx.start(i.id).await;
+        let prompt = w.fx.first_request().await.prompt;
+        assert!(
+            prompt.contains("- missing.md (design): not found in your copy"),
+            "{prompt}"
+        );
+    }
+
+    #[tokio::test]
+    async fn reads_past_the_time_budget_are_not_given() {
+        let w = world().await;
+        w.fx.intents
+            .set_reference_limits(8 * 1024 * 1024, Duration::ZERO);
+        let i = w
+            .intent(vec![to_file(w.docs.id, "docs/design.md", None)])
+            .await;
+        let r = w.in_set(&i).await;
+        assert_eq!(given(&r), [not_given("could not be read in time")]);
+    }
+
+    #[tokio::test]
+    async fn the_references_folder_goes_with_the_unit_s_clean_copies() {
+        let w = world().await;
+        let i = w
+            .intent(vec![to_file(w.docs.id, "docs/design.md", None)])
+            .await;
+        let agent = w.fx.start(i.id).await;
+        assert!(w.worktree(i.id).join(".references/01/design.md").exists());
+        tokio::time::timeout(WAIT, async {
+            while w.fx.agents.turn_in_flight(agent.id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .must();
+        w.fx.agents
+            .remove_clean_unit_copies(UnitKey::Intent(i.id))
+            .await
+            .must();
+        assert!(!w.worktree(i.id).join(".references").exists());
+        assert!(!w.worktree(i.id).exists(), "worktree/ is empty, and gone");
+    }
 }

@@ -315,6 +315,10 @@ pub(crate) struct Inner {
     /// The home folder of the OS user the daemon runs as, canonical
     /// ([`IntentService::set_user_home`]); `None`: not known.
     pub(crate) user_home: Mutex<Option<PathBuf>>,
+    /// The artifacts kept here ([`IntentService::set_artifacts`]).
+    pub(crate) artifacts: Mutex<Option<helmsmith_artifacts_service::ArtifactsService>>,
+    /// The bounds of one start's copies.
+    pub(crate) reference_limits: Mutex<references::ReferenceLimits>,
     /// Runs at the beginning of every start (see [`IntentService::set_start_hook`]).
     #[cfg(feature = "test-util")]
     pub(crate) start_hook: Mutex<Option<StartHook>>,
@@ -389,6 +393,8 @@ impl IntentService {
                 resolve_guard: Mutex::new(None),
                 flow_steps: Mutex::new(None),
                 user_home: Mutex::new(None),
+                artifacts: Mutex::new(None),
+                reference_limits: Mutex::new(references::ReferenceLimits::default()),
                 #[cfg(feature = "test-util")]
                 start_hook: Mutex::new(None),
                 #[cfg(feature = "test-util")]
@@ -619,3 +625,4 @@ pub use flow_start::{FlowStart, GuardRefusal, ResolveGuard, UnitCopy, UnitMade};
 pub use flow_step::{FlowSteps, NewStepIntent, StepBrief, StepRefusal};
 #[allow(unused_imports)]
 pub use lifecycle::*;
+pub use references::{Resolved, REFERENCES_READ_TIME, REFERENCES_TOTAL_MAX, REFERENCE_FILE_MAX};

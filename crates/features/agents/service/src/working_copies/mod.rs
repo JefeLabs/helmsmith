@@ -118,11 +118,18 @@ pub fn session_members(
 /// folder's last name ("repo" when its path has none) as a prompt can write
 /// it ([`written_folder`]), with `-<first 8 hex of its id>` when a member
 /// added earlier (by `created_at`, then by id) has that name, or a stored name
-/// is it, compared without case: two such folders are one on a disk that
-/// ignores case.
+/// is it, or it is `.artifacts` or `.references` (the unit's own folders),
+/// compared without case: two such folders are one on a disk that ignores
+/// case.
 #[must_use]
 pub fn copy_names(members: &[Member], stored: &HashMap<RepoId, String>) -> Vec<String> {
-    let taken: HashSet<String> = stored.values().map(|name| name.to_lowercase()).collect();
+    // The unit's own folders beside the copies are never a copy's name.
+    let reserved = [crate::ARTIFACTS_FOLDER, crate::REFERENCES_FOLDER].map(str::to_lowercase);
+    let taken: HashSet<String> = stored
+        .values()
+        .map(|name| name.to_lowercase())
+        .chain(reserved)
+        .collect();
     let folders: Vec<String> = members.iter().map(|m| written_folder(&m.repo)).collect();
     members
         .iter()
@@ -399,6 +406,22 @@ mod tests {
             [
                 format!("shop-web-{}", hex8(later.id)),
                 "Shop-Web".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_named_like_a_reserved_folder_gets_a_suffix() {
+        let refs = repo("/path/to/a/.References", 0);
+        let arts = repo("/path/to/b/.artifacts", 1);
+        let web = repo("/path/to/c/shop-web", 2);
+        let m = intent_members(web.clone(), vec![refs.clone(), arts.clone()], None);
+        assert_eq!(
+            copy_names(&m, &HashMap::new()),
+            [
+                "shop-web".to_owned(),
+                format!(".References-{}", hex8(refs.id)),
+                format!(".artifacts-{}", hex8(arts.id)),
             ]
         );
     }

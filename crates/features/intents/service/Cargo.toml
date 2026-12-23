@@ -22,6 +22,7 @@ test-util = [
 # contract, the contracts, the kernel and the lower features only.
 [dependencies]
 helmsmith-agents-service.workspace = true
+helmsmith-artifacts-service.workspace = true
 helmsmith-contracts.workspace = true
 helmsmith-isolation-service.workspace = true
 helmsmith-kernel.workspace = true
@@ -37,6 +38,7 @@ async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
 futures.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

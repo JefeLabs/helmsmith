@@ -16,6 +16,7 @@ use super::containers::Making;
 use super::set_brief::{session_append, SetBrief};
 use super::*;
 use crate::copy_settings::{copy_local_settings, LocalCopy};
+use crate::references::ReferenceCopies;
 use crate::rows::agents::AgentRows;
 use crate::rows::working_copies::{CopyRow, NewCopy, WorkingCopyRows};
 use crate::working_copies::{
@@ -428,9 +429,76 @@ impl AgentService {
         // Once the rows are saved, the copies are the agent's whatever
         // happens after.
         if created.is_err() && !saved {
+            if opts.references.is_some() {
+                // What this call wrote of `.references` goes too, so the
+                // unit's `worktree/` can be taken back when it is empty.
+                let _ = self.remove_unit_references(&plan, &held).await;
+            }
             self.take_back_set(&plan, &held, &made).await;
         }
         created
+    }
+
+    /// The names of the unit's live copies once `plan`'s set is made: its
+    /// members' and those outside it.
+    fn unit_copy_names(plan: &SetPlan) -> Vec<String> {
+        plan.members
+            .iter()
+            .map(|m| m.name.clone())
+            .chain(plan.outside.iter().map(|c| c.name.clone()))
+            .collect()
+    }
+
+    /// `refs` written to the unit's `worktree/.references`, replacing what
+    /// is there ([`crate::references::write_references`]), on the blocking
+    /// pool. A failure is [`ServiceError::ReferencesNotCopied`], logged by its
+    /// code and the I/O error's kind.
+    async fn write_unit_references(
+        &self,
+        plan: &SetPlan,
+        held: &Held,
+        refs: &ReferenceCopies,
+    ) -> Result<(), ServiceError> {
+        let worktree = held.worktree.clone();
+        let names = Self::unit_copy_names(plan);
+        let refs = refs.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            crate::references::write_references(&worktree, &refs, &names)
+        })
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the copy's task ended")));
+        written.map_err(|e| {
+            let refused = ServiceError::ReferencesNotCopied(e.kind());
+            held.maker.warn(&format!(
+                "an intent's references were not copied: {}",
+                refused.logged()
+            ));
+            refused
+        })
+    }
+
+    /// The unit's `worktree/.references` removed, as
+    /// [`Self::write_unit_references`] reports a failure.
+    pub(super) async fn remove_unit_references(
+        &self,
+        plan: &SetPlan,
+        held: &Held,
+    ) -> Result<(), ServiceError> {
+        let worktree = held.worktree.clone();
+        let names = Self::unit_copy_names(plan);
+        let removed = tokio::task::spawn_blocking(move || {
+            crate::references::remove_references(&worktree, &names)
+        })
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the removal's task ended")));
+        removed.map_err(|e| {
+            let refused = ServiceError::ReferencesNotCopied(e.kind());
+            held.maker.warn(&format!(
+                "an intent's old references were not removed: {}",
+                refused.logged()
+            ));
+            refused
+        })
     }
 
     /// What [`Self::make_set_agent`] does once the name is held: the unit's
@@ -450,6 +518,10 @@ impl AgentService {
     ) -> Result<Agent, ServiceError> {
         self.make_copies(plan, held, made, opts.sandbox.is_some())
             .await?;
+        // Before the rows: a write that fails makes no agent.
+        if let Some(refs) = &opts.references {
+            self.write_unit_references(plan, held, refs).await?;
+        }
         self.save_set_agent(plan, opts, held, made, saved).await
     }
 
@@ -1032,7 +1104,9 @@ impl AgentService {
     ) -> Result<Vec<CopyRemoval>, ServiceError> {
         let store = &self.inner.store;
         let mut done = Vec::new();
-        for row in store.live_copies(unit).await? {
+        let live = store.live_copies(unit).await?;
+        let names: Vec<String> = live.iter().map(|row| row.name.clone()).collect();
+        for row in live {
             let Some(work_tree) = row.path.clone() else {
                 continue;
             };
@@ -1059,6 +1133,16 @@ impl AgentService {
                 git::CleanRemoval::NotChecked
             });
             done.push(self.after_removal(&row, outcome).await?);
+        }
+        // The references' copies are the daemon's own: removed through
+        // handles, unless a live copy takes the folder's name.
+        let worktree = self.inner.paths.unit_worktree_dir(&unit);
+        let removed = tokio::task::spawn_blocking(move || {
+            crate::references::remove_references(&worktree, &names)
+        })
+        .await;
+        if !matches!(removed, Ok(Ok(()))) {
+            tracing::warn!("a unit's references could not be removed");
         }
         // Never recursive: a folder that holds anything stays.
         let _ = tokio::fs::remove_dir(self.inner.paths.unit_worktree_dir(&unit)).await;

@@ -99,6 +99,11 @@ pub struct CreateAgentOptions {
     pub sandbox: Option<SandboxKind>,
     /// The role the agent plays, stored with it for its life; `None`: none.
     pub role: Option<helmsmith_protocol::skill_packs::RoleName>,
+    /// `None`: the unit's `.references` is not touched. `Some`: it is
+    /// replaced by these copies (none: only removed). Only a set made with no
+    /// sandbox writes them ([`AgentService::make_set_agent`]); a Strands Box
+    /// set removes an old folder and writes none.
+    pub references: Option<ReferenceCopies>,
 }
 
 /// The skills an agent is pointed at ([`AgentService::skills_of`]): those
@@ -793,6 +798,7 @@ pub mod fixtures;
 mod key_source;
 mod merges;
 pub mod parts;
+mod references;
 mod repos;
 mod reservation;
 mod sandbox_sets;
@@ -841,6 +847,10 @@ use repos::discard_unsaved;
 // nothing else outside this crate sees one.
 pub use closing::CloseAnswer;
 pub use merges::MergeAnswer;
+pub use references::{
+    document_folders_of, DocumentFolders, ReferenceCopies, ReferenceCopy, ARTIFACTS_FOLDER,
+    REFERENCES_FOLDER, REFERENCES_REMOVE_DEPTH,
+};
 #[cfg(not(any(test, feature = "test-util")))]
 pub(crate) use reservation::{Reservation, Slot};
 #[cfg(any(test, feature = "test-util"))]

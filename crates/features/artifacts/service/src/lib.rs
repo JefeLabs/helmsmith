@@ -908,6 +908,33 @@ impl ArtifactsService {
         Ok(self.inner.store.artifact(id).await?)
     }
 
+    /// The newest artifact of the same owner and key as `id` (itself when
+    /// none is newer, or when it replaces none); `None` when `id` is gone.
+    ///
+    /// # Errors
+    ///
+    /// [`ArtifactsError::Store`] when it cannot be read.
+    pub async fn newest_of(&self, id: ArtifactId) -> Result<Option<Artifact>, ArtifactsError> {
+        let newest: Option<String> = sqlx::query_scalar(
+            "SELECT later.id FROM artifacts AS named \
+             JOIN artifacts AS later \
+               ON later.intent_id IS named.intent_id AND later.group_id IS named.group_id \
+              AND later.source = named.source \
+             WHERE named.id = ? \
+             ORDER BY later.made_at DESC, later.rowid DESC LIMIT 1",
+        )
+        .bind(id.to_string())
+        .fetch_optional(self.inner.store.reader())
+        .await
+        .map_err(StoreError::from)?;
+        let newest = match newest.map(|text| text.parse::<ArtifactId>()) {
+            Some(Ok(newest)) => newest,
+            // A key of none, or an id that does not read: the one named.
+            Some(Err(_)) | None => id,
+        };
+        self.get(newest).await
+    }
+
     /// One of artifact `id`'s files, opened to read, never through a link.
     ///
     /// # Errors

@@ -604,6 +604,7 @@ impl Fx {
                     env: None,
                     sandbox: None,
                     role: None,
+                    references: None,
                 },
             )
             .await

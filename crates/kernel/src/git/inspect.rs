@@ -44,6 +44,25 @@ pub async fn rev_parse(repo_root: &Path, rev: &str) -> Result<Option<String>, Gi
     }
 }
 
+/// The committer time of `commit` (a full commit id), in seconds since the
+/// epoch; `None` when the repository holds no such commit.
+///
+/// # Errors
+///
+/// [`GitError::UnsafeArgument`] for a `commit` that is not a full commit
+/// id; git's own when it cannot run.
+pub async fn commit_time(repo_root: &Path, commit: &str) -> Result<Option<i64>, GitError> {
+    if !is_commit_id(commit) {
+        return Err(GitError::UnsafeArgument);
+    }
+    let object = format!("{commit}^{{commit}}");
+    let ran = isolated(repo_root, &["show", "-s", "--format=%ct", &object]).await?;
+    if !ran.status.success() {
+        return Ok(None);
+    }
+    Ok(ran.stdout_text().trim().parse().ok())
+}
+
 /// Whether the commit `commit` (a full commit id) is the tip of the local
 /// branch `branch` or in its history: `git merge-base --is-ancestor <commit>
 /// <tip>`. `false` when the branch is gone, or the commit is not in the

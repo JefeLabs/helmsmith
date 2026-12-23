@@ -160,6 +160,9 @@ impl AgentService {
             return Err(refused);
         }
         self.make_copies(plan, held, made, true).await?;
+        // A box gets the References as words only: a copy an earlier start
+        // with no sandbox left in the unit is removed before the box is made.
+        self.remove_unit_references(plan, held).await?;
         let agent = boxed_agent(opts, new, held, primary.repo.id);
         // A profile being made must not meet the start sweep.
         self.after_sandbox_sweep().await;
