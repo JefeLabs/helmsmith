@@ -40,6 +40,7 @@ members = [
     "crates/features/plugins/service",
     "crates/features/programs/service",
     "crates/features/repositories/service",
+    "crates/features/routines/service",
     "crates/features/secrets/service",
     "crates/features/sign-ins/service",
     "crates/features/skill-packs/service",

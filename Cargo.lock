@@ -5640,6 +5640,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "helmsmith-routines-service"
+version = "0.1.0"
+
+[[package]]
 name = "helmsmith-runtime"
 version = "0.1.0"
 dependencies = [

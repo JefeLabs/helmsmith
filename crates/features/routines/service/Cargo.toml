@@ -1,0 +1,16 @@
+[package]
+name = "helmsmith-routines-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The routines feature of the daemon: a prompt run on a schedule or on
+# demand, its rows, its save rules, the schedule's language read in a time
+# zone, the routine clock that records each due time once, and their
+# routes. It depends on the protocol, the kernel and the lower features
+# only.
+[dependencies]
