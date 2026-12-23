@@ -8,7 +8,7 @@
 //! inside it would wait for itself.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Utc};
 use helmsmith_kernel::events::EventBus;
@@ -28,6 +28,7 @@ use crate::rows::{
     count_in, label_taken_in, read_routine_in, runs_in_state_in, RoutineRows, StoredRoutine,
 };
 use crate::rules;
+use crate::run::RunParts;
 use crate::schedule::check::{check_schedule, counted_a_day, CheckInput};
 
 /// What the routines service needs.
@@ -48,6 +49,9 @@ struct Inner {
     /// Enabled, scheduled routines not made by a newer build, plus held
     /// runs: what keeps the daemon up once keep-alive is wired.
     keep_alive: AtomicUsize,
+    /// What the runs are wired with, set once; until then due times are
+    /// recorded and not run.
+    runs: OnceLock<RunParts>,
 }
 
 fn log_store_failure(e: &StoreError, what: &'static str) {
@@ -65,11 +69,22 @@ impl RoutineService {
             inner: Arc::new(Inner {
                 config,
                 keep_alive: AtomicUsize::new(0),
+                runs: OnceLock::new(),
             }),
         };
         let count = service.count_keeping_up().await?;
         service.inner.keep_alive.store(count, Ordering::Relaxed);
         Ok(service)
+    }
+
+    /// Wires the runs, once; a second call is ignored.
+    pub fn set_runs(&self, parts: RunParts) {
+        let _ = self.inner.runs.set(parts);
+    }
+
+    /// What the runs are wired with; `None` until they are.
+    pub fn run_parts(&self) -> Option<&RunParts> {
+        self.inner.runs.get()
     }
 
     pub(crate) fn store(&self) -> &Store {

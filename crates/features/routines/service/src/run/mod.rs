@@ -1,6 +1,13 @@
 //! A routine's runs: the shared gate's checks, the Solo carrier, held runs and
 //! Run now.
 
+pub(crate) mod decide;
+#[cfg(any(test, feature = "test-util"))]
+pub mod fakes;
 pub mod ports;
 
+pub use decide::RoutineRuns;
 pub use ports::{FolderHolder, RunGate, RunIntent, RunParts, SoloRuns, SoloStart};
+
+#[cfg(test)]
+mod tests;
