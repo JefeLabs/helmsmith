@@ -170,13 +170,9 @@ impl AlertFollowUps for AutomaticRuns {
                 }
                 other => other?,
             };
-            let refused = match self
-                .refusal_before_claim(monitor, &op, record.as_ref(), now, None)
-                .await?
-            {
-                Some(refused) => Some(refused),
-                None => self.cap_refusal(monitor, &on_alert, now).await?,
-            };
+            let refused = self
+                .first_refusal(monitor, &on_alert, &op, record.as_ref(), now, None)
+                .await?;
             match refused {
                 // Refused by the slot alone: it waits, tried again each minute.
                 Some(refused) if op.outcome == OperationOutcome::Chat && refused.waits() => {
@@ -218,6 +214,33 @@ impl AutomaticRuns {
                 Ok(None)
             }
             Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The first refusal of an automatic run of `op`: every check before the
+    /// claim, then the run cap and the day's 50. A slot refusal the caps
+    /// would refuse as well is the caps': a call that could not start with a
+    /// free slot never waits for one.
+    async fn first_refusal(
+        &self,
+        monitor: &Monitor,
+        on_alert: &OnAlert,
+        op: &PromptOperation,
+        record: Option<&RecordRef>,
+        now: DateTime<Utc>,
+        except: Option<OperationCallId>,
+    ) -> Result<Option<Refused>, OperationError> {
+        match self
+            .refusal_before_claim(monitor, op, record, now, except)
+            .await?
+        {
+            Some(slot) if slot.waits() => Ok(Some(
+                self.cap_refusal(monitor, on_alert, now)
+                    .await?
+                    .unwrap_or(slot),
+            )),
+            Some(refused) => Ok(Some(refused)),
+            None => self.cap_refusal(monitor, on_alert, now).await,
         }
     }
 

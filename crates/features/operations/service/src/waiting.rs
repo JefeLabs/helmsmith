@@ -125,13 +125,9 @@ impl AutomaticRuns {
             resource: r.resource.clone(),
             id: r.id.clone(),
         });
-        let refused = match self
-            .refusal_before_claim(monitor, &op, record.as_ref(), now, Some(call.id))
-            .await?
-        {
-            Some(refused) => Some(refused),
-            None => self.cap_refusal(monitor, &on_alert, now).await?,
-        };
+        let refused = self
+            .first_refusal(monitor, &on_alert, &op, record.as_ref(), now, Some(call.id))
+            .await?;
         match refused {
             Some(refused) if refused.waits() => Ok(Tried::StillWaits),
             Some(refused) => self.end_waiting(call, refused).await,

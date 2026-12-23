@@ -1806,6 +1806,12 @@ async fn free_one(fx: &operations_support::OpsFx) {
 
 /// An `each` monitor over the open tickets, running a row operation with no cap.
 async fn triage_on_each(fx: &operations_support::OpsFx) -> String {
+    triage_on_each_capped(fx, CapSetting::NoLimit).await
+}
+
+/// An `each` monitor over the open tickets, running a row operation with
+/// the run cap `run_cap`.
+async fn triage_on_each_capped(fx: &operations_support::OpsFx, run_cap: CapSetting) -> String {
     let monitor = fx.each_monitor_on_open_tickets().await;
     let row = fx
         .operations()
@@ -1817,7 +1823,7 @@ async fn triage_on_each(fx: &operations_support::OpsFx) -> String {
             &monitor,
             OnAlert {
                 operation_id: row.id,
-                run_cap: CapSetting::NoLimit,
+                run_cap,
             },
         )
         .await
@@ -2042,4 +2048,59 @@ async fn a_waiting_call_whose_operation_changed_ends() {
         )
     );
     assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn other_refusals_never_wait() {
+    // The slot full, and the monitor's run cap reached as well: the call is
+    // not run with the cap's sentence, never waiting on a slot it could not
+    // use.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    busy(&fx, 3).await;
+    let monitor = triage_on_each_capped(&fx, CapSetting::Limit(1)).await;
+    fx.insert_automatic_call_of(&monitor, CallState::Failed, 1)
+        .await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let call = wait_until_settled(&fx, &monitor, 2)
+        .await
+        .into_iter()
+        .find(|c| c.state != CallState::Failed)
+        .unwrap_or_else(|| panic!("the alert's call"));
+    assert_eq!(
+        (call.state, call.reason.as_deref()),
+        (
+            CallState::NotRun,
+            Some("not run: this monitor's operation reached its run cap of 1 in the last 24 hours")
+        )
+    );
+    assert!(!fx.gate().alert_waiting().await.unwrap());
+
+    // The slot full, and the day's 50 reached: not run with the ceiling's
+    // sentence.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
+    busy(&fx, 3).await;
+    for _ in 0..47 {
+        fx.insert_automatic_call_of("earlier", CallState::Failed, 1)
+            .await;
+    }
+    let monitor = triage_on_each(&fx).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].state, CallState::NotRun, "{:?}", calls[0].reason);
+    let reason = calls[0].reason.clone().unwrap_or_default();
+    assert!(reason.contains("50"), "the ceiling's sentence: {reason}");
+    assert!(!fx.gate().alert_waiting().await.unwrap());
+
+    // A call that waited and whose cap was reached meanwhile ends at the
+    // next minute, the slot still full.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await; // T1 open
+    let (monitor, waiting) = waiting_on_t1(&fx).await;
+    for _ in 0..47 {
+        fx.insert_automatic_call_of("earlier", CallState::Failed, 1)
+            .await;
+    }
+    fx.monitors().minute().await.unwrap();
+    let call = fx.calls_of(&monitor).await;
+    assert_eq!((call[0].id, call[0].state), (waiting, CallState::NotRun));
+    assert!(!fx.gate().alert_waiting().await.unwrap());
 }
