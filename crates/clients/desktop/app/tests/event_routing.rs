@@ -78,7 +78,10 @@ fn artifact() -> Artifact {
         intent: None,
         step: None,
         criterion: None,
-        made_by: MadeBy { agent: None },
+        made_by: MadeBy {
+            agent: None,
+            role: None,
+        },
         made_at: Utc::now(),
         title: "Flow list".into(),
         files: vec![ArtifactFile {

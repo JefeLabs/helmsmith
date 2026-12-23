@@ -397,6 +397,7 @@ pub fn agent_with_no_set(repo: &Repo, worktree_path: PathBuf) -> Agent {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     }
 }
 

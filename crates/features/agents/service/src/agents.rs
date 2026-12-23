@@ -274,6 +274,7 @@ impl AgentService {
                     work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
                     working_copies: Vec::new(),
                     has_set: false,
+                    role: opts.role.clone(),
                 };
                 let inserted = store
                     .insert_agent_with_append(&agent, opts.system_prompt_append.as_deref())

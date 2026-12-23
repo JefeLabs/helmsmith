@@ -9,6 +9,7 @@ use helmsmith_protocol::agent::{Agent, AgentPatch, AgentProgram, AgentState, Del
 use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_protocol::skill_packs::RoleName;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 
@@ -16,7 +17,7 @@ use super::working_copies::WorkingCopyRows;
 use helmsmith_isolation_service::agent_reads::{ContainerAgentIds, IsolationAgents};
 use helmsmith_kernel::store::settings::upsert_setting_in;
 use helmsmith_kernel::store::{
-    corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError,
+    corrupt, enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError, WarnedOnce,
 };
 use helmsmith_sign_ins_service::record::SignInsRecord;
 use helmsmith_sign_ins_service::sources::SignInAgents;
@@ -31,9 +32,28 @@ fn branch_from_column(stored: String) -> Option<String> {
     Some(stored).filter(|b| !b.is_empty())
 }
 
+/// The agents whose stored role could not be read and were warned about.
+static UNREADABLE_ROLES: std::sync::LazyLock<WarnedOnce> =
+    std::sync::LazyLock::new(WarnedOnce::default);
+
+/// How many such agents are remembered: past that, each read warns again.
+const MAX_WARNED_ROLES: usize = 1024;
+
+/// `agents.role`: a role's id, else none; a word that is not one reads as
+/// none, warned about once per agent by its id, never the word.
+fn role_from_column(id: AgentId, stored: Option<String>) -> Option<RoleName> {
+    let stored = stored?;
+    let role = RoleName::new(&stored);
+    if role.is_none() && UNREADABLE_ROLES.first_sight(&id.to_string(), MAX_WARNED_ROLES) {
+        tracing::warn!(agent_id = %id, "the stored role of an agent is not a role's id, so it reads as none");
+    }
+    role
+}
+
 fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
+    let id = parse_id(r.try_get("id")?)?;
     Ok(Agent {
-        id: parse_id(r.try_get("id")?)?,
+        id,
         name: r.try_get("name")?,
         color: serde_json::from_str(r.try_get("color_json")?).map_err(corrupt)?,
         repo_id: parse_id(r.try_get("repo_id")?)?,
@@ -79,6 +99,7 @@ fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
         // Filled by `Store::agents_with_copies`.
         working_copies: Vec::new(),
         has_set: r.try_get("has_set")?,
+        role: role_from_column(id, r.try_get("role")?),
     })
 }
 
@@ -100,8 +121,8 @@ pub(super) async fn insert_agent_in(
     sqlx::query(
         "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, \
          harness_session_id, state, created_at, closed_at, intent_id, system_prompt_append, \
-         program, isolation, delivery_json, sandbox_json, work_session_id, has_set) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         program, isolation, delivery_json, sandbox_json, work_session_id, has_set, role) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(agent.id.to_string())
     .bind(&agent.name)
@@ -135,6 +156,7 @@ pub(super) async fn insert_agent_in(
     )
     .bind(agent.work_session_id.map(|s| s.to_string()))
     .bind(agent.has_set)
+    .bind(agent.role.as_ref().map(RoleName::as_str))
     .execute(&mut *conn)
     .await?;
     Ok(())

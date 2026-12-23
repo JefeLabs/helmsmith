@@ -506,6 +506,7 @@ impl AgentService {
             work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
             working_copies: Vec::new(),
             has_set: false,
+            role: opts.role.clone(),
         };
         // Source control can be switched off while the clone ran (no row
         // held the repository then): read the repository again under the

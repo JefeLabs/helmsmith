@@ -290,6 +290,9 @@ pub struct MadeBy {
     /// the daemon's.
     #[serde(default)]
     pub agent: Option<AgentId>,
+    /// That agent's role, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::skill_packs::RoleName>,
 }
 
 /// One kept file of an artifact.

@@ -1350,6 +1350,9 @@ impl FeedbackService {
             fixed_criteria: request.idea.map(idea::fixed_criteria).unwrap_or_default(),
             fixed_dependency: None,
             program: None,
+            group_id: None,
+            role: None,
+            skills: vec![],
         };
         self.create_feedback_intent(req, extras).await
     }

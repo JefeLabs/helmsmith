@@ -97,6 +97,16 @@ pub struct CreateAgentOptions {
     /// The sandbox the agent is made in; `None`: none. Decided by the caller
     /// (`new_agent_sandbox`, `intent_sandbox`).
     pub sandbox: Option<SandboxKind>,
+    /// The role the agent plays, stored with it for its life; `None`: none.
+    pub role: Option<helmsmith_protocol::skill_packs::RoleName>,
+}
+
+/// The skills an agent is pointed at ([`AgentService::skills_of`]): those
+/// found, and the names asked for that no pack here holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedSkills {
+    pub found: Vec<helmsmith_skill_packs_service::ResolvedSkill>,
+    pub missing: Vec<String>,
 }
 
 /// The commit a new agent made from a branch is cut from (what that branch, which someone

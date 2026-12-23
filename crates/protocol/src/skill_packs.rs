@@ -165,6 +165,23 @@ pub enum WorkRole {
 }
 
 impl WorkRole {
+    /// Every built-in role.
+    pub const ALL: [WorkRole; 8] = [
+        Self::ChiefOfStaff,
+        Self::Designer,
+        Self::Checker,
+        Self::Planner,
+        Self::Builder,
+        Self::Reviewer,
+        Self::Merger,
+        Self::Researcher,
+    ];
+
+    /// The built-in role whose word is `word`.
+    pub fn from_word(word: &str) -> Option<WorkRole> {
+        Self::ALL.into_iter().find(|role| role.word() == word)
+    }
+
     /// Its word on the wire.
     pub fn word(self) -> &'static str {
         match self {
@@ -209,6 +226,17 @@ impl RoleName {
     /// The id itself.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The built-in role this id names, if it names one.
+    pub fn work_role(&self) -> Option<WorkRole> {
+        WorkRole::from_word(&self.0)
+    }
+}
+
+impl From<WorkRole> for RoleName {
+    fn from(role: WorkRole) -> RoleName {
+        RoleName(role.word().to_owned())
     }
 }
 
@@ -463,6 +491,31 @@ pub fn default_choices() -> Vec<SkillPackChoice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_work_role_round_trips_through_its_word() {
+        assert_eq!(WorkRole::ALL.len(), 8);
+        for role in WorkRole::ALL {
+            assert_eq!(WorkRole::from_word(role.word()), Some(role));
+            let name = RoleName::from(role);
+            assert_eq!(name.as_str(), role.word());
+            assert_eq!(name.work_role(), Some(role));
+            assert_eq!(
+                serde_json::to_string(&role).unwrap_or_else(|e| panic!("{e}")),
+                format!("\"{}\"", role.word())
+            );
+        }
+    }
+
+    #[test]
+    fn work_role_is_none_for_a_name_no_built_in_role_has() {
+        for word in ["auditor", "reviewers", "chief"] {
+            let name = RoleName::new(word).unwrap_or_else(|| panic!("{word}"));
+            assert_eq!(name.work_role(), None, "{word}");
+            assert_eq!(WorkRole::from_word(word), None, "{word}");
+        }
+        assert_eq!(WorkRole::from_word("Reviewer"), None);
+    }
 
     #[test]
     fn role_names_are_checked() {

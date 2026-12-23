@@ -980,6 +980,7 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
                     vec![golden_copy(repo_id, "repo")]
                 },
                 has_set: *state == AgentState::Working,
+                role: None,
             })
         })
         .collect()

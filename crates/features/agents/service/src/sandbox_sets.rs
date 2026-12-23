@@ -351,6 +351,7 @@ impl AgentService {
             },
             working_copies: Vec::new(),
             has_set: true,
+            role: opts.role.clone(),
         };
         if !new.ready.provider.guards.contains(&agent.isolation) {
             let sentence = does_not_guard(new.sandbox.provider, agent.isolation);

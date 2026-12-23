@@ -621,6 +621,9 @@ impl FeedbackService {
             fixed_criteria: Vec::new(),
             fixed_dependency: Some(id),
             program: None,
+            group_id: None,
+            role: None,
+            skills: vec![],
         };
         // Its origin keeps source control on: made only while the
         // repository still has it.

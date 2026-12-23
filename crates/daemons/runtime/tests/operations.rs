@@ -1140,6 +1140,7 @@ async fn the_records_folder_is_private_and_the_sweep_removes_finished_ones() {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     };
     store.insert_agent(&closed).await.unwrap();
     // A call whose agent is closed is finished; one still starting is not.

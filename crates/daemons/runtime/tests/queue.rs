@@ -603,6 +603,7 @@ impl Fx {
                     isolation: Isolation::Worktree,
                     env: None,
                     sandbox: None,
+                    role: None,
                 },
             )
             .await

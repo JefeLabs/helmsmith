@@ -15,13 +15,16 @@
 //! [`PLAIN_SYSTEM_APPEND`] and is never told to commit, branch, rebase, push
 //! or open a pull request.
 
+use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::feedback::IdeaPackage;
 use helmsmith_protocol::intent::{name_text, Answer, Intent, IntentKind, Item, ItemStatus};
 use helmsmith_protocol::references::{ReferenceKind, ANCHOR_MAX, LABEL_MAX};
+use helmsmith_protocol::skill_packs::{RoleName, WorkRole};
 use helmsmith_protocol::text::line;
+use helmsmith_skill_packs_service::{needs_skill_text, skill_text};
 
 use helmsmith_agents_service::{
-    meta_sentence, sandbox_others, unshared_sentences, SetBrief, SANDBOX_REFUSALS,
+    meta_sentence, sandbox_others, unshared_sentences, NamedSkills, SetBrief, SANDBOX_REFUSALS,
     SANDBOX_SET_COMMIT,
 };
 
@@ -323,11 +326,127 @@ pub struct BriefExtras {
     pub meta_copy: Option<String>,
 }
 
-/// Whether `intent`'s result is one document, filed from its agent's
-/// `.artifacts/` folder: a design or a plan.
+/// What an intent's agent is told to produce, by its kind and its role
+/// together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Duty {
+    /// Work in the repositories: every intent that is neither of the others.
+    Work,
+    /// One document of this kind (a design or a plan).
+    Document(IntentKind),
+    /// Findings, changing nothing: a reviewer's or a checker's, whatever
+    /// the kind.
+    Review,
+}
+
+/// `intent`'s [`Duty`]: a review when its role is a reviewer's or a
+/// checker's; else a document for a design or a plan; else work.
+#[must_use]
+pub fn duty_of(intent: &Intent) -> Duty {
+    let role = intent.role.as_ref().and_then(RoleName::work_role);
+    if matches!(role, Some(WorkRole::Reviewer | WorkRole::Checker)) {
+        Duty::Review
+    } else if intent.content.kind.is_document() {
+        Duty::Document(intent.content.kind)
+    } else {
+        Duty::Work
+    }
+}
+
+/// Whether `intent`'s result is one document filed from its agent's
+/// `.artifacts/` folder: a design, a plan, or a review's findings.
 #[must_use]
 pub fn files_document(intent: &Intent) -> bool {
-    intent.content.kind.is_document()
+    duty_of(intent) != Duty::Work
+}
+
+/// The file in its agent's `.artifacts/` folder an intent's result is
+/// filed from, by its duty: none for work.
+#[must_use]
+pub fn document_file_of(intent: &Intent) -> Option<&'static str> {
+    match duty_of(intent) {
+        Duty::Work => None,
+        Duty::Document(kind) => kind.document_file(),
+        Duty::Review => Some("findings.md"),
+    }
+}
+
+/// Title of the section that tells a reviewer or checker where to write
+/// its findings.
+pub const FINDINGS_TITLE: &str = "Your findings";
+
+/// The system-prompt append of a reviewer's or a checker's agent that
+/// works in `set`: [`set_opening`], then that it changes nothing.
+#[must_use]
+pub fn review_append(set: &SetBrief) -> String {
+    format!(
+        "{} Review what the intent asks you to review, and change nothing: add, edit or commit no file in any copy, and open no pull request.",
+        set_opening(set)
+    )
+}
+
+/// The section that tells a reviewer or checker where to write its
+/// findings, at `path` (relative to the folder it starts in).
+fn findings_section(path: &str) -> String {
+    format!(
+        "## {FINDINGS_TITLE}\n\nWrite your findings as one Markdown document at `{path}`. Its first `# ` heading is its title. It is filed when your turn ends; write it again to change it."
+    )
+}
+
+/// The most characters of a found skill's name in the Role and skills
+/// section.
+const SKILL_NAME_SHOWN: usize = 200;
+
+/// The Role and skills section of a brief: the agent's role; then, for
+/// `program` (run in a sandbox when `sandboxed`), the found skills by name
+/// when the program takes the skill packs themselves, else their text,
+/// fenced so a pack's own headings never open a section of the brief; then
+/// each named skill no pack here holds. None when there is nothing to say.
+#[must_use]
+pub fn skills_section(
+    skills: &NamedSkills,
+    role: Option<&RoleName>,
+    program: AgentProgram,
+    sandboxed: bool,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(role) = role {
+        parts.push(format!(
+            "You are this intent's {}.",
+            role.as_str().replace('_', " ")
+        ));
+    }
+    if !skills.found.is_empty() {
+        if needs_skill_text(program, sandboxed) {
+            if let Some(text) = skill_text(&skills.found) {
+                let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+                let fence = "`".repeat((longest + 1).max(4));
+                parts.push(format!(
+                    "### The skills' text\n\n{fence}\n{}\n{fence}",
+                    text.trim_end()
+                ));
+            }
+        } else {
+            let names: Vec<String> = skills
+                .found
+                .iter()
+                .map(|s| line(&format!("{}:{}", s.pack, s.name), SKILL_NAME_SHOWN))
+                .collect();
+            parts.push(format!(
+                "Use these skills, from the skill packs, when they are available: {}.",
+                names.join(", ")
+            ));
+        }
+    }
+    if !skills.missing.is_empty() {
+        let missing: Vec<String> = skills
+            .missing
+            .iter()
+            .map(|name| format!("Not on this runtime: {}.", line(name, SKILL_NAME_SHOWN)))
+            .collect();
+        parts.push(missing.join("\n"));
+    }
+    (!parts.is_empty()).then(|| format!("## Role and skills\n\n{}", parts.join("\n\n")))
 }
 
 /// The system-prompt append of a design or plan intent's agent that works in
@@ -565,13 +684,17 @@ pub fn compose_with(
         .collect();
     parts.extend(section("Acceptance criteria", criteria));
     parts.extend(references_section(&extras.references));
+    let duty = duty_of(intent);
     let document = extras
         .document
         .as_deref()
-        .filter(|_| files_document(intent) && matches!(place, Place::Set(_)));
-    if let Some(path) = document {
-        parts.push(document_section(c.kind, path));
+        .filter(|_| matches!(place, Place::Set(_)));
+    match (duty, document) {
+        (Duty::Document(kind), Some(path)) => parts.push(document_section(kind, path)),
+        (Duty::Review, Some(path)) => parts.push(findings_section(path)),
+        _ => {}
     }
+    parts.extend(extras.skills.clone());
     parts.extend(section("User stories", bullets(&c.stories)));
 
     let steering = c
@@ -589,6 +712,49 @@ pub fn compose_with(
         .collect();
     parts.extend(section("Steering answers", steering));
 
+    parts.extend(depends_section(intent, deps, &place, duty));
+
+    // An idea intent's agent never gets the append that asks for a pull
+    // request, also when its section cannot be written. Nor does an agent
+    // in place, whatever its intent (an idea intent never works in place or
+    // in a container: Feedback's intents always start as worktree agents).
+    // A sandboxed folder agent keeps its folder's append, which forbids
+    // commits, and a sandboxed idea agent keeps the idea's, which already
+    // says to commit and not to push: each gets only what the sandbox
+    // refuses added.
+    let mut system_append = match (&place, duty) {
+        (Place::Set(set), Duty::Review) => review_append(set),
+        (Place::Set(set), Duty::Document(kind)) => {
+            // Only a design's own designer (or no role) writes journeys
+            // and ADRs.
+            let designer = match intent.role.as_ref() {
+                None => true,
+                Some(role) => role.work_role() == Some(WorkRole::Designer),
+            };
+            let meta = extras
+                .meta_copy
+                .as_deref()
+                .or(set.meta.as_deref())
+                .filter(|_| designer);
+            document_append(set, kind, meta)
+        }
+        _ => system_append_of(intent, &place),
+    };
+    system_append.push_str(&left_out_sentence(&place, left_out));
+    Brief {
+        system_append,
+        first_message: parts.join("\n\n"),
+    }
+}
+
+/// The "Depends on" section of `intent` in `place`, with what its agent is
+/// told of the dependencies' work there; none without dependencies.
+fn depends_section(
+    intent: &Intent,
+    deps: &[DepSummary],
+    place: &Place,
+    duty: Duty,
+) -> Option<String> {
     // Each entry is one line, the daemon's mark first for one made from a
     // ticket: a line break in a title or a behavior would open a section.
     let depends = deps
@@ -604,60 +770,44 @@ pub fn compose_with(
             format!("- {mark}{title} ({}): {behavior}", d.slug)
         })
         .collect();
-    if let Some(depends) = section("Depends on", depends) {
-        // The worktree branches off the intent's base branch: the local
-        // default branch, which may predate the dependencies' merges, or the
-        // branch the intent names (an implementation intent's is its idea
-        // agent's branch). An idea intent's agent is never told to rebase:
-        // that rewrites the idea's commit, which "Open pull request" then
-        // refuses for good. Each copy of a set branches off as a worktree
-        // does, so each is rebased. In place, the dependencies' work is in the
-        // folder already; in a container, the clone has only what was merged.
-        match &place {
-            Place::Folder => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_PLACE}")),
-            Place::Container => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_CONTAINER}")),
-            Place::Worktree | Place::Set(_) if idea_of(intent).is_some() => parts.push(depends),
-            Place::Worktree => parts.push(format!("{depends}\n\n{REBASE_ON_DEPENDENCIES}")),
-            Place::Set(_) => parts.push(format!("{depends}\n\n{REBASE_IN_EACH}")),
-            Place::FlowRun => parts.push(depends),
-            // A sandbox has no credential for the remote: it is never told
-            // to fetch, and an idea's agent is told nothing, as in a worktree.
-            Place::SandboxedFolder => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_PLACE}")),
-            Place::SandboxedWorktree if idea_of(intent).is_some() => parts.push(depends),
-            Place::SandboxCopy { .. } | Place::SandboxSet { .. } | Place::BoxSet(_)
-                if idea_of(intent).is_some() =>
-            {
-                parts.push(depends);
-            }
-            Place::SandboxedWorktree
-            | Place::SandboxCopy { .. }
-            | Place::SandboxSet { .. }
-            | Place::BoxSet(_) => {
-                parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_SANDBOX}"));
-            }
+    let depends = section("Depends on", depends)?;
+    // The worktree branches off the intent's base branch: the local
+    // default branch, which may predate the dependencies' merges, or the
+    // branch the intent names (an implementation intent's is its idea
+    // agent's branch). An idea intent's agent is never told to rebase:
+    // that rewrites the idea's commit, which "Open pull request" then
+    // refuses for good. Each copy of a set branches off as a worktree
+    // does, so each is rebased. In place, the dependencies' work is in the
+    // folder already; in a container, the clone has only what was merged.
+    let after = match place {
+        Place::Folder | Place::SandboxedFolder => Some(DEPENDENCIES_IN_PLACE),
+        Place::Container => Some(DEPENDENCIES_IN_CONTAINER),
+        Place::Worktree | Place::Set(_) if idea_of(intent).is_some() => None,
+        // A rebase would count every merged change as the review's
+        // own: a reviewer or checker is never told to.
+        Place::Set(_) if duty == Duty::Review => None,
+        Place::Worktree => Some(REBASE_ON_DEPENDENCIES),
+        Place::Set(_) => Some(REBASE_IN_EACH),
+        Place::FlowRun => None,
+        // A sandbox has no credential for the remote: it is never told
+        // to fetch, and an idea's agent is told nothing, as in a worktree.
+        Place::SandboxedWorktree
+        | Place::SandboxCopy { .. }
+        | Place::SandboxSet { .. }
+        | Place::BoxSet(_)
+            if idea_of(intent).is_some() =>
+        {
+            None
         }
-    }
-
-    // An idea intent's agent never gets the append that asks for a pull
-    // request, also when its section cannot be written. Nor does an agent
-    // in place, whatever its intent (an idea intent never works in place or
-    // in a container: Feedback's intents always start as worktree agents).
-    // A sandboxed folder agent keeps its folder's append, which forbids
-    // commits, and a sandboxed idea agent keeps the idea's, which already
-    // says to commit and not to push: each gets only what the sandbox
-    // refuses added.
-    let mut system_append = match &place {
-        Place::Set(set) if files_document(intent) => {
-            let meta = extras.meta_copy.as_deref().or(set.meta.as_deref());
-            document_append(set, c.kind, meta)
-        }
-        _ => system_append_of(intent, &place),
+        Place::SandboxedWorktree
+        | Place::SandboxCopy { .. }
+        | Place::SandboxSet { .. }
+        | Place::BoxSet(_) => Some(DEPENDENCIES_IN_SANDBOX),
     };
-    system_append.push_str(&left_out_sentence(&place, left_out));
-    Brief {
-        system_append,
-        first_message: parts.join("\n\n"),
-    }
+    Some(match after {
+        Some(after) => format!("{depends}\n\n{after}"),
+        None => depends,
+    })
 }
 
 /// The system-prompt append of an intent's agent in `place`, before the

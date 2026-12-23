@@ -13,12 +13,15 @@ use flow_runs::*;
 use flows_support::{call, isolate_git_config, Must};
 use helmsmith_kernel::store::AGENT_DEFAULTS_KEY;
 use helmsmith_protocol::agent::{AddSourceControl, Isolation, Repo};
+use helmsmith_protocol::ids::GroupId;
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{CreateIntentRequest, IntentKind, IntentState, Phase, SeedInput};
+use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
 use helmsmith_protocol::sandbox::SandboxKind;
+use helmsmith_protocol::skill_packs::RoleName;
 use helmsmith_runtime::agents::rows::agents::AgentRows;
 use helmsmith_runtime::intents::rows::intents::IntentRows;
-use helmsmith_runtime::intents::IntentError;
+use helmsmith_runtime::intents::{CreateExtras, IntentError, NewCompleteIntent};
 use serde_json::{json, Value};
 
 use common::scratch_git;
@@ -369,4 +372,258 @@ async fn an_old_row_reads_with_no_references() {
         assert!(read.skills.is_empty(), "{id}");
         assert_eq!((read.group_id, read.role), (None, None));
     }
+}
+
+// ---- roles and skills ----
+
+/// A role's id that passes.
+fn role(word: &str) -> RoleName {
+    RoleName::new(word).unwrap_or_else(|| panic!("{word}"))
+}
+
+/// An intent of `kind` on `repo` made with `extras`, then moved to `state` as polish and
+/// review would.
+async fn made_with(
+    fx: &SetFx,
+    repo: &Repo,
+    kind: IntentKind,
+    extras: CreateExtras,
+    state: IntentState,
+) -> Result<IntentId, IntentError> {
+    let made = fx
+        .intents
+        .create_with(
+            CreateIntentRequest {
+                kind: Some(kind),
+                repo_id: Some(repo.id),
+                seed: SeedInput::Text("review the login change".into()),
+                more_repo_ids: Vec::new(),
+                references: vec![],
+            },
+            extras,
+        )
+        .await?;
+    let mut intent = fx.store.get_intent(made.id).await.must().must();
+    intent.phase = Phase::Review;
+    intent.state = state;
+    if state == IntentState::Queued {
+        intent.queued_at = Some(chrono::Utc::now());
+    }
+    fx.store.save_intent(&intent).await.must();
+    Ok(made.id)
+}
+
+#[tokio::test]
+async fn an_intent_s_role_reaches_its_agent_and_its_brief() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let extras = CreateExtras {
+        role: Some(role("reviewer")),
+        ..CreateExtras::default()
+    };
+    let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+        .await
+        .must();
+    assert_eq!(fx.intents.get(id).await.must().role, Some(role("reviewer")));
+
+    let agent = fx.start(id).await;
+
+    assert_eq!(agent.role, Some(role("reviewer")));
+    let first = fx.first_request().await;
+    assert!(
+        first.prompt.contains("## Role and skills"),
+        "{}",
+        first.prompt
+    );
+    assert!(
+        first.prompt.contains("You are this intent's reviewer."),
+        "{}",
+        first.prompt
+    );
+    assert!(
+        first.prompt.contains("../.artifacts/findings.md"),
+        "{}",
+        first.prompt
+    );
+    let append = first.system_prompt_append.unwrap_or_default();
+    assert!(append.contains("change nothing"), "{append}");
+}
+
+#[tokio::test]
+async fn a_reviewer_under_a_sandbox_default_is_refused() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    defaults(&fx, |d| {
+        d.isolation.sandbox.default = Some(SandboxKind::StrandsBox);
+    })
+    .await;
+    for word in ["reviewer", "checker"] {
+        let extras = CreateExtras {
+            role: Some(role(word)),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Queued)
+            .await
+            .must();
+        refused_for_its_place(&fx, id).await;
+        // Its slug is taken by the next; move this one out of the way.
+        let mut row = fx.store.get_intent(id).await.must().must();
+        row.slug = format!("done-{word}");
+        fx.store.save_intent(&row).await.must();
+    }
+}
+
+#[tokio::test]
+async fn an_intent_cannot_be_the_chief_of_staff_s() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let extras = CreateExtras {
+        role: Some(role("chief_of_staff")),
+        ..CreateExtras::default()
+    };
+    let Err(err) = made_with(&fx, &web, IntentKind::Task, extras, IntentState::Complete).await
+    else {
+        panic!("made");
+    };
+    assert!(
+        matches!(&err, IntentError::Invalid(m) if m == "An intent cannot be the chief of staff's."),
+        "{err:?}"
+    );
+    let extras = CreateExtras {
+        skills: vec!["not a skill".into()],
+        ..CreateExtras::default()
+    };
+    let Err(err) = made_with(&fx, &web, IntentKind::Task, extras, IntentState::Complete).await
+    else {
+        panic!("made");
+    };
+    assert!(matches!(err, IntentError::Invalid(_)), "{err:?}");
+    assert!(fx
+        .store
+        .list_intents(helmsmith_protocol::intent::IntentFilter::default())
+        .await
+        .must()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_with_no_role_reads_none() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let id = intent_of(&fx, &web, IntentKind::Bug, IntentState::Complete).await;
+    let agent = fx.start(id).await;
+    assert_eq!(agent.role, None);
+    // A stored word that is not a role's id reads as none.
+    sqlx::query("UPDATE agents SET role = 'Not A Role' WHERE id = ?")
+        .bind(agent.id.to_string())
+        .execute(fx.store.writer())
+        .await
+        .must();
+    let read = fx.store.get_agent(agent.id).await.must().must();
+    assert_eq!(read.role, None);
+}
+
+/// A Complete intent on `repo`, as plans 4 and 5 make one.
+fn complete_intent_on(repo: &Repo, references: Vec<Reference>) -> NewCompleteIntent {
+    NewCompleteIntent {
+        repo_id: repo.id,
+        more_repo_ids: vec![],
+        title: "Check the login design".into(),
+        kind: IntentKind::Design,
+        behavior: "The login page has no design.".into(),
+        criteria: vec![
+            "The design names each state".into(),
+            "It names the errors".into(),
+        ],
+        references,
+        role: Some(role("checker")),
+        skills: vec!["shop-pack:brainstorming".into()],
+        group_id: Some(GroupId::new()),
+        base_branch: None,
+        program: None,
+    }
+}
+
+fn repo_reference(repo: &Repo, path: &str) -> Reference {
+    Reference {
+        kind: ReferenceKind::Design,
+        at: ReferenceAt::Repo {
+            repo_id: repo.id,
+            path: path.into(),
+            commit: None,
+        },
+        anchor: None,
+        label: None,
+    }
+}
+
+#[tokio::test]
+async fn a_complete_intent_is_made_with_no_polish_and_its_fields() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let new = complete_intent_on(&web, vec![repo_reference(&web, "docs/design.md")]);
+    let group = new.group_id;
+
+    let made = fx.intents.make_complete_intent(new).await.must();
+
+    assert_eq!(
+        (made.state, &made.phase),
+        (IntentState::Complete, &Phase::Review)
+    );
+    let stored = fx.intents.get(made.id).await.must();
+    assert_eq!(stored.content.title, "Check the login design");
+    assert_eq!(stored.content.kind, IntentKind::Design);
+    let criteria: Vec<(&str, bool)> = stored
+        .content
+        .criteria
+        .iter()
+        .map(|c| (c.text.as_str(), c.fixed))
+        .collect();
+    assert_eq!(
+        criteria,
+        [
+            ("The design names each state", true),
+            ("It names the errors", true)
+        ]
+    );
+    assert!(stored
+        .content
+        .criteria
+        .iter()
+        .all(|c| c.status == helmsmith_protocol::intent::ItemStatus::Accepted));
+    assert_eq!(
+        stored.references,
+        vec![repo_reference(&web, "docs/design.md")]
+    );
+    assert_eq!(stored.role, Some(role("checker")));
+    assert_eq!(stored.skills, ["shop-pack:brainstorming"]);
+    assert_eq!(stored.group_id, group);
+    assert_eq!(fx.store.list_versions(made.id).await.must().len(), 1);
+    // No polish pass was asked for.
+    assert!(fx.polished().is_empty());
+}
+
+#[tokio::test]
+async fn a_complete_intent_with_a_bad_reference_is_refused() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    for path in ["../x", ".env"] {
+        let Err(err) = fx
+            .intents
+            .make_complete_intent(complete_intent_on(&web, vec![repo_reference(&web, path)]))
+            .await
+        else {
+            panic!("{path} was taken");
+        };
+        assert!(
+            matches!(&err, IntentError::Invalid(m) if m.starts_with("Reference 1: ")),
+            "{path}: {err:?}"
+        );
+    }
+    assert!(fx
+        .store
+        .list_intents(helmsmith_protocol::intent::IntentFilter::default())
+        .await
+        .must()
+        .is_empty());
 }

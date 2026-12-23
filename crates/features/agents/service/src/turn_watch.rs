@@ -12,7 +12,7 @@ use helmsmith_protocol::ids::{AgentId, MessageId};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::{AgentService, ServiceError};
+use super::{AgentService, NamedSkills, ServiceError};
 use crate::rows::agents::AgentRows;
 
 /// The line a turn stopped through [`AgentService::stop_turn`] ends with: a
@@ -111,6 +111,39 @@ impl AgentService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The skills an agent of `role` is pointed at, named `named`: with
+    /// names, each `<pack>:<skill>` looked up in that pack alone, among the
+    /// packs that are on and fetched, a name found nowhere `missing`; with no
+    /// names, the role's own skills; else none. With no skill packs here,
+    /// every named one is missing.
+    pub fn skills_of(
+        &self,
+        role: Option<helmsmith_protocol::skill_packs::WorkRole>,
+        named: &[String],
+    ) -> NamedSkills {
+        let packs = self.skill_packs();
+        if !named.is_empty() {
+            return match packs {
+                Some(packs) => {
+                    let (found, missing) = packs.named_skills(named);
+                    NamedSkills { found, missing }
+                }
+                None => NamedSkills {
+                    found: Vec::new(),
+                    missing: named.to_vec(),
+                },
+            };
+        }
+        let found = match (role, packs) {
+            (Some(role), Some(packs)) => packs.skills_for(role),
+            _ => Vec::new(),
+        };
+        NamedSkills {
+            found,
+            missing: Vec::new(),
+        }
     }
 
     pub(crate) fn turn_watch(&self) -> Option<Arc<dyn TurnWatch>> {

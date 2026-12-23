@@ -262,6 +262,7 @@ mod tests {
             criterion: None,
             made_by: MadeBy {
                 agent: Some(AgentId::new()),
+                role: None,
             },
             made_at: Utc::now(),
             title: "Flow list".into(),

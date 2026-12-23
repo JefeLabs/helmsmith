@@ -309,6 +309,7 @@ fn boxed_agent(opts: &CreateAgentOptions, new: &NewSandbox, held: &Held, repo_id
         },
         working_copies: Vec::new(),
         has_set: true,
+        role: opts.role.clone(),
     }
 }
 

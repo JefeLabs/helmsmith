@@ -9,6 +9,7 @@ use helmsmith_agents_service::{
     could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate,
 };
 use helmsmith_protocol::agent::AgentPatch;
+use helmsmith_protocol::skill_packs::RoleName;
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::{ReadableRepos, RepoRows};
 
@@ -510,8 +511,22 @@ impl IntentService {
             (Isolation::Container, _) => Place::Container,
         };
         let set = gets_set(!in_place, isolation, sandbox);
+        // The role and the skills the brief names, for this program.
+        let skills = self.inner.agents.skills_of(
+            intent.role.as_ref().and_then(RoleName::work_role),
+            &intent.skills,
+        );
+        let extras = brief::BriefExtras {
+            skills: brief::skills_section(
+                &skills,
+                intent.role.as_ref(),
+                program,
+                sandbox.is_some(),
+            ),
+            ..brief::BriefExtras::default()
+        };
         let (brief, plan) = self
-            .plan_and_compose(intent, &repo, base.as_deref(), place, set, step)
+            .plan_and_compose(intent, &repo, base.as_deref(), (place, set), step, extras)
             .await?;
         // Asked again: a hold made while the environment resolved stops the
         // start here, before anything is made.
@@ -558,14 +573,14 @@ impl IntentService {
         intent: &Intent,
         repo: &Repo,
         base: Option<&str>,
-        place: Place,
-        set: bool,
+        (place, set): (Place, bool),
         step: Option<&StepBrief>,
+        extras: brief::BriefExtras,
     ) -> Result<(brief::Brief, Option<SetPlan>), IntentError> {
         let deps = self.dep_summaries(intent).await?;
         let words_only = brief::BriefExtras {
             references: self.references_not_copied(intent).await?,
-            ..brief::BriefExtras::default()
+            ..extras
         };
         if !set {
             let left_out = self.left_out_names(intent).await;
@@ -632,7 +647,7 @@ impl IntentService {
         let Place::Set(set) = place else {
             return Ok(extras);
         };
-        let Some(file) = intent.content.kind.document_file() else {
+        let Some(file) = brief::document_file_of(intent) else {
             return Ok(extras);
         };
         let store = &self.inner.store;
@@ -688,6 +703,7 @@ impl IntentService {
             // once.
             env: (isolation == Isolation::Container || sandbox.is_some()).then(|| env.clone()),
             sandbox,
+            role: intent.role.clone(),
         };
         let created = match isolation {
             Isolation::Folder => agents.create_agent_with(repo.id, options(None)).await,

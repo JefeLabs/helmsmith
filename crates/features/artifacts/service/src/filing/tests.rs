@@ -1025,3 +1025,22 @@ async fn a_refused_candidate_is_not_copied_again_next_turn() {
     manifest(&bad, "design", &["notes.md", "design.md"]);
     assert_eq!(w.service.file_from(&agent).await.len(), 1);
 }
+
+#[tokio::test]
+async fn made_by_names_the_agent_s_role() {
+    let w = World::new().await;
+    let mut agent = w.agent(AgentState::Working);
+    agent.role = helmsmith_protocol::skill_packs::RoleName::new("reviewer");
+    w.store.insert_agent(&agent).await.unwrap();
+    let plain = w.stored(AgentState::Working).await;
+    write(&folder(&agent).join("design.md"), "# Findings\n");
+    write(&folder(&plain).join("design.md"), "# Notes\n");
+    w.service.follow();
+    w.turn_end(&agent).await;
+    w.turn_end(&plain).await;
+    let filed = w.until_filed(&agent, 1).await;
+    assert_eq!(filed[0].made_by.agent, Some(agent.id));
+    assert_eq!(filed[0].made_by.role, agent.role);
+    let other = w.until_filed(&plain, 1).await;
+    assert_eq!(other[0].made_by.role, None);
+}

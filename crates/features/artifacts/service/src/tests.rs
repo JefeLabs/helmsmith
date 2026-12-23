@@ -104,7 +104,10 @@ pub(crate) fn routed(kind: ArtifactKind, owner: Owner) -> ArtifactHeader {
         None,
         None,
         owner,
-        MadeBy { agent: None },
+        MadeBy {
+            agent: None,
+            role: None,
+        },
         None,
     )
     .unwrap()
@@ -119,7 +122,10 @@ pub(crate) fn filed_design(owner: Owner, agent: AgentId) -> ArtifactHeader {
         Some("s3".into()),
         None,
         owner,
-        MadeBy { agent: Some(agent) },
+        MadeBy {
+            agent: Some(agent),
+            role: None,
+        },
         Some(SourceKey::Doc("design.md".into())),
     )
     .unwrap()
@@ -504,7 +510,10 @@ async fn a_header_is_checked_when_made() {
             step.map(str::to_owned),
             None,
             owner,
-            MadeBy { agent: None },
+            MadeBy {
+                agent: None,
+                role: None,
+            },
             key,
         )
     };

@@ -245,6 +245,7 @@ mod tests {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            role: None,
         }
     }
 
@@ -427,6 +428,7 @@ mod tests {
             criterion: None,
             made_by: MadeBy {
                 agent: Some(AGENT_ID.parse().unwrap()),
+                role: None,
             },
             made_at: time("2026-12-26T09:00:00Z"),
             title: "Tests".into(),

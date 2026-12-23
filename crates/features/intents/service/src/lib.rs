@@ -170,6 +170,31 @@ pub struct CreateExtras {
     /// The program its agent runs (a prompt-based operation's); none: the
     /// default program when its agent is made.
     pub program: Option<AgentProgram>,
+    /// The group whose queue rules hold it.
+    pub group_id: Option<helmsmith_protocol::ids::GroupId>,
+    /// The role its agent plays; never the chief of staff's.
+    pub role: Option<helmsmith_protocol::skill_packs::RoleName>,
+    /// The skills its brief names (`<pack>:<skill>`); none: its role's.
+    pub skills: Vec<String>,
+}
+
+/// A `Complete` intent made with no polish ([`IntentService::make_complete_intent`]):
+/// everything its brief needs, given by the daemon's own caller.
+#[derive(Debug, Clone)]
+pub struct NewCompleteIntent {
+    pub repo_id: RepoId,
+    pub more_repo_ids: Vec<RepoId>,
+    pub title: String,
+    pub kind: IntentKind,
+    pub behavior: String,
+    /// Its acceptance criteria, accepted and fixed, in order.
+    pub criteria: Vec<String>,
+    pub references: Vec<helmsmith_protocol::references::Reference>,
+    pub role: Option<helmsmith_protocol::skill_packs::RoleName>,
+    pub skills: Vec<String>,
+    pub group_id: Option<helmsmith_protocol::ids::GroupId>,
+    pub base_branch: Option<String>,
+    pub program: Option<AgentProgram>,
 }
 
 /// The agent defaults as a request gives them

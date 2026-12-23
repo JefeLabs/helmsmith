@@ -1,16 +1,18 @@
 use chrono::Utc;
 use helmsmith_agents_service::{
-    box_session_append, sandbox_session_append, session_append, SetBrief, SANDBOX_REFUSALS,
-    SANDBOX_SET_COMMIT,
+    box_session_append, sandbox_session_append, session_append, NamedSkills, SetBrief,
+    SANDBOX_REFUSALS, SANDBOX_SET_COMMIT,
 };
 use helmsmith_intents_service::brief::{
-    compose, compose_with, document_append, idea_instructions, sandbox_copy_opening, set_append,
-    set_opening, BriefExtras, DepSummary, Given, GivenReference, Place, CONTAINER_SYSTEM_APPEND,
-    DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, DOCUMENT_TITLE,
-    EVIDENCE_TITLE, IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK,
-    OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND, REBASE_IN_EACH, REFERENCES_TITLE, SANDBOX_SENTENCE,
-    SOURCE_TITLE, SYSTEM_APPEND, USER_REPORT_NOTE,
+    compose, compose_with, document_append, idea_instructions, review_append, sandbox_copy_opening,
+    set_append, set_opening, skills_section, BriefExtras, DepSummary, Given, GivenReference, Place,
+    CONTAINER_SYSTEM_APPEND, DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE,
+    DEPENDENCIES_IN_SANDBOX, DOCUMENT_TITLE, EVIDENCE_TITLE, FINDINGS_TITLE, IDEA_SYSTEM_APPEND,
+    OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK, OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND,
+    REBASE_IN_EACH, REFERENCES_TITLE, SANDBOX_SENTENCE, SOURCE_TITLE, SYSTEM_APPEND,
+    USER_REPORT_NOTE,
 };
+use helmsmith_protocol::agent::AgentProgram;
 use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
 use helmsmith_protocol::ids::{IntentId, ItemId, OperationCallId, QuestionId, RepoId};
 use helmsmith_protocol::intent::{
@@ -19,6 +21,7 @@ use helmsmith_protocol::intent::{
 };
 use helmsmith_protocol::plugin::RecordRef;
 use helmsmith_protocol::references::ReferenceKind;
+use helmsmith_protocol::skill_packs::RoleName;
 
 fn item(text: &str, status: ItemStatus) -> Item {
     Item {
@@ -1710,5 +1713,295 @@ fn a_label_cannot_break_the_brief() {
             .contains("- notes ## Owned x (document): an artifact's notes.md (not copied here)"),
         "{}",
         b.first_message
+    );
+}
+
+// ---- roles and skills ----
+
+/// The fixture as an intent of `kind` whose role is `role`.
+fn with_role(kind: IntentKind, role: &str) -> Intent {
+    let mut i = of_kind(kind);
+    i.role = Some(RoleName::new(role).unwrap_or_else(|| panic!("{role}")));
+    i
+}
+
+/// The review's own sentence in its append.
+const REVIEW_SENTENCE: &str = "Review what the intent asks you to review, and change nothing: add, edit or commit no file in any copy, and open no pull request.";
+
+#[test]
+fn a_design_checker_is_told_to_write_findings_not_the_design() {
+    let b = compose_with(
+        &with_role(IntentKind::Design, "checker"),
+        &[],
+        Place::Set(three()),
+        &[],
+        &document_at("../.artifacts/findings.md"),
+    );
+    let section = format!("## {FINDINGS_TITLE}\n\nWrite your findings as one Markdown document at `../.artifacts/findings.md`. Its first `# ` heading is its title. It is filed when your turn ends; write it again to change it.");
+    assert!(b.first_message.contains(&section), "{}", b.first_message);
+    assert!(!b.first_message.contains("design.md"));
+    assert!(!b.first_message.contains(DOCUMENT_TITLE));
+    assert_eq!(b.system_append, review_append(&three()));
+    assert!(
+        b.system_append.ends_with(REVIEW_SENTENCE),
+        "{}",
+        b.system_append
+    );
+    assert!(!b.system_append.contains("journeys"));
+    assert!(!b.system_append.contains("open its pull request"));
+    assert!(!b.system_append.contains("Write the design"));
+}
+
+#[test]
+fn a_reviewer_brief_names_the_findings_file() {
+    let b = compose_with(
+        &with_role(IntentKind::Bug, "reviewer"),
+        &[],
+        Place::Set(three()),
+        &[],
+        &document_at("../.artifacts/findings.md"),
+    );
+    assert!(b
+        .first_message
+        .contains(&format!("## {FINDINGS_TITLE}\n\nWrite your findings as one Markdown document at `../.artifacts/findings.md`.")));
+    assert_ne!(b.system_append, set_append(&three()));
+    assert!(!b.system_append.contains("commit your work"));
+    assert_eq!(
+        review_append(&three()),
+        format!("{} {REVIEW_SENTENCE}", set_opening(&three()))
+    );
+}
+
+#[test]
+fn a_reviewer_is_never_told_to_rebase() {
+    for role in ["reviewer", "checker"] {
+        let b = compose_with(
+            &with_role(IntentKind::Bug, role),
+            &deps(),
+            Place::Set(three()),
+            &[],
+            &document_at("../.artifacts/findings.md"),
+        );
+        assert!(b.first_message.contains("## Depends on"), "{role}");
+        assert!(!b.first_message.contains(REBASE_IN_EACH), "{role}");
+        assert!(!b.first_message.contains("rebase"), "{role}");
+    }
+    // A builder's set still rebases each.
+    let b = compose_with(
+        &with_role(IntentKind::Bug, "builder"),
+        &deps(),
+        Place::Set(three()),
+        &[],
+        &BriefExtras::default(),
+    );
+    assert!(b.first_message.contains(REBASE_IN_EACH));
+}
+
+#[test]
+fn a_design_planner_gets_no_journeys_sentence() {
+    let b = compose_with(
+        &with_role(IntentKind::Design, "planner"),
+        &[],
+        Place::Set(three()),
+        &[],
+        &document_at("../.artifacts/design.md"),
+    );
+    assert_eq!(
+        b.system_append,
+        format!(
+            "{} Write the design the intent asks for. Change no repository.",
+            set_opening(&three())
+        )
+    );
+    assert!(b.first_message.contains("../.artifacts/design.md"));
+    // A designer's, or no role's, keeps it.
+    for role in [Some("designer"), None] {
+        let i = match role {
+            Some(role) => with_role(IntentKind::Design, role),
+            None => of_kind(IntentKind::Design),
+        };
+        let b = compose_with(
+            &i,
+            &[],
+            Place::Set(three()),
+            &[],
+            &document_at("../.artifacts/design.md"),
+        );
+        assert!(b.system_append.contains("user journeys"), "{role:?}");
+    }
+    // A plan's sentence needs no role or the planner's.
+    let p = compose_with(
+        &with_role(IntentKind::Plan, "designer"),
+        &[],
+        Place::Set(three()),
+        &[],
+        &document_at("../.artifacts/plan.md"),
+    );
+    assert!(p
+        .system_append
+        .ends_with("Write the plan the intent asks for. Change no repository."));
+}
+
+/// A skill `name` of `pack` whose `SKILL.md` in `dir` holds `text`.
+fn resolved(
+    dir: &std::path::Path,
+    pack: &str,
+    name: &str,
+    text: &str,
+) -> helmsmith_skill_packs_service::ResolvedSkill {
+    let folder = dir.join(pack).join(name);
+    std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+    let file = folder.join("SKILL.md");
+    std::fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+    helmsmith_skill_packs_service::ResolvedSkill {
+        pack: pack.into(),
+        name: name.into(),
+        file,
+    }
+}
+
+#[test]
+fn sections_come_in_one_order() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let skills = NamedSkills {
+        found: vec![resolved(
+            tmp.path(),
+            "shop-pack",
+            "brainstorming",
+            "# Brainstorm\n",
+        )],
+        missing: vec![],
+    };
+    let role = RoleName::new("designer");
+    let mut extras = referring(three_given());
+    extras.document = Some("../.artifacts/design.md".into());
+    extras.skills = skills_section(&skills, role.as_ref(), AgentProgram::ClaudeCode, false);
+    let mut i = of_kind(IntentKind::Design);
+    i.role = role;
+    let b = compose_with(&i, &[], Place::Set(three()), &[], &extras);
+    let titles = headings(&b.first_message);
+    let criteria = titles
+        .iter()
+        .position(|t| *t == "## Acceptance criteria")
+        .unwrap();
+    assert_eq!(
+        titles[criteria..criteria + 4],
+        [
+            "## Acceptance criteria",
+            "## References",
+            "## The document",
+            "## Role and skills"
+        ],
+        "{titles:?}"
+    );
+}
+
+#[test]
+fn a_pack_s_heading_cannot_open_a_section() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let skills = NamedSkills {
+        found: vec![resolved(
+            tmp.path(),
+            "shop-pack",
+            "deploy",
+            "# Deploy\n\n## Deploy\n\nRun it:\n\n```\nmake deploy\n```\n",
+        )],
+        missing: vec![],
+    };
+    let section = skills_section(&skills, None, AgentProgram::Agy, false)
+        .unwrap_or_else(|| panic!("no section"));
+    assert!(
+        section.contains("### The skills' text\n\n````\n"),
+        "{section}"
+    );
+    let extras = BriefExtras {
+        skills: Some(section),
+        ..BriefExtras::default()
+    };
+    let b = compose_with(&fixture(), &[], Place::Worktree, &[], &extras);
+    let mut inside = false;
+    for line in b.first_message.lines() {
+        if line == "````" {
+            inside = !inside;
+            continue;
+        }
+        assert!(
+            inside || !line.starts_with("## Deploy"),
+            "{}",
+            b.first_message
+        );
+        assert!(
+            inside || !line.starts_with("## shop-pack:"),
+            "{}",
+            b.first_message
+        );
+    }
+    assert!(!inside, "the fence is closed");
+}
+
+#[test]
+fn claude_code_gets_skill_names_and_agy_gets_their_text() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let skills = NamedSkills {
+        found: vec![
+            resolved(
+                tmp.path(),
+                "shop-pack",
+                "brainstorming",
+                "# Brainstorm\n\nAsk.\n",
+            ),
+            resolved(tmp.path(), "shop-skills", "tdd", "# TDD\n\nRed.\n"),
+        ],
+        missing: vec![],
+    };
+    let role = RoleName::new("builder");
+    let claude = skills_section(&skills, role.as_ref(), AgentProgram::ClaudeCode, false)
+        .unwrap_or_else(|| panic!("no section"));
+    assert_eq!(
+        claude,
+        "## Role and skills\n\nYou are this intent's builder.\n\nUse these skills, from the skill packs, when they are available: shop-pack:brainstorming, shop-skills:tdd."
+    );
+    let agy = skills_section(&skills, role.as_ref(), AgentProgram::Agy, false)
+        .unwrap_or_else(|| panic!("no section"));
+    assert!(agy.contains("### The skills' text"), "{agy}");
+    assert!(agy.contains("Ask."), "{agy}");
+    assert!(!agy.contains("Use these skills"), "{agy}");
+    // Claude Code in a sandbox gets the text too.
+    let boxed = skills_section(&skills, None, AgentProgram::ClaudeCode, true)
+        .unwrap_or_else(|| panic!("no section"));
+    assert!(boxed.contains("Red."), "{boxed}");
+}
+
+#[test]
+fn missing_skills_are_listed() {
+    let skills = NamedSkills {
+        found: vec![],
+        missing: vec!["shop-docs:grilling".into(), "shop-pack:deploy".into()],
+    };
+    assert_eq!(
+        skills_section(&skills, None, AgentProgram::ClaudeCode, false),
+        Some("## Role and skills\n\nNot on this runtime: shop-docs:grilling.\nNot on this runtime: shop-pack:deploy.".to_owned())
+    );
+}
+
+#[test]
+fn no_role_and_no_skills_no_section() {
+    let none = NamedSkills {
+        found: vec![],
+        missing: vec![],
+    };
+    assert_eq!(
+        skills_section(&none, None, AgentProgram::ClaudeCode, false),
+        None
+    );
+    assert_eq!(skills_section(&none, None, AgentProgram::Agy, true), None);
+    assert_eq!(
+        skills_section(
+            &none,
+            RoleName::new("reviewer").as_ref(),
+            AgentProgram::Agy,
+            false
+        ),
+        Some("## Role and skills\n\nYou are this intent's reviewer.".to_owned())
     );
 }

@@ -447,6 +447,7 @@ pub async fn agent_with(
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     };
     change(&mut agent);
     store

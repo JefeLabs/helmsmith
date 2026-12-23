@@ -29,6 +29,7 @@ use helmsmith_protocol::artifacts::{
 };
 use helmsmith_protocol::event::{Event, EventKind};
 use helmsmith_protocol::ids::AgentId;
+use helmsmith_protocol::skill_packs::RoleName;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -138,6 +139,8 @@ enum Plan {
 struct Walking {
     id: AgentId,
     owner: Owner,
+    /// The agent's role, which each artifact's `made_by` names.
+    role: Option<RoleName>,
     folder: Arc<OwnedFd>,
     /// The bytes staged so far, against the filing's budget.
     spent: u64,
@@ -515,6 +518,7 @@ impl ArtifactsService {
         let mut walk = Walking {
             id,
             owner,
+            role: agent.role.clone(),
             folder: Arc::new(folder),
             spent: 0,
             folders: 0,
@@ -618,7 +622,14 @@ impl ArtifactsService {
                 return true;
             }
         };
-        match self.commit_prepared(walk.id, walk.owner, prepared).await {
+        let made_by = MadeBy {
+            agent: Some(walk.id),
+            role: walk.role.clone(),
+        };
+        match self
+            .commit_prepared(walk.id, walk.owner, made_by, prepared)
+            .await
+        {
             Filed::Added(artifact) => {
                 self.remember(remembered, survey.fingerprint);
                 walk.added.push(*artifact);
@@ -718,7 +729,13 @@ impl ArtifactsService {
     }
 
     /// Commits one staged artifact of agent `id`.
-    async fn commit_prepared(&self, id: AgentId, owner: Owner, prepared: Prepared) -> Filed {
+    async fn commit_prepared(
+        &self,
+        id: AgentId,
+        owner: Owner,
+        made_by: MadeBy,
+        prepared: Prepared,
+    ) -> Filed {
         let header = ArtifactHeader::new(
             prepared.kind,
             ArtifactSource::Folder,
@@ -726,7 +743,7 @@ impl ArtifactsService {
             prepared.step,
             prepared.criterion,
             owner,
-            MadeBy { agent: Some(id) },
+            made_by,
             Some(prepared.key),
         );
         let committed = match header {

@@ -1849,6 +1849,10 @@
           "description": "Identifies a registered repository.",
           "type": "string"
         },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
+          "type": "string"
+        },
         "SandboxKind": {
           "description": "A tool that guards an agent's work.",
           "oneOf": [
@@ -1965,6 +1969,17 @@
         },
         "repo_id": {
           "$ref": "#/$defs/RepoId"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The role the agent plays (its intent's), for its life; none: no role."
         },
         "sandbox": {
           "anyOf": [
@@ -3603,6 +3618,17 @@
               ],
               "default": null,
               "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "That agent's role, when it has one."
             }
           },
           "type": "object"
@@ -3731,6 +3757,10 @@
             "more"
           ],
           "type": "object"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
+          "type": "string"
         },
         "Severity": {
           "description": "How much a finding matters.",
@@ -4606,6 +4636,17 @@
               ],
               "default": null,
               "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "That agent's role, when it has one."
             }
           },
           "type": "object"
@@ -4734,6 +4775,10 @@
             "more"
           ],
           "type": "object"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
+          "type": "string"
         },
         "Severity": {
           "description": "How much a finding matters.",
@@ -10285,6 +10330,17 @@
             "repo_id": {
               "$ref": "#/$defs/RepoId"
             },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The role the agent plays (its intent's), for its life; none: no role."
+            },
             "sandbox": {
               "anyOf": [
                 {
@@ -10525,6 +10581,10 @@
         },
         "RepoId": {
           "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
           "type": "string"
         },
         "SandboxKind": {
@@ -11096,6 +11156,17 @@
             },
             "repo_id": {
               "$ref": "#/$defs/RepoId"
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The role the agent plays (its intent's), for its life; none: no role."
             },
             "sandbox": {
               "anyOf": [
@@ -14229,6 +14300,17 @@
               ],
               "default": null,
               "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "That agent's role, when it has one."
             }
           },
           "type": "object"
@@ -17006,6 +17088,17 @@
             "repo_id": {
               "$ref": "#/$defs/RepoId"
             },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The role the agent plays (its intent's), for its life; none: no role."
+            },
             "sandbox": {
               "anyOf": [
                 {
@@ -19676,6 +19769,17 @@
               ],
               "default": null,
               "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "That agent's role, when it has one."
             }
           },
           "type": "object"
@@ -30527,6 +30631,10 @@
         "AgentId": {
           "description": "Identifies an agent.",
           "type": "string"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -30543,6 +30651,17 @@
           ],
           "default": null,
           "description": "The agent whose folder it was filed from; `None` for the route's and\nthe daemon's."
+        },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "That agent's role, when it has one."
         }
       },
       "title": "MadeBy",

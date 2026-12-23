@@ -57,6 +57,7 @@ async fn a_decision_is_one_markdown_file_titled_by_its_first_line() {
     let fx = Fx::new(ROOMY).await;
     let by = MadeBy {
         agent: Some(AgentId::new()),
+        role: None,
     };
     let text = "Preview runs use the fake programs only.\nBecause a real run costs.";
     let a = fx
@@ -82,7 +83,14 @@ async fn a_long_first_line_is_cut_at_120_characters_on_a_character_boundary() {
     let text = "é".repeat(300);
     let a = fx
         .service
-        .add_decision(owner(), MadeBy { agent: None }, &text)
+        .add_decision(
+            owner(),
+            MadeBy {
+                agent: None,
+                role: None,
+            },
+            &text,
+        )
         .await
         .unwrap();
     assert_eq!(a.title.chars().count(), 120);
@@ -96,7 +104,14 @@ async fn an_empty_or_too_long_decision_is_invalid() {
     for text in ["".to_owned(), "  \n ".to_owned(), "a".repeat(4001)] {
         let refused = fx
             .service
-            .add_decision(owner(), MadeBy { agent: None }, &text)
+            .add_decision(
+                owner(),
+                MadeBy {
+                    agent: None,
+                    role: None,
+                },
+                &text,
+            )
             .await;
         assert!(
             matches!(&refused, Err(ArtifactsError::Invalid(s)) if s == "A decision is 1 to 4000 characters."),
@@ -105,7 +120,14 @@ async fn an_empty_or_too_long_decision_is_invalid() {
     }
     assert!(fx
         .service
-        .add_decision(owner(), MadeBy { agent: None }, &"a".repeat(4000))
+        .add_decision(
+            owner(),
+            MadeBy {
+                agent: None,
+                role: None
+            },
+            &"a".repeat(4000)
+        )
         .await
         .is_ok());
 }
@@ -135,7 +157,13 @@ async fn spending_is_one_json_file_with_its_report_as_body() {
         .unwrap();
     assert_eq!(a.kind, ArtifactKind::Spending);
     assert_eq!(a.title, "Spending on 2026-12-26");
-    assert_eq!(a.made_by, MadeBy { agent: None });
+    assert_eq!(
+        a.made_by,
+        MadeBy {
+            agent: None,
+            role: None
+        }
+    );
     assert_eq!(a.made_from, ArtifactSource::Daemon);
     let stored: SpendingReport =
         serde_json::from_str(&file_text(&fx, &a, "spending.json")).unwrap();

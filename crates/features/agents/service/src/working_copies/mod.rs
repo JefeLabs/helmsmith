@@ -648,6 +648,7 @@ mod tests {
                 })
                 .collect(),
             has_set: true,
+            role: None,
         }
     }
 
