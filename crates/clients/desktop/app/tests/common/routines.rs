@@ -357,3 +357,40 @@ impl RoutineCommands for FakeRoutines {
         })
     }
 }
+
+/// Studio's id, in the helpers' lists.
+pub const STUDIO_ID: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
+/// Build box's runtime id, in the helpers' lists.
+pub const BUILD_BOX_ID: &str = "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0e";
+
+/// Studio, loaded from a scratch file: "Laptop" on this computer, then
+/// "build box" (ssh). The list, Studio's id, Laptop's runtime id and build
+/// box's.
+pub fn studio_with_laptop() -> (
+    helmsmith_desktop_app::app::workspaces::WorkspaceList,
+    helmsmith_desktop_app::app::workspaces::WorkspaceId,
+    helmsmith_desktop_app::app::workspaces::RuntimeId,
+    helmsmith_desktop_app::app::workspaces::RuntimeId,
+) {
+    use helmsmith_desktop_app::app::workspaces::{
+        RuntimeId, WorkspaceId, WorkspacesStore, WORKSPACES_FILE,
+    };
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch app home: {e}"));
+    let build_box = serde_json::json!({"id": BUILD_BOX_ID, "name": "build box", "kind": "ssh",
+        "destination": "build@box.example", "port": null, "home": "~/.helmsmith/runtime",
+        "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
+        "https_address": null});
+    let file = serde_json::json!({"version": 1, "last_opened": null, "workspaces": [
+        {"id": STUDIO_ID, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
+            "more_runtimes": [build_box]},
+    ]});
+    std::fs::write(home.path().join(WORKSPACES_FILE), file.to_string())
+        .unwrap_or_else(|e| panic!("write the list: {e}"));
+    let loaded = WorkspacesStore::new(home.path()).load();
+    let studio =
+        WorkspaceId::parse(STUDIO_ID).unwrap_or_else(|| panic!("{STUDIO_ID} is a Workspace id"));
+    let build_box =
+        RuntimeId::parse(BUILD_BOX_ID).unwrap_or_else(|| panic!("{BUILD_BOX_ID} is a runtime id"));
+    let laptop = RuntimeId::of_workspace(&studio);
+    (loaded.list, studio, laptop, build_box)
+}

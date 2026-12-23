@@ -16,7 +16,7 @@ pub use helmsmith_operations_desktop::views::{
 };
 pub use helmsmith_repositories_desktop::views::hosts_watch;
 pub use helmsmith_repositories_desktop::views::{pull_request_form, record_clone};
-pub use helmsmith_routines_desktop::views::routines_watch;
+pub use helmsmith_routines_desktop::views::{routine_row, routines_view, routines_watch};
 pub mod settings;
 pub use helmsmith_sign_ins_desktop::views::sign_ins;
 pub use helmsmith_workspaces_desktop::views::workspaces;

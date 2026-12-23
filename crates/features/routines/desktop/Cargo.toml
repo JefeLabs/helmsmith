@@ -16,6 +16,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 helmsmith-client.workspace = true
 helmsmith-desktop.workspace = true
+helmsmith-desktop-model.workspace = true
 helmsmith-protocol.workspace = true
 helmsmith-routines-model.workspace = true
 tracing.workspace = true

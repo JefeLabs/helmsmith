@@ -146,7 +146,9 @@ pub const FEATURES: Features = Features {
 
 /// The full views, each a button on the left between the Workspace card and
 /// the agents, in the order drawn.
-pub fn register_full_views(_registry: &mut Registry, _services: &ShellServices) {}
+pub fn register_full_views(registry: &mut Registry, services: &ShellServices) {
+    registry.full_view(crate::app::views::routines_view::full_view(services));
+}
 
 /// What each feature's link reads besides what a connect needs, in the
 /// order the link sends them: the plugins', then the secrets', sign-ins'
@@ -181,12 +183,13 @@ pub type FeatureInit = fn(&mut App);
 
 /// Each feature's own setup of the app, by the feature's name, in the order
 /// [`init`] runs them.
-pub const FEATURE_INITS: [(&str, FeatureInit); 5] = [
+pub const FEATURE_INITS: [(&str, FeatureInit); 6] = [
     ("agents", crate::app::views::agents::init),
     ("settings", crate::app::views::settings::init),
     ("intents", crate::app::views::intents::init),
     ("feedback", crate::app::views::feedback::init),
     ("terminals", crate::app::terminals::init),
+    ("routines", crate::app::views::routines_view::init),
 ];
 
 /// Sets the app up for the features, each in turn: the shell's own

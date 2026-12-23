@@ -377,7 +377,14 @@ fn the_features_set_the_app_up_in_today_s_order() {
         .collect();
     assert_eq!(
         names,
-        ["agents", "settings", "intents", "feedback", "terminals"]
+        [
+            "agents",
+            "settings",
+            "intents",
+            "feedback",
+            "terminals",
+            "routines"
+        ]
     );
 }
 

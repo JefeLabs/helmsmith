@@ -1,0 +1,585 @@
+//! The Routines view: the full view the left pane's Routines button opens
+//! over everything right of it. A header names the shown runtime and offers
+//! New routine; under it, the list of the runtime's routines (360 px,
+//! scrolling) beside the selected routine's detail.
+//!
+//! The keyboard: the button gives it to the list. Up and Down move the
+//! selection and the detail follows; Enter is the selected row's Run now
+//! (nothing where Run now is off). Tab goes New routine, the list, then the
+//! detail's buttons in the order drawn. Escape does nothing here: the view
+//! is left only by the shell's ways.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::label::Label;
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    div, px, App, AppContext as _, Context, ElementId, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
+};
+use helmsmith_desktop_model::words::NOT_CONNECTED_TEXT;
+use helmsmith_desktop_model::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
+use helmsmith_protocol::ids::RoutineId;
+use helmsmith_routines_model::list_vm::{
+    header_text, mark, rows, RoutineRowVm, DELETE_LABEL, EDIT_LABEL, EMPTY_TEXT, NEW_ROUTINE_LABEL,
+    PAUSE_LABEL, READING_TEXT, READ_FAILED_TEXT, RESUME_LABEL, ROUTINES_NAME, RUN_NOW_LABEL,
+    TRY_AGAIN_LABEL,
+};
+use helmsmith_routines_model::schedule_words::schedule_text;
+
+use crate::link::routines::RoutineCommandsOf;
+use crate::model::{Action, Connection};
+use crate::registry::{FullView, FullViewPane, ViewMark};
+use crate::routines::RoutinesAction;
+use crate::shell_state::routines::RoutinesOf;
+use crate::shell_state::{ShellDispatcher, ShellServices};
+use crate::views::answered;
+use crate::views::routine_row::{routine_row, RowActions};
+
+gpui_kit::actions!(
+    helmsmith_routines,
+    [
+        /// Select the routine above the selected one.
+        SelectPreviousRoutine,
+        /// Select the routine below the selected one.
+        SelectNextRoutine,
+        /// The selected routine's Run now.
+        RunSelectedRoutine,
+    ]
+);
+
+/// The full view's id.
+pub const ROUTINES_VIEW: &str = "routines";
+/// Key context of the list.
+pub const LIST_CONTEXT: &str = "RoutinesList";
+/// Element ids of the view's parts.
+pub const ROUTINES_VIEW_ID: &str = "routines-view";
+pub const HEADER_ID: &str = "routines-header";
+pub const HEADER_TITLE_ID: &str = "routines-header-title";
+pub const NEW_ROUTINE_ID: &str = "routines-new";
+pub const LIST_ID: &str = "routines-list";
+pub const LIST_STATUS_ID: &str = "routines-status";
+pub const TRY_AGAIN_ID: &str = "routines-try-again";
+pub const NOT_CONNECTED_ID: &str = "routines-not-connected";
+pub const DETAIL_ID: &str = "routine-detail";
+pub const DETAIL_LABEL_ID: &str = "routine-detail-label";
+pub const DETAIL_SCHEDULE_ID: &str = "routine-detail-schedule";
+pub const DETAIL_RUN_NOW_ID: &str = "routine-detail-run-now";
+pub const DETAIL_PAUSE_ID: &str = "routine-detail-pause";
+pub const DETAIL_EDIT_ID: &str = "routine-detail-edit";
+pub const DETAIL_DELETE_ID: &str = "routine-detail-delete";
+/// The list's width.
+const LIST_WIDTH: f32 = 360.;
+
+/// The list's keys.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("up", SelectPreviousRoutine, Some(LIST_CONTEXT)),
+        KeyBinding::new("down", SelectNextRoutine, Some(LIST_CONTEXT)),
+        KeyBinding::new("enter", RunSelectedRoutine, Some(LIST_CONTEXT)),
+    ]);
+}
+
+/// The Routines full view, as the app registers it: its button's mark is
+/// the runs that need the person, in the warning token.
+pub fn full_view(services: &ShellServices) -> FullView {
+    let routines = services.routines().downgrade();
+    let made = services.clone();
+    FullView {
+        id: ROUTINES_VIEW,
+        name: ROUTINES_NAME,
+        icon: IconName::RotateCw,
+        mark: Some(Rc::new(move |cx: &App| {
+            let said = mark(routines.upgrade()?.read(cx).model())?;
+            Some(ViewMark {
+                count: Some(said.count),
+                token: "status-warn",
+                words: said.words.into(),
+            })
+        })),
+        view: Box::new(move |window, cx| {
+            let view = cx.new(|cx| RoutinesView::new(made.clone(), window, cx));
+            let focus = view.read(cx).list_focus.clone();
+            FullViewPane {
+                view: view.into(),
+                focus,
+            }
+        }),
+    }
+}
+
+/// The Routines view.
+pub struct RoutinesView {
+    services: ShellServices,
+    list_focus: FocusHandle,
+    new_focus: FocusHandle,
+    run_now: HashMap<RoutineId, FocusHandle>,
+    detail_run_now: FocusHandle,
+    detail_pause: FocusHandle,
+    detail_edit: FocusHandle,
+    detail_delete: FocusHandle,
+    selected: Option<RoutineId>,
+    /// The first row was selected once the list was known.
+    first_selected: bool,
+    /// Routines whose pause or resume waits for its answer.
+    toggling: HashSet<RoutineId>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for RoutinesView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.list_focus.clone()
+    }
+}
+
+impl RoutinesView {
+    pub fn new(services: ShellServices, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscriptions = vec![
+            cx.observe(&services.routines(), |this, _, cx| {
+                this.keep_selection(cx);
+                cx.notify();
+            }),
+            cx.observe(&services.connection, |_, _, cx| cx.notify()),
+            cx.observe(&services.meta, |_, _, cx| cx.notify()),
+            cx.observe(&services.appearance, |_, _, cx| cx.notify()),
+        ];
+        let mut view = Self {
+            services,
+            list_focus: cx.focus_handle().tab_stop(true),
+            new_focus: cx.focus_handle(),
+            run_now: HashMap::new(),
+            detail_run_now: cx.focus_handle(),
+            detail_pause: cx.focus_handle(),
+            detail_edit: cx.focus_handle(),
+            detail_delete: cx.focus_handle(),
+            selected: None,
+            first_selected: false,
+            toggling: HashSet::new(),
+            _subscriptions: subscriptions,
+        };
+        view.keep_selection(cx);
+        view
+    }
+
+    /// The focus of the list, which the Routines button gives the keyboard.
+    pub fn list_focus(&self) -> &FocusHandle {
+        &self.list_focus
+    }
+
+    /// The focus of routine `id`'s row's Run now.
+    pub fn run_now_focus(&self, id: RoutineId) -> FocusHandle {
+        self.run_now
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| self.list_focus.clone())
+    }
+
+    /// The selected routine.
+    pub fn selected(&self) -> Option<RoutineId> {
+        self.selected
+    }
+
+    fn rows(&self, cx: &App) -> Vec<RoutineRowVm> {
+        let connection = self.services.connection.read(cx);
+        let connected = connection.connection() == Connection::Connected;
+        let now = connection.now().to_utc();
+        let zone = connection.zone();
+        let shape = self.services.meta.read(cx).shown_shape();
+        rows(
+            self.services.routines().read(cx).model(),
+            connected,
+            shape,
+            now,
+            &*zone,
+        )
+    }
+
+    /// The first opening selects the first row, once the list is known; a
+    /// selected routine that went selects none.
+    fn keep_selection(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<RoutineId> = self.rows(cx).iter().map(|row| row.id).collect();
+        if let Some(id) = self.selected {
+            if !ids.contains(&id) {
+                self.selected = None;
+            }
+        }
+        if !self.first_selected && !ids.is_empty() {
+            self.first_selected = true;
+            if self.selected.is_none() {
+                self.selected = ids.first().copied();
+            }
+        }
+        self.run_now.retain(|id, _| ids.contains(id));
+        for id in ids {
+            self.run_now
+                .entry(id)
+                .or_insert_with(|| cx.focus_handle().tab_stop(false));
+        }
+    }
+
+    fn select(&mut self, id: RoutineId, cx: &mut Context<Self>) {
+        if self.selected != Some(id) {
+            tracing::debug!(routine = %id, "routine selected");
+            self.selected = Some(id);
+            cx.notify();
+        }
+    }
+
+    fn move_selection(&mut self, down: bool, cx: &mut Context<Self>) {
+        let ids: Vec<RoutineId> = self.rows(cx).iter().map(|row| row.id).collect();
+        let Some(last) = ids.len().checked_sub(1) else {
+            return;
+        };
+        let at = self
+            .selected
+            .and_then(|id| ids.iter().position(|row| *row == id));
+        let next = match (at, down) {
+            (Some(ix), true) => (ix + 1).min(last),
+            (Some(ix), false) => ix.saturating_sub(1),
+            (None, true) => 0,
+            (None, false) => last,
+        };
+        self.select(ids[next], cx);
+    }
+
+    fn on_previous(&mut self, _: &SelectPreviousRoutine, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_selection(false, cx);
+    }
+
+    fn on_next(&mut self, _: &SelectNextRoutine, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_selection(true, cx);
+    }
+
+    fn on_run_selected(&mut self, _: &RunSelectedRoutine, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let can = self
+            .rows(cx)
+            .iter()
+            .any(|row| row.id == id && row.can_run_now);
+        if can {
+            self.run_now(id, cx);
+        }
+    }
+
+    /// Run now: asks the daemon what a run would be.
+    pub fn run_now(&mut self, id: RoutineId, cx: &mut Context<Self>) {
+        let preview = {
+            let conn = self.services.connection.read(cx);
+            conn.routine_commands()
+                .map(|commands| commands.preview_run(id))
+        };
+        let Some(preview) = preview else {
+            return;
+        };
+        tracing::debug!(routine = %id, "run now: preview asked");
+        cx.spawn(async move |_, _| {
+            let _ = preview.await;
+        })
+        .detach();
+    }
+
+    /// The switch, Pause and Resume: sends `enabled`, and keeps the switch
+    /// off until the answer, which is kept.
+    fn set_enabled(&mut self, id: RoutineId, enabled: bool, cx: &mut Context<Self>) {
+        if self.toggling.contains(&id) {
+            return;
+        }
+        let (command, timeout) = {
+            let conn = self.services.connection.read(cx);
+            (
+                conn.routine_commands()
+                    .map(|commands| commands.set_routine_enabled(id, enabled)),
+                conn.command_timeout(),
+            )
+        };
+        let Some(command) = command else {
+            return;
+        };
+        tracing::debug!(routine = %id, enabled, "routine enabled sent");
+        self.toggling.insert(id);
+        let timer = cx.background_executor().timer(timeout);
+        cx.spawn(async move |this, cx| {
+            let answer = answered(command, timer).await;
+            let _ = this.update(cx, |this, cx| {
+                this.toggling.remove(&id);
+                match answer {
+                    Some(Ok(routine)) => {
+                        ShellDispatcher::dispatch(
+                            &this.services,
+                            Action::feature(RoutinesAction::Upserted(Box::new(routine))),
+                            cx,
+                        );
+                    }
+                    Some(Err(error)) => {
+                        tracing::warn!(routine = %id, error = %error.logged(), "routine enabled refused");
+                    }
+                    None => tracing::warn!(routine = %id, "routine enabled: no answer in time"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Try again: the routines are marked to be read, and the watch reads.
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        ShellDispatcher::dispatch(&self.services, Action::feature(RoutinesAction::Stale), cx);
+    }
+
+    fn runtime_name(&self, cx: &App) -> String {
+        self.services
+            .meta
+            .read(cx)
+            .shown_runtime()
+            .map_or_else(|| THIS_COMPUTER.to_owned(), runtime_shown_name)
+    }
+
+    fn header(&self, connected: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = header_text(&self.runtime_name(cx));
+        h_flex()
+            .id(HEADER_ID)
+            .test_support()
+            .w_full()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .id(HEADER_TITLE_ID)
+                    .test_support()
+                    .flex_1()
+                    .role(Role::Heading)
+                    .aria_label(title.clone())
+                    .text_base()
+                    .child(Label::new(title)),
+            )
+            .child(
+                Button::new(NEW_ROUTINE_ID)
+                    .small()
+                    .label(NEW_ROUTINE_LABEL)
+                    .track_focus(&self.new_focus)
+                    .disabled(!connected),
+            )
+    }
+
+    /// What stands in the list's place while it holds no row.
+    fn status(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let model = self.services.routines().read(cx).model();
+        let (text, retry) = match (model.routines(), model.failure()) {
+            (Some([]), _) => (EMPTY_TEXT, false),
+            (Some(_), _) => return None,
+            (None, Some(_)) => (READ_FAILED_TEXT, true),
+            (None, None) => (READING_TEXT, false),
+        };
+        let weak = cx.entity().downgrade();
+        Some(
+            v_flex()
+                .id(LIST_STATUS_ID)
+                .test_support()
+                .p_4()
+                .gap_2()
+                .aria_label(text)
+                .child(Label::new(text).text_color(cx.theme().muted_foreground))
+                .when(retry, |this| {
+                    this.child(
+                        Button::new(TRY_AGAIN_ID)
+                            .small()
+                            .label(TRY_AGAIN_LABEL)
+                            .on_click(move |_, _, cx| {
+                                let _ = weak.update(cx, |this, cx| this.try_again(cx));
+                            }),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn list(&self, rows: &[RoutineRowVm], cx: &mut Context<Self>) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+        let actions = RowActions {
+            select: {
+                let weak = weak.clone();
+                Rc::new(move |id, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.select(id, cx));
+                })
+            },
+            run_now: {
+                let weak = weak.clone();
+                Rc::new(move |id, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.select(id, cx);
+                        this.run_now(id, cx);
+                    });
+                })
+            },
+            set_enabled: Rc::new(move |id, enabled, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.set_enabled(id, enabled, cx));
+            }),
+        };
+        let status = self.status(cx);
+        v_flex()
+            .id(LIST_ID)
+            .role(Role::ListBox)
+            .test_support()
+            .aria_label(ROUTINES_NAME)
+            .key_context(LIST_CONTEXT)
+            .track_focus(&self.list_focus)
+            .on_action(cx.listener(Self::on_previous))
+            .on_action(cx.listener(Self::on_next))
+            .on_action(cx.listener(Self::on_run_selected))
+            .flex_none()
+            .w(px(LIST_WIDTH))
+            .h_full()
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .children(status)
+            .children(rows.iter().map(|row| {
+                routine_row(
+                    row,
+                    self.selected == Some(row.id),
+                    self.toggling.contains(&row.id),
+                    self.run_now_focus(row.id),
+                    &actions,
+                    cx,
+                )
+            }))
+    }
+
+    fn detail(&self, row: Option<&RoutineRowVm>, cx: &mut Context<Self>) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+        let schedule = row.and_then(|row| {
+            let routine = self.services.routines().read(cx).model().routine(row.id)?;
+            Some(schedule_text(
+                routine.spec.schedule.as_ref(),
+                routine.preset.as_ref(),
+            ))
+        });
+        v_flex()
+            .id(DETAIL_ID)
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .p_4()
+            .gap_2()
+            .when_some(row, |this, row| {
+                let id = row.id;
+                let toggling = self.toggling.contains(&id);
+                let (run, pause) = (weak.clone(), weak.clone());
+                let enabled = row.enabled;
+                this.child(
+                    div()
+                        .id(DETAIL_LABEL_ID)
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_label(row.label.clone())
+                        .text_lg()
+                        .child(Label::new(row.label.clone())),
+                )
+                .children(schedule.map(|schedule| {
+                    div()
+                        .id(DETAIL_SCHEDULE_ID)
+                        .test_support()
+                        .aria_label(schedule.clone())
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Label::new(schedule))
+                }))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new(DETAIL_RUN_NOW_ID)
+                                .small()
+                                .label(RUN_NOW_LABEL)
+                                .track_focus(&self.detail_run_now)
+                                .disabled(!row.can_run_now)
+                                .on_click(move |_, _, cx| {
+                                    let _ = run.update(cx, |this, cx| this.run_now(id, cx));
+                                }),
+                        )
+                        .child(
+                            Button::new(DETAIL_PAUSE_ID)
+                                .small()
+                                .label(if enabled { PAUSE_LABEL } else { RESUME_LABEL })
+                                .track_focus(&self.detail_pause)
+                                .disabled(row.greyed || toggling)
+                                .on_click(move |_, _, cx| {
+                                    let _ = pause
+                                        .update(cx, |this, cx| this.set_enabled(id, !enabled, cx));
+                                }),
+                        )
+                        .child(
+                            Button::new(DETAIL_EDIT_ID)
+                                .small()
+                                .label(EDIT_LABEL)
+                                .track_focus(&self.detail_edit)
+                                .disabled(!row.can_edit),
+                        )
+                        .child(
+                            Button::new(DETAIL_DELETE_ID)
+                                .small()
+                                .label(DELETE_LABEL)
+                                .track_focus(&self.detail_delete)
+                                .disabled(row.greyed),
+                        ),
+                )
+            })
+    }
+}
+
+impl Render for RoutinesView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let connected = self.services.connection.read(cx).connection() == Connection::Connected;
+        let rows = self.rows(cx);
+        let selected = self
+            .selected
+            .and_then(|id| rows.iter().find(|row| row.id == id))
+            .cloned();
+        v_flex()
+            .id(ROUTINES_VIEW_ID)
+            .test_support()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.header(connected, cx))
+            .when(!connected, |this| {
+                this.child(
+                    div()
+                        .id(NOT_CONNECTED_ID)
+                        .test_support()
+                        .px_4()
+                        .py_1()
+                        .aria_label(NOT_CONNECTED_TEXT)
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Label::new(NOT_CONNECTED_TEXT)),
+                )
+            })
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.list(&rows, cx))
+                    .child(self.detail(selected.as_ref(), cx)),
+            )
+    }
+}
+
+/// The element id of a routine's row.
+pub fn routine_row_id(id: RoutineId) -> ElementId {
+    ElementId::Name(SharedString::from(format!("routine-row-{id}")))
+}

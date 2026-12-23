@@ -5651,6 +5651,7 @@ dependencies = [
  "gpui-kit",
  "helmsmith-client",
  "helmsmith-desktop",
+ "helmsmith-desktop-model",
  "helmsmith-protocol",
  "helmsmith-routines-model",
  "tracing",
