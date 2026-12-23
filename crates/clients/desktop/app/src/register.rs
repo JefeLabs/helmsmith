@@ -128,6 +128,7 @@ pub const FEATURES: Features = Features {
     actions: register_actions,
     center: register_center,
     all: register_all,
+    full_views: register_full_views,
     start_page_init: crate::app::views::workspaces::init,
     start_page: crate::app::views::workspaces::start_page,
     workspace_card: crate::app::views::workspaces::workspace_card,
@@ -138,6 +139,10 @@ pub const FEATURES: Features = Features {
     // them.
     with_platform: |_| {},
 };
+
+/// The full views, each a button on the left between the Workspace card and
+/// the agents, in the order drawn.
+pub fn register_full_views(_registry: &mut Registry, _services: &ShellServices) {}
 
 /// What each feature's link reads besides what a connect needs, in the
 /// order the link sends them: the plugins', then the secrets', sign-ins'

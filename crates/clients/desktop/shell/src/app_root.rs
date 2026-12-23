@@ -164,6 +164,10 @@ pub struct Features {
     /// Everything else, registered once the Settings pane's focus and the
     /// shell's handle exist.
     pub all: fn(&mut Registry, &ShellServices, ShellParts, &mut App),
+    /// The full views, each a button on the left that takes over the center,
+    /// registered right after everything else, in the order their buttons
+    /// are drawn.
+    pub full_views: fn(&mut Registry, &ShellServices),
     /// The start page's key bindings, set up right after the root's own.
     pub start_page_init: fn(&mut App),
     /// The root's start page, made once with the root.
@@ -191,6 +195,7 @@ impl Features {
         actions: |_, _| {},
         center: |_, _| {},
         all: |_, _, _, _| {},
+        full_views: |_, _| {},
         start_page_init: |_| {},
         start_page: |_, _| panic!("a root was made with no start page"),
         workspace_card: |_, _, _, _, _| panic!("a root was made with no Workspace card"),
