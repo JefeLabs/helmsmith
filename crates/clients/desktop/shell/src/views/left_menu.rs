@@ -1,6 +1,7 @@
 //! The left menu's own controls: the edge button at its foot, which cycles
 //! open, icons only and hidden, and the handle a hidden menu leaves at the
-//! main row's left edge, which shows it open again.
+//! main row's left edge, which shows it open again. The agents list's
+//! header, with its Configs toggle, is the agents pane's.
 
 use std::rc::Rc;
 
@@ -91,3 +92,13 @@ pub fn left_menu_handle(
                 .text_color(foreground),
         )
 }
+
+/// The Configs toggle, first in the agents list's header.
+pub const LEFT_MENU_CONFIGS_TOGGLE_ID: &str = "left-menu-configs-toggle";
+/// The count of agents waiting on you, beside the Agents title (on the
+/// toggle while the Configs list shows).
+pub const LEFT_MENU_WAITING_ID: &str = "left-menu-agents-waiting";
+/// The Configs toggle's words, its tooltip and accessible name.
+pub const SHOW_CONFIGS: &str = "Show the Workspace's configs";
+/// The Configs list's element id.
+pub const LEFT_MENU_CONFIGS_ID: &str = "left-menu-configs";

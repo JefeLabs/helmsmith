@@ -205,7 +205,7 @@ fn the_choice_is_kept_per_workspace(cx: &mut TestAppContext) {
     press(cx, &in_a, HIDE_KEY);
     assert_eq!(
         kept(a.path()),
-        Some(json!({"mode": "expanded", "hidden": true, "views_open": false}))
+        Some(json!({"mode": "expanded", "hidden": true, "list": "agents"}))
     );
     assert_eq!(kept(b.path()), None, "the other Workspace keeps nothing");
 

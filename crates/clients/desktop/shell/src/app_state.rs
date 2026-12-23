@@ -36,6 +36,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::left_menu_state::MenuList;
 use crate::view_models::{LeftPaneMode, SettingsSection};
 use crate::views::rail::RailEntry;
 use crate::workspaces::{RuntimeId, WorkspaceId};
@@ -99,23 +100,26 @@ pub struct AppState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_order: Option<Vec<AgentId>>,
     /// The left menu as the person left it in this Workspace: open or icons
-    /// only, hidden or not, and whether the full views' group is open.
-    /// `None`: never changed here, so the layout file's mode, shown, with
-    /// the group closed.
+    /// only, hidden or not, and its list. `None`: never changed here, so the
+    /// layout file's mode, shown, with the agents.
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "left_menu_value"
     )]
     pub left_menu: Option<SavedLeftMenu>,
+    /// The full views, by id, that hide the left menu each time they open
+    /// in this Workspace; each once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hide_left_menu_in: Vec<String>,
 }
 
 /// The left menu a Workspace keeps (`left_menu` in the file):
-/// `{"mode": "expanded" | "compact", "hidden": bool, "views_open": bool}`.
+/// `{"mode": "expanded" | "compact", "hidden": bool, "list": "agents" | "configs"}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedLeftMenu {
     pub mode: LeftPaneMode,
     pub hidden: bool,
-    pub views_open: bool,
+    pub list: MenuList,
 }
 
 impl SavedLeftMenu {
@@ -124,19 +128,26 @@ impl SavedLeftMenu {
         serde_json::json!({
             "mode": self.mode.as_str(),
             "hidden": self.hidden,
-            "views_open": self.views_open,
+            "list": self.list.as_str(),
         })
     }
 
     /// Reads the file's value: an object with a mode this version knows;
-    /// `hidden` and `views_open` are false when absent or not a boolean.
+    /// `hidden` is false when absent or not a boolean, and `list` the agents
+    /// when absent or not one this version knows.
     fn read(value: &Value) -> Option<Self> {
         let mode = value.get("mode")?.as_str().and_then(LeftPaneMode::parse)?;
-        let flag = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
         Some(Self {
             mode,
-            hidden: flag("hidden"),
-            views_open: flag("views_open"),
+            hidden: value
+                .get("hidden")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            list: value
+                .get("list")
+                .and_then(Value::as_str)
+                .and_then(MenuList::parse)
+                .unwrap_or_default(),
         })
     }
 }
@@ -160,6 +171,8 @@ pub enum AppStateKey {
     LastAgentRepoId,
     /// `left_menu`, the Workspace's own value.
     LeftMenu,
+    /// `hide_left_menu_in`, the Workspace's own value.
+    HideLeftMenuIn,
 }
 
 impl AppStateKey {
@@ -174,6 +187,7 @@ impl AppStateKey {
             Self::AgentOrder => "agent_order",
             Self::LastAgentRepoId => "last_agent_repo_id",
             Self::LeftMenu => "left_menu",
+            Self::HideLeftMenuIn => "hide_left_menu_in",
         }
     }
 
@@ -215,6 +229,7 @@ impl AppStateKey {
                 serde_json::to_value(&state.agent_order).map_err(io::Error::other)?
             }
             Self::LeftMenu => state.left_menu.map_or(Value::Null, SavedLeftMenu::to_value),
+            Self::HideLeftMenuIn => state.hide_left_menu_in.clone().into(),
         })
     }
 }
@@ -298,6 +313,27 @@ fn agent_order_in(own: Option<&Value>) -> Option<Vec<AgentId>> {
         _ => {
             tracing::warn!("ignoring an agent_order that is not a list");
             None
+        }
+    }
+}
+
+/// The view ids of a list, each once where it is first named; anything
+/// else is nothing (with a line that holds none of it).
+fn view_ids_in(value: Option<&Value>) -> Vec<String> {
+    match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(entries)) => {
+            let mut ids: Vec<String> = Vec::new();
+            for id in entries.iter().filter_map(Value::as_str) {
+                if !ids.iter().any(|kept| kept == id) {
+                    ids.push(id.to_owned());
+                }
+            }
+            ids
+        }
+        Some(_) => {
+            tracing::debug!("ignoring a hide_left_menu_in that is not a list");
+            Vec::new()
         }
     }
 }
@@ -461,6 +497,7 @@ impl AppStateStore {
                     }
                     read
                 }),
+            hide_left_menu_in: view_ids_in(value.get(AppStateKey::HideLeftMenuIn.name())),
         }
     }
 

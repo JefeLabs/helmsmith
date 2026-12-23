@@ -29,7 +29,7 @@ use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{
     BottomPaneLayout, LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH,
 };
-use crate::left_menu_state::{Kept, LeftMenu};
+use crate::left_menu_state::{Kept, LeftMenu, MenuList};
 use crate::link::{CommandSource, DaemonLink, LinkFailure};
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
@@ -45,6 +45,7 @@ use crate::view_models::{
     StatusMessage,
 };
 use crate::views::command_slot::ShellCommandHost;
+use crate::views::full_views::FullViewButton;
 use crate::views::rail::RailEntry;
 use crate::workspace_vm::{
     runtime_shape, runtime_spoken, shown_name_or_id, THIS_COMPUTER_IN_SENTENCE,
@@ -1096,6 +1097,7 @@ pub struct ChromeState {
     /// The left menu's state; `left_pane`'s mode and hidden flag are drawn
     /// from it.
     left_menu: LeftMenu,
+    left_menu_configs: Option<Rc<dyn LeftMenuConfigs>>,
     right_dock_open: bool,
     right_tool: Option<String>,
     right_record: bool,
@@ -1127,6 +1129,16 @@ pub trait RecordSelection {
     fn selected(&self, cx: &App) -> bool;
 }
 
+/// What the left menu's Configs list shows (the full views' buttons, in
+/// their order) and what a press on one does: the shell's, given to the
+/// agents pane, which draws the list in its own rows.
+pub trait LeftMenuConfigs {
+    /// The buttons, in the Configs order.
+    fn buttons(&self, cx: &App) -> Vec<FullViewButton>;
+    /// A press on the button of the full view `id`.
+    fn press(&self, id: &'static str, window: &mut Window, cx: &mut App);
+}
+
 /// What the right dock reads of the feature whose tools and records it
 /// shows: none until that feature gives them.
 pub trait RightDockReads {
@@ -1151,7 +1163,7 @@ impl ChromeState {
         let kept = app_state.borrow().state.left_menu;
         let left_menu = kept.map_or_else(
             || LeftMenu::new(left_pane.mode, false),
-            |kept| LeftMenu::new(kept.mode, kept.hidden).with_views_open(kept.views_open),
+            |kept| LeftMenu::new(kept.mode, kept.hidden).with_list(kept.list),
         );
         let left_pane = LeftPaneLayout {
             mode: left_menu.mode(),
@@ -1161,6 +1173,7 @@ impl ChromeState {
         Self {
             left_pane,
             left_menu,
+            left_menu_configs: None,
             right_dock_open: true,
             right_tool: None,
             right_record: false,
@@ -1207,6 +1220,7 @@ impl ChromeState {
         tracing::debug!(view = id, at = ?FullViewAt::Cards, "full view shown");
         self.full_view = Some(id);
         self.full_view_at = FullViewAt::Cards;
+        self.full_view_opened(cx);
         cx.notify();
     }
 
@@ -1217,8 +1231,12 @@ impl ChromeState {
             return;
         }
         tracing::debug!(view = id, at = ?FullViewAt::Page, "full view page");
+        let opened = self.full_view != Some(id);
         self.full_view = Some(id);
         self.full_view_at = FullViewAt::Page;
+        if opened {
+            self.full_view_opened(cx);
+        }
         cx.notify();
     }
 
@@ -1241,8 +1259,50 @@ impl ChromeState {
         if let Some(id) = self.full_view.take() {
             self.full_view_at = FullViewAt::Cards;
             tracing::debug!(view = id, "full view left");
+            // Leaving brings back the person's choice.
+            self.set_left_menu_hidden_by_view(false, cx);
             cx.notify();
         }
+    }
+
+    /// A full view was opened (from none or another): the left menu hides
+    /// while the view's option is on, once for this opening. Steps inside
+    /// the view never hide it again.
+    fn full_view_opened(&mut self, cx: &mut Context<Self>) {
+        let hides = self.full_view.is_some_and(|id| self.hides_left_menu(id));
+        self.set_left_menu_hidden_by_view(hides, cx);
+    }
+
+    /// Whether the full view `view` hides the left menu when it opens.
+    pub fn hides_left_menu(&self, view: &str) -> bool {
+        self.app_state
+            .borrow()
+            .state
+            .hide_left_menu_in
+            .iter()
+            .any(|kept| kept == view)
+    }
+
+    /// Turns the full view `view`'s option on or off, and keeps it for the
+    /// Workspace. On, the menu hides now when `view` is open; off, the
+    /// view's hiding stops (a menu the person hid stays hidden).
+    pub fn set_hides_left_menu(&mut self, view: &'static str, hides: bool, cx: &mut Context<Self>) {
+        if self.hides_left_menu(view) == hides {
+            return;
+        }
+        self.app_state
+            .borrow_mut()
+            .change(AppStateKey::HideLeftMenuIn, |state| {
+                if hides {
+                    state.hide_left_menu_in.push(view.to_owned());
+                } else {
+                    state.hide_left_menu_in.retain(|kept| kept != view);
+                }
+            });
+        if self.full_view == Some(view) {
+            self.set_left_menu_hidden_by_view(hides, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn wire(
@@ -1317,16 +1377,33 @@ impl ChromeState {
         self.left_menu_changed(Kept::Unchanged, cx);
     }
 
-    /// Whether the full views' group under the Workspace card is open.
-    pub fn left_menu_views_open(&self) -> bool {
-        self.left_menu.views_open()
+    /// The left menu's list under the Workspace card: the agents or the
+    /// Configs.
+    pub fn left_menu_list(&self) -> MenuList {
+        self.left_menu.list()
     }
 
-    /// Opens or closes the full views' group under the Workspace card.
-    pub fn toggle_left_menu_views(&mut self, cx: &mut Context<Self>) {
-        let kept = self.left_menu.toggle_views();
-        tracing::debug!(open = self.left_menu.views_open(), "left menu views");
+    /// The Configs toggle: the other list, kept for the Workspace.
+    pub fn toggle_left_menu_list(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.toggle_list();
+        tracing::debug!(list = ?self.left_menu.list(), "left menu list");
         self.left_menu_changed(kept, cx);
+    }
+
+    /// What the Configs list shows and opens, once the shell gives it (a
+    /// shell with a Workspace card): with none, no toggle is drawn.
+    pub fn left_menu_configs(&self) -> Option<Rc<dyn LeftMenuConfigs>> {
+        self.left_menu_configs.clone()
+    }
+
+    /// Takes `configs` as what the Configs list shows and opens.
+    pub fn set_left_menu_configs(
+        &mut self,
+        configs: Rc<dyn LeftMenuConfigs>,
+        cx: &mut Context<Self>,
+    ) {
+        self.left_menu_configs = Some(configs);
+        cx.notify();
     }
 
     /// Draws the menu as its state now says, tells the facade and the
@@ -1340,7 +1417,7 @@ impl ChromeState {
                     state.left_menu = Some(SavedLeftMenu {
                         mode: menu.mode(),
                         hidden: menu.hidden(),
-                        views_open: menu.views_open(),
+                        list: menu.list(),
                     });
                 });
         }

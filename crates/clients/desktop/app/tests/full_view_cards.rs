@@ -12,13 +12,15 @@ use common::tab_groups::TabsShell;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size, Bounds, Pixels, TestAppContext, VisualTestContext};
+use helmsmith_desktop_app::app::app_state::AppStateStore;
 use helmsmith_desktop_app::app::shell::NextItem;
 use helmsmith_desktop_app::app::shell_state::FullViewAt;
 use helmsmith_desktop_app::app::views::full_view_frame::ids::{
-    add_card_id, back_id, card_id, cards_id, crumb_id, explainer_id, header_end_id, notes_id,
-    page_id, slim_item_id, slim_list_id, switcher_backdrop_id, switcher_id, switcher_item_id,
-    switcher_list_id, try_again_id,
+    add_card_id, back_id, card_id, cards_id, crumb_id, explainer_id, header_end_id, hide_menu_id,
+    notes_id, page_id, slim_item_id, slim_list_id, switcher_backdrop_id, switcher_id,
+    switcher_item_id, switcher_list_id, try_again_id,
 };
+use helmsmith_desktop_app::ShellOptions;
 
 #[gpui_kit::test]
 fn opening_shows_the_add_card_first_then_the_cards(cx: &mut TestAppContext) {
@@ -165,6 +167,8 @@ fn crossing_the_width_line_moves_the_slim_list_and_keeps_the_keyboard(cx: &mut T
     let shell = open(cx, four(), (1200., 800.));
     open_page(cx, &shell, "beta");
     focus_switcher(cx, &shell);
+    // Past the header's option, into the slim list.
+    press(cx, shell.window, "tab");
     press(cx, shell.window, "tab");
     assert!(
         has_focus(cx, shell.window, slim_list_id(LISTS)),
@@ -351,8 +355,13 @@ fn tab_goes_from_the_header_to_the_slim_list_to_the_page(cx: &mut TestAppContext
     open_page(cx, &shell, "beta");
     click(cx, shell.window, crumb_id(LISTS));
     click(cx, shell.window, card_id(LISTS, "beta"));
-    // The switcher button, then the slim list, then the page.
+    // The switcher button, the header's option, the slim list, the page.
     focus_switcher(cx, &shell);
+    press(cx, shell.window, "tab");
+    assert!(
+        has_focus(cx, shell.window, hide_menu_id(LISTS)),
+        "the option"
+    );
     press(cx, shell.window, "tab");
     assert!(
         has_focus(cx, shell.window, slim_list_id(LISTS)),
@@ -600,4 +609,162 @@ fn a_page_that_may_not_step_takes_no_step_and_the_menu_item_is_off(cx: &mut Test
     });
     frame(cx, shell.window);
     assert_eq!(stand(|stand| stand.shown.clone()).as_deref(), Some("beta"));
+}
+
+/// The menu's key on this platform.
+const HIDE_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-\\"
+} else {
+    "ctrl-\\"
+};
+
+fn menu_hidden(cx: &TestAppContext, shell: &TabsShell) -> bool {
+    chrome(cx, shell).read_with(cx, |chrome, _| chrome.left_menu_hidden())
+}
+
+fn option_on(cx: &mut TestAppContext, shell: &TabsShell) -> Option<bool> {
+    with_window(cx, shell.window, |window, _| {
+        window
+            .try_find(hide_menu_id(LISTS))
+            .and_then(|option| option.checked())
+    })
+}
+
+/// Leaves the view as ⌘W does.
+fn leave(cx: &mut TestAppContext, shell: &TabsShell) {
+    let close = if cfg!(target_os = "macos") {
+        "cmd-w"
+    } else {
+        "ctrl-w"
+    };
+    press(cx, shell.window, close);
+    assert_eq!(at(cx, shell).0, None, "the view is left");
+}
+
+/// What `home`'s `app-state.json` holds at `key`.
+fn kept(home: &std::path::Path, key: &str) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(home.join("app-state.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get(key).cloned()
+}
+
+#[gpui_kit::test]
+fn the_option_hides_the_menu_each_time_the_view_opens(cx: &mut TestAppContext) {
+    let shell = open(cx, four(), (1200., 800.));
+    open_view(cx, &shell);
+    assert_eq!(option_on(cx, &shell), Some(false));
+    assert_eq!(
+        name(cx, shell.window, hide_menu_id(LISTS)),
+        "Hide the left menu when this view opens"
+    );
+    click(cx, shell.window, hide_menu_id(LISTS));
+    assert_eq!(option_on(cx, &shell), Some(true));
+    assert!(menu_hidden(cx, &shell), "turning it on hides the menu now");
+    leave(cx, &shell);
+    assert!(!menu_hidden(cx, &shell), "leaving shows it");
+    open_view(cx, &shell);
+    assert!(menu_hidden(cx, &shell), "opening again hides it");
+    click(cx, shell.window, card_id(LISTS, "beta"));
+    assert!(menu_hidden(cx, &shell), "the page too");
+    leave(cx, &shell);
+    assert!(!menu_hidden(cx, &shell), "shown as before");
+
+    // Off: the view's hiding stops at once.
+    open_view(cx, &shell);
+    click(cx, shell.window, hide_menu_id(LISTS));
+    assert_eq!(option_on(cx, &shell), Some(false));
+    assert!(
+        !menu_hidden(cx, &shell),
+        "turning it off stops the view's hiding"
+    );
+}
+
+#[gpui_kit::test]
+fn showing_the_menu_inside_the_view_lasts_until_it_is_left(cx: &mut TestAppContext) {
+    let shell = open(cx, four(), (1200., 800.));
+    chrome(cx, &shell).update(cx, |chrome, cx| chrome.set_hides_left_menu(LISTS, true, cx));
+    open_page(cx, &shell, "alpha");
+    assert!(menu_hidden(cx, &shell));
+    press(cx, shell.window, HIDE_KEY);
+    assert!(!menu_hidden(cx, &shell), "the person shows it");
+    press(cx, shell.window, "cmd-]");
+    assert_eq!(stand(|stand| stand.shown.clone()).as_deref(), Some("beta"));
+    assert!(!menu_hidden(cx, &shell), "a step keeps it shown");
+    click(cx, shell.window, slim_item_id(LISTS, "gamma"));
+    assert!(!menu_hidden(cx, &shell), "a slim list click keeps it shown");
+    click(cx, shell.window, crumb_id(LISTS));
+    click(cx, shell.window, card_id(LISTS, "alpha"));
+    assert!(
+        !menu_hidden(cx, &shell),
+        "the cards and a card keep it shown"
+    );
+    leave(cx, &shell);
+    open_view(cx, &shell);
+    assert!(menu_hidden(cx, &shell), "the next opening hides it again");
+}
+
+#[gpui_kit::test]
+fn the_option_is_kept_per_workspace_and_never_writes_the_menu_s_choice(cx: &mut TestAppContext) {
+    let a = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+    let b = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+    let with_store = |home: &std::path::Path| ShellOptions {
+        app_state: Some(AppStateStore::new(home)),
+        ..ShellOptions::default()
+    };
+    let in_a = open_with(cx, four(), (1200., 800.), with_store(a.path()));
+    open_view(cx, &in_a);
+    click(cx, in_a.window, hide_menu_id(LISTS));
+    assert!(menu_hidden(cx, &in_a));
+    assert_eq!(
+        kept(a.path(), "hide_left_menu_in"),
+        Some(serde_json::json!([LISTS]))
+    );
+    assert_eq!(
+        kept(a.path(), "left_menu"),
+        None,
+        "the menu's choice is not written"
+    );
+
+    let again_a = open_with(cx, four(), (1200., 800.), with_store(a.path()));
+    assert!(!menu_hidden(cx, &again_a), "shown until the view opens");
+    open_view(cx, &again_a);
+    assert!(menu_hidden(cx, &again_a), "the option is kept for A");
+    let in_b = open_with(cx, four(), (1200., 800.), with_store(b.path()));
+    open_view(cx, &in_b);
+    assert!(!menu_hidden(cx, &in_b), "B has no option on");
+    assert_eq!(kept(b.path(), "hide_left_menu_in"), None);
+}
+
+#[gpui_kit::test]
+fn a_list_that_arrives_after_the_view_opens_puts_the_cursor_on_its_first_card(
+    cx: &mut TestAppContext,
+) {
+    let shell = open(cx, Vec::new(), (1200., 800.));
+    change(cx, shell.window, |stand| stand.read = false);
+    open_view(cx, &shell);
+    assert_eq!(cursor(cx, &shell), 0, "only the add card");
+    change(cx, shell.window, |stand| {
+        stand.read = true;
+        stand.items = four();
+    });
+    assert_eq!(cursor(cx, &shell), 1, "the first card, once listed");
+    // Not again: a later change keeps where the cursor is.
+    press(cx, shell.window, "right");
+    change(cx, shell.window, |stand| {
+        stand.items.push(item("epsilon", true))
+    });
+    assert_eq!(cursor(cx, &shell), 2);
+}
+
+#[gpui_kit::test]
+fn a_list_that_arrives_after_a_key_leaves_the_cursor_where_it_was(cx: &mut TestAppContext) {
+    let shell = open(cx, Vec::new(), (1200., 800.));
+    change(cx, shell.window, |stand| stand.read = false);
+    open_view(cx, &shell);
+    press(cx, shell.window, "right");
+    change(cx, shell.window, |stand| {
+        stand.read = true;
+        stand.items = four();
+    });
+    assert_eq!(cursor(cx, &shell), 0, "the person's place stays");
 }

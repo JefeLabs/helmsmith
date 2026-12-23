@@ -66,9 +66,9 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
-    OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
+    div, px, AnyElement, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent,
+    Empty, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem,
+    MouseButton, OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::{CenterTabHost, TabId};
@@ -88,6 +88,7 @@ use crate::layout_store::{
     SavedWindow, DEFAULT_RIGHT_DOCK_SIZE, LAYOUT_FILE_NAME, LAYOUT_VERSION, MIN_BOTTOM_PANE_HEIGHT,
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
+use crate::left_menu_state::in_configs_order;
 use crate::link::{DaemonLink, LinkConfig};
 use crate::model::{Action, CenterTab, ShellModel};
 use crate::notifier::Notifier;
@@ -97,11 +98,11 @@ use crate::registry::{
     Registry, ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
 };
 use crate::settings::AppSettingsStore;
-use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, RightView,
     ShellDispatcher, ShellServices, ShellState, SkillPacksChosen, SkillPacksElsewhere, TabsEvent,
 };
+use crate::shell_state::{Given, LeftMenuConfigs};
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
 use crate::update::{NoUpdater, Updater};
@@ -1193,6 +1194,11 @@ impl Shell {
     /// Draws `card` at the top of the left pane, above the agents, in both modes.
     pub fn set_workspace_card(&mut self, card: AnyView, cx: &mut Context<Self>) {
         self.workspace_card = Some(card);
+        // Under a card, the full views are the agents pane's Configs list.
+        let configs = Rc::new(ShellConfigs(cx.weak_entity()));
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.set_left_menu_configs(configs, cx));
         cx.notify();
     }
 
@@ -1490,9 +1496,11 @@ impl Shell {
     }
 
     /// The full views' buttons, as the left pane draws them now.
+    /// In the Configs order.
     fn full_view_buttons(&self, cx: &App) -> Vec<FullViewButton> {
         let open = self.full_view(cx);
-        self.registry
+        let buttons = self
+            .registry
             .full_views()
             .iter()
             .map(|view| FullViewButton {
@@ -1502,7 +1510,8 @@ impl Shell {
                 mark: view.mark.as_ref().and_then(|mark| mark(cx)),
                 open: open == Some(view.id),
             })
-            .collect()
+            .collect();
+        in_configs_order(buttons, |button| button.id)
     }
 
     pub fn dock(&self) -> &Entity<DockArea> {
@@ -2094,6 +2103,34 @@ impl Shell {
         if held && self.services.chrome.read(cx).left_menu_hidden() {
             self.keyboard_off_the_menu(window, cx);
         }
+    }
+
+    /// The left menu's body: the Workspace card, then the agents pane, whose header's toggle swaps its list for the
+    /// Configs (with no card, as in a shell without a Workspace, the full
+    /// views' buttons over the agents); then the foot.
+    fn left_menu_body(
+        &self,
+        full_buttons: Option<AnyElement>,
+        mode: LeftPaneMode,
+        native: Option<&NativeTheme>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // With a Workspace card, the full views are the agents pane's
+        // Configs list; without one, their buttons sit over the agents.
+        let carded = self.workspace_card.is_some();
+        let full_buttons = (!carded).then_some(full_buttons).flatten();
+        v_flex()
+            .size_full()
+            .children(self.workspace_card.clone())
+            .children(full_buttons)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .children(self.left_pane.clone()),
+            )
+            .child(self.left_menu_foot(mode, native, cx))
     }
 
     /// The left menu's foot, with its edge button.
@@ -2709,20 +2746,7 @@ impl Render for Shell {
             .bg(left_surface)
             // The card, when set, the full views' buttons, then the agents
             // pane in the rest.
-            .child(
-                v_flex()
-                    .size_full()
-                    .children(self.workspace_card.clone())
-                    .children(full_buttons)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .children(self.left_pane.clone()),
-                    )
-                    .child(self.left_menu_foot(left_layout.mode, native.as_deref(), cx)),
-            )
+            .child(self.left_menu_body(full_buttons, left_layout.mode, native.as_deref(), cx))
             // Only an expanded pane resizes; a compact one is a fixed strip.
             .when(expanded, |this| {
                 this.child(
@@ -2852,5 +2876,25 @@ impl Render for Shell {
             .when_some(self.overlay(), |this, overlay| {
                 this.child(div().absolute().inset_0().occlude().child(overlay))
             })
+    }
+}
+
+/// The left menu's Configs list as the shell gives it to the agents pane:
+/// the full views' buttons, and a press that opens (or closes) a view as its
+/// button does.
+struct ShellConfigs(WeakEntity<Shell>);
+
+impl LeftMenuConfigs for ShellConfigs {
+    fn buttons(&self, cx: &App) -> Vec<FullViewButton> {
+        self.0
+            .upgrade()
+            .map(|shell| shell.read(cx).full_view_buttons(cx))
+            .unwrap_or_default()
+    }
+
+    fn press(&self, id: &'static str, window: &mut Window, cx: &mut App) {
+        let _ = self
+            .0
+            .update(cx, |shell, cx| shell.press_full_view(id, window, cx));
     }
 }

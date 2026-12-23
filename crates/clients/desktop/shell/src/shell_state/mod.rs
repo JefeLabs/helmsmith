@@ -21,7 +21,7 @@ pub mod tabs;
 
 pub use domains::{
     AppearanceEvent, AppearanceState, ChromeEvent, ChromeState, ConnectionEvent, ConnectionState,
-    FullViewAt, IsolationChosen, ShellDispatcher, ShellServices, SkillPacksChosen,
+    FullViewAt, IsolationChosen, LeftMenuConfigs, ShellDispatcher, ShellServices, SkillPacksChosen,
     SkillPacksElsewhere, SkillPacksElsewhereVm, WorkspaceMeta,
 };
 pub use facade::{ShellEvent, ShellState};
