@@ -36,7 +36,7 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::view_models::SettingsSection;
+use crate::view_models::{LeftPaneMode, SettingsSection};
 use crate::views::rail::RailEntry;
 use crate::workspaces::{RuntimeId, WorkspaceId};
 
@@ -98,6 +98,52 @@ pub struct AppState {
     /// shows only those present, and the next move writes the list anew.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_order: Option<Vec<AgentId>>,
+    /// The left menu as the person left it in this Workspace: open or icons
+    /// only, hidden or not, and whether the full views' group is open.
+    /// `None`: never changed here, so the layout file's mode, shown, with
+    /// the group closed.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "left_menu_value"
+    )]
+    pub left_menu: Option<SavedLeftMenu>,
+}
+
+/// The left menu a Workspace keeps (`left_menu` in the file):
+/// `{"mode": "expanded" | "compact", "hidden": bool, "views_open": bool}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedLeftMenu {
+    pub mode: LeftPaneMode,
+    pub hidden: bool,
+    pub views_open: bool,
+}
+
+impl SavedLeftMenu {
+    /// As the file holds it.
+    fn to_value(self) -> Value {
+        serde_json::json!({
+            "mode": self.mode.as_str(),
+            "hidden": self.hidden,
+            "views_open": self.views_open,
+        })
+    }
+
+    /// Reads the file's value: an object with a mode this version knows;
+    /// `hidden` and `views_open` are false when absent or not a boolean.
+    fn read(value: &Value) -> Option<Self> {
+        let mode = value.get("mode")?.as_str().and_then(LeftPaneMode::parse)?;
+        let flag = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
+        Some(Self {
+            mode,
+            hidden: flag("hidden"),
+            views_open: flag("views_open"),
+        })
+    }
+}
+
+fn left_menu_value<S: Serializer>(menu: &Option<SavedLeftMenu>, s: S) -> Result<S::Ok, S::Error> {
+    menu.map_or(Value::Null, SavedLeftMenu::to_value)
+        .serialize(s)
 }
 
 /// One value of [`AppState`]: what a save names when one value changed, so
@@ -112,6 +158,8 @@ pub enum AppStateKey {
     AgentOrder,
     /// `last_agent_repo_id`, a runtime's own value (one of `is_the_runtimes`).
     LastAgentRepoId,
+    /// `left_menu`, the Workspace's own value.
+    LeftMenu,
 }
 
 impl AppStateKey {
@@ -125,6 +173,7 @@ impl AppStateKey {
             Self::TabLayout => "tab_layout",
             Self::AgentOrder => "agent_order",
             Self::LastAgentRepoId => "last_agent_repo_id",
+            Self::LeftMenu => "left_menu",
         }
     }
 
@@ -165,6 +214,7 @@ impl AppStateKey {
             Self::AgentOrder => {
                 serde_json::to_value(&state.agent_order).map_err(io::Error::other)?
             }
+            Self::LeftMenu => state.left_menu.map_or(Value::Null, SavedLeftMenu::to_value),
         })
     }
 }
@@ -400,6 +450,17 @@ impl AppStateStore {
             bottom_tool,
             tab_layout: tab_layout_in(own),
             agent_order: agent_order_in(own),
+            // The Workspace's own, at the top whichever runtime is shown.
+            left_menu: value
+                .get(AppStateKey::LeftMenu.name())
+                .filter(|menu| !menu.is_null())
+                .and_then(|menu| {
+                    let read = SavedLeftMenu::read(menu);
+                    if read.is_none() {
+                        tracing::debug!("ignoring a left_menu this version cannot read");
+                    }
+                    read
+                }),
         }
     }
 

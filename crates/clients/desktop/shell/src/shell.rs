@@ -112,6 +112,7 @@ use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::full_view_frame::{FrameParts, FullViewFrame};
 pub use crate::views::full_view_frame::{NextItem, PreviousItem};
 use crate::views::full_views::{full_view_buttons, FullViewButton, OnFullView};
+use crate::views::left_menu::{left_menu_foot, left_menu_handle, MenuAction};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -124,6 +125,8 @@ gpui_kit::actions!(
     [
         /// Switch the left (agents) pane between expanded and compact.
         ToggleAgentsPane,
+        /// Hide the left menu, or show it again as it was.
+        ToggleLeftMenu,
         /// Show the Settings view in the right dock (opening the dock, or
         /// switching it from the pane it shows), or close the dock when
         /// Settings is on screen.
@@ -257,6 +260,11 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-alt-i"
     };
+    let toggle_menu_key = if cfg!(target_os = "macos") {
+        "cmd-\\"
+    } else {
+        "ctrl-\\"
+    };
     let close_tab_key = if cfg!(target_os = "macos") {
         "cmd-w"
     } else {
@@ -276,6 +284,7 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(quit_key, Quit, None),
         KeyBinding::new(toggle_agents_key, ToggleAgentsPane, Some(KEY_CONTEXT)),
+        KeyBinding::new(toggle_menu_key, ToggleLeftMenu, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_settings_key, ToggleSettingsPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_feedback_key, ToggleFeedbackPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_intents_key, ToggleIntentsPane, None),
@@ -352,6 +361,7 @@ pub fn app_menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Agents Pane", ToggleAgentsPane),
+            MenuItem::action("Toggle Left Menu", ToggleLeftMenu),
             MenuItem::action("Next Item", NextItem),
             MenuItem::action("Previous Item", PreviousItem),
             MenuItem::action("Toggle Settings", ToggleSettingsPane),
@@ -584,6 +594,9 @@ pub struct Shell {
     last_saved_window: Option<SavedWindow>,
     pending_save: Option<Task<()>>,
     focus: FocusHandle,
+    /// Tracked by the left menu, never a tab stop: whether the keyboard is
+    /// somewhere in it.
+    left_focus: FocusHandle,
     focus_before_right: Option<WeakFocusHandle>,
     focus_before_bottom: Option<WeakFocusHandle>,
     /// The full views made so far, by their ids: each is made at its first
@@ -1007,6 +1020,17 @@ impl Shell {
                     overlay.focus.focus(window, cx);
                     return;
                 }
+                // Over a full view with cards, its entry (a page shown while
+                // the keyboard was in a dialog, say) rather than the shell's.
+                let framed = this
+                    .full_view(cx)
+                    .filter(|id| this.full_view_frame(id).is_some())
+                    .and_then(|id| this.full_view_focus(id, cx));
+                if let Some(entry) = framed {
+                    tracing::debug!("focus lost; giving it to the full view");
+                    entry.focus(window, cx);
+                    return;
+                }
                 tracing::debug!("focus lost; returning it to the shell");
                 this.focus.focus(window, cx);
             }),
@@ -1077,6 +1101,7 @@ impl Shell {
             last_saved_window: None,
             pending_save: None,
             focus,
+            left_focus: cx.focus_handle(),
             focus_before_right: None,
             focus_before_bottom: None,
             full_panes: Vec::new(),
@@ -2052,6 +2077,71 @@ impl Shell {
         self.schedule_layout_save(cx);
     }
 
+    /// ⌘\: hides the left menu, or shows it as it was. Hidden with the
+    /// keyboard in it, the keyboard goes to the open full view, or else the
+    /// shell, so the shell's keys still act.
+    fn on_toggle_left_menu(
+        &mut self,
+        _: &ToggleLeftMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!(source = "shortcut", "left menu toggle");
+        let held = self.left_focus.contains_focused(window, cx);
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.toggle_left_menu(cx));
+        if held && self.services.chrome.read(cx).left_menu_hidden() {
+            self.keyboard_off_the_menu(window, cx);
+        }
+    }
+
+    /// The left menu's foot, with its edge button.
+    fn left_menu_foot(
+        &self,
+        mode: LeftPaneMode,
+        native: Option<&NativeTheme>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shell = cx.weak_entity();
+        let cycle: MenuAction = Rc::new(move |window, cx| {
+            tracing::debug!(source = "edge button", "left menu cycle");
+            let _ = shell.update(cx, |shell, cx| shell.cycle_left_menu(window, cx));
+        });
+        left_menu_foot(mode, native, cycle, cx)
+    }
+
+    /// The handle a hidden left menu leaves.
+    fn left_menu_handle(&self, native: Option<&NativeTheme>, cx: &App) -> impl IntoElement {
+        let chrome = self.services.chrome.downgrade();
+        let open: MenuAction = Rc::new(move |_, cx| {
+            tracing::debug!(source = "handle", "left menu open");
+            let _ = chrome.update(cx, |chrome, cx| chrome.open_left_menu(cx));
+        });
+        left_menu_handle(native, open, cx)
+    }
+
+    /// The edge button: open, icons only, hidden. Hidden with the keyboard
+    /// in the menu, the keyboard goes as with ⌘\.
+    fn cycle_left_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self.left_focus.contains_focused(window, cx);
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.cycle_left_menu(cx));
+        if held && self.services.chrome.read(cx).left_menu_hidden() {
+            self.keyboard_off_the_menu(window, cx);
+        }
+    }
+
+    /// Gives the keyboard to the open full view's entry, or the shell.
+    fn keyboard_off_the_menu(&self, window: &mut Window, cx: &mut App) {
+        let open = self.full_view(cx);
+        let focus = open
+            .and_then(|id| self.full_view_focus(id, cx))
+            .unwrap_or_else(|| self.focus.clone());
+        focus.focus(window, cx);
+    }
+
     fn on_toggle_agents(&mut self, _: &ToggleAgentsPane, _: &mut Window, cx: &mut Context<Self>) {
         tracing::debug!(source = "shortcut", "left pane toggle");
         self.services
@@ -2606,9 +2696,11 @@ impl Render for Shell {
             window.viewport_size().height - title_bar_height(rem) - status_bar_height(rem);
         let bottom_height = bottom_pane_extent(bottom.height, main_row);
         let (left_surface, _) = region_paint(native.as_deref(), Region::LeftPane, cx);
+        let left_hidden = left_layout.hidden;
         let left_pane = div()
             .id(LEFT_PANE_ID)
             .test_support()
+            .track_focus(&self.left_focus)
             .relative()
             .flex_none()
             .h_full()
@@ -2628,7 +2720,8 @@ impl Render for Shell {
                             .min_h_0()
                             .w_full()
                             .children(self.left_pane.clone()),
-                    ),
+                    )
+                    .child(self.left_menu_foot(left_layout.mode, native.as_deref(), cx)),
             )
             // Only an expanded pane resizes; a compact one is a fixed strip.
             .when(expanded, |this| {
@@ -2643,6 +2736,13 @@ impl Render for Shell {
                         }),
                 )
             });
+        // Hidden, the menu leaves its handle; zoomed, neither is drawn.
+        let left_pane = if left_hidden {
+            self.left_menu_handle(native.as_deref(), cx)
+                .into_any_element()
+        } else {
+            left_pane.into_any_element()
+        };
         let body = match full_pane {
             Some(view) => {
                 let banner = self.services.connection.read(cx).banner(cx);
@@ -2717,6 +2817,7 @@ impl Render for Shell {
             // item whose action has no handler). Quit is the app's.
             .when(!annotating, |this| {
                 this.on_action(cx.listener(Self::on_toggle_agents))
+                    .on_action(cx.listener(Self::on_toggle_left_menu))
                     .on_action(cx.listener(Self::on_toggle_settings))
                     .on_action(cx.listener(Self::on_toggle_feedback))
                     .on_action(cx.listener(Self::on_toggle_intents))

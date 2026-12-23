@@ -20,6 +20,7 @@ pub mod data_folder;
 pub mod dot_shapes;
 pub mod engine;
 pub mod layout_store;
+pub mod left_menu_state;
 pub mod link;
 pub mod model;
 pub mod notifier;

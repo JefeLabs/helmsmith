@@ -9,8 +9,10 @@ mod common;
 use common::full_view_lists::*;
 use common::steps::{click, drawn, frame, with_window};
 use common::tab_groups::TabsShell;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size, Bounds, Pixels, TestAppContext, VisualTestContext};
+use helmsmith_desktop_app::app::shell::NextItem;
 use helmsmith_desktop_app::app::shell_state::FullViewAt;
 use helmsmith_desktop_app::app::views::full_view_frame::ids::{
     add_card_id, back_id, card_id, cards_id, crumb_id, explainer_id, header_end_id, notes_id,
@@ -545,4 +547,57 @@ fn the_switcher_follows_the_items_while_it_is_open(cx: &mut TestAppContext) {
         drawn(cx, shell.window, switcher_item_id(LISTS, "epsilon")),
         "a new one comes"
     );
+}
+
+#[gpui_kit::test]
+fn a_page_shown_from_a_dialog_gets_the_keyboard_when_the_dialog_closes(cx: &mut TestAppContext) {
+    let shell = open(cx, four(), (1200., 800.));
+    stand(|stand| stand.add_opens_dialog = true);
+    open_view(cx, &shell);
+    click(cx, shell.window, add_card_id(LISTS));
+    assert!(
+        common::steps::dialog_open(cx, shell.window),
+        "the add card's dialog"
+    );
+    // The dialog's confirmation shows the new item's page, then the dialog
+    // closes and hands the keyboard back to a card no longer drawn.
+    stand(|stand| stand.shown = Some("alpha".to_owned()));
+    chrome(cx, &shell).update(cx, |chrome, cx| chrome.show_full_view_page(LISTS, cx));
+    with_window(cx, shell.window, |window, cx| window.close_dialog(cx));
+    frame(cx, shell.window);
+    frame(cx, shell.window);
+    assert_eq!(at(cx, &shell), (Some(LISTS), FullViewAt::Page));
+    assert!(
+        has_focus(cx, shell.window, PAGE_BODY),
+        "the page has the keyboard"
+    );
+}
+
+#[gpui_kit::test]
+fn a_page_that_may_not_step_takes_no_step_and_the_menu_item_is_off(cx: &mut TestAppContext) {
+    let shell = open(cx, four(), (1200., 800.));
+    open_page(cx, &shell, "alpha");
+    let available = |cx: &mut TestAppContext| {
+        with_window(cx, shell.window, |window, cx| {
+            window.is_action_available(&NextItem, cx)
+        })
+    };
+    assert!(available(cx), "on a page, Next Item is on");
+    stand(|stand| stand.no_steps = true);
+    frame(cx, shell.window);
+    assert!(!available(cx), "Next Item is off");
+    // As the View menu sends it.
+    with_window(cx, shell.window, |window, cx| {
+        window.dispatch_action(Box::new(NextItem), cx);
+    });
+    frame(cx, shell.window);
+    press(cx, shell.window, "cmd-]");
+    assert_eq!(stand(|stand| stand.shown.clone()).as_deref(), Some("alpha"));
+    stand(|stand| stand.no_steps = false);
+    frame(cx, shell.window);
+    with_window(cx, shell.window, |window, cx| {
+        window.dispatch_action(Box::new(NextItem), cx);
+    });
+    frame(cx, shell.window);
+    assert_eq!(stand(|stand| stand.shown.clone()).as_deref(), Some("beta"));
 }
