@@ -361,6 +361,21 @@ pub trait AgentRows {
     /// Returns [`StoreError::Sqlx`] on failure.
     async fn agent_system_prompt_append(&self, id: AgentId) -> Result<Option<String>, StoreError>;
 
+    /// The reviewer's mark kept on agent `id` (`changed` or `unread`); none while its copies
+    /// were never seen so.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn review_mark(&self, id: AgentId) -> Result<Option<String>, StoreError>;
+
+    /// Keeps `mark` on agent `id`: never lifted, and `changed` never turned back to `unread`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    async fn keep_review_mark(&self, id: AgentId, mark: &str) -> Result<(), StoreError>;
+
     /// The start copy of agent `id` (`agents.start_copy`); `None` for one
     /// with none or not stored.
     ///
@@ -372,6 +387,27 @@ pub trait AgentRows {
 
 #[async_trait]
 impl AgentRows for Store {
+    async fn review_mark(&self, id: AgentId) -> Result<Option<String>, StoreError> {
+        let mark: Option<Option<String>> =
+            sqlx::query_scalar("SELECT review_mark FROM agents WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(self.reader())
+                .await?;
+        Ok(mark.flatten())
+    }
+
+    async fn keep_review_mark(&self, id: AgentId, mark: &str) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE agents SET review_mark = CASE WHEN review_mark = 'changed' THEN review_mark \
+             ELSE ? END WHERE id = ?",
+        )
+        .bind(mark)
+        .bind(id.to_string())
+        .execute(self.writer())
+        .await?;
+        Ok(())
+    }
+
     async fn set_agent_turn_settings(
         &self,
         id: AgentId,

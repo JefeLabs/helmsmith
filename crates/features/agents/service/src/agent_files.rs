@@ -1494,15 +1494,16 @@ pub enum CopiesChanged {
 }
 
 impl AgentService {
-    /// Whether agent `id`'s working copies change anything since each left
-    /// its base, as the changes route reads them: `Changed` when any copy
-    /// lists a file; `Unread` when any copy timed out, is unreadable or gone,
-    /// is read with no git, or the agent has no working copies to read; else
-    /// `Unchanged`.
+    /// Whether reviewer `id`'s working copies changed anything since each was cut: `Changed`
+    /// when any copy did ([`git::review_changes`]); `Unread` when any copy cannot be checked
+    /// or the agent has no working copies to check; else `Unchanged`. Read as the changes
+    /// route reads them (guarded where it guards). What was seen once is kept on the agent
+    /// and answered from then on: a mark is never lifted, and `Changed` never turns back
+    /// into `Unread`.
     ///
     /// # Errors
     ///
-    /// `AgentNotFound`; the store's; a read that fails as a whole.
+    /// `AgentNotFound`; the store's.
     pub async fn copies_changed(&self, id: AgentId) -> Result<CopiesChanged, ServiceError> {
         let agent = self
             .inner
@@ -1510,12 +1511,35 @@ impl AgentService {
             .get_agent(id)
             .await?
             .ok_or(ServiceError::AgentNotFound)?;
-        if !agent.has_set || unit_of(&agent).is_none() {
+        let now = self.changes_now(&agent).await?;
+        let kept = self.inner.store.review_mark(id).await?;
+        let seen = if now == CopiesChanged::Changed || kept.as_deref() == Some(CHANGED_MARK) {
+            CopiesChanged::Changed
+        } else if now == CopiesChanged::Unread || kept.as_deref() == Some(UNREAD_MARK) {
+            CopiesChanged::Unread
+        } else {
+            CopiesChanged::Unchanged
+        };
+        let mark = match seen {
+            CopiesChanged::Unchanged => None,
+            CopiesChanged::Changed => Some(CHANGED_MARK),
+            CopiesChanged::Unread => Some(UNREAD_MARK),
+        };
+        if let Some(mark) = mark {
+            self.inner.store.keep_review_mark(id, mark).await?;
+        }
+        Ok(seen)
+    }
+
+    /// What `agent`'s copies show now, as [`Self::copies_changed`] checks them, before what
+    /// was kept is added.
+    async fn changes_now(&self, agent: &Agent) -> Result<CopiesChanged, ServiceError> {
+        if !agent.has_set || unit_of(agent).is_none() {
             return Ok(CopiesChanged::Unread);
         }
         // Read as the changes route reads them: guarded when the unit was worked in a
         // sandbox or a container.
-        let copies = match unit_copies_to_read(&self.inner.store, &agent).await {
+        let copies = match unit_copies_to_read(&self.inner.store, agent).await {
             Ok(copies) => copies,
             Err(ServiceError::AgentFiles(_)) => return Ok(CopiesChanged::Unread),
             Err(e) => return Err(e),
@@ -1536,13 +1560,16 @@ impl AgentService {
                 Some(git::ReviewChange::BaseUnknown) | None => unread = true,
             }
         }
-        if changed {
-            return Ok(CopiesChanged::Changed);
-        }
-        Ok(if unread {
+        Ok(if changed {
+            CopiesChanged::Changed
+        } else if unread {
             CopiesChanged::Unread
         } else {
             CopiesChanged::Unchanged
         })
     }
 }
+
+/// The marks [`AgentService::copies_changed`] keeps on a reviewer's agent.
+const CHANGED_MARK: &str = "changed";
+const UNREAD_MARK: &str = "unread";

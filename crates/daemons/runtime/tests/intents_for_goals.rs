@@ -1615,6 +1615,69 @@ mod review_mark {
     }
 
     #[tokio::test]
+    async fn a_reviewer_s_mark_is_never_lifted() {
+        let fx = SetFx::new().await;
+        let tasks = TaskScope::new();
+        let artifacts = ArtifactsService::open(ArtifactsConfig {
+            store: fx.store.clone(),
+            paths: fx.paths.clone(),
+            bus: fx.bus.clone(),
+            tasks: tasks.clone(),
+            intents: Arc::new(RuntimeIntentGroups {
+                store: fx.store.clone(),
+            }),
+            limits: StorageLimits::default(),
+            changes: Arc::new(fx.agents.clone()),
+        })
+        .await
+        .must();
+        let (_, agent) = reviewer(&fx).await;
+        let copy = agent.worktree_path.join("shop-web");
+        // A turn that changed a file and filed nothing yet: what it saw is kept.
+        write_file(&copy.join("scratch.txt"), b"x\n");
+        assert!(artifacts.file_from(&agent).await.is_empty());
+        // The file is gone again; the mark stays.
+        std::fs::remove_file(copy.join("scratch.txt")).must();
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Changed
+        );
+        write_file(
+            &agent.worktree_path.join(".artifacts/findings.md"),
+            b"# Findings\n",
+        );
+        let filed = artifacts.file_from(&agent).await;
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].use_, ArtifactUse::ChangedFiles);
+        // An unread copy is kept too, and never turns back to used.
+        let (_, other) = {
+            let fx2 = SetFx::new().await;
+            let r = reviewer(&fx2).await;
+            std::fs::rename(
+                r.1.worktree_path.join("shop-web"),
+                fx2.tmp.path().join("away"),
+            )
+            .must();
+            assert_eq!(
+                fx2.agents.copies_changed(r.1.id).await.must(),
+                CopiesChanged::Unread
+            );
+            std::fs::rename(
+                fx2.tmp.path().join("away"),
+                r.1.worktree_path.join("shop-web"),
+            )
+            .must();
+            assert_eq!(
+                fx2.agents.copies_changed(r.1.id).await.must(),
+                CopiesChanged::Unread
+            );
+            r
+        };
+        let _ = other;
+        tasks.cancel();
+    }
+
+    #[tokio::test]
     async fn copies_changed_says_unread_for_a_gone_copy() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;

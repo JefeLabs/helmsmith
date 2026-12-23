@@ -506,21 +506,9 @@ impl ArtifactsService {
         let Some(agent) = self.readable_agent(id).await else {
             return Vec::new();
         };
-        let Some(owner) = self.owner_of(&agent).await else {
-            return Vec::new();
-        };
-        let worktree = agent.worktree_path.clone();
-        let Ok(scan) = tokio::task::spawn_blocking(move || scan(&worktree)).await else {
-            return Vec::new();
-        };
-        for note in &scan.notes {
-            log_note(id, note);
-        }
-        let Some(folder) = scan.folder else {
-            return Vec::new();
-        };
-        // A reviewer's or a checker's findings are used only when its copies
-        // changed nothing: asked once, before the candidates.
+        // A reviewer's or a checker's findings are used only when its copies changed
+        // nothing. Asked at every turn's end, before anything else, findings or none, so
+        // what a turn saw is kept on the agent even when it filed nothing.
         let reviews = matches!(
             agent.role.as_ref().and_then(RoleName::work_role),
             Some(WorkRole::Reviewer | WorkRole::Checker)
@@ -533,6 +521,20 @@ impl ArtifactsService {
             }
         } else {
             ArtifactUse::Used
+        };
+
+        let Some(owner) = self.owner_of(&agent).await else {
+            return Vec::new();
+        };
+        let worktree = agent.worktree_path.clone();
+        let Ok(scan) = tokio::task::spawn_blocking(move || scan(&worktree)).await else {
+            return Vec::new();
+        };
+        for note in &scan.notes {
+            log_note(id, note);
+        }
+        let Some(folder) = scan.folder else {
+            return Vec::new();
         };
         let mut walk = Walking {
             id,
