@@ -126,6 +126,8 @@ pub struct SetFx {
     /// The agents' harness: with its empty script, each turn records its request and then
     /// fails.
     pub harness: Arc<FakeHarness>,
+    /// The polish passes the intents were asked to start.
+    pub recorder: Arc<Recorder>,
 }
 
 impl SetFx {
@@ -189,6 +191,7 @@ impl SetFx {
             programs: None,
             agent_env,
         });
+        let recorder = Arc::new(Recorder::default());
         let intents = IntentService::new(IntentServiceConfig {
             store: store.clone(),
             bus: bus.clone(),
@@ -198,7 +201,7 @@ impl SetFx {
             kicker: None,
             tasks,
         })
-        .with_polish_runner(Arc::new(Recorder::default()));
+        .with_polish_runner(recorder.clone());
         SetFx {
             tmp,
             store,
@@ -207,7 +210,17 @@ impl SetFx {
             agents,
             intents,
             harness,
+            recorder,
         }
+    }
+
+    /// The polish passes asked for so far: `(intent, pass)`.
+    pub fn polished(&self) -> Vec<(IntentId, u8)> {
+        self.recorder
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The first turn request the harness was given, waiting at most 10 s for one.
@@ -306,6 +319,7 @@ impl SetFx {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            role: None,
         };
         self.store
             .insert_agent(&agent)

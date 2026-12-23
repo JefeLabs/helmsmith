@@ -452,6 +452,18 @@ impl AgentService {
             .count()
     }
 
+    /// The agents with a turn in flight, as [`Self::running_agent_count`]
+    /// counts them.
+    pub fn agents_with_turns(&self) -> Vec<AgentId> {
+        self.inner
+            .reserved()
+            .agents
+            .iter()
+            .filter(|(_, slot)| **slot == Slot::Turn)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Whether a turn is in flight for agent `id`: from the moment
     /// `send_message` accepts the message until the turn's final state is
     /// recorded. That is state `Working` or `Quiet`, plus the instant before

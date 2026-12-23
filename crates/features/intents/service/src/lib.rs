@@ -170,6 +170,31 @@ pub struct CreateExtras {
     /// The program its agent runs (a prompt-based operation's); none: the
     /// default program when its agent is made.
     pub program: Option<AgentProgram>,
+    /// The group whose queue rules hold it.
+    pub group_id: Option<helmsmith_protocol::ids::GroupId>,
+    /// The role its agent plays; never the chief of staff's.
+    pub role: Option<helmsmith_protocol::skill_packs::RoleName>,
+    /// The skills its brief names (`<pack>:<skill>`); none: its role's.
+    pub skills: Vec<String>,
+}
+
+/// A `Complete` intent made with no polish ([`IntentService::make_complete_intent`]):
+/// everything its brief needs, given by the daemon's own caller.
+#[derive(Debug, Clone)]
+pub struct NewCompleteIntent {
+    pub repo_id: RepoId,
+    pub more_repo_ids: Vec<RepoId>,
+    pub title: String,
+    pub kind: IntentKind,
+    pub behavior: String,
+    /// Its acceptance criteria, accepted and fixed, in order.
+    pub criteria: Vec<String>,
+    pub references: Vec<helmsmith_protocol::references::Reference>,
+    pub role: Option<helmsmith_protocol::skill_packs::RoleName>,
+    pub skills: Vec<String>,
+    pub group_id: Option<helmsmith_protocol::ids::GroupId>,
+    pub base_branch: Option<String>,
+    pub program: Option<AgentProgram>,
 }
 
 /// The agent defaults as a request gives them
@@ -287,6 +312,13 @@ pub(crate) struct Inner {
     pub(crate) resolve_guard: Mutex<Option<Arc<dyn flow_start::ResolveGuard>>>,
     /// What a flow step's intent's start asks (the flows' seam).
     pub(crate) flow_steps: Mutex<Option<Arc<dyn flow_step::FlowSteps>>>,
+    /// The home folder of the OS user the daemon runs as, canonical
+    /// ([`IntentService::set_user_home`]); `None`: not known.
+    pub(crate) user_home: Mutex<Option<PathBuf>>,
+    /// The artifacts kept here ([`IntentService::set_artifacts`]).
+    pub(crate) artifacts: Mutex<Option<helmsmith_artifacts_service::ArtifactsService>>,
+    /// The bounds of one start's copies.
+    pub(crate) reference_limits: Mutex<references::ReferenceLimits>,
     /// Runs at the beginning of every start (see [`IntentService::set_start_hook`]).
     #[cfg(feature = "test-util")]
     pub(crate) start_hook: Mutex<Option<StartHook>>,
@@ -372,6 +404,9 @@ impl IntentService {
                 model_notes: ModelNotes::default(),
                 resolve_guard: Mutex::new(None),
                 flow_steps: Mutex::new(None),
+                user_home: Mutex::new(None),
+                artifacts: Mutex::new(None),
+                reference_limits: Mutex::new(references::ReferenceLimits::default()),
                 #[cfg(feature = "test-util")]
                 start_hook: Mutex::new(None),
                 #[cfg(feature = "test-util")]
@@ -577,16 +612,19 @@ mod error;
 mod execution;
 mod flow_start;
 mod flow_step;
+mod groups;
 mod intent_polish;
 mod lifecycle;
 pub mod polish;
 pub mod queue;
 pub mod record_intent;
+mod references;
 mod routine_intent;
 
 /// The intents' rows in the daemon's state database.
 pub mod rows {
     pub mod intents;
+    pub mod queue_groups;
 }
 
 /// The intents' routes.
@@ -608,4 +646,5 @@ pub use flow_start::{FlowStart, GuardRefusal, ResolveGuard, UnitCopy, UnitMade};
 pub use flow_step::{FlowSteps, NewStepIntent, StepBrief, StepRefusal};
 #[allow(unused_imports)]
 pub use lifecycle::*;
+pub use references::{Resolved, REFERENCES_READ_TIME, REFERENCES_TOTAL_MAX, REFERENCE_FILE_MAX};
 pub use routine_intent::{NewRoutineIntent, Withdrawn};

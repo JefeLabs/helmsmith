@@ -36,11 +36,11 @@ use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::shell_state::{RightView, ShellState};
 use helmsmith_desktop_app::app::view_models::{SettingsSection, DAEMON_SILENT_TEXT};
 use helmsmith_desktop_app::app::views::intents::{
-    also_works_in_item_id, intent_card_id, kind_item_id, section_header_id, Busy, IntentsPane,
-    Screen, ALSO_WORKS_IN_ID, DETAIL_BACK_ID, DETAIL_BODY_ID, DETAIL_KIND_ID, DETAIL_REPO_ID,
-    DETAIL_SCROLL_ID, DETAIL_SLUG_ID, DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
-    INTENT_ERROR_ID, INTENT_LIST_ID, POLISHING_ID, POLISH_FAILED_ID, POLISH_SECRETS_ID, RETRY_ID,
-    SEND_ID,
+    also_works_in_item_id, detail_reference_line_id, detail_reference_remove_id, intent_card_id,
+    kind_item_id, section_header_id, Busy, IntentsPane, Screen, ALSO_WORKS_IN_ID, DETAIL_BACK_ID,
+    DETAIL_BODY_ID, DETAIL_KIND_ID, DETAIL_REFERENCES_ID, DETAIL_REPO_ID, DETAIL_SCROLL_ID,
+    DETAIL_SLUG_ID, DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, INTENT_ERROR_ID,
+    INTENT_LIST_ID, POLISHING_ID, POLISH_FAILED_ID, POLISH_SECRETS_ID, RETRY_ID, SEND_ID,
 };
 use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_desktop_app::app::working_copies_vm::ALSO_WORKS_IN;
@@ -574,7 +574,7 @@ fn an_old_task_kind_reads_task(cx: &mut TestAppContext) {
     );
     click(cx, window, DETAIL_KIND_ID);
     let entries = kind_menu(cx, window);
-    assert_eq!(entries.len(), 5);
+    assert_eq!(entries.len(), 7);
     assert!(entries.iter().all(|(_, checked)| !checked), "{entries:?}");
 }
 
@@ -596,6 +596,8 @@ fn the_kind_menu_patches_the_kind(cx: &mut TestAppContext) {
             ("Bug".to_owned(), true),
             ("Refactor".to_owned(), false),
             ("Maintenance".to_owned(), false),
+            ("Design".to_owned(), false),
+            ("Plan".to_owned(), false),
         ]
     );
     press(cx, window, "escape");
@@ -1524,4 +1526,104 @@ fn a_runtime_with_no_other_repository_shows_no_list(cx: &mut TestAppContext) {
     assert!(!is_drawn(cx, opened.window, DETAIL_REPO_ID));
     assert!(!is_drawn(cx, opened.window, ALSO_WORKS_IN_ID));
     assert!(!is_drawn(cx, opened.window, also_works_in_item_id(api.id)));
+}
+
+// ---- References ----------------------------------------------------------
+
+/// Two References of a repository the model does not hold.
+fn two_references(repo: RepoId) -> Vec<helmsmith_protocol::references::Reference> {
+    use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
+    ["docs/design.md", "docs/plan.md"]
+        .into_iter()
+        .map(|path| Reference {
+            kind: ReferenceKind::Design,
+            at: ReferenceAt::Repo {
+                repo_id: repo,
+                path: path.into(),
+                commit: None,
+            },
+            anchor: None,
+            label: None,
+        })
+        .collect()
+}
+
+/// A Complete intent with one accepted criterion and two References.
+fn referring(state: IntentState) -> Intent {
+    let mut i = intent("check-the-page", state, Phase::Review);
+    i.content.criteria = vec![common::intents::item(
+        "It reads well",
+        helmsmith_protocol::intent::ItemStatus::Accepted,
+    )];
+    i.references = two_references(i.repo_id);
+    i
+}
+
+#[gpui_kit::test]
+fn references_show_under_the_criteria(cx: &mut TestAppContext) {
+    let complete = referring(IntentState::Complete);
+    let opened = open_detail(cx, &complete);
+    let window = opened.window;
+    assert_eq!(
+        label_of(cx, window, detail_reference_line_id(0)).as_deref(),
+        Some("design.md · Design · a repository not here")
+    );
+    assert_eq!(
+        label_of(cx, window, detail_reference_line_id(1)).as_deref(),
+        Some("plan.md · Design · a repository not here")
+    );
+    with_window(cx, window, |window, _| {
+        let criteria = window
+            .find(section_header_id(SectionKind::Criteria))
+            .bounds()
+            .origin
+            .y;
+        let references = window.find(DETAIL_REFERENCES_ID).bounds().origin.y;
+        assert!(criteria < references, "below the criteria");
+    });
+    // No References, no section.
+    let plain = intent("plain", IntentState::Complete, Phase::Review);
+    let opened = open_detail(cx, &plain);
+    assert!(!is_drawn(cx, opened.window, DETAIL_REFERENCES_ID));
+}
+
+#[gpui_kit::test]
+fn removing_a_reference_patches_the_rest(cx: &mut TestAppContext) {
+    let complete = referring(IntentState::Complete);
+    let opened = open_detail(cx, &complete);
+    click(cx, opened.window, detail_reference_remove_id(0));
+    assert_eq!(
+        calls(&opened),
+        [IntentCall::Update(
+            complete.id,
+            Patch {
+                references: Some(vec![complete.references[1].clone()]),
+                ..Patch::default()
+            }
+        )]
+    );
+}
+
+#[gpui_kit::test]
+fn a_sent_intent_s_references_have_no_remove(cx: &mut TestAppContext) {
+    for state in [
+        IntentState::Sent,
+        IntentState::Queued,
+        IntentState::Resolved,
+    ] {
+        let sent = referring(state);
+        let opened = open_detail(cx, &sent);
+        let window = opened.window;
+        assert!(
+            is_drawn(cx, window, detail_reference_line_id(0)),
+            "{state:?}"
+        );
+        assert!(
+            !is_drawn(cx, window, detail_reference_remove_id(0)),
+            "{state:?}"
+        );
+    }
+    let draft = changed(&referring(IntentState::Draft), |i| i.phase = Phase::Review);
+    let opened = open_detail(cx, &draft);
+    assert!(is_drawn(cx, opened.window, detail_reference_remove_id(0)));
 }

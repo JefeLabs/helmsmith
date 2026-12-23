@@ -682,12 +682,16 @@ async fn run(
         tasks: tasks.clone(),
     })
     .with_polish_model(polish_model_from(polish_model_env()));
+    // No Reference may name a key in the home of the OS user the daemon runs as.
+    intents.set_user_home(user_home(std::env::var_os("HOME")));
     // Polish passes that were running when the last daemon died are marked
     // failed, so the user can retry them. Must precede the scheduler.
     let recovered = intents.recover().await?;
     tracing::info!(count = recovered, "recovered intents left polishing");
     // The artifacts sit below intents: the daemon answers an intent's group.
-    let artifacts = open_artifacts(&store, paths, &bus, &tasks).await;
+    let artifacts = open_artifacts(&store, paths, &bus, (&tasks, &service)).await;
+    // An artifact a Reference names is copied from the artifacts kept here.
+    intents.set_artifacts(artifacts.clone());
     let routines = open_routines(&store, &bus).await;
     // Calls of prompt-based operations the last daemon left starting are
     // settled by what was made; then the records folders of finished calls
@@ -1000,7 +1004,7 @@ async fn open_artifacts(
     store: &Store,
     paths: &Paths,
     bus: &EventBus,
-    tasks: &TaskScope,
+    (tasks, agents): (&TaskScope, &AgentService),
 ) -> Option<ArtifactsService> {
     let config = ArtifactsConfig {
         store: store.clone(),
@@ -1011,6 +1015,8 @@ async fn open_artifacts(
             store: store.clone(),
         }),
         limits: StorageLimits::default(),
+        // What a reviewer's copies did, read by the agents' service.
+        changes: Arc::new(agents.clone()),
     };
     match ArtifactsService::open(config).await {
         Ok(service) => Some(service),

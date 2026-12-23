@@ -394,6 +394,8 @@ async fn create_agent_with_saves_branch_intent_and_append() {
                 isolation: Isolation::Worktree,
                 env: None,
                 sandbox: None,
+                role: None,
+                references: None,
             },
         )
         .await
@@ -839,6 +841,8 @@ async fn existing_branch_is_branch_exists_and_leaves_nothing_behind() {
                 isolation: Isolation::Worktree,
                 env: None,
                 sandbox: None,
+                role: None,
+                references: None,
             },
         )
         .await
@@ -1151,6 +1155,12 @@ fn the_refusals_of_adding_and_switching_have_codes_of_their_own() {
     assert_eq!(
         code(ServiceError::FeedbackIntentsOpen),
         (S::CONFLICT, "repo_has_feedback_intents")
+    );
+    assert_eq!(
+        code(ServiceError::ReferencesNotCopied(
+            std::io::ErrorKind::PermissionDenied
+        )),
+        (S::CONFLICT, "references_not_copied")
     );
     assert_eq!(
         git(GitError::NotInstalled),
@@ -1681,6 +1691,8 @@ async fn an_agent_that_cannot_be_saved_leaves_no_worktree_and_no_branch() {
         isolation: Isolation::Worktree,
         env: None,
         sandbox: None,
+        role: None,
+        references: None,
     };
     refuse_new_agents(&fx.store, true).await;
 

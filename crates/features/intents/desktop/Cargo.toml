@@ -28,6 +28,7 @@ helmsmith-secrets-model.workspace = true
 helmsmith-sign-ins-desktop.workspace = true
 helmsmith-sign-ins-model.workspace = true
 helmsmith-theme.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 
 [features]
@@ -37,4 +38,3 @@ test-support = ["helmsmith-desktop/test-support"]
 [dev-dependencies]
 helmsmith-intents-desktop = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
-tokio.workspace = true

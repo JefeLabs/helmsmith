@@ -19,6 +19,7 @@ use helmsmith_protocol::ids::AgentId;
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::queue::QueueGroups;
 use helmsmith_protocol::secrets::SecretsOverview;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 use helmsmith_protocol::skill_packs::SkillPacks;
@@ -159,6 +160,13 @@ pub enum Action {
     SkillPacksOlder,
     /// The daemon refused the list pushed, with its sentence.
     SkillPacksRefused(String),
+    /// The queue's groups and caps, as the link reads them at connect and after each
+    /// `queue_groups_updated` event: replaces them.
+    QueueGroupsLoaded(QueueGroups),
+    /// They could not be read at connect: drops them.
+    QueueGroupsUnknown,
+    /// The daemon has no queue groups (it is older): none hold an intent.
+    QueueGroupsOlder,
     /// One of a feature's own actions, which the shell hands to that feature
     /// by its id; the shell's model holds no feature's state.
     Feature(FeatureAction),
@@ -207,6 +215,9 @@ impl Action {
             Self::SkillPacksUnknown => "SkillPacksUnknown",
             Self::SkillPacksOlder => "SkillPacksOlder",
             Self::SkillPacksRefused(_) => "SkillPacksRefused",
+            Self::QueueGroupsLoaded(_) => "QueueGroupsLoaded",
+            Self::QueueGroupsUnknown => "QueueGroupsUnknown",
+            Self::QueueGroupsOlder => "QueueGroupsOlder",
             Self::Feature(_) => "Feature",
         }
     }
@@ -300,6 +311,9 @@ impl ShellModel {
             Action::SkillPacksUnknown => self.core.forget_skill_packs(),
             Action::SkillPacksOlder => self.core.skill_packs_are_older(),
             Action::SkillPacksRefused(sentence) => self.core.refuse_skill_packs(&sentence),
+            Action::QueueGroupsLoaded(groups) => self.core.load_queue_groups(groups),
+            Action::QueueGroupsUnknown => self.core.forget_queue_groups(),
+            Action::QueueGroupsOlder => self.core.queue_groups_are_older(),
             // A feature's own actions go to its own state, by the shell's
             // routes: nothing of it is held here.
             Action::Feature(_) => false,

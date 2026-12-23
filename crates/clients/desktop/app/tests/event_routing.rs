@@ -78,7 +78,10 @@ fn artifact() -> Artifact {
         intent: None,
         step: None,
         criterion: None,
-        made_by: MadeBy { agent: None },
+        made_by: MadeBy {
+            agent: None,
+            role: None,
+        },
         made_at: Utc::now(),
         title: "Flow list".into(),
         files: vec![ArtifactFile {
@@ -91,6 +94,7 @@ fn artifact() -> Artifact {
         supersedes: None,
         body: None,
         made_from: ArtifactSource::Route,
+        use_: Default::default(),
     }
 }
 
@@ -207,6 +211,7 @@ impl Seed {
             },
             EventKind::RoutinesChanged {},
             EventKind::RoutineRunUpdated(Box::new(routine_run())),
+            EventKind::QueueGroupsUpdated {},
         ]
     }
 }
@@ -296,7 +301,8 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::FlowsChanged {}
         | EventKind::FlowRunUpdated { .. }
         | EventKind::RoutinesChanged {}
-        | EventKind::RoutineRunUpdated(_) => NONE,
+        | EventKind::RoutineRunUpdated(_)
+        | EventKind::QueueGroupsUpdated {} => NONE,
     }
 }
 

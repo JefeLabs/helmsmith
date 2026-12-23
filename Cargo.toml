@@ -136,6 +136,7 @@ subtle = "2.6.1"
 rand = "0.10.4"
 # Already in the lock through other crates; the store's page tokens carry a
 # digest of the query they belong to.
+sha1 = "0.10.7"
 sha2 = "0.10.9"
 # The daemon's HTTPS listener (`--listen`). The provider is aws-lc-rs, named
 # where a configuration is built: the plugin host's reqwest already builds it
