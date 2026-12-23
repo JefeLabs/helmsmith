@@ -18,8 +18,8 @@ use helmsmith_protocol::ids::{RepoId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::FlowTypeName;
 use helmsmith_protocol::prompt_operation::CapSetting;
 use helmsmith_protocol::routine::{
-    ChangedBy, NewRoutine, RoutineField, RoutineRun, RunReason, RunState, SaveRoutine,
-    ScheduleCheckRequest, StartedBy,
+    ChangedBy, CutWhy, NewRoutine, RoutineField, RoutineRun, RunReason, RunState, SaveRoutine,
+    ScheduleCheckRequest, StartedBy, SCHEDULE_WEEK_STARTS_MAX,
 };
 use helmsmith_repositories_service::rows::repos::RepoRows;
 use serde_json::{json, Value};
@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 use crate::clock::FakeTickClock;
 use crate::error::RoutineError;
 use crate::rows::{insert_run_in, RoutineRows};
+use crate::schedule::span::span_of;
 use crate::service::{RoutineService, RoutinesConfig};
 
 const START: &str = "2027-01-10T12:00:00Z";
@@ -1085,4 +1086,215 @@ async fn a_document_kind_is_refused() {
     changed.kind = serde_json::from_value(json!("design")).unwrap();
     let (field, _) = bad(s.service.update(kept.id, api(changed)).await);
     assert_eq!(field, RoutineField::Kind);
+}
+
+// ---------------------------------------------------------------------------
+// A range's schedule
+
+/// The week from Sunday 10 January 2027, by New York's midnights.
+fn week_starts() -> Vec<DateTime<Utc>> {
+    (0..8)
+        .map(|d| t("2027-01-10T05:00:00Z") + chrono::TimeDelta::days(d))
+        .collect()
+}
+
+/// What [`two_routines`] made.
+struct TwoRoutines {
+    start_of_day: RoutineId,
+    by_hand: RoutineRunId,
+    skipped: RoutineRunId,
+    missed: RoutineRunId,
+}
+
+/// "Start of day", weekdays at 08:50 in New York, with a run by hand at
+/// 09:00Z and a skipped run at 10:00Z on Sunday; and "Nightly deps", paused,
+/// with a row of its 06:00Z and 07:00Z times missed that Sunday.
+async fn two_routines(s: &Setup) -> TwoRoutines {
+    let start_of_day = s
+        .service
+        .create(app(weekdays("Start of day", "America/New_York", s.web)))
+        .await
+        .unwrap()
+        .id;
+    let mut nightly = weekdays("Nightly deps", "UTC", s.web);
+    nightly.schedule.as_mut().unwrap().times = vec!["0 6,7 * * *".into()];
+    let nightly = s.service.create(app(nightly)).await.unwrap().id;
+    s.service.set_enabled(nightly, false).await.unwrap();
+
+    let mut by_hand = run(
+        start_of_day,
+        RunState::Started,
+        None,
+        "2027-01-10T09:00:00Z",
+    );
+    by_hand.started_at = by_hand.due_at;
+    let mut skipped = run(
+        start_of_day,
+        RunState::Skipped,
+        Some(RunReason::LastRunWorking),
+        "2027-01-10T10:00:00Z",
+    );
+    skipped.started_by = StartedBy::Schedule;
+    skipped.automatic = true;
+    let mut missed = run(
+        nightly,
+        RunState::Missed,
+        Some(RunReason::NotRunning),
+        "2027-01-10T07:00:00Z",
+    );
+    missed.started_by = StartedBy::Schedule;
+    missed.automatic = true;
+    missed.first_missed = Some(t("2027-01-10T06:00:00Z"));
+    missed.missed_count = 2;
+    missed.created_at = t("2027-01-10T07:30:00Z");
+    for r in [&by_hand, &skipped, &missed] {
+        insert_run(&s.store, r).await;
+    }
+    TwoRoutines {
+        start_of_day,
+        by_hand: by_hand.id,
+        skipped: skipped.id,
+        missed: missed.id,
+    }
+}
+
+#[tokio::test]
+async fn the_span_holds_due_times_runs_missed_times_and_days() {
+    let s = setup().await;
+    let made = two_routines(&s).await;
+    let span = s.service.schedule_span(week_starts()).await.unwrap();
+    assert_eq!(span.starts, week_starts());
+    assert_eq!(span.due.len(), 1);
+    assert_eq!(span.due[0].routine, made.start_of_day);
+    let weekdays: Vec<_> = (11..=15)
+        .map(|d| t(&format!("2027-01-{d}T13:50:00Z")))
+        .collect();
+    assert_eq!(span.due[0].at, weekdays);
+    let runs: Vec<_> = span.runs.iter().map(|r| r.id).collect();
+    assert_eq!(runs, [made.missed, made.by_hand, made.skipped]);
+    let missed: Vec<_> = span.missed.iter().map(|m| m.at).collect();
+    assert_eq!(
+        missed,
+        [t("2027-01-10T06:00:00Z"), t("2027-01-10T07:00:00Z")]
+    );
+    let sunday = &span.days[0].counts;
+    assert_eq!(
+        (sunday.ran, sunday.skipped, sunday.missed, sunday.due),
+        (1, 1, 2, 0)
+    );
+    assert_eq!(span.days.len(), 7);
+    assert!(span.days[1..6].iter().all(|d| d.counts.due == 1));
+    assert_eq!(span.cut, None);
+}
+
+#[tokio::test]
+async fn the_days_hold_counts_only() {
+    let s = setup().await;
+    two_routines(&s).await;
+    let span = s.service.schedule_span(week_starts()).await.unwrap();
+    let days = s.service.schedule_days(week_starts()).await.unwrap();
+    assert_eq!(days.starts, week_starts());
+    assert_eq!(days.days.len(), 7);
+    assert_eq!(days.days, span.days);
+    assert_eq!(days.cut, None);
+}
+
+#[tokio::test]
+async fn the_span_holds_no_prompt_or_path() {
+    let s = setup().await;
+    let mut secret = weekdays("Start of day", "America/New_York", s.web);
+    secret.prompt = "private-prompt".into();
+    let made = s.service.create(app(secret)).await.unwrap();
+    let by_hand = run(made.id, RunState::Started, None, "2027-01-10T09:00:00Z");
+    insert_run(&s.store, &by_hand).await;
+    let span = s.service.schedule_span(week_starts()).await.unwrap();
+    let text = serde_json::to_string(&span).unwrap();
+    assert!(text.contains("2027-01-11T13:50:00Z"), "{text}");
+    assert!(text.contains(&by_hand.id.to_string()), "{text}");
+    for secret in ["private-prompt", "/repos/shop-web"] {
+        assert!(!text.contains(secret), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_read_past_its_deadline_is_refused() {
+    let s = setup().await;
+    two_routines(&s).await;
+    let read_by = tokio::time::Instant::now() + Duration::from_secs(2);
+    tokio::time::advance(Duration::from_secs(3)).await;
+    let answer = s
+        .service
+        .schedule_within(
+            week_starts(),
+            SCHEDULE_WEEK_STARTS_MAX,
+            read_by,
+            None,
+            span_of,
+        )
+        .await;
+    assert!(
+        matches!(answer, Err(RoutineError::ScheduleReadSlow)),
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_read_within_its_deadline_answers() {
+    let s = setup().await;
+    two_routines(&s).await;
+    let read_by = tokio::time::Instant::now() + Duration::from_secs(2);
+    let span = s
+        .service
+        .schedule_within(
+            week_starts(),
+            SCHEDULE_WEEK_STARTS_MAX,
+            read_by,
+            None,
+            span_of,
+        )
+        .await
+        .unwrap();
+    assert_eq!(span.due.iter().map(|d| d.at.len()).sum::<usize>(), 5);
+    assert_eq!(span.cut, None);
+}
+
+#[tokio::test]
+async fn a_walk_past_its_deadline_is_cut_late() {
+    let s = setup().await;
+    let made = two_routines(&s).await;
+    let now = tokio::time::Instant::now();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    let span = s
+        .service
+        .schedule_within(
+            week_starts(),
+            SCHEDULE_WEEK_STARTS_MAX,
+            now + Duration::from_secs(10),
+            Some(now + Duration::from_secs(1)),
+            span_of,
+        )
+        .await
+        .unwrap();
+    let cut = span.cut.unwrap();
+    // The first time walked is the missed row's first.
+    assert_eq!((cut.at, cut.why), (t("2027-01-10T06:00:00Z"), CutWhy::Late));
+    assert!(span.due.is_empty());
+    assert!(!span.runs.iter().any(|r| r.id == made.by_hand));
+    assert!(span.days.iter().all(|d| !d.complete));
+}
+
+#[tokio::test]
+async fn bad_starts_are_refused_with_the_route_s_sentence() {
+    let s = setup().await;
+    let one = vec![t("2027-01-10T05:00:00Z")];
+    let refused = s.service.schedule_span(one.clone()).await;
+    assert!(
+        matches!(refused, Err(RoutineError::BadStarts(m)) if m == "the week's times need 2 to 9 day starts"),
+        "{refused:?}"
+    );
+    let refused = s.service.schedule_days(one).await;
+    assert!(
+        matches!(refused, Err(RoutineError::BadStarts(m)) if m == "the month's counts need 2 to 43 day starts"),
+        "{refused:?}"
+    );
 }

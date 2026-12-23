@@ -9,6 +9,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use helmsmith_kernel::events::EventBus;
@@ -17,9 +18,11 @@ use helmsmith_protocol::event::EventKind;
 use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::{FlowType, FlowTypeName};
 use helmsmith_protocol::routine::{
-    ChangedBy, Routine, RoutineField, RoutineRun, RoutineRunsPage, Routines, RunReason, RunState,
-    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES, RUNS_PAGE_DEFAULT,
-    RUNS_PAGE_MAX,
+    ChangedBy, CutWhy, Routine, RoutineField, RoutineRun, RoutineRunsPage, Routines, RunReason,
+    RunState, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, ScheduleCut, ScheduleDays,
+    ScheduleSpan, MAX_ROUTINES, RUNS_PAGE_DEFAULT, RUNS_PAGE_MAX, SCHEDULE_COUNT_MAX,
+    SCHEDULE_COUNT_RUNS_MAX, SCHEDULE_DAYS_STARTS_MAX, SCHEDULE_RUNS_MAX, SCHEDULE_TIMES_MAX,
+    SCHEDULE_WEEK_STARTS_MAX,
 };
 
 use crate::clock::TickClock;
@@ -31,7 +34,73 @@ use crate::rules;
 use crate::run::RunParts;
 use crate::schedule::check::{check_schedule, counted_a_day, CheckInput};
 use crate::schedule::preset::preset_of;
+use crate::schedule::span::{check_starts, days_of, span_of, SpanInput, SpanRoutine};
 use helmsmith_repositories_service::rows::repos::RepoRows;
+use tokio::time::Instant;
+
+/// The store read's deadline for a range's schedule: past it, the read is
+/// refused as slow.
+pub const SCHEDULE_READ_WITHIN: Duration = Duration::from_secs(2);
+/// The walk's deadline: past it, the walk stops and its cut says `Late`.
+pub const SCHEDULE_WALK_WITHIN: Duration = Duration::from_secs(1);
+
+/// A range's walk: [`span_of`] or [`days_of`].
+pub(crate) type Walk<T> = fn(&SpanInput<'_>, &mut dyn FnMut() -> bool) -> T;
+
+/// A range's answer, logged by its counts only: never a label, a reason or
+/// a time a person typed.
+pub(crate) trait ScheduleAnswer {
+    fn log_read(&self);
+}
+
+impl ScheduleAnswer for ScheduleSpan {
+    fn log_read(&self) {
+        let due: usize = self.due.iter().map(|d| d.at.len()).sum();
+        tracing::debug!(
+            days = self.days.len(),
+            due,
+            runs = self.runs.len(),
+            missed = self.missed.len(),
+            queued = self.queued.len(),
+            cut = %cut_word(self.cut.as_ref()),
+            "read a week's routines schedule"
+        );
+    }
+}
+
+impl ScheduleAnswer for ScheduleDays {
+    fn log_read(&self) {
+        let items: u32 = self.days.iter().map(|d| d.counts.total()).sum();
+        tracing::debug!(
+            days = self.days.len(),
+            items,
+            cut = %cut_word(self.cut.as_ref()),
+            "read a month's routines schedule"
+        );
+    }
+}
+
+fn cut_word(cut: Option<&ScheduleCut>) -> &'static str {
+    match cut.map(|c| c.why) {
+        None => "none",
+        Some(CutWhy::Full) => "full",
+        Some(CutWhy::Late) => "late",
+    }
+}
+
+/// A stored routine as the range's walk reads it.
+fn span_routine(routine: &StoredRoutine) -> SpanRoutine {
+    SpanRoutine {
+        id: routine.id,
+        label: routine.spec.label.clone(),
+        schedule: routine.schedule(),
+        ahead: routine.is_kept_by_the_clock(),
+        considered_until: routine.considered_until,
+        created_at: routine.created_at,
+        updated_at: routine.updated_at,
+        runs_a_day: routine.spec.runs_a_day.clone(),
+    }
+}
 
 /// What the routines service needs.
 pub struct RoutinesConfig {
@@ -458,6 +527,84 @@ impl RoutineService {
             others_a_day: others,
             now: self.now(),
         }))
+    }
+
+    /// A week of the app's day starts: each routine's due times, the runs
+    /// and missed times shown, and each day's facts.
+    ///
+    /// # Errors
+    ///
+    /// [`RoutineError::BadStarts`] for starts that cannot be read;
+    /// [`RoutineError::ScheduleReadSlow`] past the read's deadline;
+    /// [`RoutineError::Store`].
+    pub async fn schedule_span(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> Result<ScheduleSpan, RoutineError> {
+        let read_by = Instant::now() + SCHEDULE_READ_WITHIN;
+        self.schedule_within(starts, SCHEDULE_WEEK_STARTS_MAX, read_by, None, span_of)
+            .await
+    }
+
+    /// A month of the app's day starts: each day's facts only.
+    ///
+    /// # Errors
+    ///
+    /// As [`RoutineService::schedule_span`].
+    pub async fn schedule_days(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> Result<ScheduleDays, RoutineError> {
+        let read_by = Instant::now() + SCHEDULE_READ_WITHIN;
+        self.schedule_within(starts, SCHEDULE_DAYS_STARTS_MAX, read_by, None, days_of)
+            .await
+    }
+
+    /// Reads the routines and their rows by `read_by`, then walks them with
+    /// `walk` on a blocking thread, its deadline `walk_by` (else
+    /// `SCHEDULE_WALK_WITHIN` after the walk starts).
+    pub(crate) async fn schedule_within<T: ScheduleAnswer + Send + 'static>(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+        max_starts: usize,
+        read_by: Instant,
+        walk_by: Option<Instant>,
+        walk: Walk<T>,
+    ) -> Result<T, RoutineError> {
+        check_starts(&starts, max_starts).map_err(RoutineError::BadStarts)?;
+        let (Some(&from), Some(&to)) = (starts.first(), starts.last()) else {
+            return Err(RoutineError::BadStarts("no day starts"));
+        };
+        let read = self
+            .store()
+            .schedule_read(from, to, SCHEDULE_COUNT_RUNS_MAX);
+        let read = match tokio::time::timeout_at(read_by, read).await {
+            Ok(read) => read?,
+            Err(_) => return Err(RoutineError::ScheduleReadSlow),
+        };
+        if Instant::now() >= read_by {
+            return Err(RoutineError::ScheduleReadSlow);
+        }
+        let routines: Vec<SpanRoutine> = read.routines.iter().map(span_routine).collect();
+        let answer = tokio::task::spawn_blocking(move || {
+            let walk_by = walk_by.unwrap_or_else(|| Instant::now() + SCHEDULE_WALK_WITHIN);
+            let input = SpanInput {
+                starts: &starts,
+                routines: &routines,
+                runs: &read.runs,
+                missed: &read.missed,
+                queued: &read.queued,
+                rows_complete_until: read.complete_until,
+                max_count: SCHEDULE_COUNT_MAX,
+                max_times: SCHEDULE_TIMES_MAX,
+                max_runs: SCHEDULE_RUNS_MAX,
+            };
+            walk(&input, &mut || Instant::now() >= walk_by)
+        })
+        .await
+        .map_err(|e| RoutineError::Store(StoreError::Io(std::io::Error::other(e))))?;
+        answer.log_read();
+        Ok(answer)
     }
 
     /// The enabled, scheduled routines not made by a newer build that can

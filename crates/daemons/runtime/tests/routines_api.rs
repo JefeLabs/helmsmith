@@ -208,13 +208,19 @@ impl Fx {
 
     /// The answer to a request: the status and the body as JSON.
     async fn call(&self, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let text = body.map(|v| v.to_string()).unwrap_or_default();
+        self.call_text(method, uri, text).await
+    }
+
+    /// [`Fx::call`] with a body of any text.
+    async fn call_text(&self, method: Method, uri: &str, text: String) -> (StatusCode, Value) {
         let request = Request::builder()
             .method(method)
             .uri(uri)
             .header(header::HOST, "127.0.0.1")
             .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+            .body(Body::from(text))
             .unwrap_or_else(|e| panic!("a request: {e}"));
         let response = router(self.state.clone())
             .oneshot(request)
@@ -508,6 +514,16 @@ async fn without_the_service_every_route_is_503() {
             Method::POST,
             format!("/v1/routines/{id}/run"),
             Some(json!({"preview": false})),
+        ),
+        (
+            Method::POST,
+            "/v1/routines/schedule".to_owned(),
+            Some(json!({"starts": [START, "2027-01-11T12:00:00Z"]})),
+        ),
+        (
+            Method::POST,
+            "/v1/routines/schedule/days".to_owned(),
+            Some(json!({"starts": [START, "2027-01-11T12:00:00Z"]})),
         ),
         (
             Method::POST,
@@ -904,4 +920,133 @@ async fn work_without_runs_wired_is_503() {
         .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["error"], "routines_unavailable");
+}
+
+// ---------------------------------------------------------------------------
+// A range's schedule
+
+/// `days` day starts every 24 hours from `first`, and the end of the last.
+fn day_starts(first: DateTime<Utc>, days: i64) -> Vec<String> {
+    (0..=days)
+        .map(|d| {
+            (first + chrono::TimeDelta::days(d)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_schedule_route_reads_a_week() {
+    let fx = Fx::new().await;
+    let mut mondays = fx.routine("Start of day");
+    mondays["routine"]["schedule"]["times"] = json!(["50 8 * * 1"]);
+    let (status, made) = fx.call(Method::POST, "/v1/routines", Some(mondays)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let id: RoutineId = made["id"]
+        .as_str()
+        .unwrap_or_default()
+        .parse()
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let run = fx.insert_run(id).await;
+    let starts = day_starts(t("2027-01-10T05:00:00Z"), 7);
+    let (status, span) = fx
+        .call(
+            Method::POST,
+            "/v1/routines/schedule",
+            Some(json!({"starts": starts})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{span}");
+    assert_eq!(span["due"][0]["at"], json!(["2027-01-11T13:50:00Z"]));
+    assert_eq!(span["runs"][0]["id"], run.to_string());
+    assert_eq!(span["runs"].as_array().map(Vec::len), Some(1));
+    assert_eq!(span["days"].as_array().map(Vec::len), Some(7));
+}
+
+/// The days' counts of `starts`.
+async fn due_by_day(fx: &Fx, starts: Vec<String>) -> Vec<u64> {
+    let (status, days) = fx
+        .call(
+            Method::POST,
+            "/v1/routines/schedule/days",
+            Some(json!({"starts": starts})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{days}");
+    days["days"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no days: {days}"))
+        .iter()
+        .map(|d| d["counts"]["due"].as_u64().unwrap_or(u64::MAX))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_days_route_counts_between_the_app_s_starts() {
+    use chrono::{Datelike, Weekday};
+    let fx = Fx::new().await;
+    let mut mondays = fx.routine("Nightly deps");
+    mondays["routine"]["schedule"] = json!({"zone": "UTC", "times": ["30 4 * * 1"]});
+    let (status, made) = fx.call(Method::POST, "/v1/routines", Some(mondays)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    // The first Monday after the clock, which is where the routine's seam is.
+    let mut monday = t(START).date_naive().succ_opt().unwrap_or_default();
+    while monday.weekday() != Weekday::Mon {
+        monday = monday.succ_opt().unwrap_or_default();
+    }
+    let midnight = monday.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc();
+    let at_five = day_starts(midnight + chrono::TimeDelta::hours(5), 7);
+    assert_eq!(due_by_day(&fx, at_five).await, [0, 0, 0, 0, 0, 0, 1]);
+    let at_four = day_starts(midnight + chrono::TimeDelta::hours(4), 7);
+    assert_eq!(due_by_day(&fx, at_four).await, [1, 0, 0, 0, 0, 0, 0]);
+}
+
+#[tokio::test]
+async fn the_schedule_routes_refuse_bad_starts() {
+    let fx = Fx::new().await;
+    let monday = t("2027-01-11T05:00:00Z");
+    let week = "the week's times need 2 to 9 day starts";
+    let month = "the month's counts need 2 to 43 day starts";
+    let order = "day starts go up, at most 26 hours apart";
+    let cases = [
+        (
+            "/v1/routines/schedule",
+            json!({"starts": day_starts(monday, 0)}),
+            week,
+        ),
+        (
+            "/v1/routines/schedule",
+            json!({"starts": day_starts(monday, 9)}),
+            week,
+        ),
+        (
+            "/v1/routines/schedule/days",
+            json!({"starts": day_starts(monday, 43)}),
+            month,
+        ),
+        (
+            "/v1/routines/schedule",
+            json!({"starts": ["2027-01-11T05:00:00Z", "2027-01-11T05:00:00Z"]}),
+            order,
+        ),
+        (
+            "/v1/routines/schedule/days",
+            json!({"starts": ["2027-01-11T05:00:00Z", "2027-01-12T08:00:00Z"]}),
+            order,
+        ),
+    ];
+    for (uri, body, sentence) in cases {
+        let (status, answer) = fx.call(Method::POST, uri, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} {body}");
+        assert_eq!(answer["error"], "bad_request", "{uri} {body}");
+        assert_eq!(answer["message"], sentence, "{uri} {body}");
+    }
+    let (status, answer) = fx
+        .call_text(
+            Method::POST,
+            "/v1/routines/schedule",
+            "not json {".to_owned(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"], "bad_request");
 }
