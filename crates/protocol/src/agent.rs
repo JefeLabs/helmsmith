@@ -375,6 +375,13 @@ impl Agent {
         }
     }
 
+    /// Whether the agent's CLI waits for its first session: an intent's agent whose start has
+    /// not started a session yet (the start sends its first message). An agent with no intent
+    /// opens CLI on a new session instead.
+    pub fn cli_waits_for_a_session(&self) -> bool {
+        self.harness_session_id.is_none() && self.intent_id.is_some()
+    }
+
     /// Whether the agent can have a terminal: in no container and no sandbox. A Strands Box
     /// agent whose folder is read ([`Self::folder_is_readable`]) has none all the same: a
     /// shell there would run what the sandboxed agent wrote.

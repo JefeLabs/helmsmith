@@ -25,6 +25,7 @@ use super::{ChatView, Paint};
 use crate::cli_owners::CliOwners;
 use crate::cli_vm::{
     cli_toggle, lock_line, CliHold, CliSide, CliToggleVm, CHAT_SIDE, CLI_SIDE, IMPORTING,
+    TRUST_HINT,
 };
 use crate::shell_state::agents::AgentsOf as _;
 
@@ -38,6 +39,8 @@ pub const CHAT_CLI_LOCK_ID: &str = "chat-cli-lock";
 pub const CHAT_CLI_USE_HERE_ID: &str = "chat-cli-use-here";
 /// Element id of the line while an ended CLI's work is brought in.
 pub const CHAT_CLI_IMPORTING_ID: &str = "chat-cli-importing";
+/// Element id of the hint above the CLI: Claude Code may ask in the terminal.
+pub const CHAT_CLI_HINT_ID: &str = "chat-cli-hint";
 /// Element id of the CLI drawn in the chat.
 pub const CHAT_CLI_ID: &str = "chat-cli";
 
@@ -205,8 +208,9 @@ impl ChatView {
         }));
     }
 
-    /// The holder's CLI, in place of the transcript and the composer: its terminal, and the
-    /// importing line while its end is brought in.
+    /// The holder's CLI, in place of the transcript and the composer: the hint that Claude
+    /// Code may ask in the terminal, its terminal, and the importing line while its end is
+    /// brought in.
     pub(super) fn cli_body(&self, paint: &Paint) -> Option<AnyElement> {
         let view = self.cli.view.clone()?;
         Some(
@@ -216,6 +220,9 @@ impl ChatView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
+                .when(!self.cli.closing, |this| {
+                    this.child(hint(paint.muted_foreground))
+                })
                 .child(div().flex_1().min_h_0().child(view))
                 .when(self.cli.closing, |this| {
                     this.child(importing(paint.muted_foreground))
@@ -303,6 +310,17 @@ impl ChatView {
             .child(cli)
             .into_any_element()
     }
+}
+
+/// The hint above an open CLI: Claude Code may ask, as it does in any terminal, to trust a
+/// folder, and is answered there.
+fn hint(color: gpui_kit::Hsla) -> impl IntoElement {
+    h_flex().flex_none().w_full().px_4().py_1().child(
+        Label::new(TRUST_HINT)
+            .id(CHAT_CLI_HINT_ID)
+            .text_xs()
+            .text_color(color),
+    )
 }
 
 /// The line while an ended CLI's work is brought into the chat.

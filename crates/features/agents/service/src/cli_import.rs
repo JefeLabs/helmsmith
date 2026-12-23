@@ -667,8 +667,10 @@ impl AgentService {
                     ..done.usage
                 },
             });
+        // A log that ended on no session (one made at the open and never written) keeps the
+        // agent's own.
         let end = CliClear {
-            session: Some(done.ended_on),
+            session: (!done.ended_on.is_empty()).then_some(done.ended_on),
             usage,
             notice: None,
         };
@@ -695,12 +697,16 @@ impl AgentService {
             )),
         };
         let session = mark.session.clone().unwrap_or_default();
+        // A session that is not the agent's own was made at the open: its log may never have
+        // been written.
+        let own = self.inner.store.get_agent(id).await?;
+        let existed = own.is_some_and(|agent| agent.harness_session_id.as_ref() == Some(&session));
         let request = CliLogRequest {
             program: AgentProgram::ClaudeCode,
             config_dir: mark.config_dir.clone(),
             folder: mark.folder.clone(),
             session,
-            existed: true,
+            existed,
             opened_at: mark.opened_at,
             after: mark.progress.clone(),
         };
@@ -772,9 +778,9 @@ impl AgentService {
         Ok(stored.len())
     }
 
-    /// Gives agent `id`'s import up: its warning, its session and the clear of its mark in
-    /// one transaction. When that fails, the warning is owed: a task writes it every
-    /// [`CLI_IMPORT_RETRY`], and a turn or a CLI of the agent writes it first.
+    /// Gives agent `id`'s import up: its warning and the clear of its mark in one transaction.
+    /// When that fails, the warning is owed: a task writes it every [`CLI_IMPORT_RETRY`], and a
+    /// turn or a CLI of the agent writes it first.
     async fn give_up_or_owe(&self, id: AgentId) {
         if self.give_up_cli(id).await.is_ok() {
             return;
@@ -795,8 +801,8 @@ impl AgentService {
         });
     }
 
-    /// Writes agent `id`'s given-up warning, its session and the clear of its mark, in one
-    /// transaction, and publishes the warning; nothing when it has no mark.
+    /// Writes agent `id`'s given-up warning and the clear of its mark in one transaction (the
+    /// agent keeps its own session), and publishes the warning; nothing when it has no mark.
     ///
     /// # Errors
     ///
@@ -807,8 +813,10 @@ impl AgentService {
             return Ok(());
         };
         let guard = self.row_lock(id).await;
+        // The agent keeps its own session: a session made at the open is not known to have
+        // been written.
         let end = CliClear {
-            session: mark.session.clone(),
+            session: None,
             usage: None,
             notice: Some(gave_up(id, mark.opened_at)),
         };

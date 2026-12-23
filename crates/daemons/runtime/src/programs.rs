@@ -259,7 +259,7 @@ impl Harness for Programs {
             AgentProgram::ClaudeCode => {
                 tokio::task::spawn_blocking(move || helmsmith_agent_claude::claude::cli_log(&req))
                     .await
-                    .map_err(|_| HarnessError::Failed("the CLI's log was not read".into()))
+                    .map_err(|_| HarnessError::Failed("the CLI's log was not read".into()))?
             }
             program => Err(no_cli(program)),
         }
@@ -577,7 +577,9 @@ mod tests {
     async fn programs_read_a_log_while_claude_code_is_held() {
         let tmp = tempfile::TempDir::new().unwrap();
         let config = tmp.path().join("config");
-        std::fs::create_dir(&config).unwrap();
+        let project = config.join("projects/-shop-web");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("0b6c-session.jsonl"), "").unwrap();
         let programs = programs_with_no_program(tmp.path()).await;
         assert!(
             programs.runnable(AgentProgram::ClaudeCode).await.is_err(),

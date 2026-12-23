@@ -219,6 +219,85 @@ async fn marked(w: &World) -> CliMark {
     mark
 }
 
+/// A new agent with no session, marked as in a CLI opened on a session made at the open.
+async fn marked_new(w: &World) -> (AgentId, CliMark) {
+    let fresh = w.svc.create_agent(w.fx.repo.id).await.unwrap();
+    let mark = CliMark {
+        terminal: helmsmith_protocol::ids::TerminalId::new(),
+        session: Some("0b6c-new".into()),
+        progress: None,
+        opened_at: t("2027-01-01T14:02:00Z"),
+        folder: fresh.worktree_path.clone(),
+        config_dir: None,
+        process: None,
+    };
+    w.fx.store.set_cli_mark(fresh.id, &mark).await.unwrap();
+    (fresh.id, mark)
+}
+
+/// Ends agent `id`'s CLI as a restart does, each retry after a millisecond.
+async fn finish(w: &World, id: AgentId) {
+    let held = w.svc.reserve_cli(id, "Mercury").unwrap();
+    let svc = w.svc.clone();
+    let ended = tokio::spawn(async move {
+        svc.finish_cli_after(id, CliEnd::Restart, held, Duration::from_millis(1))
+            .await;
+    });
+    tokio::time::timeout(TURN_TIMEOUT, ended)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_s_log_is_read_as_resumed_only_when_it_is_the_agent_s() {
+    let w = World::new().await;
+    let mark = marked(&w).await;
+    import(&w, &mark).await.unwrap();
+    let (fresh, mark) = marked_new(&w).await;
+    w.svc
+        .import_cli(fresh, &mark, Some(t("2027-01-01T14:31:00Z")))
+        .await
+        .unwrap();
+    let existed: Vec<bool> =
+        w.fx.harness
+            .cli_log_requests()
+            .iter()
+            .map(|req| req.existed)
+            .collect();
+    assert_eq!(existed, [true, false]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_never_written_is_never_kept() {
+    let w = World::new().await;
+    let (fresh, _) = marked_new(&w).await;
+    // Claude Code ended before it wrote the session (a folder not trusted, for one).
+    w.fx.harness.script_cli_log(vec![Ok(CliLog::default())]);
+    finish(&w, fresh).await;
+    let agent = w.fx.agent(fresh).await;
+    assert_eq!(agent.in_cli, None);
+    assert_eq!(agent.harness_session_id, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_given_up_new_session_is_never_kept() {
+    let w = World::new().await;
+    let (fresh, _) = marked_new(&w).await;
+    w.fx.harness.script_cli_log(
+        (0..CLI_IMPORT_TRIES)
+            .map(|_| Err(HarnessError::Failed("unreadable".into())))
+            .collect(),
+    );
+    finish(&w, fresh).await;
+    let agent = w.fx.agent(fresh).await;
+    assert_eq!(agent.in_cli, None);
+    assert_eq!(
+        agent.harness_session_id, None,
+        "a session not known to be there"
+    );
+}
+
 async fn import(w: &World, mark: &CliMark) -> Result<ImportDone, ImportCut> {
     let mark =
         w.fx.store

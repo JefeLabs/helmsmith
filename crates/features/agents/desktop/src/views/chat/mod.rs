@@ -41,8 +41,8 @@ mod header;
 mod transcript;
 
 pub use self::cli::{
-    cli_mark_id, CHAT_CLI_ID, CHAT_CLI_IMPORTING_ID, CHAT_CLI_LOCK_ID, CHAT_CLI_TOGGLE_CHAT_ID,
-    CHAT_CLI_TOGGLE_CLI_ID, CHAT_CLI_USE_HERE_ID,
+    cli_mark_id, CHAT_CLI_HINT_ID, CHAT_CLI_ID, CHAT_CLI_IMPORTING_ID, CHAT_CLI_LOCK_ID,
+    CHAT_CLI_TOGGLE_CHAT_ID, CHAT_CLI_TOGGLE_CLI_ID, CHAT_CLI_USE_HERE_ID,
 };
 
 use std::cell::{Cell, RefCell};

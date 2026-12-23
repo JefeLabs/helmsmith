@@ -466,14 +466,15 @@ impl ClaudeCodeHarness {
 }
 
 /// What an interactive session's log holds since a CLI's open, read without a harness: a
-/// held or missing program does not keep an import waiting. Until the log's shape is
-/// recorded, it reads nothing: no entry, the session it was given, and no usage.
-pub fn cli_log(req: &CliLogRequest) -> CliLog {
-    CliLog {
-        entries: Vec::new(),
-        ended_on: req.session.clone(),
-        usage: helmsmith_protocol::limits::TurnUsage::default(),
-    }
+/// held or missing program does not keep an import waiting. See
+/// [`crate::claude_log::read_cli_log`].
+///
+/// # Errors
+///
+/// As [`crate::claude_log::read_cli_log`]: a resumed session's log not found, or a log that
+/// cannot be read.
+pub fn cli_log(req: &CliLogRequest) -> Result<CliLog, HarnessError> {
+    crate::claude_log::read_cli_log(req)
 }
 
 /// The reader of `req`'s turn, whose command is `cmd`: it knows the turn's
@@ -907,7 +908,9 @@ impl Harness for ClaudeCodeHarness {
     }
 
     async fn cli_log(&self, req: CliLogRequest) -> Result<CliLog, HarnessError> {
-        Ok(cli_log(&req))
+        tokio::task::spawn_blocking(move || cli_log(&req))
+            .await
+            .map_err(|_| HarnessError::Failed("the CLI's log was not read".into()))?
     }
 }
 

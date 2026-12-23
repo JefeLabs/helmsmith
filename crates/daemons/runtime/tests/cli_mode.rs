@@ -20,7 +20,7 @@ use futures::{SinkExt as _, StreamExt as _};
 use helmsmith_client::{ensure_daemon_with, Client, EnsureError, SpawnOptions};
 use helmsmith_protocol::agent::{AddSourceControl, Agent, AgentState};
 use helmsmith_protocol::daemon::read_lockfile;
-use helmsmith_protocol::ids::TerminalId;
+use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::terminal::{Terminal, TerminalKind};
 use helmsmith_protocol::VERSION;
 use helmsmith_runtime::agents::rows::cli::{CliMark, CliRows};
@@ -53,6 +53,57 @@ fn stand_in() -> PathBuf {
 /// a turn).
 fn hello_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_stream_hello.jsonl")
+}
+
+/// The stand-in's project folder in the scratch configuration folder.
+fn project(scratch: &Scratch) -> PathBuf {
+    scratch.config.join("projects/-stand-in")
+}
+
+/// Where Claude Code keeps `session`'s log.
+fn session_log(scratch: &Scratch, session: &str) -> PathBuf {
+    project(scratch).join(format!("{session}.jsonl"))
+}
+
+/// Log lines of `session` written now: `prompt` typed and `reply` answered, their ids
+/// starting `tag`. `head` comes first when given (a `derived-from` entry).
+fn exchange(session: &str, tag: &str, prompt: &str, reply: &str, head: Option<Value>) -> String {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let lines = [
+        head,
+        Some(json!({
+            "parentUuid": null, "isSidechain": false, "cwd": "/path/to/shop-web",
+            "sessionId": session, "type": "user",
+            "message": {"role": "user", "content": prompt},
+            "uuid": format!("{tag}-u"), "timestamp": now,
+        })),
+        Some(json!({
+            "parentUuid": format!("{tag}-u"), "isSidechain": false, "cwd": "/path/to/shop-web",
+            "sessionId": session, "type": "assistant",
+            "message": {"id": format!("msg_{tag}"), "role": "assistant",
+                "content": [{"type": "text", "text": reply}],
+                "usage": {"input_tokens": 20, "output_tokens": 6}},
+            "uuid": format!("{tag}-a"), "timestamp": now,
+        })),
+    ];
+    lines
+        .into_iter()
+        .flatten()
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// A `derived-from` entry naming `from` as the session a `/clear` left.
+fn cleared_from(session: &str, from: &str) -> Value {
+    json!({"type": "derived-from", "v": 1, "sessionId": session,
+        "sessions": [{"type": "claude_code_session", "id": from, "via": "clear"}]})
+}
+
+/// The texts of `rows`.
+fn texts(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .map(|row| row["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
 }
 
 /// The scratch folders a world's daemon is given.
@@ -133,6 +184,11 @@ impl World {
         let client = started_daemon(&home, &options).await;
         let info = read_lockfile(home.path()).must().must();
         let agent = agent_with_a_session(&home, &client).await;
+        // The log Claude Code keeps of the agent's session: its first turn's (the stand-in's
+        // fake-claude writes none).
+        let session = agent.harness_session_id.clone().must();
+        std::fs::create_dir_all(project(&scratch)).must();
+        std::fs::write(session_log(&scratch, &session), "").must();
         World {
             client,
             port: info.port,
@@ -175,12 +231,13 @@ impl World {
 
     /// The agent's CLI rows, through the daemon.
     async fn cli_rows(&self) -> Vec<Value> {
+        self.cli_rows_of(self.agent.id).await
+    }
+
+    /// Agent `id`'s CLI rows, through the daemon.
+    async fn cli_rows_of(&self, id: AgentId) -> Vec<Value> {
         let (status, body) = self
-            .ask(
-                "GET",
-                &format!("/v1/agents/{}/messages", self.agent.id),
-                None,
-            )
+            .ask("GET", &format!("/v1/agents/{id}/messages"), None)
             .await;
         assert_eq!(status, 200, "{body}");
         body.as_array()
@@ -193,8 +250,13 @@ impl World {
 
     /// Waits until the agent is out of CLI mode.
     async fn until_out_of_cli(&self) {
+        self.until_out_of_cli_of(self.agent.id).await;
+    }
+
+    /// Waits until agent `id` is out of CLI mode.
+    async fn until_out_of_cli_of(&self, id: AgentId) {
         let deadline = Instant::now() + PATIENCE;
-        while self.agent_now().await.in_cli.is_some() {
+        while self.client.get_agent(id).await.must().in_cli.is_some() {
             assert!(Instant::now() < deadline, "the agent stayed in CLI");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -233,13 +295,48 @@ impl World {
     }
 
     async fn open_cli(&self) -> Terminal {
-        let (status, body) = self.open_kind("cli").await;
-        assert_eq!(status, 201, "{body}");
-        serde_json::from_value(body).must()
+        self.open_cli_of(self.agent.id).await
+    }
+
+    /// Opens agent `id`'s CLI. The agent's first turn lets it go just after its state reads
+    /// done: an open refused for that turn is tried again, for a while.
+    async fn open_cli_of(&self, id: AgentId) -> Terminal {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let body = json!({"size": {"cols": 80, "rows": 24}, "kind": "cli"});
+            let (status, body) = self
+                .ask("POST", &format!("/v1/agents/{id}/terminals"), Some(body))
+                .await;
+            let turn_ending = status == 409
+                && body["message"] == json!("a turn is already in progress for this agent");
+            if turn_ending && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+            assert_eq!(status, 201, "{body}");
+            return serde_json::from_value(body).must();
+        }
+    }
+
+    /// Ends agent `id`'s CLI from the chat, and waits until its work is in the chat.
+    async fn end_cli_of(&self, id: AgentId, terminal: TerminalId) {
+        let (status, _) = self
+            .ask(
+                "DELETE",
+                &format!("/v1/agents/{id}/terminals/{terminal}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 204);
+        self.until_out_of_cli_of(id).await;
     }
 
     async fn connect(&self, terminal: TerminalId) -> Socket {
-        let path = format!("{}/{terminal}/stream", self.terminals());
+        self.connect_of(self.agent.id, terminal).await
+    }
+
+    async fn connect_of(&self, id: AgentId, terminal: TerminalId) -> Socket {
+        let path = format!("/v1/agents/{id}/terminals/{terminal}/stream");
         let mut request = format!("ws://127.0.0.1:{}{path}", self.port)
             .into_client_request()
             .must();
@@ -363,7 +460,7 @@ async fn switching_to_chat_ends_cli_and_frees_the_agent() {
         assert!(Instant::now() < deadline, "the agent stayed in CLI");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    // The stand-in's log is not read yet: only the divider is in the chat.
+    // The session's log holds nothing since the open: only the divider is in the chat.
     let (status, body) = w
         .ask("GET", &format!("/v1/agents/{}/messages", w.agent.id), None)
         .await;
@@ -601,4 +698,129 @@ async fn a_mark_whose_process_is_another_is_never_signalled() {
     assert_eq!(w.cli_rows().await.len(), 1, "one divider");
     other.kill().must();
     other.wait().must();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_s_log_reaches_the_chat() {
+    let w = World::start().await;
+    let session = w.agent.harness_session_id.clone().must();
+    let terminal = w.open_cli().await;
+    let lines = exchange(
+        &session,
+        "m1",
+        "Add a footer to the page.",
+        "The footer is in place.",
+        None,
+    );
+    std::fs::write(session_log(&w.scratch, &session), lines).must();
+    w.end_cli_of(w.agent.id, terminal.id).await;
+    let rows = texts(&w.cli_rows().await);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows[0].starts_with("In CLI"), "{rows:?}");
+    assert_eq!(
+        rows[1..],
+        ["Add a footer to the page.", "The footer is in place."]
+    );
+    assert_eq!(w.agent_now().await.harness_session_id, Some(session));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_session_in_the_same_folder_is_never_imported_or_stored() {
+    let w = World::start().await;
+    let session = w.agent.harness_session_id.clone().must();
+    let terminal = w.open_cli().await;
+    let own = exchange(
+        &session,
+        "m1",
+        "Add a footer to the page.",
+        "The footer is in place.",
+        None,
+    );
+    std::fs::write(session_log(&w.scratch, &session), own).must();
+    // The person's own Claude Code in the same folder, written later, linked to nothing.
+    let foreign = exchange("f-person", "f1", "Foreign prompt.", "Foreign reply.", None);
+    std::fs::write(session_log(&w.scratch, "f-person"), foreign).must();
+    w.end_cli_of(w.agent.id, terminal.id).await;
+    let rows = texts(&w.cli_rows().await);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(!rows.iter().any(|row| row.contains("Foreign")), "{rows:?}");
+    assert_eq!(w.agent_now().await.harness_session_id, Some(session));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_clear_reaches_the_chat_with_cleared_between() {
+    let w = World::start().await;
+    let session = w.agent.harness_session_id.clone().must();
+    let terminal = w.open_cli().await;
+    let first = exchange(
+        &session,
+        "m1",
+        "Add a footer to the page.",
+        "The footer is in place.",
+        None,
+    );
+    std::fs::write(session_log(&w.scratch, &session), first).must();
+    let next = "0b6c0000-0000-4000-8000-000000000002";
+    let head = Some(cleared_from(next, &session));
+    let second = exchange(
+        next,
+        "m2",
+        "Start the header again.",
+        "The header is new.",
+        head,
+    );
+    std::fs::write(session_log(&w.scratch, next), second).must();
+    w.end_cli_of(w.agent.id, terminal.id).await;
+    let rows = texts(&w.cli_rows().await);
+    assert_eq!(
+        rows[1..],
+        [
+            "Add a footer to the page.",
+            "The footer is in place.",
+            helmsmith_protocol::cli::CLEARED,
+            "Start the header again.",
+            "The header is new.",
+        ],
+        "{rows:?}"
+    );
+    assert_eq!(
+        w.agent_now().await.harness_session_id.as_deref(),
+        Some(next),
+        "the agent goes on in the session CLI ended on"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_cli_of_a_new_agent_reaches_the_chat() {
+    let w = World::start().await;
+    let fresh = w.client.create_agent(w.agent.repo_id).await.must();
+    assert!(fresh.harness_session_id.is_none());
+    let terminal = w.open_cli_of(fresh.id).await;
+    let mut socket = w.connect_of(fresh.id, terminal.id).await;
+    socket.read_until("cli-ready").await;
+    let args = std::fs::read_to_string(&w.scratch.args).must();
+    let args: Vec<&str> = args.lines().collect();
+    assert_eq!(args[0], "--session-id", "{args:?}");
+    let session = args[1].to_owned();
+    assert!(!args.contains(&"--resume"), "{args:?}");
+    std::fs::write(
+        session_log(&w.scratch, &session),
+        exchange(
+            &session,
+            "n1",
+            "Sketch the shop's page.",
+            "A sketch is ready.",
+            None,
+        ),
+    )
+    .must();
+    w.end_cli_of(fresh.id, terminal.id).await;
+    let rows = texts(&w.cli_rows_of(fresh.id).await);
+    assert_eq!(
+        rows[1..],
+        ["Sketch the shop's page.", "A sketch is ready."],
+        "{rows:?}"
+    );
+    let now = w.client.get_agent(fresh.id).await.must();
+    assert_eq!(now.harness_session_id, Some(session));
 }

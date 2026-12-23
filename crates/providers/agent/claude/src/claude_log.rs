@@ -92,10 +92,21 @@ pub const LINK_LINES: usize = 200;
 pub fn derived_from(head: &str) -> Vec<String> {
     head.lines()
         .take(LINK_LINES)
-        .filter_map(|line| serde_json::from_str::<LinkLine>(line).ok())
-        .find(|line| line.kind == "derived-from")
-        .map(|line| line.sessions.into_iter().filter_map(Named::link).collect())
+        .find_map(links_of)
         .unwrap_or_default()
+}
+
+/// The sessions one line names when it is a `derived-from` entry (see
+/// [`derived_from`]); `None` for any other line.
+pub fn links_of(line: &str) -> Option<Vec<String>> {
+    // Only a line that can be the entry is parsed.
+    if !line.contains("derived-from") {
+        return None;
+    }
+    serde_json::from_str::<LinkLine>(line)
+        .ok()
+        .filter(|line| line.kind == "derived-from")
+        .map(|line| line.sessions.into_iter().filter_map(Named::link).collect())
 }
 
 /// The sessions adopted from `known` on, in the order each was adopted:
@@ -400,6 +411,13 @@ fn live_branch<'l>(lines: &'l [Line], by_id: &HashMap<&str, &'l Line>) -> Vec<&'
     branch
 }
 
+/// The usage of every assistant line of `text` written since `opened_at`,
+/// each message once by its id: a sub-agent's log, whose lines are never
+/// read as entries.
+pub(crate) fn usage_of(text: &str, opened_at: DateTime<Utc>) -> TurnUsage {
+    usage_since(&parse(text), opened_at)
+}
+
 /// The usage of every assistant line written since `opened_at`, each
 /// message once by its id.
 fn usage_since(lines: &[Line], opened_at: DateTime<Utc>) -> TurnUsage {
@@ -611,6 +629,9 @@ fn stopped() -> Value {
 fn assistant_of(block: &Value) -> Value {
     json!({"type": "assistant", "message": {"content": [block]}})
 }
+
+mod sessions;
+pub use sessions::read_cli_log;
 
 #[cfg(test)]
 mod tests;

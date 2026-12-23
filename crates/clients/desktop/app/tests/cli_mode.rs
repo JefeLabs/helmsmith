@@ -19,7 +19,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::TestAppContext;
 use helmsmith_desktop_app::app::model::Action;
 use helmsmith_desktop_app::app::views::chat::{
-    CHAT_CLI_ID, CHAT_CLI_LOCK_ID, CHAT_CLI_TOGGLE_CHAT_ID, CHAT_CLI_TOGGLE_CLI_ID, COMPOSER_ID,
+    CHAT_CLI_HINT_ID, CHAT_CLI_ID, CHAT_CLI_LOCK_ID, CHAT_CLI_TOGGLE_CHAT_ID,
+    CHAT_CLI_TOGGLE_CLI_ID, COMPOSER_ID,
 };
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Agent, AgentState};
@@ -88,10 +89,16 @@ fn the_toggle_opens_cli_and_swaps_the_body(cx: &mut TestAppContext) {
         !drawn(cx, &shell, COMPOSER_ID),
         "no composer while CLI is open"
     );
+    assert!(
+        drawn(cx, &shell, CHAT_CLI_HINT_ID),
+        "the hint that Claude Code may ask in the terminal"
+    );
 }
 
 #[gpui_kit::test]
-fn the_toggle_is_off_while_the_agent_works_and_without_a_session(cx: &mut TestAppContext) {
+fn the_toggle_is_off_while_the_agent_works_and_while_its_start_has_no_session(
+    cx: &mut TestAppContext,
+) {
     let fake = Rc::new(FakeTerminals::default());
     let working = Agent {
         state: AgentState::Working,
@@ -110,10 +117,21 @@ fn the_toggle_is_off_while_the_agent_works_and_without_a_session(cx: &mut TestAp
         state: AgentState::Idle,
         ..fresh
     };
+    // An agent with no intent opens CLI on a new session.
     told(cx, &shell, &fresh, 2);
     assert!(
+        !disabled(cx, shell.window, CHAT_CLI_TOGGLE_CLI_ID),
+        "an agent with no session and no intent"
+    );
+    // An intent's agent with no session yet: its start sends the first message.
+    let starting = Agent {
+        intent_id: Some(helmsmith_protocol::ids::IntentId::new()),
+        ..fresh
+    };
+    told(cx, &shell, &starting, 3);
+    assert!(
         disabled(cx, shell.window, CHAT_CLI_TOGGLE_CLI_ID),
-        "with no session"
+        "an intent's agent with no session"
     );
     assert!(fake.open_kinds().is_empty());
 }

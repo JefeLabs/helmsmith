@@ -155,6 +155,38 @@ async fn a_cli_opens_with_the_turn_s_setup() {
     w.until_free(w.agent.id).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_is_named_up_front() {
+    let w = World::new().await;
+    // An agent with no intent and no session yet.
+    let fresh = w.svc.create_agent(w.fx.repo.id).await.unwrap();
+    assert!(fresh.intent_id.is_none() && fresh.harness_session_id.is_none());
+    w.script_launch();
+    let opened = w.open_of(&fresh).await.unwrap();
+    let asked = w.fx.harness.cli_requests();
+    let CliSession::New(session) = &asked[0].session else {
+        panic!("not a new session: {:?}", asked[0].session);
+    };
+    assert!(
+        uuid::Uuid::parse_str(session).is_ok(),
+        "the daemon's own id"
+    );
+    let mark = w.fx.store.cli_mark(fresh.id).await.unwrap().unwrap();
+    assert_eq!(mark.session.as_deref(), Some(session.as_str()));
+    w.terminals.close(fresh.id, opened.id).await.unwrap();
+    w.until_free(fresh.id).await;
+    let read = w.fx.harness.cli_log_requests();
+    assert_eq!(read.len(), 1);
+    assert_eq!(&read[0].session, session);
+    assert!(
+        !read[0].existed,
+        "a session made at the open was there before"
+    );
+    // The log was there at the end: the agent goes on in it.
+    let now = w.fx.agent(fresh.id).await;
+    assert_eq!(now.harness_session_id.as_deref(), Some(session.as_str()));
+}
+
 /// What a refused open leaves: the agent free, no mark, no terminal.
 async fn nothing_kept(w: &World, agent: &Agent) {
     assert!(!w.svc.in_cli(agent.id), "the agent is still held");
@@ -202,14 +234,21 @@ async fn the_refusals_come_in_order() {
     );
     nothing_kept(&w, &contained).await;
 
-    // No session yet.
-    let fresh = w.svc.create_agent(w.fx.repo.id).await.unwrap();
-    let refused = w.open_of(&fresh).await.unwrap_err();
+    // An intent's agent with no session yet: its start sends its first message.
+    let starting = Agent {
+        id: helmsmith_protocol::ids::AgentId::new(),
+        name: "Mars".into(),
+        harness_session_id: None,
+        intent_id: Some(helmsmith_protocol::ids::IntentId::new()),
+        ..w.agent.clone()
+    };
+    w.fx.store.insert_agent(&starting).await.unwrap();
+    let refused = w.open_of(&starting).await.unwrap_err();
     assert_eq!(
         unavailable(&refused),
         ("cli_unavailable", NO_SESSION_YET.into())
     );
-    nothing_kept(&w, &fresh).await;
+    nothing_kept(&w, &starting).await;
 
     // A sidekick in the agent's folder.
     let sidekick = Launch::Sidekick {

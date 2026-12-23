@@ -14,12 +14,11 @@ done
 #   FAKE_CLI_SCRATCH     the test's own temporary folder
 #   FAKE_CLI_ARGS_FILE   overwritten with argv, one entry per line (never the environment)
 #   FAKE_CLI_PID_FILE    receives this process's pid
-#   FAKE_CLI_LOG         a file copied to $CLAUDE_CONFIG_DIR/projects/-stand-in/<session>.jsonl,
-#                        <session> being the --resume argument
 #   FAKE_CLI_IGNORE_HUP  1: a hang-up is ignored, and it runs on after its input ends, until
 #                        it is asked to stop
-# Then it prints cli-ready, answers each line with got:<line>, exits 0 at exit-marker, and
-# exits 0 at the end of its input.
+# It writes no session log: a test writes what Claude Code would. It prints cli-ready,
+# answers each line with got:<line>, exits 0 at exit-marker, and exits 0 at the end of its
+# input.
 case "$FAKE_CLI_SCRATCH" in
   /*) ;;
   *) exit 97 ;;
@@ -34,16 +33,6 @@ if [ -n "$FAKE_CLI_ARGS_FILE" ]; then
   for arg in "$@"; do printf '%s\n' "$arg" >> "$FAKE_CLI_ARGS_FILE"; done
 fi
 [ -n "$FAKE_CLI_PID_FILE" ] && printf '%s\n' "$$" > "$FAKE_CLI_PID_FILE"
-session=""
-take=""
-for arg in "$@"; do
-  if [ -n "$take" ]; then session="$arg"; take=""; continue; fi
-  [ "$arg" = "--resume" ] && take=1
-done
-if [ -n "$FAKE_CLI_LOG" ] && [ -n "$session" ]; then
-  mkdir -p "$CLAUDE_CONFIG_DIR/projects/-stand-in"
-  cp "$FAKE_CLI_LOG" "$CLAUDE_CONFIG_DIR/projects/-stand-in/$session.jsonl"
-fi
 printf 'cli-ready\n'
 while IFS= read -r line; do
   line=$(printf '%s' "$line" | tr -d '\r')

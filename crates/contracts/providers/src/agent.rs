@@ -492,6 +492,15 @@ pub enum CliSession {
     New(String),
 }
 
+impl CliSession {
+    /// The session's id, resumed or new.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Resume(id) | Self::New(id) => id,
+        }
+    }
+}
+
 impl fmt::Debug for CliSession {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let short = |id: &str| id.chars().take(8).collect::<String>();

@@ -44,7 +44,7 @@ pub(crate) enum CliEnd {
 
 impl AgentService {
     /// Opens agent `id`'s CLI in a new terminal of `terminals`, of `size`: its own session,
-    /// resumed, with a turn's folder, other folders, deny rules, packs, model, effort,
+    /// resumed (or, for an agent with none, a new session under an id made here), with a turn's folder, other folders, deny rules, packs, model, effort,
     /// appended prompt and sign-in, in Claude Code's own asking mode. `name` is the route's
     /// read of the agent's name, for the refusals until the agent is read again here.
     /// `flow_step` says whether the agent is a flow run's step agent.
@@ -54,7 +54,8 @@ impl AgentService {
     /// In this order, each with nothing kept: `turn_in_progress` while a turn runs (or the
     /// agent is held otherwise); `agent_closed`, `agent_not_found`; `folder_busy` for an
     /// in-place agent whose folder another agent's turn holds; `cli_unavailable` with its
-    /// sentence (not Claude Code, a container or a sandbox, a flow step, no session yet, the
+    /// sentence (not Claude Code, a container or a sandbox, a flow step, an intent's agent
+    /// whose start has not started a session yet, the
     /// last CLI's end not stored, Claude Code held, the runtime's limits, a sign-in that does
     /// not resolve, a settings file not written, the program not usable here, a sidekick in
     /// the folder); a terminal's refusal; the store's.
@@ -91,6 +92,7 @@ impl AgentService {
             reservation.claim_folder(agent.repo_id)?;
         }
         let session = self.cli_refusal(&agent, flow_step).await?;
+        let session_id = session.id().to_owned();
         let program = AgentProgram::ClaudeCode;
         // 7.: the sign-in, and the masker CLI's import uses.
         let env = self.admitted_env(program).await.map_err(unavailable)?;
@@ -110,7 +112,7 @@ impl AgentService {
         let request = CliRequest {
             program,
             cwd: setup.cwd.clone(),
-            session: CliSession::Resume(session.clone()),
+            session,
             model: setup.model,
             effort: setup.effort,
             system_prompt_append: setup.system_prompt_append,
@@ -158,7 +160,7 @@ impl AgentService {
         };
         let mark = CliMark {
             terminal: watched.terminal.id,
-            session: Some(session),
+            session: Some(session_id),
             progress: None,
             opened_at,
             folder: setup.cwd,
@@ -189,13 +191,13 @@ impl AgentService {
         Ok(watched.terminal)
     }
 
-    /// Steps 3 to 6 of an open: why `agent` gets no CLI now, if it does not; its session when
-    /// it does.
+    /// Steps 3 to 6 of an open: why `agent` gets no CLI now, if it does not; the session it
+    /// opens when it does: its own, resumed, or a new one under an id made here.
     async fn cli_refusal(
         &self,
         agent: &Agent,
         flow_step: impl FnOnce(&Agent) -> BoxFuture<'static, Result<bool, ServiceError>>,
-    ) -> Result<String, ServiceError> {
+    ) -> Result<CliSession, ServiceError> {
         let refused = |sentence: &str| ServiceError::CliUnavailable(sentence.to_owned());
         if agent.program != AgentProgram::ClaudeCode {
             return Err(refused(NOT_CLAUDE_CODE));
@@ -206,8 +208,12 @@ impl AgentService {
         if flow_step(agent).await? {
             return Err(refused(NOT_A_FLOW_STEP));
         }
-        let Some(session) = agent.harness_session_id.clone() else {
+        if agent.cli_waits_for_a_session() {
             return Err(refused(NO_SESSION_YET));
+        }
+        let session = match agent.harness_session_id.clone() {
+            Some(own) => CliSession::Resume(own),
+            None => CliSession::New(uuid::Uuid::new_v4().to_string()),
         };
         // 4.: the end of the last CLI must be stored first: a give-up whose writes failed is
         // written now.

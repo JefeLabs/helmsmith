@@ -14,6 +14,8 @@ pub const CHAT_SIDE: &str = "Chat";
 pub const CLI_SIDE: &str = "CLI";
 /// The toggle's tooltip while a turn runs.
 pub const STOP_THE_TURN: &str = "Stop the turn to open CLI";
+/// The hint above an open CLI: Claude Code's own questions are answered there.
+pub const TRUST_HINT: &str = "Claude Code may ask you to trust a folder; answer in the terminal.";
 /// The line while an ended CLI's work is brought into the chat.
 pub const IMPORTING: &str = "Bringing CLI's work into the chat…";
 /// The agent row's state while it is in CLI mode.
@@ -67,7 +69,7 @@ pub fn cli_toggle(agent: &Agent, hold: CliHold, refused: Option<&str>) -> CliTog
         Some(NOT_CLAUDE_CODE)
     } else if !agent.terminal_applies() {
         Some(NOT_IN_A_BOX)
-    } else if agent.harness_session_id.is_none() {
+    } else if agent.cli_waits_for_a_session() {
         Some(NO_SESSION_YET)
     } else if matches!(agent.state, AgentState::Working | AgentState::Quiet) {
         Some(STOP_THE_TURN)
@@ -142,12 +144,22 @@ mod tests {
             on(cli_toggle(&idle, CliHold::Nobody, None)),
             (CliSide::Chat, true, true, None)
         );
+        // An agent with no session opens CLI on a new one, but an intent's, whose start
+        // sends its first message.
         let fresh = Agent {
             harness_session_id: None,
             ..agent()
         };
         assert_eq!(
             on(cli_toggle(&fresh, CliHold::Nobody, None)),
+            (CliSide::Chat, true, true, None)
+        );
+        let starting = Agent {
+            intent_id: Some(helmsmith_protocol::ids::IntentId::new()),
+            ..fresh
+        };
+        assert_eq!(
+            on(cli_toggle(&starting, CliHold::Nobody, None)),
             (CliSide::Chat, true, false, Some(NO_SESSION_YET.into()))
         );
         let working = Agent {
