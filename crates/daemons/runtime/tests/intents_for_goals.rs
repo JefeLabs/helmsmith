@@ -1913,6 +1913,53 @@ mod review_mark {
     }
 
     #[tokio::test]
+    async fn a_reviewer_back_at_work_before_its_check_is_kept_unread() {
+        use helmsmith_runtime::agents::rows::agents::AgentRows;
+        let fx = SetFx::new().await;
+        let tasks = TaskScope::new();
+        let artifacts = ArtifactsService::open(ArtifactsConfig {
+            store: fx.store.clone(),
+            paths: fx.paths.clone(),
+            bus: fx.bus.clone(),
+            tasks: tasks.clone(),
+            intents: Arc::new(RuntimeIntentGroups {
+                store: fx.store.clone(),
+            }),
+            limits: StorageLimits::default(),
+            changes: Arc::new(fx.agents.clone()),
+        })
+        .await
+        .must();
+        let (_, agent) = reviewer(&fx).await;
+        let copy = agent.worktree_path.join("shop-web");
+        // The turn changed a file, then the next turn started before its end was checked;
+        // that turn put the file back.
+        write_file(&copy.join("scratch.txt"), b"x\n");
+        fx.store
+            .update_agent_state(agent.id, helmsmith_protocol::agent::AgentState::Working)
+            .await
+            .must();
+        assert!(artifacts.file_from(&agent).await.is_empty());
+        std::fs::remove_file(copy.join("scratch.txt")).must();
+        fx.store
+            .update_agent_state(agent.id, helmsmith_protocol::agent::AgentState::Idle)
+            .await
+            .must();
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unread,
+            "never clean after a skipped check"
+        );
+        write_file(
+            &agent.worktree_path.join(".artifacts/findings.md"),
+            b"# Findings\n",
+        );
+        let filed = artifacts.file_from(&agent).await;
+        assert_eq!(filed[0].use_, ArtifactUse::ChangesUnread);
+        tasks.cancel();
+    }
+
+    #[tokio::test]
     async fn copies_changed_says_unread_for_a_gone_copy() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;

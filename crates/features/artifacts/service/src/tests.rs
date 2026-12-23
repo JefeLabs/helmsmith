@@ -35,6 +35,8 @@ impl crate::ReviewChanges for NoChanges {
     async fn copies_changed(&self, _agent: AgentId) -> helmsmith_agents_service::CopiesChanged {
         helmsmith_agents_service::CopiesChanged::Unchanged
     }
+
+    async fn check_skipped(&self, _agent: AgentId) {}
 }
 
 /// Every intent exists and has no group.

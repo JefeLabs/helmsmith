@@ -144,6 +144,8 @@ impl helmsmith_runtime::artifacts::ReviewChanges for NoReviewer {
     ) -> helmsmith_runtime::agents::CopiesChanged {
         helmsmith_runtime::agents::CopiesChanged::Unread
     }
+
+    async fn check_skipped(&self, _agent: helmsmith_protocol::ids::AgentId) {}
 }
 
 impl Fx {

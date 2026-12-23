@@ -113,6 +113,11 @@ pub trait ReviewChanges: Send + Sync + 'static {
     /// What agent `agent`'s copies did: an error of the read is `Unread`,
     /// logged by its class.
     async fn copies_changed(&self, agent: AgentId) -> CopiesChanged;
+
+    /// Keeps `agent`'s mark at least unread: the check of its turn's end did not run (it
+    /// was back at work first), so what that turn did is not known. Never lifts a kept
+    /// mark; a failure is logged by its class.
+    async fn check_skipped(&self, agent: AgentId);
 }
 
 #[async_trait]
@@ -124,6 +129,12 @@ impl ReviewChanges for AgentService {
                 tracing::warn!(agent_id = %agent, "a reviewer's copies could not be read: {}", e.logged());
                 CopiesChanged::Unread
             }
+        }
+    }
+
+    async fn check_skipped(&self, agent: AgentId) {
+        if let Err(e) = AgentService::review_check_skipped(self, agent).await {
+            tracing::warn!(agent_id = %agent, "a reviewer's skipped check could not be kept: {}", e.logged());
         }
     }
 }

@@ -503,16 +503,13 @@ impl ArtifactsService {
     }
 
     async fn file_agent(&self, id: AgentId) -> Vec<Artifact> {
-        let Some(agent) = self.readable_agent(id).await else {
+        let Some(agent) = self.agent_at_its_turn_end(id).await else {
             return Vec::new();
         };
         // A reviewer's or a checker's findings are used only when its copies changed
         // nothing. Asked at every turn's end, before anything else, findings or none, so
         // what a turn saw is kept on the agent even when it filed nothing.
-        let reviews = matches!(
-            agent.role.as_ref().and_then(RoleName::work_role),
-            Some(WorkRole::Reviewer | WorkRole::Checker)
-        );
+        let reviews = reviews(&agent);
         let use_ = if reviews {
             match self.inner.changes.copies_changed(id).await {
                 CopiesChanged::Unchanged => ArtifactUse::Used,
@@ -707,25 +704,47 @@ impl ArtifactsService {
             .insert(key, fingerprint);
     }
 
+    /// The agent `id` read again at its turn's end ([`Self::agent_to_read`]). A reviewer
+    /// or checker back at work before that end was checked has its mark kept unread: what
+    /// the turn did is not known, so its mark can never stay clean.
+    async fn agent_at_its_turn_end(&self, id: AgentId) -> Option<Agent> {
+        match self.agent_to_read(id).await {
+            Ok(agent) => Some(agent),
+            Err(Some(busy)) => {
+                if reviews(&busy) {
+                    tracing::info!(agent_id = %id, "a reviewer's turn end was not checked; its mark is kept unread");
+                    self.inner.changes.check_skipped(id).await;
+                }
+                None
+            }
+            Err(None) => None,
+        }
+    }
+
     /// The agent `id` read again, when its folder is one to read now: open,
     /// not mid-turn, an intent's agent with a set on this computer, and no
-    /// working copy named like the artifacts folder.
-    async fn readable_agent(&self, id: AgentId) -> Option<Agent> {
+    /// working copy named like the artifacts folder. `Err(Some(agent))` for an
+    /// open agent that is mid-turn; `Err(None)` for any other.
+    async fn agent_to_read(&self, id: AgentId) -> Result<Agent, Option<Box<Agent>>> {
         let agent = match self.inner.store.get_agent(id).await {
-            Ok(agent) => agent?,
+            Ok(Some(agent)) => agent,
+            Ok(None) => return Err(None),
             Err(e) => {
                 tracing::warn!(agent_id = %id, class = e.class(), "an agent could not be read to file its artifacts");
-                return None;
+                return Err(None);
             }
         };
-        if agent.closed_at.is_some() || is_busy(agent.state) || !reads_folder(&agent) {
-            return None;
+        if agent.closed_at.is_some() || !reads_folder(&agent) {
+            return Err(None);
+        }
+        if is_busy(agent.state) {
+            return Err(Some(Box::new(agent)));
         }
         if copy_takes_the_name(&agent) {
             tracing::info!(agent_id = %id, "a working copy has the artifacts folder's name");
-            return None;
+            return Err(None);
         }
-        Some(agent)
+        Ok(agent)
     }
 
     /// The owner of what `agent` files: its intent, and the intent's group.
@@ -922,6 +941,15 @@ impl ArtifactsService {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `agent` reviews: a reviewer or a checker, whose findings are marked by what its
+/// copies did.
+fn reviews(agent: &Agent) -> bool {
+    matches!(
+        agent.role.as_ref().and_then(RoleName::work_role),
+        Some(WorkRole::Reviewer | WorkRole::Checker)
+    )
+}
 
 /// A survey's fingerprint with the filing's mark: unchanged for a filing
 /// whose findings may be used.

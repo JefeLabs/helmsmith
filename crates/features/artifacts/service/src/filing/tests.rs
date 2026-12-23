@@ -115,6 +115,8 @@ impl IntentGroups for Counting {
 struct FakeChanges {
     answer: Mutex<CopiesChanged>,
     asked: AtomicUsize,
+    /// How often a skipped check was reported.
+    skipped: AtomicUsize,
 }
 
 impl FakeChanges {
@@ -122,7 +124,12 @@ impl FakeChanges {
         Arc::new(FakeChanges {
             answer: Mutex::new(CopiesChanged::Unchanged),
             asked: AtomicUsize::new(0),
+            skipped: AtomicUsize::new(0),
         })
+    }
+
+    fn skipped(&self) -> usize {
+        self.skipped.load(Ordering::SeqCst)
     }
 
     fn answer(&self, answer: CopiesChanged) {
@@ -139,6 +146,10 @@ impl ReviewChanges for FakeChanges {
     async fn copies_changed(&self, _agent: AgentId) -> CopiesChanged {
         self.asked.fetch_add(1, Ordering::SeqCst);
         *self.answer.lock().unwrap()
+    }
+
+    async fn check_skipped(&self, _agent: AgentId) {
+        self.skipped.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -1192,4 +1203,28 @@ async fn the_mark_survives_a_restart() {
     let second = restarted.file_from(&agent).await;
     assert_eq!(second.len(), 1, "the mark makes it new after a restart too");
     assert_eq!(second[0].use_, ArtifactUse::ChangedFiles);
+}
+
+// ---- a check that is skipped, and one made again before the commit ----
+
+#[tokio::test]
+async fn a_reviewer_back_at_work_before_its_check_keeps_unread() {
+    let w = World::new().await;
+    let reviewer = w.with_role(Some("reviewer")).await;
+    write(&folder(&reviewer).join("findings.md"), "# Findings\n");
+    // Its next turn started before the check of the last one's end ran.
+    w.store
+        .update_agent_state(reviewer.id, AgentState::Working)
+        .await
+        .unwrap();
+    assert!(w.service.file_from(&reviewer).await.is_empty());
+    assert_eq!(w.changes.skipped(), 1, "a skipped check is kept as unread");
+    // A builder has no mark to keep.
+    let builder = w.with_role(Some("builder")).await;
+    w.store
+        .update_agent_state(builder.id, AgentState::Working)
+        .await
+        .unwrap();
+    assert!(w.service.file_from(&builder).await.is_empty());
+    assert_eq!(w.changes.skipped(), 1);
 }

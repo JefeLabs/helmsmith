@@ -1543,6 +1543,17 @@ impl AgentService {
         Ok(seen)
     }
 
+    /// Keeps reviewer `id`'s mark at least unread: the check of its turn's end did not run,
+    /// so what that turn did is not known. A kept `changed` stays.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure.
+    pub async fn review_check_skipped(&self, id: AgentId) -> Result<(), ServiceError> {
+        self.inner.store.keep_review_mark(id, UNREAD_MARK).await?;
+        Ok(())
+    }
+
     /// What `agent`'s copies show now, as [`Self::copies_changed`] checks them, before what
     /// was kept is added.
     async fn changes_now(&self, agent: &Agent) -> Result<CopiesChanged, ServiceError> {
