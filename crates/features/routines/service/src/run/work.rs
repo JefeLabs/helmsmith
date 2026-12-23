@@ -109,7 +109,9 @@ impl RoutineService {
         };
         let read: SharedRead = match self.run_parts() {
             Some(parts) => {
-                let handle = parts.tasks.spawn(work);
+                // The caller's git program goes with it (a test's scratch
+                // git; nothing in the daemon itself).
+                let handle = parts.tasks.spawn(helmsmith_kernel::git::carried(work));
                 async move { handle.await.ok() }.boxed().shared()
             }
             None => async move { Some(work.await) }.boxed().shared(),
