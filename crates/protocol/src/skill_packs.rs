@@ -148,6 +148,63 @@ pub struct PackTags {
     pub tags: Vec<PackTag>,
 }
 
+/// The most characters of a pack's or a skill's description as the
+/// catalogue answers it; a longer one is cut there and ends with `…`.
+pub const MAX_DESCRIPTION_CHARS: usize = 300;
+
+/// The answer of `GET /v1/skill-packs/skills`: every pack of the list, in
+/// its order, with what it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SkillCatalog {
+    pub packs: Vec<PackSkills>,
+}
+
+/// One pack of the list and what it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PackSkills {
+    pub pack: String,
+    /// Whether its skills were read: it is on and fetched here. False: no
+    /// commit, no description and no skills.
+    pub read: bool,
+    /// The pin's commit its skills were read at; the app pairs an entry
+    /// with a pin by it.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_string")
+    )]
+    pub commit: Option<String>,
+    /// Its plugin manifest's description, masked and cut.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_string")
+    )]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub skills: Vec<PackSkill>,
+}
+
+/// One skill of a pack, as the catalogue lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PackSkill {
+    pub name: String,
+    /// Its front matter's description, masked and cut.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_string")
+    )]
+    pub description: Option<String>,
+    /// The built-in roles whose skills resolve to this one, in
+    /// [`WorkRole::ALL`]'s order.
+    #[serde(default)]
+    pub roles: Vec<WorkRole>,
+}
+
 /// The part an agent plays in a piece of work, which names the skills it is
 /// pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -258,7 +315,7 @@ impl From<RoleName> for String {
 pub const MAX_SKILLS: usize = 8;
 
 /// The most characters of a skill's own name.
-const SKILL_NAME_MAX: usize = 64;
+pub const SKILL_NAME_MAX: usize = 64;
 
 /// Whether `name` names a skill as an intent does: `<pack>:<skill>`, the
 /// pack's name by [`is_pack_name`], the skill's 1 to 64 of ASCII letters,
@@ -733,6 +790,62 @@ mod tests {
             "\"chief_of_staff\""
         );
         assert_eq!(WorkRole::ChiefOfStaff.word(), "chief_of_staff");
+    }
+
+    #[test]
+    fn a_catalogue_reads_its_wire_form() {
+        let commit = "a".repeat(40);
+        let wire = serde_json::json!({"packs": [{
+            "pack": "shop-pack",
+            "read": true,
+            "commit": commit,
+            "description": "Skills for the shop.",
+            "skills": [{
+                "name": "checkout",
+                "description": "Use when taking a payment.",
+                "roles": ["builder", "reviewer"],
+            }],
+        }]});
+        let read: SkillCatalog =
+            serde_json::from_value(wire.clone()).unwrap_or_else(|e| panic!("{e}"));
+        let expected = SkillCatalog {
+            packs: vec![PackSkills {
+                pack: "shop-pack".to_owned(),
+                read: true,
+                commit: Some(commit),
+                description: Some("Skills for the shop.".to_owned()),
+                skills: vec![PackSkill {
+                    name: "checkout".to_owned(),
+                    description: Some("Use when taking a payment.".to_owned()),
+                    roles: vec![WorkRole::Builder, WorkRole::Reviewer],
+                }],
+            }],
+        };
+        assert_eq!(read, expected);
+        assert_eq!(
+            serde_json::to_value(&read).unwrap_or_else(|e| panic!("{e}")),
+            wire
+        );
+    }
+
+    #[test]
+    fn a_pack_not_read_reads_with_no_skills() {
+        let read: PackSkills = serde_json::from_str(r#"{"pack":"shop-pack","read":false}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            read,
+            PackSkills {
+                pack: "shop-pack".to_owned(),
+                read: false,
+                commit: None,
+                description: None,
+                skills: Vec::new(),
+            }
+        );
+        let skill: PackSkill =
+            serde_json::from_str(r#"{"name":"checkout"}"#).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(skill.description, None);
+        assert!(skill.roles.is_empty());
     }
 
     #[test]
