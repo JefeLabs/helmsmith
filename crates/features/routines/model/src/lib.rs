@@ -1,8 +1,10 @@
 //! The routines feature's GPUI-free model: the routines the app holds of the
 //! shown runtime, driven by the feature's actions and the daemon's events
 //! ([`routines`]), and what the app says of them: the list
-//! ([`list_vm`]) and a schedule in words ([`schedule_words`]).
+//! ([`list_vm`]), its cards ([`card_vm`]) and a schedule in words
+//! ([`schedule_words`]).
 
+pub mod card_vm;
 pub mod form_vm;
 pub mod history_vm;
 pub mod list_vm;
