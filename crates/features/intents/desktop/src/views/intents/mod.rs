@@ -119,6 +119,10 @@ pub const CARD_ACCENT_ID: &str = "accent";
 pub const CARD_SLUG_ID: &str = "slug";
 pub const CARD_TITLE_ID: &str = "title";
 pub const CARD_META_ID: &str = "meta";
+/// A routine's intent's card: `From {label}`.
+pub const CARD_ROUTINE_ID: &str = "routine";
+/// The filter menu's From routines switch.
+pub const FROM_ROUTINES_ITEM_ID: &str = "intents-filter-from-routines";
 pub const CARD_HEADING_ID: &str = "heading";
 pub const CARD_LINE_ID: &str = "line";
 /// Element id of a Complete or Queued intent's Program menu button.
@@ -192,6 +196,8 @@ pub struct IntentsPane {
     /// just created may arrive after its detail opens.
     detail_seen: bool,
     filter: IntentFilterChoice,
+    /// The list shows the intents a routine made: off at each opening.
+    from_routines: bool,
     /// The screen's error line.
     error: Option<String>,
     /// A refused Send: the error line it set and the daemon's own message,
@@ -248,6 +254,18 @@ pub struct IntentsPane {
 }
 
 impl IntentsPane {
+    /// A dropped connection gives up the command that waited.
+    fn on_connection(&mut self, event: &ConnectionEvent, cx: &mut Context<Self>) {
+        if matches!(event, ConnectionEvent::Dropped) {
+            tracing::warn!(
+                busy = ?self.busy(),
+                "the connection dropped while an intent command waited"
+            );
+            self.command_slot.give_up();
+            cx.notify();
+        }
+    }
+
     pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let held_now = sign_in_holds(services.sign_ins().read(cx).sign_ins());
@@ -281,16 +299,7 @@ impl IntentsPane {
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
-                |this, _, event: &ConnectionEvent, cx| {
-                    if matches!(event, ConnectionEvent::Dropped) {
-                        tracing::warn!(
-                            busy = ?this.busy(),
-                            "the connection dropped while an intent command waited"
-                        );
-                        this.command_slot.give_up();
-                        cx.notify();
-                    }
-                },
+                |this, _, event: &ConnectionEvent, cx| this.on_connection(event, cx),
             ),
             // The kind rows follow whether the text is blank.
             cx.subscribe_in(&text_box, window, |_, _, event: &InputEvent, _, cx| {
@@ -331,6 +340,7 @@ impl IntentsPane {
             screen: Screen::List,
             detail_seen: false,
             filter: IntentFilterChoice::default(),
+            from_routines: false,
             error: None,
             send_refusal: None,
             command_slot: CommandSlot::new(),

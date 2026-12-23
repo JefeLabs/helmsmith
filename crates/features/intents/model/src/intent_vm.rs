@@ -270,6 +270,13 @@ pub fn intent_dot(
     }
 }
 
+/// The list's switch that shows the intents a routine made.
+pub const FROM_ROUTINES_LABEL: &str = "From routines";
+/// What the list says when the only intents the filter would show are a
+/// routine's, hidden by the switch.
+pub const ROUTINE_INTENTS_HIDDEN_TEXT: &str =
+    "Intents a routine made are hidden. Turn on From routines to see them.";
+
 /// One card of the list.
 #[derive(Clone, PartialEq)]
 pub struct IntentCardVm {
@@ -285,6 +292,8 @@ pub struct IntentCardVm {
     /// The hue of the agent a Sent intent started, when the model has it.
     pub accent_hue: Option<f32>,
     pub a11y_label: String,
+    /// `From {label}` for an intent a routine made.
+    pub routine: Option<String>,
 }
 
 /// The slug, the title, the meta line and the preview are the intent's own
@@ -309,6 +318,7 @@ impl std::fmt::Debug for IntentCardVm {
             .field("shape", &self.shape)
             .field("accent_hue", &self.accent_hue)
             .field("a11y_label_len", &self.a11y_label.len())
+            .field("routine_len", &self.routine.as_ref().map(String::len))
             .finish_non_exhaustive()
     }
 }
@@ -397,11 +407,15 @@ fn card(
         shape,
         accent_hue: agent.map(|a| a.color.h),
         a11y_label,
+        routine: intent
+            .routine_origin()
+            .map(|origin| format!("From {}", origin.label)),
     }
 }
 
-/// The model's cards, in its order, for `filter`, against the model's
-/// default program. It reads the agent defaults only, no programs status, so
+/// The model's cards, in its order, for `filter` with the intents a routine
+/// made hidden (the list's switch as it opens), against the model's default
+/// program. It reads the agent defaults only, no programs status, so
 /// no card is blocked here, every dot is the circle and no label names a
 /// runtime: the list draws [`intent_cards_for`] with what `row_programs`
 /// reads and the shown runtime's shape and words.
@@ -424,6 +438,7 @@ pub fn intent_cards(
         &programs,
         RuntimeShape::Circle,
         None,
+        false,
     )
 }
 
@@ -433,7 +448,8 @@ pub fn intent_cards(
 /// and their warnings, so a card's dot shows what they block and its meta
 /// and label say why. Each dot is
 /// drawn in `shape`, and each label names `runtime`, when given, after the
-/// state.
+/// state. The intents a routine made are left out unless `from_routines`.
+#[allow(clippy::too_many_arguments)]
 pub fn intent_cards_for(
     intents: &[&Intent],
     agents: &[&Agent],
@@ -442,35 +458,57 @@ pub fn intent_cards_for(
     programs: &RowPrograms,
     shape: RuntimeShape,
     runtime: Option<&str>,
+    from_routines: bool,
 ) -> Vec<IntentCardVm> {
     intents
         .iter()
         .copied()
-        .filter(|intent| filter.matches(intent))
+        .filter(|intent| shown(intent, filter, from_routines))
         .map(|intent| card(agents, intent, now, programs, shape, runtime))
         .collect()
 }
 
-/// What the list says instead of cards, if anything.
-pub fn list_empty_text(model: &ShellCore, filter: IntentFilterChoice) -> Option<&'static str> {
-    let intents = model.intents();
-    list_empty_text_for(&intents, model.intents_loaded(), model.connection(), filter)
+/// Whether the list shows `intent`: `filter` matches it, and it is a
+/// person's or `from_routines` is on.
+fn shown(intent: &Intent, filter: IntentFilterChoice, from_routines: bool) -> bool {
+    filter.matches(intent) && (from_routines || intent.routine_origin().is_none())
 }
 
-/// What the list says instead of cards, from pre-fetched intent state.
+/// What the list says instead of cards, if anything, with the intents a
+/// routine made hidden (the list's switch as it opens).
+pub fn list_empty_text(model: &ShellCore, filter: IntentFilterChoice) -> Option<&'static str> {
+    let intents = model.intents();
+    list_empty_text_for(
+        &intents,
+        model.intents_loaded(),
+        model.connection(),
+        filter,
+        false,
+    )
+}
+
+/// What the list says instead of cards, from pre-fetched intent state: with
+/// the switch off and only a routine's intents matching the filter, that they
+/// are hidden.
 pub fn list_empty_text_for(
     intents: &[&Intent],
     intents_loaded: bool,
     connection: Connection,
     filter: IntentFilterChoice,
+    from_routines: bool,
 ) -> Option<&'static str> {
     if !intents_loaded && connection != Connection::Connected {
         return Some(NOT_CONNECTED_TEXT);
     }
     if intents.is_empty() {
         Some("No intents yet. Press + to describe what you want.")
-    } else if intents.iter().any(|intent| filter.matches(intent)) {
+    } else if intents
+        .iter()
+        .any(|intent| shown(intent, filter, from_routines))
+    {
         None
+    } else if intents.iter().any(|intent| filter.matches(intent)) {
+        Some(ROUTINE_INTENTS_HIDDEN_TEXT)
     } else {
         Some("No intents match this filter.")
     }

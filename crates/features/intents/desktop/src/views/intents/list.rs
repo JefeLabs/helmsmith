@@ -26,10 +26,13 @@ use gpui_kit::{
 
 use super::{
     filter_item_id, intent_card_id, IntentsPane, Paint, Screen, CARD_ACCENT_ID, CARD_DOT_ID,
-    CARD_HEADING_ID, CARD_LINE_ID, CARD_META_ID, CARD_SLUG_ID, CARD_TITLE_ID, INTENTS_EMPTY_ID,
-    INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENTS_TITLE_ID, INTENT_LIST_ID, TITLE,
+    CARD_HEADING_ID, CARD_LINE_ID, CARD_META_ID, CARD_ROUTINE_ID, CARD_SLUG_ID, CARD_TITLE_ID,
+    FROM_ROUTINES_ITEM_ID, INTENTS_EMPTY_ID, INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENTS_TITLE_ID,
+    INTENT_LIST_ID, TITLE,
 };
-use crate::intent_vm::{intent_cards_for, list_empty_text_for, IntentCardVm, IntentFilterChoice};
+use crate::intent_vm::{
+    intent_cards_for, list_empty_text_for, IntentCardVm, IntentFilterChoice, FROM_ROUTINES_LABEL,
+};
 use crate::shell_state::agents::AgentsOf;
 use crate::shell_state::intents::IntentsOf;
 use crate::views::pane_heading;
@@ -73,12 +76,14 @@ impl IntentsPane {
                     &row_programs(meta, now, conn),
                     meta.shown_shape(),
                     meta.shown_in_sentence().as_deref(),
+                    self.from_routines,
                 ),
                 list_empty_text_for(
                     &intents,
                     intents_state.intents_loaded(),
                     conn.connection(),
                     self.filter,
+                    self.from_routines,
                 ),
             )
         };
@@ -113,6 +118,12 @@ impl IntentsPane {
             })
     }
 
+    fn toggle_from_routines(&mut self, cx: &mut Context<Self>) {
+        self.from_routines = !self.from_routines;
+        tracing::debug!(from_routines = self.from_routines, "intents filter");
+        cx.notify();
+    }
+
     fn set_filter(&mut self, filter: IntentFilterChoice, cx: &mut Context<Self>) {
         tracing::debug!(?filter, "intents filter");
         self.filter = filter;
@@ -132,7 +143,7 @@ impl IntentsPane {
 
     fn list_header(&self, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
         let pane = cx.entity().downgrade();
-        let current = self.filter;
+        let current = (self.filter, self.from_routines);
         h_flex()
             .flex_none()
             .w_full()
@@ -183,13 +194,13 @@ impl IntentsPane {
             .accent_hue
             .and_then(|hue| paint.accent(hue))
             .unwrap_or(paint.border);
-        let dot = intent_card_dot(&card, paint, cx);
+        let label = card.a11y_label.clone();
         h_flex()
             .id(intent_card_id(id))
             .role(Role::Button)
             .test_support()
             .track_focus(&self.card_focus[&id])
-            .aria_label(card.a11y_label)
+            .aria_label(label)
             .flex_none()
             .w_full()
             .min_w_0()
@@ -213,69 +224,82 @@ impl IntentsPane {
                     .self_stretch()
                     .bg(bar),
             )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .py_1p5()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_1p5()
-                            .items_center()
-                            .child(dot)
-                            .child(
-                                Tag::secondary()
-                                    .small()
-                                    .min_w_0()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .child(
-                                        Label::new(card.slug)
-                                            .id(CARD_SLUG_ID)
-                                            .min_w_0()
-                                            .line_height(rems(1.))
-                                            .text_color(paint.token("secondary-foreground", cx))
-                                            .truncate(),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        Label::new(card.title)
-                            .id(CARD_TITLE_ID)
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(paint.foreground)
-                            .truncate(),
-                    )
-                    .child(
-                        Label::new(card.meta)
-                            .id(CARD_META_ID)
-                            .text_xs()
-                            .text_color(paint.muted_foreground)
-                            .truncate(),
-                    )
-                    .when_some(card.preview.heading, |this, heading| {
-                        this.child(
-                            Label::new(heading)
-                                .id(CARD_HEADING_ID)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(paint.foreground)
-                                .truncate(),
-                        )
-                    })
-                    .when_some(card.preview.line, |this, line| {
-                        this.child(
-                            Label::new(line)
-                                .id(CARD_LINE_ID)
-                                .text_xs()
-                                .text_color(paint.muted_foreground)
-                                .truncate(),
-                        )
-                    }),
-            )
+            .child(card_text(card, paint, cx))
     }
+}
+
+/// `card`'s slug, title, meta, routine mark and preview.
+fn card_text(card: IntentCardVm, paint: &Paint, cx: &App) -> impl IntoElement {
+    let dot = intent_card_dot(&card, paint, cx);
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .py_1p5()
+        .gap_0p5()
+        .child(
+            h_flex()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .child(dot)
+                .child(
+                    Tag::secondary()
+                        .small()
+                        .min_w_0()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(
+                            Label::new(card.slug)
+                                .id(CARD_SLUG_ID)
+                                .min_w_0()
+                                .line_height(rems(1.))
+                                .text_color(paint.token("secondary-foreground", cx))
+                                .truncate(),
+                        ),
+                ),
+        )
+        .child(
+            Label::new(card.title)
+                .id(CARD_TITLE_ID)
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(paint.foreground)
+                .truncate(),
+        )
+        .child(
+            Label::new(card.meta)
+                .id(CARD_META_ID)
+                .text_xs()
+                .text_color(paint.muted_foreground)
+                .truncate(),
+        )
+        .when_some(card.routine, |this, routine| {
+            this.child(
+                Label::new(routine)
+                    .id(CARD_ROUTINE_ID)
+                    .text_xs()
+                    .text_color(paint.muted_foreground)
+                    .truncate(),
+            )
+        })
+        .when_some(card.preview.heading, |this, heading| {
+            this.child(
+                Label::new(heading)
+                    .id(CARD_HEADING_ID)
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(paint.foreground)
+                    .truncate(),
+            )
+        })
+        .when_some(card.preview.line, |this, line| {
+            this.child(
+                Label::new(line)
+                    .id(CARD_LINE_ID)
+                    .text_xs()
+                    .text_color(paint.muted_foreground)
+                    .truncate(),
+            )
+        })
 }
 
 /// `card`'s status dot, in its shape and its dot's colour.
@@ -291,10 +315,10 @@ fn intent_card_dot(card: &IntentCardVm, paint: &Paint, cx: &App) -> impl IntoEle
 }
 
 /// The filter menu, labelled "Show": the five choices, the current one
-/// checked.
+/// checked, then the From routines switch.
 fn filter_menu(
     mut menu: PopupMenu,
-    current: IntentFilterChoice,
+    (current, from_routines): (IntentFilterChoice, bool),
     pane: &WeakEntity<IntentsPane>,
 ) -> PopupMenu {
     menu = menu.label(FILTER_MENU_LABEL);
@@ -313,5 +337,14 @@ fn filter_menu(
             }),
         );
     }
-    menu
+    let pane = pane.clone();
+    menu.separator().item(
+        PopupMenuItem::element(move |_, _| {
+            Label::new(FROM_ROUTINES_LABEL).id(FROM_ROUTINES_ITEM_ID)
+        })
+        .checked(from_routines)
+        .on_click(move |_, _, cx| {
+            let _ = pane.update(cx, |pane, cx| pane.toggle_from_routines(cx));
+        }),
+    )
 }

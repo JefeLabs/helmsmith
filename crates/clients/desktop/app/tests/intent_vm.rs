@@ -228,6 +228,7 @@ fn a_card_names_a_program_that_is_not_the_default() {
             &programs,
             Circle,
             None,
+            false,
         )[0]
         .meta
         .split(" | ")
@@ -258,6 +259,7 @@ fn a_card_carries_the_shape_it_is_given() {
         &RowPrograms::default(),
         Triangle,
         None,
+        false,
     );
     let shapes: Vec<_> = cards.iter().map(|card| card.shape).collect();
     assert_eq!(shapes, [Triangle, Triangle]);
@@ -293,6 +295,7 @@ fn a_sent_card_always_names_its_agents_program() {
             },
             Circle,
             None,
+            false,
         );
         assert_eq!(cards.len(), 2);
         // Each agent's own program, after the state word and before the
@@ -333,6 +336,7 @@ fn a_queued_card_names_its_program_against_the_programs_default() {
             &programs,
             Circle,
             None,
+            false,
         );
         cards[0].meta.split(" | ").any(|part| part == "agy")
     };
@@ -372,6 +376,7 @@ fn a_queued_card_reads_its_program_s_warning() {
             programs,
             Circle,
             None,
+            false,
         )[0]
         .dot
     };
@@ -416,6 +421,7 @@ fn a_sent_card_s_dot_is_its_agent_s_blocked_too() {
             programs,
             Circle,
             None,
+            false,
         )[0]
         .dot
     };
@@ -449,6 +455,7 @@ fn a_queued_card_of_a_warned_program_says_why_even_of_the_default() {
             programs,
             Circle,
             runtime,
+            false,
         )
         .remove(0)
     };
@@ -547,6 +554,7 @@ fn a_sent_card_of_a_done_agent_whose_agy_is_held_says_why() {
             programs,
             Circle,
             None,
+            false,
         )
         .remove(0)
     };
@@ -593,6 +601,7 @@ fn a_sent_card_of_a_done_agent_whose_agy_cannot_run_says_why_first() {
             programs,
             Circle,
             None,
+            false,
         )
         .remove(0)
     };
@@ -647,6 +656,7 @@ fn the_runtime_follows_the_state_in_a_card_s_label() {
             &RowPrograms::default(),
             Triangle,
             runtime,
+            false,
         )
         .remove(0)
         .a11y_label
@@ -671,6 +681,7 @@ fn a_card_s_debug_line_holds_no_runtime_name_or_text_of_the_intent() {
         &RowPrograms::default(),
         Triangle,
         Some("build box"),
+        false,
     )
     .remove(0);
     assert!(card.a11y_label.contains("build box"), "the label names it");
@@ -1841,6 +1852,7 @@ fn a_blocked_queued_card_never_waits_for_a_free_agent_slot() {
             &programs,
             Circle,
             None,
+            false,
         )
         .remove(0);
         let holds = Holds {
@@ -2266,5 +2278,88 @@ fn an_idea_actions_lasting_refusals_say_the_daemons_sentence() {
     assert_eq!(
         intent_error_text(&api_error("invalid_state", "the agent is still working")),
         "The intent changed, so this is no longer possible."
+    );
+}
+
+/// An intent a routine called `label` made.
+fn routine_intent(slug: &str, label: &str) -> Intent {
+    use helmsmith_protocol::intent::{IntentOrigin, RoutineRunOrigin};
+    let mut made = intent(slug, IntentState::Sent, Phase::Review);
+    made.origin = Some(IntentOrigin::Routine(RoutineRunOrigin {
+        run_id: helmsmith_protocol::ids::RoutineRunId::new(),
+        routine_id: helmsmith_protocol::ids::RoutineId::new(),
+        label: label.into(),
+        automatic: true,
+        records: Vec::new(),
+        record_count: 0,
+        model: None,
+        effort: None,
+    }));
+    made
+}
+
+fn cards_with(intents: &[&Intent], from_routines: bool) -> Vec<IntentCardVm> {
+    let (now, zone) = local(NOW);
+    intent_cards_for(
+        intents,
+        &[],
+        IntentFilterChoice::All,
+        now.with_timezone(&zone),
+        &RowPrograms::default(),
+        Circle,
+        None,
+        from_routines,
+    )
+}
+
+#[test]
+fn routine_intents_are_hidden_unless_asked() {
+    let mine = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let made = routine_intent("plan-the-day", "Start of day");
+    let ids = |cards: Vec<IntentCardVm>| cards.into_iter().map(|card| card.id).collect::<Vec<_>>();
+    assert_eq!(ids(cards_with(&[&mine, &made], false)), [mine.id]);
+    assert_eq!(ids(cards_with(&[&mine, &made], true)), [mine.id, made.id]);
+}
+
+#[test]
+fn a_routine_intent_s_card_names_its_routine() {
+    let mine = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let made = routine_intent("plan-the-day", "Start of day");
+    let cards = cards_with(&[&mine, &made], true);
+    assert_eq!(cards[0].routine, None);
+    assert_eq!(cards[1].routine.as_deref(), Some("From Start of day"));
+    assert_eq!(FROM_ROUTINES_LABEL, "From routines");
+}
+
+#[test]
+fn only_hidden_routine_intents_say_so() {
+    let made = routine_intent("plan-the-day", "Start of day");
+    let connected = Connection::Connected;
+    assert_eq!(
+        list_empty_text_for(&[&made], true, connected, IntentFilterChoice::All, false),
+        Some(ROUTINE_INTENTS_HIDDEN_TEXT)
+    );
+    assert_eq!(
+        ROUTINE_INTENTS_HIDDEN_TEXT,
+        "Intents a routine made are hidden. Turn on From routines to see them."
+    );
+    assert_eq!(
+        list_empty_text_for(&[&made], true, connected, IntentFilterChoice::All, true),
+        None
+    );
+    assert_eq!(
+        list_empty_text_for(&[], true, connected, IntentFilterChoice::All, false),
+        Some("No intents yet. Press + to describe what you want."),
+        "an empty list still says it is empty"
+    );
+    assert_eq!(
+        list_empty_text_for(
+            &[&made],
+            true,
+            connected,
+            IntentFilterChoice::Resolved,
+            false
+        ),
+        Some("No intents match this filter.")
     );
 }
