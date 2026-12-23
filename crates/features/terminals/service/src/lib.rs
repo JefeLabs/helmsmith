@@ -243,7 +243,7 @@ pub enum TerminalError {
     SidekickInFolder,
     /// A sidekick was asked for in a folder a CLI runs in, or one that holds it or is held
     /// by it.
-    #[error("this folder is in CLI mode")]
+    #[error("{}", helmsmith_protocol::cli::SIDEKICK_IN_CLI_SENTENCE)]
     FolderInCli,
 }
 

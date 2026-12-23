@@ -777,6 +777,7 @@ impl AgentService {
 pub mod agent_files;
 mod agents;
 mod box_sets;
+mod cli;
 mod closing;
 mod containers;
 pub mod copy_settings;

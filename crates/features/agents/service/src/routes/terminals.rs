@@ -13,8 +13,10 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use futures::future::BoxFuture;
 use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::cli::{NOT_A_FLOW_STEP, NOT_IN_A_BOX};
 use helmsmith_protocol::ids::{AgentId, TerminalId};
 use helmsmith_protocol::intent::Intent;
 use helmsmith_protocol::terminal::{
@@ -94,6 +96,7 @@ impl TerminalRoutes {
                 let env = agent_process_env(terminals.process_env(), &given, program, &rules, &[]);
                 Ok(Launch::Sidekick { env })
             }
+            // Opened by the agents service, which builds its program.
             TerminalKind::Cli => Err(TerminalRefusal::Unavailable),
         }
     }
@@ -107,6 +110,9 @@ impl TerminalRoutes {
         size: TerminalSize,
         kind: TerminalKind,
     ) -> Result<Terminal, ServiceError> {
+        if kind == TerminalKind::Cli {
+            return self.open_cli(terminals, id, size).await;
+        }
         let agent = self.agent(id).await?;
         let launch = self.launch(terminals, kind).await?;
         let opened = terminals
@@ -120,6 +126,41 @@ impl TerminalRoutes {
             return Err(refused);
         }
         Ok(opened)
+    }
+}
+
+impl TerminalRoutes {
+    /// Agent `id`'s CLI, opened by the agents service. A refusal of a terminal reads as CLI's
+    /// own (`cli_unavailable`), with its sentence.
+    async fn open_cli(
+        &self,
+        terminals: &TerminalService,
+        id: AgentId,
+        size: TerminalSize,
+    ) -> Result<Terminal, ServiceError> {
+        let agent = self.agent(id).await.map_err(|refused| match refused {
+            ServiceError::Terminal(TerminalRefusal::Unavailable) => {
+                ServiceError::CliUnavailable(NOT_IN_A_BOX.into())
+            }
+            ServiceError::Terminal(TerminalRefusal::FlowStep) => {
+                ServiceError::CliUnavailable(NOT_A_FLOW_STEP.into())
+            }
+            refused => refused,
+        })?;
+        let intents = Arc::clone(&self.intents);
+        let flow_step = move |agent: &Agent| -> BoxFuture<'static, Result<bool, ServiceError>> {
+            let intent = agent.intent_id;
+            Box::pin(async move {
+                let intent = match intent {
+                    Some(intent) => intents.get_intent(intent).await?,
+                    None => None,
+                };
+                Ok(intent.as_ref().and_then(Intent::flow_step_origin).is_some())
+            })
+        };
+        self.service
+            .open_cli(id, &agent.name, size, terminals, flow_step)
+            .await
     }
 }
 
@@ -146,7 +187,7 @@ async fn open(
     let OpenTerminalRequest { size, kind } = read_body(&body, || {
         ApiError::bad_request(
             "the body is a terminal's size and kind: {\"size\": {\"cols\", \"rows\"}, \
-             \"kind\": \"shell\" | \"sidekick\"}",
+             \"kind\": \"shell\" | \"sidekick\" | \"cli\"}",
         )
     })?;
     let routes = s.clone();

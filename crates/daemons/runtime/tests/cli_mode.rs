@@ -1,0 +1,364 @@
+//! An agent's CLI through the daemon: the daemon's own program, with the CLI's stand-in
+//! (`tests/bin/fake-claude-cli`) as its Claude Code.
+//!
+//! Nothing here reaches the person's Claude Code folder: each world's daemon has a scratch
+//! `HOME`, an assigned `CLAUDE_CONFIG_DIR` and `FAKE_CLI_SCRATCH`, all under the world's own
+//! temporary folder, and the stand-in refuses to write anywhere else.
+
+mod common;
+#[path = "common/flows.rs"]
+mod flows_support;
+
+use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use flows_support::Must;
+use futures::{SinkExt as _, StreamExt as _};
+use helmsmith_client::{ensure_daemon_with, Client, EnsureError, SpawnOptions};
+use helmsmith_protocol::agent::{AddSourceControl, Agent, AgentState};
+use helmsmith_protocol::daemon::read_lockfile;
+use helmsmith_protocol::ids::TerminalId;
+use helmsmith_protocol::terminal::{Terminal, TerminalKind};
+use helmsmith_protocol::VERSION;
+use helmsmith_test_support::{
+    daemon_bin, init_repo, no_agy_or_codex, without_shell_keys, TestHome, READY_PATIENCE,
+};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+use tokio::time::timeout_at;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+use tokio_tungstenite::tungstenite::http::header;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+/// How long any one thing is waited for: only an upper bound, for a busy machine.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The daemon's variable the assigned `CLAUDE_CONFIG_DIR` is read from.
+const CONFIG_VARIABLE: &str = "CLI_TEST_CONFIG";
+
+/// The CLI's stand-in.
+fn stand_in() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bin/fake-claude-cli")
+}
+
+/// A turn's stream that starts the session `fake-session` (the stand-in runs fake-claude for
+/// a turn).
+fn hello_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_stream_hello.jsonl")
+}
+
+/// The scratch folders a world's daemon is given.
+struct Scratch {
+    /// The world's own temporary folder.
+    root: PathBuf,
+    home: PathBuf,
+    config: PathBuf,
+    args: PathBuf,
+}
+
+impl Scratch {
+    fn of(test_home: &TestHome) -> Scratch {
+        let root = test_home.scratch().to_owned();
+        Scratch {
+            home: root.join("person"),
+            config: root.join("config"),
+            args: root.join("cli-args"),
+            root,
+        }
+    }
+}
+
+/// A daemon whose Claude Code is the CLI's stand-in, and an agent with a session.
+struct World {
+    home: TestHome,
+    scratch: Scratch,
+    client: Client,
+    port: u16,
+    token: String,
+    agent: Agent,
+}
+
+impl World {
+    async fn start() -> World {
+        let home = TestHome::new();
+        let scratch = Scratch::of(&home);
+        Self::started(home, scratch).await
+    }
+
+    async fn started(home: TestHome, scratch: Scratch) -> World {
+        for made in [&scratch.home, &scratch.config] {
+            std::fs::create_dir_all(made).must();
+        }
+        // The daemon makes its home only when there is none: one made here is private.
+        std::fs::create_dir_all(home.path()).must();
+        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).must();
+        let secrets = home.path().join("secrets.toml");
+        let table = format!("[agent_env]\nCLAUDE_CONFIG_DIR = {{ env = \"{CONFIG_VARIABLE}\" }}\n");
+        std::fs::write(&secrets, table).must();
+        std::fs::set_permissions(&secrets, std::fs::Permissions::from_mode(0o600)).must();
+        let mut args: Vec<OsString> = vec![
+            "--claude-bin".into(),
+            stand_in().into(),
+            "--idle-timeout-secs".into(),
+            "120".into(),
+        ];
+        args.extend(no_agy_or_codex(home.path()));
+        let options = without_shell_keys(&SpawnOptions {
+            args,
+            env: vec![
+                ("HOME".into(), scratch.home.clone().into()),
+                (CONFIG_VARIABLE.into(), scratch.config.clone().into()),
+                ("FAKE_CLI_SCRATCH".into(), scratch.root.clone().into()),
+                ("FAKE_CLI_ARGS_FILE".into(), scratch.args.clone().into()),
+                ("FAKE_CLAUDE_FIXTURE".into(), hello_fixture().into()),
+            ],
+        });
+        let deadline = Instant::now() + READY_PATIENCE;
+        let client = loop {
+            match ensure_daemon_with(home.path(), daemon_bin(), VERSION, &options).await {
+                Ok(client) => break client,
+                Err(EnsureError::StartTimeout { .. }) if Instant::now() < deadline => {}
+                Err(e) => panic!("the daemon did not start: {e}"),
+            }
+        };
+        let info = read_lockfile(home.path()).must().must();
+        let agent = agent_with_a_session(&home, &client).await;
+        World {
+            client,
+            port: info.port,
+            token: info.token.expose().to_owned(),
+            agent,
+            home,
+            scratch,
+        }
+    }
+
+    fn terminals(&self) -> String {
+        format!("/v1/agents/{}/terminals", self.agent.id)
+    }
+
+    /// One request to the daemon: the answer's status and JSON (`null` when it has none).
+    async fn ask(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let body = body.map_or_else(String::new, |body| body.to_string());
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+             Authorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+            self.token,
+            body.len()
+        );
+        let exchange = async {
+            let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.must();
+            stream.write_all(request.as_bytes()).await.must();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.must();
+            answer
+        };
+        let answer = tokio::time::timeout(PATIENCE, exchange).await.must();
+        let (head, body) = answer.split_once("\r\n\r\n").must();
+        let status = head.split_whitespace().nth(1).must().parse().must();
+        (status, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    /// `POST …/terminals` of `kind`: the status and the answer.
+    async fn open_kind(&self, kind: &str) -> (u16, Value) {
+        let body = json!({"size": {"cols": 80, "rows": 24}, "kind": kind});
+        self.ask("POST", &self.terminals(), Some(body)).await
+    }
+
+    async fn open_cli(&self) -> Terminal {
+        let (status, body) = self.open_kind("cli").await;
+        assert_eq!(status, 201, "{body}");
+        serde_json::from_value(body).must()
+    }
+
+    async fn connect(&self, terminal: TerminalId) -> Socket {
+        let path = format!("{}/{terminal}/stream", self.terminals());
+        let mut request = format!("ws://127.0.0.1:{}{path}", self.port)
+            .into_client_request()
+            .must();
+        let bearer = format!("Bearer {}", self.token).parse().must();
+        request.headers_mut().insert(header::AUTHORIZATION, bearer);
+        let (socket, _) = tokio_tungstenite::connect_async(request).await.must();
+        Socket(socket)
+    }
+
+    async fn agent_now(&self) -> Agent {
+        self.client.get_agent(self.agent.id).await.must()
+    }
+}
+
+/// A new agent of a scratch repository, whose first turn (the stand-in's fake-claude) started
+/// its session.
+async fn agent_with_a_session(home: &TestHome, client: &Client) -> Agent {
+    let folder = home.scratch().join("shop-web");
+    init_repo(&folder);
+    let repo = client.add_repo(&folder, AddSourceControl::Git).await.must();
+    let agent = client.create_agent(repo.id).await.must();
+    client.send_message(agent.id, "hello").await.must();
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let now = client.get_agent(agent.id).await.must();
+        let done = !matches!(now.state, AgentState::Working | AgentState::Quiet);
+        if done && now.harness_session_id.is_some() {
+            return now;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the agent's first turn did not end"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+struct Socket(WebSocketStream<MaybeTlsStream<TcpStream>>);
+
+impl Socket {
+    /// What it prints until that holds `marker`.
+    async fn read_until(&mut self, marker: &str) -> String {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        let mut text = String::new();
+        while !text.contains(marker) {
+            match timeout_at(deadline, self.0.next()).await.must() {
+                Some(Ok(Message::Binary(more))) => text.push_str(&String::from_utf8_lossy(&more)),
+                Some(Ok(_)) => {}
+                other => panic!(
+                    "it ended with no {marker:?}: {:?}",
+                    other.map(|m| m.is_ok())
+                ),
+            }
+        }
+        text
+    }
+
+    async fn write(&mut self, text: &'static str) {
+        self.0.send(Message::binary(text)).await.must();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_terminal_runs_the_stand_in_with_the_line() {
+    let w = World::start().await;
+    let session = w.agent.harness_session_id.clone().must();
+    let terminal = w.open_cli().await;
+    assert_eq!(terminal.kind, TerminalKind::Cli);
+    let mut socket = w.connect(terminal.id).await;
+    socket.read_until("cli-ready").await;
+    socket.write("ping\r").await;
+    socket.read_until("got:ping").await;
+    let args = std::fs::read_to_string(&w.scratch.args).must();
+    let args: Vec<&str> = args.lines().collect();
+    assert!(!args.contains(&"-p"), "{args:?}");
+    assert_eq!(args[..2], ["--resume", session.as_str()]);
+    assert_eq!(w.agent_now().await.in_cli, Some(terminal.id));
+    let (status, body) = w
+        .ask(
+            "POST",
+            &format!("/v1/agents/{}/messages", w.agent.id),
+            Some(json!({"text": "hi"})),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].clone(), body["message"].clone()),
+        (
+            409,
+            json!("turn_in_progress"),
+            json!(format!("{} is in CLI mode.", w.agent.name))
+        )
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sidekick_is_refused_while_cli_is_open() {
+    let w = World::start().await;
+    w.open_cli().await;
+    let (status, body) = w.open_kind("sidekick").await;
+    assert_eq!(
+        (status, body["error"].clone(), body["message"].clone()),
+        (
+            409,
+            json!("sidekick_in_cli"),
+            json!("A sidekick cannot open while this folder is in CLI mode.")
+        )
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_open_route_s_400_names_cli() {
+    let w = World::start().await;
+    let (status, body) = w
+        .ask("POST", &w.terminals(), Some(json!({"kind": "repl"})))
+        .await;
+    assert_eq!(status, 400);
+    let message = body["message"].as_str().must();
+    assert!(message.contains("\"cli\""), "{message}");
+}
+
+/// Whether `path` lies under `folder`.
+fn under(path: &Path, folder: &Path) -> bool {
+    path.starts_with(folder)
+}
+
+/// The world's daemon is given only scratch folders: its `HOME`, its `CLAUDE_CONFIG_DIR` and
+/// `FAKE_CLI_SCRATCH` are under the world's own temporary folder, and its `HOME` is not this
+/// process's.
+fn assert_scratch(scratch: &Scratch, own_home: Option<&Path>) {
+    for (what, path) in [
+        ("HOME", &scratch.home),
+        ("CLAUDE_CONFIG_DIR", &scratch.config),
+        ("FAKE_CLI_SCRATCH", &scratch.root),
+    ] {
+        assert!(
+            under(path, &scratch.root),
+            "{what} is not under the scratch folder"
+        );
+    }
+    if let Some(own) = own_home {
+        assert_ne!(scratch.home.as_path(), own, "HOME is this process's own");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_world_has_scratch_folders() {
+    let w = World::start().await;
+    let own = std::env::var_os("HOME").map(PathBuf::from);
+    assert_scratch(&w.scratch, own.as_deref());
+    drop(w.home);
+}
+
+/// Runs the stand-in alone, its configuration folder `config` (none when `None`).
+fn run_stand_in(scratch: &Path, config: Option<&Path>) -> std::process::ExitStatus {
+    let mut command = Command::new(stand_in());
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("FAKE_CLI_SCRATCH", scratch)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(config) = config {
+        command.env("CLAUDE_CONFIG_DIR", config);
+    }
+    command.arg("--resume").arg("0b6c-session");
+    command.status().must()
+}
+
+#[test]
+fn the_stand_in_writes_nowhere_outside_its_scratch() {
+    let scratch = tempfile::tempdir().must();
+    let decoy = tempfile::tempdir().must();
+    let status = run_stand_in(scratch.path(), Some(decoy.path()));
+    assert_eq!(status.code(), Some(97));
+    assert!(
+        std::fs::read_dir(decoy.path()).must().next().is_none(),
+        "it wrote outside its scratch"
+    );
+    assert_eq!(run_stand_in(scratch.path(), None).code(), Some(97));
+    // Inside its scratch it runs, and ends at the end of its input.
+    let inside = scratch.path().join("config");
+    assert_eq!(run_stand_in(scratch.path(), Some(&inside)).code(), Some(0));
+}

@@ -46,7 +46,6 @@ pub struct Reservation {
 
 impl Reservation {
     /// The name a refusal says the agent in CLI has: `name`, read after the slot was taken.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn rename_cli(&self, name: &str) {
         self.inner
             .reserved()
@@ -56,7 +55,6 @@ impl Reservation {
 
     /// Releases, and publishes `kind` on the bus under the reservations' lock: a new
     /// reservation of this agent or its folder (and everything it publishes) comes after it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn release_with(mut self, kind: EventKind) {
         self.armed = false;
         let mut reserved = self.inner.reserved();
