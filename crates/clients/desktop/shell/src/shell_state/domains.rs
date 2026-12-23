@@ -495,6 +495,8 @@ impl ConnectionState {
         if let Some(link) = &self.link {
             link.press_restart();
         }
+        // The question is gone while the restart goes.
+        self.link_error = self.current_link_error();
         cx.notify();
     }
 

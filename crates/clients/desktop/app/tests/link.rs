@@ -1172,7 +1172,9 @@ async fn a_confirmed_restart_is_used_once() {
     tokio::time::sleep(TWO_BACKOFFS).await;
     assert_eq!(stop.calls(), 1);
 
-    // A press of Restart: one more stop, the person's own.
+    // A press of Restart: one more stop, the person's own. A second click
+    // while it goes is no second stop.
+    link.press_restart();
     link.press_restart();
     within("the second stop", async {
         while stop.calls() < 2 {

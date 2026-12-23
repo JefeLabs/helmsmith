@@ -82,9 +82,10 @@ pub enum LinkErrorKind {
 /// The link's last connect error, as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkFailure {
-    /// A daemon of another version runs; it was left alone (the app has no
-    /// way to stop it yet). `running` is its version, `expected` the one this
-    /// app needs. For a daemon of the same version that speaks another wire
+    /// A daemon of another version runs; it was left alone. A local daemon
+    /// is restarted, or asked about, instead ([`LinkFailure::RestartAsked`]):
+    /// this is a daemon on another machine, or one whose build could not be
+    /// told. `running` is its version, `expected` the one this app needs. For a daemon of the same version that speaks another wire
     /// protocol, both also name the protocol (see
     /// [`LinkFailure::protocol_mismatch`]).
     VersionMismatch { running: String, expected: String },

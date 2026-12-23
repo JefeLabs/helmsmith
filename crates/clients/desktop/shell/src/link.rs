@@ -703,7 +703,8 @@ struct Shared {
     connected: Mutex<Option<Live>>,
     last_error: Mutex<Option<LinkFailure>>,
     /// A press of Restart or Retry in the banner: one more stop, the
-    /// person's own.
+    /// person's own. Only a link waiting for it is woken; a press is never
+    /// kept for later.
     restart_pressed: Notify,
 }
 
@@ -842,9 +843,16 @@ impl DaemonLink {
 
     /// The latest connect error, cleared once connected again.
     /// The person pressed Restart (or Retry): a link waiting on a restart's
-    /// question tries again, with one stop allowed.
+    /// question tries again, with one stop allowed, and the question is
+    /// gone meanwhile. A press while the link waits for nothing (a second
+    /// click while the first restart goes) does nothing.
     pub fn press_restart(&self) {
-        self.shared.restart_pressed.notify_one();
+        let mut last = lock(&self.shared.last_error);
+        if last.as_ref().is_some_and(waits_for_a_press) {
+            *last = None;
+            drop(last);
+            self.shared.restart_pressed.notify_waiters();
+        }
     }
 
     pub fn last_failure(&self) -> Option<LinkFailure> {
@@ -1092,6 +1100,11 @@ async fn run(config: LinkConfig, shared: Arc<Shared>, tx: mpsc::Sender<Action>) 
             // or stops again by itself.
             Exit::Failed(failure) if waits_for_a_press(&failure) => {
                 tracing::debug!(kind = ?failure.kind(), "daemon link waits for a restart");
+                // Listening before the failure is shown: a press right after
+                // it is not lost.
+                let pressed = shared.restart_pressed.notified();
+                tokio::pin!(pressed);
+                pressed.as_mut().enable();
                 *lock(&shared.last_error) = Some(failure);
                 if !announced {
                     announced = true;
@@ -1104,7 +1117,7 @@ async fn run(config: LinkConfig, shared: Arc<Shared>, tx: mpsc::Sender<Action>) 
                     }
                 }
                 tokio::select! {
-                    () = shared.restart_pressed.notified() => {}
+                    () = pressed => {}
                     () = tx.closed() => return,
                 }
                 restart = RestartOlder::Confirmed;
