@@ -832,7 +832,8 @@ pub enum ReviewChange {
     /// That commit is not there: nothing is known.
     BaseUnknown,
     /// The check cannot stand on its own here: that commit holds a gitlink (a nested
-    /// repository, which the check never enters). Nothing is known.
+    /// repository, which the check never enters), or the repository's own attributes file
+    /// (`info/attributes`, which no option turns off) is not empty. Nothing is known.
     NotChecked,
 }
 
@@ -876,25 +877,83 @@ pub async fn review_changes(
     if !head.status.success() || head.stdout_text() != base {
         return Ok(ReviewChange::Changed);
     }
+    // Nothing of the repository's settings steers the check: attributes are read from the
+    // empty tree, and the repository's own attributes file, which no option turns off, must
+    // be empty.
+    let attr_source = match guard.and_then(|guard| guard.attr_source.clone()) {
+        Some(attr_source) => attr_source,
+        None => {
+            let tree = read_only(folder, guard, &["hash-object", "-t", "tree", "--stdin"]).await?;
+            tree.ok()?;
+            format!("--attr-source={}", tree.stdout_text())
+        }
+    };
+    let common = match guard {
+        Some(guard) => guard.folders.common_dir.clone(),
+        None => {
+            let common = read_only(
+                folder,
+                None,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .await?;
+            common.ok()?;
+            PathBuf::from(common.stdout_text())
+        }
+    };
+    match tokio::fs::symlink_metadata(common.join("info").join("attributes")).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(meta) if meta.is_file() && meta.len() == 0 => {}
+        _ => return Ok(ReviewChange::NotChecked),
+    }
     let index =
         std::env::temp_dir().join(format!("helmsmith-review-{}.index", uuid::Uuid::new_v4()));
-    let checked = compare_with_index(folder, guard, base, daemon_files, &index).await;
+    let checked =
+        compare_with_index(folder, (guard, &attr_source), base, daemon_files, &index).await;
     let _ = tokio::fs::remove_file(&index).await;
     checked
 }
 
-/// [`review_changes`]' comparison, with the fresh index at `index`.
+/// The settings every git of [`review_changes`]' comparison runs with, whatever the
+/// repository's say: no attributes file of the person's (nor, by `GIT_ATTR_NOSYSTEM`, of the
+/// system's), every mode and link looked at as it is, no line ending converted, and no cache
+/// or split index of its own.
+const REVIEW_SETTINGS: [&str; 14] = [
+    "-c",
+    "core.attributesFile=/dev/null",
+    "-c",
+    "core.fileMode=true",
+    "-c",
+    "core.autocrlf=false",
+    "-c",
+    "core.symlinks=true",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "core.splitIndex=false",
+    "-c",
+    "core.ignoreStat=false",
+];
+
+/// [`review_changes`]' comparison, with the fresh index at `index`, attributes read from
+/// `attr_source` (`--attr-source=<the empty tree>`).
 async fn compare_with_index(
     folder: &Path,
-    guard: Option<&Guard>,
+    (guard, attr_source): (Option<&Guard>, &str),
     base: &str,
     daemon_files: &[&str],
     index: &Path,
 ) -> Result<ReviewChange, GitError> {
     let with_index = |args: &[&str]| {
-        let mut cmd = guarded_command(folder, guard, args);
+        let all: Vec<&str> = [attr_source]
+            .into_iter()
+            .chain(REVIEW_SETTINGS)
+            .chain(args.iter().copied())
+            .collect();
+        let mut cmd = guarded_command(folder, guard, &all);
         stop_above(&mut cmd, folder);
-        cmd.env("GIT_INDEX_FILE", index);
+        cmd.env("GIT_INDEX_FILE", index)
+            .env("GIT_ATTR_NOSYSTEM", "1");
         cmd
     };
     let read = run(

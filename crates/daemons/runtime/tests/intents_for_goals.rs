@@ -1697,6 +1697,132 @@ mod review_mark {
         );
     }
 
+    /// A reviewer's started agent on `web`, whose base holds `app.txt` ("one"), with the
+    /// further files `files` committed after it; its first turn over. The copy's folder.
+    async fn reviewer_of(
+        fx: &SetFx,
+        web: &helmsmith_protocol::agent::Repo,
+        files: &[(&str, &str)],
+    ) -> (helmsmith_protocol::ids::AgentId, std::path::PathBuf) {
+        crate::common::sets::commit_file(&web.path, "app.txt", "one\n");
+        for (name, text) in files {
+            crate::common::sets::commit_file(&web.path, name, text);
+        }
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(fx, web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let agent = fx.start(id).await;
+        turn_over(fx, agent.id).await;
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unchanged,
+            "nothing changed yet"
+        );
+        (
+            agent.id,
+            agent.worktree_path.join(web.path.file_name().must()),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_committed_filter_does_not_hide_an_edit() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let (agent, copy) =
+            reviewer_of(&fx, &web, &[(".gitattributes", "app.txt filter=hide\n")]).await;
+        // A clean filter that gives back the committed text whatever the file holds.
+        scratch_git(&copy, &["config", "filter.hide.clean", "echo one"]);
+        write_file(&copy.join("app.txt"), b"two\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_committed_textconv_does_not_hide_an_edit() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let (agent, copy) =
+            reviewer_of(&fx, &web, &[(".gitattributes", "app.txt diff=hide\n")]).await;
+        scratch_git(&copy, &["config", "diff.hide.textconv", "echo one; true"]);
+        write_file(&copy.join("app.txt"), b"two\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn line_endings_and_modes_the_settings_would_hide_are_changes() {
+        // Line endings git would convert back.
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
+        scratch_git(&copy, &["config", "core.autocrlf", "true"]);
+        write_file(&copy.join("app.txt"), b"one\r\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed,
+            "autocrlf"
+        );
+        // A mode git would not look at.
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
+        scratch_git(&copy, &["config", "core.fileMode", "false"]);
+        std::fs::set_permissions(
+            copy.join("app.txt"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .must();
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed,
+            "fileMode"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_turned_into_a_file_is_a_change() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        std::os::unix::fs::symlink("app.txt", web.path.join("link")).must();
+        scratch_git(&web.path, &["add", "link"]);
+        scratch_git(&web.path, &["commit", "-q", "-m", "a link"]);
+        let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
+        // A plain file holding the link's target, which git reads as the link when it is
+        // told the file system has no links.
+        scratch_git(&copy, &["config", "core.symlinks", "false"]);
+        std::fs::remove_file(copy.join("link")).must();
+        std::fs::write(copy.join("link"), b"app.txt").must();
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Changed
+        );
+    }
+
+    #[tokio::test]
+    async fn the_repository_s_own_attributes_file_makes_the_check_unread() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let (agent, copy) = reviewer_of(&fx, &web, &[]).await;
+        write_file(
+            &common_git(&web.path).join("info/attributes"),
+            b"app.txt filter=hide\n",
+        );
+        scratch_git(&copy, &["config", "filter.hide.clean", "echo one"]);
+        write_file(&copy.join("app.txt"), b"two\n");
+        assert_eq!(
+            fx.agents.copies_changed(agent).await.must(),
+            CopiesChanged::Unread
+        );
+    }
+
     #[tokio::test]
     async fn a_reviewer_that_resets_its_head_changed_files() {
         let fx = SetFx::new().await;
