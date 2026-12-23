@@ -9,7 +9,7 @@ import {
   startServices,
   stopServices,
 } from '../core/index.js';
-import type { Ctx } from './effort.js';
+import { type Ctx, machinePorts } from './effort.js';
 import { prittyCli } from './pritty.js';
 import { storybrokrCli } from './storybrokr.js';
 
@@ -35,6 +35,7 @@ export async function buildCtx(
     registry,
     owner: currentOwner(),
     runner: { start: startServices, stop: stopServices },
+    ports: machinePorts,
     storybrokr: storybrokrCli,
     pritty: prittyCli,
     log: opts.quiet ? () => {} : (line) => console.error(chalk.gray(line)),

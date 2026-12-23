@@ -112,6 +112,8 @@ const MAX_RANDOM_BYTES: u64 = 1 << 20;
 const MAX_COMPONENT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_WASM_STACK_BYTES: usize = 512 * 1024;
 const COMPILE_PERMITS: usize = 2;
+/// How long a component may wait for a compile permit, and then how long
+/// its compile may take: the product's budget, for its optimised compiler.
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_WASM_NESTING: usize = 8;
@@ -129,6 +131,8 @@ const MAX_WASM_FUNC_BYTES: u64 = 2 * 1024 * 1024;
 pub struct WasmEngine {
     engine: Engine,
     compile_permits: Arc<Semaphore>,
+    /// The wait for a permit, and then the compile, are each bounded by it.
+    compile_timeout: Duration,
 }
 
 impl WasmEngine {
@@ -154,7 +158,20 @@ impl WasmEngine {
         Ok(WasmEngine {
             engine,
             compile_permits: Arc::new(Semaphore::new(COMPILE_PERMITS)),
+            compile_timeout: COMPILE_TIMEOUT,
         })
+    }
+
+    /// This engine with `timeout` for the wait for a compile permit and for
+    /// the compile, instead of the product's 30 s. For tests: their build
+    /// compiles with an unoptimised compiler (about ten seconds for the
+    /// github component alone), and a full parallel run on a loaded machine
+    /// can take longer than the product's budget, which is not what they
+    /// prove.
+    #[must_use]
+    pub fn with_compile_timeout(mut self, timeout: Duration) -> WasmEngine {
+        self.compile_timeout = timeout;
+        self
     }
 }
 
@@ -486,8 +503,9 @@ impl WasmRuntime {
     ) -> Result<WasmRuntime, LoadError> {
         let bytes = read_component(component).await?;
         validate_component_structure(&bytes)?;
+        let compile_timeout = engine.compile_timeout;
         let permit = tokio::time::timeout(
-            COMPILE_TIMEOUT,
+            compile_timeout,
             engine.compile_permits.clone().acquire_owned(),
         )
         .await
@@ -497,7 +515,7 @@ impl WasmRuntime {
         let compiler = engine.clone();
         // Compiling is CPU-bound and bounded by semaphore + timeout.
         let component = tokio::time::timeout(
-            COMPILE_TIMEOUT,
+            compile_timeout,
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 Component::from_binary(&compiler, &bytes)

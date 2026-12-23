@@ -335,6 +335,28 @@ tokio::task_local! {
     pub(super) static TIMEOUT_OVERRIDE: Duration;
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// In a test, for one task: the time of the git command running when
+    /// this is notified is up at once, whatever is left of its timeout. One
+    /// notification ends one command; the commands after it keep their
+    /// whole time. A test that needs a command stopped part way (a hook
+    /// started) says when, instead of guessing how long the machine takes to
+    /// get there.
+    pub(super) static TIME_UP: std::sync::Arc<tokio::sync::Notify>;
+}
+
+/// Resolves when a test says the time of the command running now is up
+/// ([`TIME_UP`]); never outside the tests.
+async fn time_up_early() {
+    #[cfg(test)]
+    if let Ok(time_up) = TIME_UP.try_with(std::sync::Arc::clone) {
+        time_up.notified().await;
+        return;
+    }
+    std::future::pending::<()>().await;
+}
+
 /// The time a local command may take in this task.
 pub fn local_timeout() -> Duration {
     TIMEOUT_OVERRIDE
@@ -598,25 +620,27 @@ pub async fn run(
         let mut read = false;
         // The limit is on git itself: the pipes are read meanwhile, but
         // their end is not what is waited for.
-        let ended = tokio::time::timeout(timeout, async {
-            loop {
-                tokio::select! {
-                    () = &mut pipes, if !read => read = true,
-                    status = child.wait() => break status,
+        let ended = tokio::select! {
+            ended = tokio::time::timeout(timeout, async {
+                loop {
+                    tokio::select! {
+                        () = &mut pipes, if !read => read = true,
+                        status = child.wait() => break status,
+                    }
                 }
-            }
-        })
-        .await;
+            }) => ended.ok(),
+            () = time_up_early() => None,
+        };
         match ended {
-            Err(_) => {
+            None => {
                 // Asked to stop first, so git removes its lock files. It is
                 // not reaped meanwhile, so the group's id stays its own;
                 // dropping `group` then kills whatever did not stop.
                 group.stop().await;
                 return Err(GitError::TimedOut);
             }
-            Ok(Err(e)) => return Err(GitError::Io(e)),
-            Ok(Ok(status)) => {
+            Some(Err(e)) => return Err(GitError::Io(e)),
+            Some(Ok(status)) => {
                 // Reaped: the group's id may be reused from here on.
                 group.disarm();
                 if !read {

@@ -18,6 +18,19 @@ use serde_json::{json, Value};
 
 use common::{fixture_services, TestServer};
 
+/// How long a test's engine lets a component wait for a compile permit, and
+/// then compile: patience, not a property. The product's 30 s is for its
+/// optimised compiler; a test build's compiles the github component in about
+/// 15 s alone on a loaded machine, and a full run compiles many at once.
+const TEST_COMPILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A WebAssembly engine with the tests' compile budget.
+fn engine() -> WasmEngine {
+    WasmEngine::new(None)
+        .unwrap_or_else(|e| panic!("the engine starts: {e}"))
+        .with_compile_timeout(TEST_COMPILE_TIMEOUT)
+}
+
 /// The entry file of a packed fixture, as its manifest names it.
 fn component(id: &str) -> PathBuf {
     let dir = pack_fixtures_once().dir.join(id);
@@ -50,7 +63,7 @@ fn limit(what: &str) -> CallError {
 #[tokio::test(flavor = "multi_thread")]
 async fn conformance() {
     let server = TestServer::start().await;
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let limits = WasmLimits {
         call_timeout: Duration::from_millis(200),
         ..WasmLimits::default()
@@ -70,7 +83,7 @@ fn the_default_limits_are_the_plan_decisions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_spinning_guest_hits_the_cpu_limit() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let limits = WasmLimits {
         cpu: Duration::from_millis(500),
         ..WasmLimits::default()
@@ -87,7 +100,7 @@ async fn a_spinning_guest_hits_the_cpu_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_spinning_guest_is_stopped_at_the_call_timeout_before_its_cpu_budget() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let limits = WasmLimits {
         cpu: Duration::from_secs(10),
         call_timeout: Duration::from_millis(300),
@@ -109,7 +122,7 @@ async fn a_spinning_guest_is_stopped_at_the_call_timeout_before_its_cpu_budget()
 #[tokio::test(flavor = "multi_thread")]
 async fn waiting_on_the_host_does_not_use_the_cpu_budget() {
     // The guest sleeps through a host clock for longer than its CPU budget.
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let limits = WasmLimits {
         cpu: Duration::from_millis(300),
         call_timeout: Duration::from_secs(10),
@@ -124,7 +137,7 @@ async fn waiting_on_the_host_does_not_use_the_cpu_budget() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_growing_guest_hits_the_memory_limit_and_the_next_call_works() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let runtime = load(&engine, WasmLimits::default()).await;
     assert_eq!(
         call(&runtime, "bloat", json!({})).await,
@@ -137,7 +150,7 @@ async fn a_growing_guest_hits_the_memory_limit_and_the_next_call_works() {
 #[tokio::test(flavor = "multi_thread")]
 async fn forever_returns_ordinary_pages() {
     // Stopping a run that never ends is the scheduler's page budget.
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let runtime = load(&engine, WasmLimits::default()).await;
     for _ in 0..3 {
         let page = call(&runtime, "forever", json!({})).await.unwrap();
@@ -148,7 +161,7 @@ async fn forever_returns_ordinary_pages() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_that_imports_the_filesystem_is_refused_at_load() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let path = component("fixture-wasm-fs");
     match WasmRuntime::load(&engine, &path, WasmLimits::default()).await {
         Err(LoadError::MissingImport { message }) => {
@@ -161,7 +174,7 @@ async fn a_guest_that_imports_the_filesystem_is_refused_at_load() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_text_file_is_invalid() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("plugin.wasm");
     std::fs::write(&path, "(component)").unwrap();
@@ -174,7 +187,7 @@ async fn a_text_file_is_invalid() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_file_is_an_io_error() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("absent.wasm");
     match WasmRuntime::load(&engine, &path, WasmLimits::default()).await {
@@ -186,7 +199,7 @@ async fn a_missing_file_is_an_io_error() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_component_over_64_mib_is_refused_before_it_is_read() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("plugin.wasm");
     // Sparse: no 64 MiB is written to disk.
@@ -204,7 +217,7 @@ async fn a_component_over_64_mib_is_refused_before_it_is_read() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ten_concurrent_calls_on_one_runtime_all_succeed() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let runtime = Arc::new(load(&engine, WasmLimits::default()).await);
     let mut calls = tokio::task::JoinSet::new();
     for _ in 0..10 {
@@ -223,7 +236,9 @@ async fn ten_concurrent_calls_on_one_runtime_all_succeed() {
 async fn a_cached_component_loads_again() {
     let cache = tempfile::tempdir().unwrap();
     let cache_dir = cache.path().join("wasm");
-    let engine = WasmEngine::new(Some(&cache_dir)).unwrap();
+    let engine = WasmEngine::new(Some(&cache_dir))
+        .unwrap()
+        .with_compile_timeout(TEST_COMPILE_TIMEOUT);
     load(&engine, WasmLimits::default()).await;
     let again = load(&engine, WasmLimits::default()).await;
     let page = call(&again, "items", json!({})).await.unwrap();
@@ -239,7 +254,7 @@ async fn load_with_actions(engine: &WasmEngine, limits: WasmLimits) -> WasmRunti
 #[tokio::test(flavor = "multi_thread")]
 async fn actions() {
     let server = TestServer::start().await;
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let limits = WasmLimits {
         call_timeout: Duration::from_millis(200),
         ..WasmLimits::default()
@@ -252,7 +267,7 @@ async fn actions() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_component_loaded_with_its_actions_syncs_as_before() {
     let server = TestServer::start().await;
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let limits = WasmLimits {
         call_timeout: Duration::from_millis(200),
         ..WasmLimits::default()
@@ -264,7 +279,7 @@ async fn a_component_loaded_with_its_actions_syncs_as_before() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_component_loaded_for_contract_1_carries_out_no_actions() {
     let server = TestServer::start().await;
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     // `WasmRuntime::load`, as for a manifest of contract 1.
     let runtime = load(&engine, WasmLimits::default()).await;
     let no_actions = CallError::Contract {
@@ -298,7 +313,7 @@ async fn a_component_loaded_for_contract_1_carries_out_no_actions() {
 #[tokio::test(flavor = "multi_thread")]
 async fn timeout_on_inflight_http_and_trap_leave_wasm_runtime_reusable() {
     let server = TestServer::start().await;
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let limits = WasmLimits {
         call_timeout: Duration::from_millis(150),
         ..WasmLimits::default()
@@ -386,7 +401,7 @@ async fn compile_bomb_component_is_refused_before_compilation() {
         ValType,
     };
 
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let dir = tempfile::tempdir().unwrap();
 
     // Case 1: core module declaring 25_001 types inside a component.
@@ -430,7 +445,7 @@ async fn compile_bomb_component_is_refused_before_compilation() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn github_component_passes_structural_precheck_and_loads() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let path = component("github");
     WasmRuntime::load_with_actions(&engine, &path, WasmLimits::default())
         .await
@@ -507,7 +522,7 @@ fn a_component_built_with_the_sdk_imports_host_v3_and_not_host(
 #[tokio::test(flavor = "multi_thread")]
 async fn fixture_contract3_batch_and_sigv4_work_over_wasm() {
     let server = TestServer::start().await;
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let runtime =
         WasmRuntime::load_with_actions(&engine, &component("fixture-wasm"), WasmLimits::default())
             .await
@@ -543,7 +558,7 @@ async fn fixture_contract3_batch_and_sigv4_work_over_wasm() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn hostcall_fuel_exhaustion_maps_to_limit_hostcall() {
-    let engine = WasmEngine::new(None).unwrap();
+    let engine = engine();
     let runtime = load(&engine, WasmLimits::default()).await;
     let err = call(&runtime, "hostcall-bomb", json!({}))
         .await

@@ -24,19 +24,34 @@ const INDEX = {
   },
 };
 
-function serveIndex(port: number, ready: () => boolean): Promise<Server> {
-  return new Promise((res) => {
-    const s = createServer((req, r) => {
-      if (req.url === '/index.json' && ready()) {
-        r.writeHead(200, { 'content-type': 'application/json' });
-        r.end(JSON.stringify(INDEX));
-      } else {
-        r.writeHead(503);
-        r.end();
+// Every server listens on port 0: the system picks a free port, so a run never collides
+// with another run of this file (or anything else) holding a fixed one.
+function listenOnFreePort(s: Server): Promise<number> {
+  return new Promise((res, rej) => {
+    s.once('error', rej);
+    s.listen(0, '127.0.0.1', () => {
+      const addr = s.address();
+      if (addr === null || typeof addr === 'string') {
+        rej(new Error('the test server has no TCP port'));
+        return;
       }
+      res(addr.port);
     });
-    s.listen(port, '127.0.0.1', () => res(s));
   });
+}
+
+async function serveIndex(ready: () => boolean): Promise<{ server: Server; port: number }> {
+  const server = createServer((req, r) => {
+    if (req.url === '/index.json' && ready()) {
+      r.writeHead(200, { 'content-type': 'application/json' });
+      r.end(JSON.stringify(INDEX));
+    } else {
+      r.writeHead(503);
+      r.end();
+    }
+  });
+  const port = await listenOnFreePort(server);
+  return { server, port };
 }
 
 const never = new Promise<number | null>(() => {});
@@ -63,10 +78,11 @@ describe('readiness', () => {
 
   it('resolves once the index answers and the banner has printed, in either order', async () => {
     let ready = false;
-    servers.push(await serveIndex(6181, () => ready));
+    const { server, port } = await serveIndex(() => ready);
+    servers.push(server);
     const log = new LogBuffer();
-    const p = waitForReady({ port: 6181, log, exited: never, timeoutMs: 5000, pollMs: 20 });
-    log.push('│   - Local:   http://localhost:6181/   │\n');
+    const p = waitForReady({ port, log, exited: never, timeoutMs: 5000, pollMs: 20 });
+    log.push(`│   - Local:   http://localhost:${port}/   │\n`);
     ready = true;
     const stories = await p;
     expect(stories).toHaveLength(1);
@@ -110,10 +126,10 @@ describe('readiness', () => {
       // Deliberately never call res.end() to simulate a hung connection.
     });
     server.on('connection', (s) => sockets.add(s));
-    await new Promise<void>((res) => server.listen(6185, '127.0.0.1', () => res()));
+    const port = await listenOnFreePort(server);
     try {
       const start = Date.now();
-      const stories = await fetchStories(6185, 100);
+      const stories = await fetchStories(port, 100);
       expect(stories).toBeNull();
       expect(Date.now() - start).toBeLessThan(1000);
     } finally {
@@ -123,12 +139,13 @@ describe('readiness', () => {
   });
 
   it('does not treat a broad "Error: Failed to" line as fatal', async () => {
-    servers.push(await serveIndex(6186, () => true));
+    const { server, port } = await serveIndex(() => true);
+    servers.push(server);
     const log = new LogBuffer();
     log.push('Error: Failed to fetch dynamically imported module ./Broken.stories.tsx\n');
-    log.push('│   - Local:   http://localhost:6186/   │\n');
+    log.push(`│   - Local:   http://localhost:${port}/   │\n`);
     const stories = await waitForReady({
-      port: 6186,
+      port,
       log,
       exited: never,
       timeoutMs: 5000,

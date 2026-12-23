@@ -174,17 +174,15 @@ fn now() -> DateTime<Utc> {
         .unwrap_or_else(|e| panic!("the time parses: {e}"))
 }
 
-/// A `claude` that answers `--version` and does nothing else.
+/// A `claude` that answers `--version` and does nothing else, run once as a
+/// warm-up ([`helmsmith_test_support::shell_script`]): macOS looks at a
+/// program the first time it runs, seconds under load, and a check of its
+/// version gets 10 s in all.
 fn stand_in_claude(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join("claude");
-    std::fs::write(
-        &path,
-        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '2.1.332 (Claude Code)'; fi\n",
-    )
-    .unwrap_or_else(|e| panic!("writes the stand-in: {e}"));
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("makes the stand-in runnable: {e}"));
+    helmsmith_test_support::shell_script(
+        &dir.join("claude"),
+        "if [ \"$1\" = \"--version\" ]; then echo '2.1.332 (Claude Code)'; fi",
+    );
 }
 
 /// The plugins over a folder of `dir` holding a stand-in `claude`, and the program status
