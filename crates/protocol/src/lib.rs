@@ -127,7 +127,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// codes; an intent's routine origin's model and effort; an operation call's
 /// state waiting; Health's busy; the errors routine_working, routine_cap,
 /// run_not_held and made_by_routine.
-pub const PROTOCOL: u32 = 35;
+/// 37: routines' list says when it was read and each routine's preset (Routines.read_at, Routine.preset); routines' work: GET /v1/routines/{id}/work (RoutineWork, WorkRun).
+pub const PROTOCOL: u32 = 37;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
