@@ -654,6 +654,10 @@
       "path": "/v1/skill-packs/fetch"
     },
     {
+      "method": "GET",
+      "path": "/v1/skill-packs/skills"
+    },
+    {
       "method": "POST",
       "path": "/v1/skill-packs/tags"
     },
