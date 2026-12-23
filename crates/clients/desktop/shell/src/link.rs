@@ -1092,63 +1092,109 @@ async fn run(config: LinkConfig, shared: Arc<Shared>, tx: mpsc::Sender<Action>) 
                 delay = backoff_min;
             }
         }
-        match exit {
-            Exit::ReceiverGone => return,
-            Exit::StreamEnded => tracing::debug!("event stream ended; reconnecting"),
-            // The person decides: the link waits for a press of Restart (or
-            // Retry), then tries again with one stop allowed. It never asks
-            // or stops again by itself.
-            Exit::Failed(failure) if waits_for_a_press(&failure) => {
-                tracing::debug!(kind = ?failure.kind(), "daemon link waits for a restart");
-                // Listening before the failure is shown: a press right after
-                // it is not lost.
-                let pressed = shared.restart_pressed.notified();
-                tokio::pin!(pressed);
-                pressed.as_mut().enable();
-                *lock(&shared.last_error) = Some(failure);
-                if !announced {
-                    announced = true;
-                    if tx
-                        .send(Action::ConnectionChanged(Connection::Reconnecting))
-                        .await
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
-                tokio::select! {
-                    () = pressed => {}
-                    () = tx.closed() => return,
-                }
+        match after_exit(exit, &mut source, &shared, &tx, &mut announced).await {
+            AfterExit::Gone => return,
+            AfterExit::Pressed => {
                 restart = RestartOlder::Confirmed;
                 delay = backoff_min;
                 continue;
             }
-            Exit::Failed(failure @ LinkFailure::Stopped { .. }) => {
-                // What reaches the other machine goes now; the relay keeps
-                // its port, where the chat pages still send the token, until
-                // the link is dropped.
-                source.disconnect();
-                return stopped(failure, &shared, &tx, announced).await;
-            }
-            Exit::Failed(failure) => {
-                tracing::debug!(kind = ?failure.kind(), "daemon link failed");
-                *lock(&shared.last_error) = Some(failure);
-            }
+            AfterExit::Wait => {}
         }
-        if !announced {
-            announced = true;
-            if tx
-                .send(Action::ConnectionChanged(Connection::Reconnecting))
-                .await
-                .is_err()
-            {
-                return;
-            }
+        if !announce(&tx, &mut announced).await {
+            return;
         }
         tokio::time::sleep(delay).await;
         delay = next_delay(delay, backoff_max);
     }
+}
+
+/// What the link's loop does once a session has ended.
+enum AfterExit {
+    /// The UI is gone, or the link stopped: the loop ends.
+    Gone,
+    /// The person pressed Restart (or Retry): try again at once, with one
+    /// stop allowed.
+    Pressed,
+    /// Wait the back-off, then try again.
+    Wait,
+}
+
+/// A session's `exit`, handled: a failure recorded, a stop held, or a
+/// press of Restart awaited.
+async fn after_exit(
+    exit: Exit,
+    source: &mut Source,
+    shared: &Shared,
+    tx: &mpsc::Sender<Action>,
+    announced: &mut bool,
+) -> AfterExit {
+    match exit {
+        Exit::ReceiverGone => AfterExit::Gone,
+        Exit::StreamEnded => {
+            tracing::debug!("event stream ended; reconnecting");
+            AfterExit::Wait
+        }
+        // The person decides: the link waits for a press of Restart (or
+        // Retry), then tries again with one stop allowed. It never asks or
+        // stops again by itself.
+        Exit::Failed(failure) if waits_for_a_press(&failure) => {
+            if wait_for_a_press(failure, shared, tx, announced).await {
+                AfterExit::Pressed
+            } else {
+                AfterExit::Gone
+            }
+        }
+        Exit::Failed(failure @ LinkFailure::Stopped { .. }) => {
+            // What reaches the other machine goes now; the relay keeps its
+            // port, where the chat pages still send the token, until the
+            // link is dropped.
+            source.disconnect();
+            stopped(failure, shared, tx, *announced).await;
+            AfterExit::Gone
+        }
+        Exit::Failed(failure) => {
+            tracing::debug!(kind = ?failure.kind(), "daemon link failed");
+            *lock(&shared.last_error) = Some(failure);
+            AfterExit::Wait
+        }
+    }
+}
+
+/// Shows `failure`, which waits for the person, and waits for a press of
+/// Restart (or Retry): true once pressed, false when the UI is gone.
+async fn wait_for_a_press(
+    failure: LinkFailure,
+    shared: &Shared,
+    tx: &mpsc::Sender<Action>,
+    announced: &mut bool,
+) -> bool {
+    tracing::debug!(kind = ?failure.kind(), "daemon link waits for a restart");
+    // Listening before the failure is shown: a press right after it is not
+    // lost.
+    let pressed = shared.restart_pressed.notified();
+    tokio::pin!(pressed);
+    pressed.as_mut().enable();
+    *lock(&shared.last_error) = Some(failure);
+    if !announce(tx, announced).await {
+        return false;
+    }
+    tokio::select! {
+        () = pressed => true,
+        () = tx.closed() => false,
+    }
+}
+
+/// Tells the UI the link is reconnecting, once until the next connect;
+/// false when the UI is gone.
+async fn announce(tx: &mpsc::Sender<Action>, announced: &mut bool) -> bool {
+    if *announced {
+        return true;
+    }
+    *announced = true;
+    tx.send(Action::ConnectionChanged(Connection::Reconnecting))
+        .await
+        .is_ok()
 }
 
 /// Whether `failure` waits for the person: a restart's question, a mismatch
