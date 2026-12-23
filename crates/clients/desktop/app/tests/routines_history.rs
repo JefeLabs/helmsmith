@@ -414,13 +414,14 @@ fn runs_seen_uses_the_daemon_s_times(cx: &mut TestAppContext) {
     );
 }
 
+/// Runs-seen sends the newest read's `read_at`, and the mark follows the
+/// list the daemon then answers. Which runs runs-seen clears is the daemon's
+/// to say: its `a_run_that_ended_after_a_newer_one_is_cleared_by_read_at`
+/// pins it.
 #[gpui_kit::test]
-fn a_run_that_ended_after_a_newer_one_is_cleared(cx: &mut TestAppContext) {
+fn runs_seen_sends_the_newest_read_at_and_the_mark_follows(cx: &mut TestAppContext) {
     let mut a = routine("Start of day");
     a.runs_need_you = 1;
-    // R1 made 08:00 ended at 20:00, after R2 (made 09:00, changed 09:05).
-    let mut r1 = failed(&a, "2027-01-11T08:00:00Z");
-    r1.updated_at = at("2027-01-11T20:00:00Z");
     let mut r2 = run(a.id, RunState::Started, "2027-01-11T09:00:00Z");
     r2.updated_at = at("2027-01-11T09:05:00Z");
     a.last_run = Some(r2);
@@ -438,11 +439,13 @@ fn a_run_that_ended_after_a_newer_one_is_cleared(cx: &mut TestAppContext) {
     a.runs_need_you = 0;
     changed(cx, &opened, vec![b, a], "2027-01-11T20:05:10Z", 2);
     assert!(!drawn(cx, opened.window, MARK));
-    let _ = r1;
 }
 
+/// A count the daemon raises after the view was opened shows again. That a
+/// run changed after the read still counts is the daemon's to say: its
+/// `a_run_that_changes_after_the_read_still_counts` pins it.
 #[gpui_kit::test]
-fn a_run_that_ends_after_the_look_still_counts(cx: &mut TestAppContext) {
+fn a_count_raised_after_the_look_shows_again(cx: &mut TestAppContext) {
     let start = routine("Start of day");
     let opened = shell(cx, vec![start.clone()], "2027-01-10T09:00:00Z", Vec::new());
     click(cx, opened.window, BUTTON);

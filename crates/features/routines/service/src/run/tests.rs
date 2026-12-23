@@ -2574,7 +2574,7 @@ async fn a_routine_that_is_not_solo_never_runs() {
 
 mod work {
     use super::*;
-    use crate::run::{WorkSeen, WORK_READ_WITHIN};
+    use crate::run::WorkSeen;
     use helmsmith_protocol::ids::AgentId;
     use helmsmith_protocol::intent::IntentState;
     use helmsmith_protocol::routine::WORK_RUNS_MAX;
@@ -2714,26 +2714,127 @@ mod work {
         let (_, fine) = started(&w, id, w.web, 1).await;
         w.work.hold(slow);
         w.work.set(fine, WorkSeen::Waiting);
-        let started_at = tokio::time::Instant::now();
         let service = w.service.clone();
         let read = tokio::spawn(async move { service.work(id).await });
         // The paused clock is moved by hand, a step at a time, while the
-        // store answers from its own thread.
-        for _ in 0..40 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            tokio::task::yield_now().await;
-            tokio::time::advance(std::time::Duration::from_millis(500)).await;
-        }
+        // store answers from its own thread: not answered at 9.5 s ...
+        let step = |n: u32| async move {
+            for _ in 0..n {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                tokio::task::yield_now().await;
+                tokio::time::advance(std::time::Duration::from_millis(500)).await;
+            }
+        };
+        step(19).await;
+        assert!(!read.is_finished(), "nothing answers before the deadline");
+        // ... answered once the 10 s are up.
+        step(21).await;
         let work = read
             .await
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(tokio::time::Instant::now() - started_at >= WORK_READ_WITHIN);
         assert_eq!(
             work.unread.iter().map(|r| r.run).collect::<Vec<_>>(),
             [slow_run]
         );
         assert_eq!(work.waiting.len(), 1, "the other was read in time");
+    }
+
+    /// Steps the paused clock past the work read's deadline, letting the
+    /// store's thread answer between steps.
+    async fn past_the_deadline() {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            tokio::task::yield_now().await;
+            tokio::time::advance(std::time::Duration::from_millis(500)).await;
+        }
+    }
+
+    /// Lets the read run, the store's thread answering, until `n` agents
+    /// were read (or a bounded wait passes).
+    async fn until_reads(w: &World, n: usize) {
+        for _ in 0..2_000 {
+            if w.work.calls() >= n {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The review's I2: a deadline before any run is known answers an
+    /// error, never an empty "nothing waiting".
+    #[tokio::test]
+    async fn a_deadline_before_any_run_is_known_is_an_error() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        for n in 0..80 {
+            started(&w, id, w.web, n).await;
+        }
+        *w.solo
+            .intent_of_delay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Duration::from_secs(1));
+        let service = w.service.clone();
+        let read = tokio::spawn(async move { service.work(id).await });
+        for _ in 0..30 {
+            past_the_deadline().await;
+        }
+        let answer = read.await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            matches!(answer, Err(crate::error::RoutineError::WorkTooLong)),
+            "{answer:?}"
+        );
+    }
+
+    /// The review's I2: the runs are read in pages, newest first, and stop
+    /// once the newest 50 are known: an old routine's runs are not all read.
+    #[tokio::test]
+    async fn the_candidates_are_read_in_pages() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        for n in 0..300 {
+            started(&w, id, w.web, n).await;
+        }
+        let work = w.service.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((work.looked_at, work.more), (50, true));
+        let reads = w
+            .solo
+            .intent_reads
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert!(reads <= 128, "{reads} intents read for 50 runs");
+    }
+
+    /// The review's I1: a caller dropped mid-read leaves no stale shared read
+    /// behind; the read ends by its deadline on its own, and the next caller
+    /// gets a fresh one.
+    #[tokio::test]
+    async fn a_dropped_caller_leaves_no_stale_read() {
+        let w = world().await;
+        let id = make(&w, "Start of day", w.web, json!({})).await;
+        let (slow_run, slow) = started(&w, id, w.web, 1).await;
+        w.work.hold(slow);
+        let service = w.service.clone();
+        let caller = tokio::spawn(async move { service.work(id).await });
+        until_reads(&w, 1).await;
+        assert_eq!(w.work.calls(), 1, "the read is out");
+        caller.abort();
+        let _ = caller.await;
+        past_the_deadline().await;
+        assert_eq!(w.service.work_reads_waiting(), 0, "the read ended and left");
+        let service = w.service.clone();
+        let again = tokio::spawn(async move { service.work(id).await });
+        until_reads(&w, 2).await;
+        assert_eq!(w.work.calls(), 2, "a fresh read, not the stale one");
+        past_the_deadline().await;
+        let work = again
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            work.unread.iter().map(|r| r.run).collect::<Vec<_>>(),
+            [slow_run]
+        );
     }
 
     #[tokio::test]

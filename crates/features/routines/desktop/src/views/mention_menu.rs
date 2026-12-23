@@ -91,6 +91,10 @@ pub fn mention_menu(shown: &MentionShown, on_pick: &OnPick, cx: &App) -> AnyElem
         .id(MENTION_MENU_ID)
         .test_support()
         .role(Role::ListBox)
+        // A press on the menu leaves the keyboard with the prompt.
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+            window.prevent_default();
+        })
         .p_1()
         .gap_0p5()
         .border_1()

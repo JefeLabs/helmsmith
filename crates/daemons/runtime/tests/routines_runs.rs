@@ -18,6 +18,7 @@ use helmsmith_protocol::prompt_operation::{
 };
 use helmsmith_protocol::routine::{RunReason, RunState};
 use helmsmith_runtime::agents::rows::agents::AgentRows;
+use helmsmith_runtime::git::with_git_program;
 use helmsmith_runtime::intents::rows::intents::IntentRows;
 use helmsmith_runtime::operations::rows::operations::OperationRows;
 use helmsmith_runtime::operations::{OtherAutomatic, SlotUser};
@@ -385,10 +386,14 @@ async fn a_closed_run_s_committed_worktree_is_work_waiting() {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    // The daemon's git runs with scratch configuration, never the user's.
+    let git = w.scratch_git();
     let waiting_of = |work: &helmsmith_protocol::routine::RoutineWork| {
         work.waiting.iter().any(|run| run.run == first.id)
     };
-    let work = w.routines.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+    let work = with_git_program(git.clone(), w.routines.work(id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(!waiting_of(&work), "nothing committed yet");
     assert!(work.looked_at >= 1, "its run is looked at");
 
@@ -402,7 +407,9 @@ async fn a_closed_run_s_committed_worktree_is_work_waiting() {
     std::fs::write(worktree.join("notes.md"), "work\n").unwrap_or_else(|e| panic!("{e}"));
     common::scratch_git(&worktree, &["add", "notes.md"]);
     common::scratch_git(&worktree, &["commit", "-q", "-m", "work"]);
-    let work = w.routines.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+    let work = with_git_program(git.clone(), w.routines.work(id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     let counted = work
         .waiting
         .iter()
@@ -413,6 +420,19 @@ async fn a_closed_run_s_committed_worktree_is_work_waiting() {
         (first_intent.id, first_agent)
     );
     assert!(!counted.agent_open);
+    // The answer as the route sends it holds ids, times and counts only:
+    // never the scratch home's path, the worktree's or its file's name.
+    let body = serde_json::to_string(&work).unwrap_or_else(|e| panic!("{e}"));
+    for private in [
+        w.tmp.path().display().to_string(),
+        worktree.display().to_string(),
+        "notes.md".to_owned(),
+    ] {
+        assert!(
+            !body.contains(&private),
+            "the work answer holds a path or a name"
+        );
+    }
 
     let bare = w.tmp.path().join("origin.git");
     std::fs::create_dir_all(&bare).unwrap_or_else(|e| panic!("{e}"));
@@ -422,6 +442,12 @@ async fn a_closed_run_s_committed_worktree_is_work_waiting() {
         &["remote", "add", "origin", &bare.display().to_string()],
     );
     common::scratch_git(&worktree, &["push", "-q", "-u", "origin", "HEAD"]);
-    let work = w.routines.work(id).await.unwrap_or_else(|e| panic!("{e}"));
+    let work = with_git_program(git.clone(), w.routines.work(id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(!waiting_of(&work), "pushed: no longer waiting");
+    assert!(
+        w.scratch_git_calls() > 0,
+        "the work read ran the scratch git"
+    );
 }

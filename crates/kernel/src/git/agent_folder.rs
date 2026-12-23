@@ -864,7 +864,11 @@ pub async fn commits_not_pushed(
     }
     let ran = read_only(folder, guard, &args).await?;
     ran.ok()?;
-    Ok(ran.stdout_text().parse().unwrap_or(0))
+    // A count that does not read is an error, never "nothing to push": the
+    // copy is then counted unread.
+    ran.stdout_text()
+        .parse()
+        .map_err(|_| GitError::Failed { status: None })
 }
 
 /// Whether `folder`'s `HEAD` names a branch with no commit yet: it names a branch

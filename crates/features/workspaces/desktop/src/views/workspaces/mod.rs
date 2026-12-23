@@ -1307,9 +1307,6 @@ fn runtime_menu_items(
     menu
 }
 
-/// `runtime`'s `Edit…` and `Remove…`, of [`runtime_menu_items`], as
-/// [`RuntimeRowVm::menu`] has them; `Remove…` is also disabled while the
-/// check or the steps under way are of this very runtime.
 /// This computer's runtime's `Restart daemon…`, after a separator: disabled
 /// while an operation runs, and without the app home's lock, as the items of
 /// another machine's runtime are.
@@ -1345,6 +1342,9 @@ fn local_restart_item(
     )
 }
 
+/// `runtime`'s `Edit…` and `Remove…`, of [`runtime_menu_items`], as
+/// [`RuntimeRowVm::menu`] has them; `Remove…` is also disabled while the
+/// check or the steps under way are of this very runtime.
 fn edit_and_remove_items(
     mut menu: PopupMenu,
     workspace: &WorkspaceId,

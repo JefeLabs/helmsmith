@@ -279,16 +279,34 @@ async fn start_after_stop(
     ensure_daemon_with(home, daemon_bin, expected_version, options).await
 }
 
-/// A person's Restart of this computer's daemon, its health read again at
-/// the press:
-/// - nothing answers: this build's daemon is started; `Ok(false)`, nothing
-///   was stopped;
-/// - a daemon of this very build: a plain stop and start (a person may want
-///   to recover a stuck daemon); `Ok(true)`;
-/// - any other: [`ensure_daemon_restarting`] with `Confirmed`, so a newer
-///   daemon is [`EnsureError::NewerDaemon`] before any stop, and an older or
-///   unknown build is stopped and this build started; `Ok(true)` when it
-///   was restarted.
+/// What a person was asked before a restart of this computer's daemon, and
+/// agreed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalAsk {
+    /// Nothing ran: only this build's daemon is started.
+    StartOnly,
+    /// A daemon of this very build: a plain stop and start.
+    SameBuild,
+    /// An older build, or another build at this version.
+    OtherBuild,
+    /// A daemon that did not answer.
+    Silent,
+}
+
+/// A person's Restart of this computer's daemon, of what they were `asked`
+/// about, its health read again at the press. Nothing is stopped unless what
+/// runs now is what the question said:
+/// - nothing holds the home: this build's daemon is started; `Ok(false)`;
+/// - a newer daemon: [`EnsureError::NewerDaemon`], nothing stopped;
+/// - asked `StartOnly` (nothing ran) and a daemon holds the home now, asked
+///   `Silent` and it answers now, or asked `SameBuild` and it is another
+///   build now: [`EnsureError::NotAsAsked`], nothing stopped;
+/// - asked `SameBuild`, and it is this build: a plain stop and start;
+///   `Ok(true)`;
+/// - asked `OtherBuild`, and it is this build now: `Ok(false)`, nothing
+///   stopped; another build: [`ensure_daemon_restarting`] with `Confirmed`;
+/// - asked `Silent`, and it still does not answer: stopped (never when its
+///   lockfile names a newer version, or none that reads) and started.
 ///
 /// A stop that fails is [`EnsureError::RestartStopFailed`] and nothing more
 /// is tried; a start that fails after it is
@@ -303,23 +321,53 @@ pub async fn restart_local(
     expected_version: &str,
     options: &SpawnOptions,
     parts: RestartParts<'_>,
+    asked: LocalAsk,
 ) -> Result<bool, EnsureError> {
-    let health = running_health(home).await?;
-    let Some(health) = health else {
-        ensure_daemon_with(home, daemon_bin, expected_version, options).await?;
-        return Ok(false);
-    };
-    if !same_build(&health, expected_version) {
-        let ensured = ensure_daemon_restarting(
-            home,
-            daemon_bin,
-            expected_version,
-            options,
-            RestartOlder::Confirmed,
-            parts,
-        )
-        .await?;
-        return Ok(ensured.restarted);
+    use crate::ensure::LocalHealth;
+    let now = crate::ensure::local_health(home).await?;
+    if let LocalHealth::Answers(health) = &now {
+        if build_order(health, expected_version) == BuildOrder::Newer {
+            return Err(EnsureError::NewerDaemon {
+                running: health.version.clone(),
+            });
+        }
+    }
+    match (asked, &now) {
+        (_, LocalHealth::Free) => {
+            ensure_daemon_with(home, daemon_bin, expected_version, options).await?;
+            return Ok(false);
+        }
+        (LocalAsk::StartOnly, _) | (LocalAsk::Silent, LocalHealth::Answers(_)) => {
+            return Err(EnsureError::NotAsAsked);
+        }
+        (LocalAsk::SameBuild, LocalHealth::Answers(h)) if same_build(h, expected_version) => {}
+        (LocalAsk::SameBuild, _) | (LocalAsk::OtherBuild, LocalHealth::Silent { .. }) => {
+            return Err(EnsureError::NotAsAsked);
+        }
+        (LocalAsk::OtherBuild, LocalHealth::Answers(h)) if same_build(h, expected_version) => {
+            return Ok(false);
+        }
+        (LocalAsk::OtherBuild, LocalHealth::Answers(_)) => {
+            let ensured = ensure_daemon_restarting(
+                home,
+                daemon_bin,
+                expected_version,
+                options,
+                RestartOlder::Confirmed,
+                parts,
+            )
+            .await?;
+            return Ok(ensured.restarted);
+        }
+        (LocalAsk::Silent, LocalHealth::Silent { version }) => {
+            let newer_or_unread = match (core_of(version), core_of(expected_version)) {
+                (Some(theirs), Some(ours)) => theirs > ours,
+                _ => true,
+            };
+            if newer_or_unread {
+                return Err(EnsureError::NotAsAsked);
+            }
+        }
     }
     if let Err(source) = parts.stop.stop(home, RESTART_STOP_WITHIN).await {
         return Err(EnsureError::RestartStopFailed {

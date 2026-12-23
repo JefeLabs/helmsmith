@@ -27,10 +27,10 @@ use futures::future::BoxFuture;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
-use helmsmith_client::EnsureError;
+use helmsmith_client::{EnsureError, LocalAsk, LocalHealth};
 use helmsmith_desktop_app::app::app_root::{AppRoot, LocalDaemon};
 use helmsmith_desktop_app::app::install_vm::{
-    LOCAL_RESTART_TITLE, OTHER_BUILD_TEXT, RUNS_ELSEWHERE_TEXT, SAME_BUILD_TEXT,
+    LOCAL_RESTART_TITLE, NO_ANSWER_TEXT, OTHER_BUILD_TEXT, RUNS_ELSEWHERE_TEXT, SAME_BUILD_TEXT,
 };
 use helmsmith_desktop_app::app::views::workspaces::{
     step_row_id, DAEMON_QUESTION_CANCEL_ID, DAEMON_QUESTION_CONFIRM_ID, DAEMON_QUESTION_TEXT_ID,
@@ -52,7 +52,11 @@ type Held = oneshot::Receiver<Result<bool, EnsureError>>;
 /// queue (`Ok(true)` when it is empty), or held until the test answers it.
 #[derive(Default)]
 struct FakeLocal {
-    health: Mutex<Option<Health>>,
+    health: Mutex<Option<LocalHealth>>,
+    /// What holds the home once a restart has answered, when set.
+    after_restart: Mutex<Option<LocalHealth>>,
+    /// What each restart was asked.
+    asked: Mutex<Vec<LocalAsk>>,
     answers: Mutex<VecDeque<Result<bool, EnsureError>>>,
     held: Mutex<Option<Held>>,
     healths: AtomicUsize,
@@ -62,9 +66,22 @@ struct FakeLocal {
 
 impl FakeLocal {
     fn with(health: Option<Health>) -> Arc<FakeLocal> {
+        FakeLocal::reading(health.map_or(LocalHealth::Free, LocalHealth::Answers))
+    }
+
+    fn reading(read: LocalHealth) -> Arc<FakeLocal> {
         let fake = FakeLocal::default();
-        *fake.health.lock().unwrap_or_else(|e| panic!("{e}")) = health;
+        *fake.health.lock().unwrap_or_else(|e| panic!("{e}")) = Some(read);
         Arc::new(fake)
+    }
+
+    fn set_health(&self, health: Option<Health>) {
+        *self.health.lock().unwrap_or_else(|e| panic!("{e}")) =
+            Some(health.map_or(LocalHealth::Free, LocalHealth::Answers));
+    }
+
+    fn asked(&self) -> Vec<LocalAsk> {
+        self.asked.lock().unwrap_or_else(|e| panic!("{e}")).clone()
     }
 
     fn answer(&self, answer: Result<bool, EnsureError>) {
@@ -87,18 +104,39 @@ impl FakeLocal {
 }
 
 impl LocalDaemon for FakeLocal {
-    fn health(&self, home: &Path) -> BoxFuture<'static, Option<Health>> {
+    fn health(&self, home: &Path) -> BoxFuture<'static, LocalHealth> {
         self.healths.fetch_add(1, Ordering::SeqCst);
         self.homes
             .lock()
             .unwrap_or_else(|e| panic!("{e}"))
             .push(home.to_owned());
-        let health = self.health.lock().unwrap_or_else(|e| panic!("{e}")).clone();
+        let health = self
+            .health
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .clone()
+            .unwrap_or(LocalHealth::Free);
         Box::pin(async move { health })
     }
 
-    fn restart(&self, _home: &Path) -> BoxFuture<'static, Result<bool, EnsureError>> {
+    fn restart(
+        &self,
+        _home: &Path,
+        asked: LocalAsk,
+    ) -> BoxFuture<'static, Result<bool, EnsureError>> {
         self.restarts.fetch_add(1, Ordering::SeqCst);
+        self.asked
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .push(asked);
+        if let Some(after) = self
+            .after_restart
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .take()
+        {
+            *self.health.lock().unwrap_or_else(|e| panic!("{e}")) = Some(after);
+        }
         let held = self.held.lock().unwrap_or_else(|e| panic!("{e}")).take();
         let answer = self
             .answers
@@ -158,6 +196,20 @@ fn open(
     let (window, root) = open_with(cx, home, list(), remote, shells, read_only);
     press(cx, window, "cmd-shift-o");
     (window, root)
+}
+
+/// Build box's runtime id, Local's second runtime in [`two_runtimes`].
+const BUILD_BOX: &str = "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0e";
+
+/// Local, open, with this computer's runtime and the build box (ssh).
+fn two_runtimes() -> Value {
+    let build_box = json!({"id": BUILD_BOX, "name": "build box", "kind": "ssh",
+        "destination": "build@box.example", "port": null, "home": "~/.helmsmith/runtime",
+        "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
+        "https_address": null});
+    json!({"version": 1, "last_opened": "local", "workspaces": [
+        {"id": "local", "name": "Local", "runtime": {"kind": "local"},
+            "more_runtimes": [build_box]}]})
 }
 
 /// Chooses Restart daemon… on Workspace `id`'s runtime and waits for its
@@ -267,7 +319,7 @@ fn the_question_counts_work_in_flight(cx: &mut TestAppContext) {
     let fake = FakeLocal::with(None);
     let (window, _root) = open(cx, home.path(), &fake, false);
     for (read, said) in cases {
-        *fake.health.lock().unwrap_or_else(|e| panic!("{e}")) = read;
+        fake.set_health(read);
         restart_item(cx, window, &fake, &local());
         assert_eq!(question(cx, window).1, said);
         click(cx, window, DAEMON_QUESTION_CANCEL_ID);
@@ -403,11 +455,12 @@ fn restart_holds_the_open_workspace_s_link_off(cx: &mut TestAppContext) {
     until(cx, "the restart to begin", |_| fake.restarts() == 1);
     cx.run_until_parked();
     let state = shell_state(cx, &root);
+    // A test shell is offline, so it has no link to stop: the hold is what
+    // can be seen.
     let held = state.read_with(cx, |state, cx| {
-        let connection = state.services().connection.read(cx);
-        (connection.held().is_some(), connection.link().is_none())
+        state.services().connection.read(cx).held().is_some()
     });
-    assert_eq!(held, (true, true), "the link is held off while it runs");
+    assert!(held, "the link is held off while it runs");
     assert!(!ended(cx, window));
     let _ = answer.send(Ok(true));
     until_ended(cx, window);
@@ -520,4 +573,81 @@ fn a_second_window_cannot_restart(cx: &mut TestAppContext) {
         "a disabled item reads nothing"
     );
     assert_eq!(fake.restarts(), 0);
+}
+
+/// The review's C1: a first health read that gets no answer in time is never
+/// "nothing runs". The person is asked, and the restart is asked as such.
+#[gpui_kit::test]
+fn a_slow_first_health_read_never_leads_to_an_unasked_stop(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let fake = FakeLocal::reading(LocalHealth::Silent {
+        version: DaemonVersion::this_build().version,
+    });
+    let (window, _root) = open(cx, home.path(), &fake, false);
+    restart_item(cx, window, &fake, &local());
+    let (title, text) = question(cx, window);
+    assert_eq!(title, LOCAL_RESTART_TITLE);
+    assert_eq!(text, NO_ANSWER_TEXT);
+    assert_eq!(fake.restarts(), 0, "nothing runs before Restart");
+    restart_and_wait(cx, window);
+    assert_eq!(fake.asked(), [LocalAsk::Silent]);
+}
+
+/// Nothing answered at the read, so the run only starts; a daemon answering
+/// at the press is not stopped: the steps say so and the person is asked.
+#[gpui_kit::test]
+fn a_start_only_run_with_a_daemon_answering_stops_nothing(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let fake = FakeLocal::with(None);
+    fake.answer(Err(EnsureError::NotAsAsked));
+    *fake.after_restart.lock().unwrap_or_else(|e| panic!("{e}")) =
+        older(2, Some(0)).map(LocalHealth::Answers);
+    let (window, _root) = open(cx, home.path(), &fake, false);
+    restart_item(cx, window, &fake, &local());
+    until(cx, "the question anew", |cx| dialog_open(cx, window));
+    assert_eq!(fake.asked(), [LocalAsk::StartOnly]);
+    assert_eq!(
+        question(cx, window).1,
+        "2 agents are working in it. Their turns stop as when Helmsmith quits."
+    );
+    assert_eq!(fake.restarts(), 1, "nothing more ran unasked");
+}
+
+/// The review's I3: while this computer's daemon restarts and the open
+/// Workspace shows another runtime, showing this computer's runtime makes
+/// no shell whose link would reach for that daemon.
+#[gpui_kit::test]
+fn showing_this_computer_s_runtime_waits_for_its_restart(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::workspaces::RuntimeId;
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let fake = FakeLocal::with(older(0, Some(0)));
+    let answer = fake.hold();
+    allow_link_threads(cx);
+    let mut remote = no_remote(home.path());
+    remote.local = Some(fake.clone());
+    let (shells, _) = offline_shells(home.path(), |_| vec![]);
+    let (window, root) = open_with(cx, home.path(), two_runtimes(), remote, shells, false);
+    let build_box = RuntimeId::parse(BUILD_BOX).unwrap_or_else(|| panic!("a runtime id"));
+    let this_computer = RuntimeId::of_workspace(&local());
+    let show = |cx: &mut TestAppContext, runtime: &RuntimeId| {
+        cx.update_window(window.into(), |_, window, cx| {
+            root.update(cx, |root, cx| root.show_runtime(runtime, window, cx));
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        cx.run_until_parked();
+    };
+    show(cx, &build_box);
+    press(cx, window, "cmd-shift-o");
+    restart_item(cx, window, &fake, &local());
+    click(cx, window, DAEMON_QUESTION_CONFIRM_ID);
+    until(cx, "the restart to begin", |_| fake.restarts() == 1);
+    let before = current_shell(cx, &root).entity_id();
+    show(cx, &this_computer);
+    assert_eq!(
+        current_shell(cx, &root).entity_id(),
+        before,
+        "no shell is made while its daemon restarts"
+    );
+    let _ = answer.send(Ok(true));
+    until_ended(cx, window);
 }

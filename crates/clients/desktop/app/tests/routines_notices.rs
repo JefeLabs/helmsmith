@@ -205,3 +205,20 @@ fn cancel_and_delete_tell_nothing(cx: &mut TestAppContext) {
     told(cx, &opened);
     assert!(opened.notifier.posted().is_empty());
 }
+
+/// The review's M5: a run that changes twice in one burst is one notice, of
+/// its newest state, and the count counts runs.
+#[gpui_kit::test]
+fn a_run_that_changes_twice_in_a_burst_is_one_notice(cx: &mut TestAppContext) {
+    let opened = opened(cx);
+    let mut made = run(opened.start.id, RunState::Started, "2027-01-10T08:50:00Z");
+    updated(cx, &opened, &made, 2);
+    made.state = RunState::Failed;
+    made.reason_code = Some(RunReason::SendRefused);
+    made.reason = Some(RunReason::SendRefused.sentence().to_owned());
+    updated(cx, &opened, &made, 3);
+    told(cx, &opened);
+    let posted = opened.notifier.posted();
+    assert_eq!(posted.len(), 1, "one run, one notice");
+    assert!(posted[0].body.starts_with("Could not start: "));
+}

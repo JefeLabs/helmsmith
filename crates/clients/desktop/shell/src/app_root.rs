@@ -288,18 +288,21 @@ pub enum SideTarget {
 /// a port, so no test signals a process. Its futures run on the root's
 /// runner.
 pub trait LocalDaemon: Send + Sync {
-    /// The health of the daemon that holds `home`, its identity proved;
-    /// `None` when nothing answers.
+    /// What holds `home` (`helmsmith_client::local_health`): nothing, a
+    /// daemon that did not answer, or one that answered. A read that fails
+    /// is a daemon that did not answer, never "nothing runs".
     fn health(
         &self,
         home: &Path,
-    ) -> futures::future::BoxFuture<'static, Option<helmsmith_protocol::daemon::Health>>;
-    /// A person's Restart (`helmsmith_client::restart_local`): `Ok(true)`
-    /// restarted, `Ok(false)` nothing was stopped and this build's daemon
-    /// was started.
+    ) -> futures::future::BoxFuture<'static, helmsmith_client::LocalHealth>;
+    /// A person's Restart (`helmsmith_client::restart_local`) of what they
+    /// were `asked` about: `Ok(true)` restarted, `Ok(false)` nothing was
+    /// stopped and this build's daemon runs; `NotAsAsked` when what runs
+    /// differs from the question, nothing stopped.
     fn restart(
         &self,
         home: &Path,
+        asked: helmsmith_client::LocalAsk,
     ) -> futures::future::BoxFuture<'static, Result<bool, helmsmith_client::EnsureError>>;
 }
 

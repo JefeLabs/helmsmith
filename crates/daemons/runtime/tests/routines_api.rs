@@ -871,9 +871,11 @@ async fn work_of_an_unknown_routine_is_404() {
     assert_eq!(body["error"], "routine_not_found");
 }
 
+/// The empty answer, as the wire has it. That an answer with runs holds no
+/// path is `routines_runs.rs`' `a_closed_run_s_committed_worktree_is_work_waiting`.
 #[tokio::test]
-async fn the_work_answer_holds_no_path() {
-    let fx = Fx::new().await;
+async fn an_empty_work_answer_reads_as_the_wire_says() {
+    let fx = Fx::with_runs().await;
     let (_, made) = fx
         .call(Method::POST, "/v1/routines", Some(fx.routine("A")))
         .await;
@@ -886,6 +888,20 @@ async fn the_work_answer_holds_no_path() {
         body,
         serde_json::json!({"waiting": [], "unread": [], "looked_at": 0, "more": false})
     );
-    let text = body.to_string();
-    assert!(!text.contains('/'), "no path in the answer");
+}
+
+/// The review's M8: the routines' runs not wired is 503, never an empty
+/// "nothing waiting".
+#[tokio::test]
+async fn work_without_runs_wired_is_503() {
+    let fx = Fx::new().await;
+    let (_, made) = fx
+        .call(Method::POST, "/v1/routines", Some(fx.routine("A")))
+        .await;
+    let id = made["id"].as_str().unwrap_or_else(|| panic!("an id"));
+    let (status, body) = fx
+        .call(Method::GET, &format!("/v1/routines/{id}/work"), None)
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "routines_unavailable");
 }
