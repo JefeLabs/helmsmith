@@ -2,23 +2,24 @@
 //! each session whose own log names one already read as the one it came from.
 //!
 //! Claude Code writes a `derived-from` entry at the head of the session a `/clear` begins,
-//! naming the session cleared, and in a session an in-CLI `/resume` goes to, naming the one it
-//! came from. So only the logs directly in the agent's own project folder (the folder of its
-//! session's log), written since the open, are looked at, and each only up to that entry or
-//! its first [`LINK_LINES`] lines. One whose entry names no session already read is never
-//! read further: a session is never taken by its time, its name or what it holds.
+//! naming the session cleared, and in a session an in-CLI `/resume` goes to, where the work
+//! goes on, naming the one it came from. So only the logs directly in the agent's own project
+//! folder (the folder of its session's log), written since the open, are looked at, and each
+//! only for its `derived-from` entries, in its first 64 MiB. One whose entries name no session
+//! already read is never read further: a session is never taken by its time, its name or what
+//! it holds.
 //!
 //! Nothing here logs a path, a session's id or a line: kinds and counts.
 
 use std::fs::{self, File};
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use helmsmith_contracts::agent::{CliEntry, CliEntryKind, CliLog, CliLogRequest, HarnessError};
 use helmsmith_protocol::limits::TurnUsage;
 
-use super::{adopted, links_of, read_session_log, usage_of, LINK_LINES};
+use super::{adopted, links_of, read_session_log, usage_of};
 use crate::claude_cards::TurnFacts;
 
 /// How much earlier than the open a log may read as written: a file system may keep its
@@ -37,8 +38,8 @@ const UNREAD: &str = "the session's log could not be read";
 /// - **The agent's session** is `<config>/projects/*/<session>.jsonl`, found by its name. When
 ///   it is not there, a session made at the open (`existed: false`) wrote nothing: the log is
 ///   empty and ends on no session (`ended_on` empty). A resumed one's missing log is an error.
-/// - **A later session** is a log directly in the same folder, written since the open, whose
-///   `derived-from` entry names a session already read (see [`adopted`]).
+/// - **A later session** is a log directly in the same folder, written since the open, one of
+///   whose `derived-from` entries names a session already read (see [`adopted`]).
 /// - **A retry** (`after`) reads its session after its entry, and only the sessions from it on;
 ///   the usage is still summed over every session read.
 /// - **Usage** is every session's, and its sub-agents' from their own logs beside it, whose
@@ -145,7 +146,7 @@ fn candidates(folder: &Path, known: &str, since: SystemTime) -> Vec<(SessionLog,
             })
         })
         .map(|log| {
-            let links = head_links(&log.path);
+            let links = links_in(&log.path);
             (log, links)
         })
         .collect();
@@ -153,19 +154,45 @@ fn candidates(folder: &Path, known: &str, since: SystemTime) -> Vec<(SessionLog,
     found
 }
 
-/// The sessions a log's `derived-from` entry names, read line by line up to that entry, and
-/// no further than its first [`LINK_LINES`] lines. A log that cannot be read names none.
-fn head_links(path: &Path) -> Vec<String> {
+/// How much of a candidate log is looked through for its links.
+const LINK_SCAN_CAP: u64 = 64 * 1024 * 1024;
+
+/// The sessions a log's `derived-from` entries name, every one of them (a `/clear` writes one
+/// at a log's head, an in-CLI `/resume` one where the work goes on), looked for in its first
+/// [`LINK_SCAN_CAP`] bytes. Only a line that holds `derived-from` is parsed, and only for that
+/// entry's kind and sessions; every other line is skipped, never kept. A log that cannot be
+/// read names none.
+fn links_in(path: &Path) -> Vec<String> {
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
-    BufReader::new(file)
-        .lines()
-        .take(LINK_LINES)
-        .map_while(Result::ok)
-        .find_map(|line| links_of(&line))
-        .unwrap_or_default()
+    let mut reader = BufReader::new(file.take(LINK_SCAN_CAP));
+    let mut line = Vec::new();
+    let mut links: Vec<String> = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if !line
+            .windows(DERIVED_FROM.len())
+            .any(|at| at == DERIVED_FROM)
+        {
+            continue;
+        }
+        let named = std::str::from_utf8(&line).ok().and_then(links_of);
+        for session in named.into_iter().flatten() {
+            if !links.contains(&session) {
+                links.push(session);
+            }
+        }
+    }
+    links
 }
+
+/// The kind of a link entry, as its line holds it.
+const DERIVED_FROM: &[u8] = b"derived-from";
 
 /// The usage of `log`'s sub-agents since the open, from their own logs beside it
 /// (`<session>/subagents/*.jsonl`). A log that cannot be read counts nothing, and is logged by

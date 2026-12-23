@@ -259,3 +259,56 @@ fn a_cut_is_told_in_the_session_cli_ended_on() {
     assert_eq!(back.ended_on, S1);
     assert_eq!(cuts(&back), 1);
 }
+
+/// `count` lines of the person's own earlier work in `session`, written before the open.
+fn earlier_lines(session: &str, count: usize) -> String {
+    (0..count)
+        .map(|n| {
+            format!(
+                r#"{{"parentUuid":null,"isSidechain":false,"sessionId":"{session}","type":"user","message":{{"role":"user","content":"Earlier line {n}."}},"uuid":"e-{n}","timestamp":"2026-12-22T09:00:00.000Z"}}"#
+            ) + "\n"
+        })
+        .collect()
+}
+
+#[test]
+fn a_resumed_session_whose_link_is_on_line_500_is_followed() {
+    // An in-CLI /resume to a long session: Claude Code appends its link where the work goes on.
+    let resumed = "0b6c0000-0000-4000-8000-00000000000r";
+    let mut text = earlier_lines(resumed, 499);
+    text.push_str(&format!(
+        r#"{{"type":"derived-from","v":1,"sessionId":"{resumed}","sessions":[{{"type":"claude_code_session","id":"{S1}","via":"resume"}}]}}"#
+    ));
+    text.push('\n');
+    text.push_str(&format!(
+        r#"{{"parentUuid":"e-498","isSidechain":false,"sessionId":"{resumed}","type":"user","message":{{"role":"user","content":"Go on with the old work."}},"uuid":"r-u-01","timestamp":"2026-12-23T09:07:00.000Z"}}"#
+    ));
+    text.push('\n');
+    text.push_str(&format!(
+        r#"{{"parentUuid":"r-u-01","isSidechain":false,"sessionId":"{resumed}","type":"assistant","message":{{"id":"msg_r1","role":"assistant","content":[{{"type":"text","text":"Going on."}}]}},"uuid":"r-a-01","timestamp":"2026-12-23T09:07:04.000Z"}}"#
+    ));
+    text.push('\n');
+    let config = Config::with(&[(S1, PROMPT_REPLY, 10), (resumed, &text, 20)]);
+    let log = config.read();
+    assert_eq!(
+        ids(&log),
+        [
+            "u-01",
+            "a-01",
+            &format!("cleared#{resumed}"),
+            "r-u-01",
+            "r-a-01"
+        ]
+    );
+    assert_eq!(log.ended_on, resumed);
+}
+
+#[test]
+fn a_long_foreign_session_with_no_link_is_never_adopted() {
+    let foreign = format!("{}{FOREIGN}", earlier_lines("f-person", 600));
+    let config = Config::with(&[(S1, PROMPT_REPLY, 10), ("f-person", &foreign, 20)]);
+    let log = config.read();
+    assert_eq!(ids(&log), ["u-01", "a-01"]);
+    assert!(!texts(&log).contains("Foreign"), "{}", texts(&log));
+    assert_eq!(log.ended_on, S1);
+}
