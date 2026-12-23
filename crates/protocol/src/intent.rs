@@ -6,9 +6,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::agent::{AgentProgram, Effort, Isolation};
 use crate::feedback::FeedbackOrigin;
-use crate::ids::{AgentId, FlowRunId, IntentId, ItemId, OperationCallId, QuestionId, RepoId};
+use crate::ids::{
+    AgentId, FlowRunId, GroupId, IntentId, ItemId, OperationCallId, QuestionId, RepoId,
+};
 use crate::limits::Limits;
 use crate::plugin::RecordRef;
+use crate::references::Reference;
+use crate::skill_packs::RoleName;
 use crate::text::line;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +314,19 @@ pub struct Intent {
     /// The intent whose run made this one (a step intent's); none for any other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_intent_id: Option<IntentId>,
+    /// The group whose queue rules hold it; none for the person's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<GroupId>,
+    /// The role its agent plays; none for the person's own. A flow step's
+    /// own label (its step's role) is not this, and picks nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleName>,
+    /// The documents its agent is pointed at, in order; absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<Reference>,
+    /// The skills its brief names (`<pack>:<skill>`); absent: its role's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
 }
 
 /// What an intent was made from. Wire: `{"feedback": {…}}`,
@@ -561,6 +578,9 @@ pub struct CreateIntentRequest {
     /// The repositories the intent works in beside its own; absent: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_repo_ids: Vec<RepoId>,
+    /// The documents its agent is pointed at; absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<Reference>,
 }
 
 /// The body of `POST /v1/intents/from-record`: an intent made from a
@@ -590,6 +610,9 @@ pub struct Patch {
     /// The repositories the intent works in beside its own, replaced whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_repo_ids: Option<Vec<RepoId>>,
+    /// The documents its agent is pointed at, replaced whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<Reference>>,
 }
 
 /// Answer to a question. Wire: `{"option_id":".."}` or `{"skip":true}`.
@@ -873,6 +896,10 @@ mod tests {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         }
     }
 
@@ -1186,6 +1213,7 @@ mod tests {
             kind: Some(IntentKind::Refactor),
             seed: SeedInput::Text("hi".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["kind"], "refactor");
@@ -1273,6 +1301,7 @@ mod tests {
             kind: None,
             seed: SeedInput::Text("hi".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let json = serde_json::to_string(&req).unwrap();
         assert_eq!(

@@ -570,6 +570,7 @@ mod quiet_window {
             kind: None,
             seed: SeedInput::Text("fix the thing".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         intents.create(request).await.unwrap();
         assert!(

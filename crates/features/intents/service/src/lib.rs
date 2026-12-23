@@ -287,6 +287,9 @@ pub(crate) struct Inner {
     pub(crate) resolve_guard: Mutex<Option<Arc<dyn flow_start::ResolveGuard>>>,
     /// What a flow step's intent's start asks (the flows' seam).
     pub(crate) flow_steps: Mutex<Option<Arc<dyn flow_step::FlowSteps>>>,
+    /// The home folder of the OS user the daemon runs as, canonical
+    /// ([`IntentService::set_user_home`]); `None`: not known.
+    pub(crate) user_home: Mutex<Option<PathBuf>>,
     /// Runs at the beginning of every start (see [`IntentService::set_start_hook`]).
     #[cfg(feature = "test-util")]
     pub(crate) start_hook: Mutex<Option<StartHook>>,
@@ -360,6 +363,7 @@ impl IntentService {
                 model_notes: ModelNotes::default(),
                 resolve_guard: Mutex::new(None),
                 flow_steps: Mutex::new(None),
+                user_home: Mutex::new(None),
                 #[cfg(feature = "test-util")]
                 start_hook: Mutex::new(None),
                 #[cfg(feature = "test-util")]
@@ -564,6 +568,7 @@ mod lifecycle;
 pub mod polish;
 pub mod queue;
 pub mod record_intent;
+mod references;
 
 /// The intents' rows in the daemon's state database.
 pub mod rows {

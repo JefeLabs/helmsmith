@@ -939,6 +939,7 @@ async fn complete_intent(fx: &SetFx, primary: &helmsmith_protocol::agent::Repo) 
             repo_id: Some(primary.id),
             seed: SeedInput::Text("add the flows list".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"));

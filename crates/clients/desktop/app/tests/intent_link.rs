@@ -260,6 +260,7 @@ async fn create_review_send_through_the_link() {
             kind: Some(IntentKind::Refactor),
             seed: SeedInput::Text("dark mode please".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();

@@ -1390,6 +1390,7 @@ impl Runs {
             repo_id: Some(self.repo.id),
             seed: SeedInput::Text("make it faster".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let made = self.intents.create(request).await;
         let id = made.unwrap_or_else(|e| panic!("makes an intent: {e}")).id;
@@ -2130,6 +2131,7 @@ async fn a_polish_pass_under_a_held_program_does_not_start() {
         repo_id: Some(r.repo.id),
         seed: SeedInput::Text("make it faster".into()),
         more_repo_ids: Vec::new(),
+        references: vec![],
     };
     let made = r.intents.create(request).await;
     let id = made.unwrap_or_else(|e| panic!("makes an intent: {e}")).id;
@@ -2166,6 +2168,7 @@ async fn a_pass_2_under_a_held_program_does_not_start() {
         repo_id: Some(r.repo.id),
         seed: SeedInput::Text("make it faster".into()),
         more_repo_ids: Vec::new(),
+        references: vec![],
     };
     let made = r.intents.create(request).await;
     let id = made.unwrap_or_else(|e| panic!("makes an intent: {e}")).id;

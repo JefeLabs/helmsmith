@@ -605,6 +605,7 @@ impl FeedbackService {
             kind: Some(intent.content.kind),
             seed: SeedInput::Text(implementation_seed(&intent, &origin.folder)),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let extras = CreateExtras {
             base_branch: Some(branch.to_owned()),

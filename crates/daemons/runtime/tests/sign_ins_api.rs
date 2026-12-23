@@ -1296,6 +1296,10 @@ fn a_complete_intent(repo: RepoId, slug: &str) -> helmsmith_protocol::intent::In
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     }
 }
 

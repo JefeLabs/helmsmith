@@ -9864,6 +9864,10 @@
           "description": "Identifies an agent.",
           "type": "string"
         },
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
         "IntentKind": {
           "oneOf": [
             {
@@ -9888,6 +9892,109 @@
               "type": "string"
             }
           ]
+        },
+        "Reference": {
+          "description": "One document an intent points its agent at.",
+          "properties": {
+            "anchor": {
+              "description": "Where in the document to read (a section's number or name).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/ReferenceAt"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReferenceKind"
+            },
+            "label": {
+              "description": "What the brief calls it; none: the file's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        "ReferenceAt": {
+          "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+              "properties": {
+                "repo": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "$ref": "#/$defs/RepoId"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "repo"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A file of an artifact.",
+              "properties": {
+                "artifact": {
+                  "properties": {
+                    "artifact_id": {
+                      "$ref": "#/$defs/ArtifactId"
+                    },
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_id",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "artifact"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ReferenceKind": {
+          "description": "What a Reference points at, as its agent is told.",
+          "enum": [
+            "design",
+            "plan_task",
+            "adr",
+            "journey_step",
+            "criterion",
+            "doc"
+          ],
+          "type": "string"
         },
         "RepoId": {
           "description": "Identifies a registered repository.",
@@ -9963,6 +10070,13 @@
           "description": "The repositories the intent works in beside its own; absent: none.",
           "items": {
             "$ref": "#/$defs/RepoId"
+          },
+          "type": "array"
+        },
+        "references": {
+          "description": "The documents its agent is pointed at; absent: none.",
+          "items": {
+            "$ref": "#/$defs/Reference"
           },
           "type": "array"
         },
@@ -13671,6 +13785,17 @@
               ],
               "description": "The run this intent was sent with; none for an intent sent to one agent."
             },
+            "group_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The group whose queue rules hold it; none for the person's own."
+            },
             "id": {
               "$ref": "#/$defs/IntentId"
             },
@@ -13733,6 +13858,13 @@
                 "null"
               ]
             },
+            "references": {
+              "description": "The documents its agent is pointed at, in order; absent: none.",
+              "items": {
+                "$ref": "#/$defs/Reference"
+              },
+              "type": "array"
+            },
             "repo_id": {
               "$ref": "#/$defs/RepoId"
             },
@@ -13743,6 +13875,17 @@
                 "null"
               ]
             },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The role its agent plays; none for the person's own. A flow step's\nown label (its step's role) is not this, and picks nothing."
+            },
             "seed": {
               "$ref": "#/$defs/Seed"
             },
@@ -13752,6 +13895,13 @@
                 "string",
                 "null"
               ]
+            },
+            "skills": {
+              "description": "The skills its brief names (`<pack>:<skill>`); absent: its role's.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "slug": {
               "type": "string"
@@ -15286,6 +15436,109 @@
           ],
           "type": "object"
         },
+        "Reference": {
+          "description": "One document an intent points its agent at.",
+          "properties": {
+            "anchor": {
+              "description": "Where in the document to read (a section's number or name).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/ReferenceAt"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReferenceKind"
+            },
+            "label": {
+              "description": "What the brief calls it; none: the file's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        "ReferenceAt": {
+          "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+              "properties": {
+                "repo": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "$ref": "#/$defs/RepoId"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "repo"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A file of an artifact.",
+              "properties": {
+                "artifact": {
+                  "properties": {
+                    "artifact_id": {
+                      "$ref": "#/$defs/ArtifactId"
+                    },
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_id",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "artifact"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ReferenceKind": {
+          "description": "What a Reference points at, as its agent is told.",
+          "enum": [
+            "design",
+            "plan_task",
+            "adr",
+            "journey_step",
+            "criterion",
+            "doc"
+          ],
+          "type": "string"
+        },
         "RefusedFile": {
           "description": "A listed file that was not kept, and why.",
           "properties": {
@@ -15475,6 +15728,10 @@
             "assistant",
             "tool"
           ],
+          "type": "string"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
           "type": "string"
         },
         "RunCopy": {
@@ -18975,6 +19232,17 @@
               ],
               "description": "The run this intent was sent with; none for an intent sent to one agent."
             },
+            "group_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The group whose queue rules hold it; none for the person's own."
+            },
             "id": {
               "$ref": "#/$defs/IntentId"
             },
@@ -19037,6 +19305,13 @@
                 "null"
               ]
             },
+            "references": {
+              "description": "The documents its agent is pointed at, in order; absent: none.",
+              "items": {
+                "$ref": "#/$defs/Reference"
+              },
+              "type": "array"
+            },
             "repo_id": {
               "$ref": "#/$defs/RepoId"
             },
@@ -19047,6 +19322,17 @@
                 "null"
               ]
             },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The role its agent plays; none for the person's own. A flow step's\nown label (its step's role) is not this, and picks nothing."
+            },
             "seed": {
               "$ref": "#/$defs/Seed"
             },
@@ -19056,6 +19342,13 @@
                 "string",
                 "null"
               ]
+            },
+            "skills": {
+              "description": "The skills its brief names (`<pack>:<skill>`); absent: its role's.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "slug": {
               "type": "string"
@@ -20590,6 +20883,109 @@
           ],
           "type": "object"
         },
+        "Reference": {
+          "description": "One document an intent points its agent at.",
+          "properties": {
+            "anchor": {
+              "description": "Where in the document to read (a section's number or name).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/ReferenceAt"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReferenceKind"
+            },
+            "label": {
+              "description": "What the brief calls it; none: the file's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        "ReferenceAt": {
+          "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+              "properties": {
+                "repo": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "$ref": "#/$defs/RepoId"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "repo"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A file of an artifact.",
+              "properties": {
+                "artifact": {
+                  "properties": {
+                    "artifact_id": {
+                      "$ref": "#/$defs/ArtifactId"
+                    },
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_id",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "artifact"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ReferenceKind": {
+          "description": "What a Reference points at, as its agent is told.",
+          "enum": [
+            "design",
+            "plan_task",
+            "adr",
+            "journey_step",
+            "criterion",
+            "doc"
+          ],
+          "type": "string"
+        },
         "RefusedFile": {
           "description": "A listed file that was not kept, and why.",
           "properties": {
@@ -20779,6 +21175,10 @@
             "assistant",
             "tool"
           ],
+          "type": "string"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
           "type": "string"
         },
         "RunCopy": {
@@ -22315,6 +22715,10 @@
             }
           ]
         },
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
         "Content": {
           "properties": {
             "criteria": {
@@ -22456,6 +22860,10 @@
           ],
           "type": "object"
         },
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
+        },
         "IdeaPackage": {
           "description": "What an idea intent's agent was asked to prepare, and what became of it.",
           "properties": {
@@ -22546,6 +22954,17 @@
               ],
               "description": "The run this intent was sent with; none for an intent sent to one agent."
             },
+            "group_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GroupId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The group whose queue rules hold it; none for the person's own."
+            },
             "id": {
               "$ref": "#/$defs/IntentId"
             },
@@ -22608,6 +23027,13 @@
                 "null"
               ]
             },
+            "references": {
+              "description": "The documents its agent is pointed at, in order; absent: none.",
+              "items": {
+                "$ref": "#/$defs/Reference"
+              },
+              "type": "array"
+            },
             "repo_id": {
               "$ref": "#/$defs/RepoId"
             },
@@ -22618,6 +23044,17 @@
                 "null"
               ]
             },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The role its agent plays; none for the person's own. A flow step's\nown label (its step's role) is not this, and picks nothing."
+            },
             "seed": {
               "$ref": "#/$defs/Seed"
             },
@@ -22627,6 +23064,13 @@
                 "string",
                 "null"
               ]
+            },
+            "skills": {
+              "description": "The skills its brief names (`<pack>:<skill>`); absent: its role's.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "slug": {
               "type": "string"
@@ -22977,8 +23421,115 @@
           ],
           "type": "object"
         },
+        "Reference": {
+          "description": "One document an intent points its agent at.",
+          "properties": {
+            "anchor": {
+              "description": "Where in the document to read (a section's number or name).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/ReferenceAt"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReferenceKind"
+            },
+            "label": {
+              "description": "What the brief calls it; none: the file's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        "ReferenceAt": {
+          "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+              "properties": {
+                "repo": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "$ref": "#/$defs/RepoId"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "repo"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A file of an artifact.",
+              "properties": {
+                "artifact": {
+                  "properties": {
+                    "artifact_id": {
+                      "$ref": "#/$defs/ArtifactId"
+                    },
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_id",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "artifact"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ReferenceKind": {
+          "description": "What a Reference points at, as its agent is told.",
+          "enum": [
+            "design",
+            "plan_task",
+            "adr",
+            "journey_step",
+            "criterion",
+            "doc"
+          ],
+          "type": "string"
+        },
         "RepoId": {
           "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
           "type": "string"
         },
         "Seed": {
@@ -26072,6 +26623,10 @@
             }
           ]
         },
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
         "Content": {
           "properties": {
             "criteria": {
@@ -26175,6 +26730,10 @@
             "node_id"
           ],
           "type": "object"
+        },
+        "GroupId": {
+          "description": "Identifies a group of intents; the daemon gives it no meaning of its own.",
+          "type": "string"
         },
         "IdeaPackage": {
           "description": "What an idea intent's agent was asked to prepare, and what became of it.",
@@ -26551,8 +27110,115 @@
           ],
           "type": "object"
         },
+        "Reference": {
+          "description": "One document an intent points its agent at.",
+          "properties": {
+            "anchor": {
+              "description": "Where in the document to read (a section's number or name).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/ReferenceAt"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReferenceKind"
+            },
+            "label": {
+              "description": "What the brief calls it; none: the file's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        "ReferenceAt": {
+          "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+              "properties": {
+                "repo": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "$ref": "#/$defs/RepoId"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "repo"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A file of an artifact.",
+              "properties": {
+                "artifact": {
+                  "properties": {
+                    "artifact_id": {
+                      "$ref": "#/$defs/ArtifactId"
+                    },
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_id",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "artifact"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ReferenceKind": {
+          "description": "What a Reference points at, as its agent is told.",
+          "enum": [
+            "design",
+            "plan_task",
+            "adr",
+            "journey_step",
+            "criterion",
+            "doc"
+          ],
+          "type": "string"
+        },
         "RepoId": {
           "description": "Identifies a registered repository.",
+          "type": "string"
+        },
+        "RoleName": {
+          "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
           "type": "string"
         },
         "Seed": {
@@ -26671,6 +27337,17 @@
           ],
           "description": "The run this intent was sent with; none for an intent sent to one agent."
         },
+        "group_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The group whose queue rules hold it; none for the person's own."
+        },
         "id": {
           "$ref": "#/$defs/IntentId"
         },
@@ -26733,6 +27410,13 @@
             "null"
           ]
         },
+        "references": {
+          "description": "The documents its agent is pointed at, in order; absent: none.",
+          "items": {
+            "$ref": "#/$defs/Reference"
+          },
+          "type": "array"
+        },
         "repo_id": {
           "$ref": "#/$defs/RepoId"
         },
@@ -26743,6 +27427,17 @@
             "null"
           ]
         },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The role its agent plays; none for the person's own. A flow step's\nown label (its step's role) is not this, and picks nothing."
+        },
         "seed": {
           "$ref": "#/$defs/Seed"
         },
@@ -26752,6 +27447,13 @@
             "string",
             "null"
           ]
+        },
+        "skills": {
+          "description": "The skills its brief names (`<pack>:<skill>`); absent: its role's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "slug": {
           "type": "string"
@@ -31684,6 +32386,10 @@
     },
     "Patch": {
       "$defs": {
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
         "IntentKind": {
           "oneOf": [
             {
@@ -31708,6 +32414,109 @@
               "type": "string"
             }
           ]
+        },
+        "Reference": {
+          "description": "One document an intent points its agent at.",
+          "properties": {
+            "anchor": {
+              "description": "Where in the document to read (a section's number or name).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/ReferenceAt"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReferenceKind"
+            },
+            "label": {
+              "description": "What the brief calls it; none: the file's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        "ReferenceAt": {
+          "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+              "properties": {
+                "repo": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "$ref": "#/$defs/RepoId"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "repo"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A file of an artifact.",
+              "properties": {
+                "artifact": {
+                  "properties": {
+                    "artifact_id": {
+                      "$ref": "#/$defs/ArtifactId"
+                    },
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_id",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "artifact"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ReferenceKind": {
+          "description": "What a Reference points at, as its agent is told.",
+          "enum": [
+            "design",
+            "plan_task",
+            "adr",
+            "journey_step",
+            "criterion",
+            "doc"
+          ],
+          "type": "string"
         },
         "RepoId": {
           "description": "Identifies a registered repository.",
@@ -31737,6 +32546,16 @@
           "description": "The repositories the intent works in beside its own, replaced whole.",
           "items": {
             "$ref": "#/$defs/RepoId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "references": {
+          "description": "The documents its agent is pointed at, replaced whole.",
+          "items": {
+            "$ref": "#/$defs/Reference"
           },
           "type": [
             "array",
@@ -34270,6 +35089,208 @@
       "title": "RecordSummary",
       "type": "object"
     },
+    "Reference": {
+      "$defs": {
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
+        "ReferenceAt": {
+          "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+              "properties": {
+                "repo": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "$ref": "#/$defs/RepoId"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "repo"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A file of an artifact.",
+              "properties": {
+                "artifact": {
+                  "properties": {
+                    "artifact_id": {
+                      "$ref": "#/$defs/ArtifactId"
+                    },
+                    "file": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_id",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "artifact"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ReferenceKind": {
+          "description": "What a Reference points at, as its agent is told.",
+          "enum": [
+            "design",
+            "plan_task",
+            "adr",
+            "journey_step",
+            "criterion",
+            "doc"
+          ],
+          "type": "string"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One document an intent points its agent at.",
+      "properties": {
+        "anchor": {
+          "description": "Where in the document to read (a section's number or name).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/ReferenceAt"
+        },
+        "kind": {
+          "$ref": "#/$defs/ReferenceKind"
+        },
+        "label": {
+          "description": "What the brief calls it; none: the file's name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "at"
+      ],
+      "title": "Reference",
+      "type": "object"
+    },
+    "ReferenceAt": {
+      "$defs": {
+        "ArtifactId": {
+          "description": "Identifies an artifact.",
+          "type": "string"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where a Reference points. Wire: `{\"repo\": {\"repo_id\", \"path\", \"commit\"}}`\nor `{\"artifact\": {\"artifact_id\", \"file\"}}`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A file of a repository of the runtime, at `path` inside it: at\n`commit` (40 lowercase hex digits) when one is given, else as the\nagent's copy has it, or the default branch's.",
+          "properties": {
+            "repo": {
+              "properties": {
+                "commit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "repo_id": {
+                  "$ref": "#/$defs/RepoId"
+                }
+              },
+              "required": [
+                "repo_id",
+                "path"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A file of an artifact.",
+          "properties": {
+            "artifact": {
+              "properties": {
+                "artifact_id": {
+                  "$ref": "#/$defs/ArtifactId"
+                },
+                "file": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "artifact_id",
+                "file"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "artifact"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "ReferenceAt"
+    },
+    "ReferenceKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a Reference points at, as its agent is told.",
+      "enum": [
+        "design",
+        "plan_task",
+        "adr",
+        "journey_step",
+        "criterion",
+        "doc"
+      ],
+      "title": "ReferenceKind",
+      "type": "string"
+    },
     "RefusedFile": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A listed file that was not kept, and why.",
@@ -34775,6 +35796,12 @@
         "tool"
       ],
       "title": "Role",
+      "type": "string"
+    },
+    "RoleName": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.\nThe built-in roles are [`WorkRole`]'s words; others may be added, so the\nwire and the store hold the id as text. Made only by [`RoleName::new`],\nand read from the wire only when it passes.",
+      "title": "RoleName",
       "type": "string"
     },
     "RouteHeader": {

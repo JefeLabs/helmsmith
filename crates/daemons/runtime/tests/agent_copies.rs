@@ -163,6 +163,7 @@ async fn intent_on(fx: &Fx, repo_id: RepoId) -> Intent {
             repo_id: Some(repo_id),
             seed: SeedInput::Text("make it faster".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"))

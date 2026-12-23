@@ -6,9 +6,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use helmsmith_protocol::agent::Agent;
-use helmsmith_protocol::ids::{AgentId, FlowRunId, IntentId, RepoId};
+use helmsmith_protocol::ids::{AgentId, FlowRunId, GroupId, IntentId, RepoId};
 use helmsmith_protocol::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
 use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::skill_packs::RoleName;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -71,7 +72,60 @@ fn intent_from_row(r: &SqliteRow, warned: &WarnedOnce) -> Result<Intent, StoreEr
             .as_deref()
             .map(parse_id)
             .transpose()?,
+        group_id: group_from_column(id, r.try_get("group_id")?, warned),
+        role: role_from_column(id, r.try_get("role")?, warned),
+        references: list_from_column(id, "references", r.try_get("references_json")?, warned),
+        skills: list_from_column(id, "skills", r.try_get("skills_json")?, warned),
     })
+}
+
+/// A JSON array column of intent `id` (`references_json`, `skills_json`):
+/// a value that is not one reads as empty, warned about once per intent and
+/// column by the intent's id and the column's name, never the value.
+fn list_from_column<T: serde::de::DeserializeOwned>(
+    id: IntentId,
+    column: &str,
+    stored: String,
+    warned: &WarnedOnce,
+) -> Vec<T> {
+    serde_json::from_str(&stored).unwrap_or_else(|e| {
+        if warned.first_sight(&format!("{column}:{id}"), MAX_WARNED_ORIGINS) {
+            tracing::warn!(intent_id = %id, column, category = ?e.classify(), "a stored list of an intent cannot be read, so it reads as empty");
+        }
+        Vec::new()
+    })
+}
+
+/// `intents.group_id`: a group's id, else none; a value that is not one
+/// reads as none, warned about once per intent.
+fn group_from_column(id: IntentId, stored: Option<String>, warned: &WarnedOnce) -> Option<GroupId> {
+    let stored = stored?;
+    let group = parse_id(&stored).ok();
+    if group.is_none() && warned.first_sight(&format!("group:{id}"), MAX_WARNED_ORIGINS) {
+        tracing::warn!(intent_id = %id, "the stored group of an intent cannot be read, so it reads as none");
+    }
+    group
+}
+
+/// `intents.role`: a role's id, else none; a value that is not one reads as
+/// none, warned about once per intent.
+fn role_from_column(id: IntentId, stored: Option<String>, warned: &WarnedOnce) -> Option<RoleName> {
+    let stored = stored?;
+    let role = RoleName::new(&stored);
+    if role.is_none() && warned.first_sight(&format!("role:{id}"), MAX_WARNED_ORIGINS) {
+        tracing::warn!(intent_id = %id, "the stored role of an intent is not a role's id, so it reads as none");
+    }
+    role
+}
+
+/// `intents.references_json`.
+fn references_json(intent: &Intent) -> Result<String, StoreError> {
+    serde_json::to_string(&intent.references).map_err(corrupt)
+}
+
+/// `intents.skills_json`.
+fn skills_json(intent: &Intent) -> Result<String, StoreError> {
+    serde_json::to_string(&intent.skills).map_err(corrupt)
 }
 
 /// `intents.more_repo_ids_json`: the JSON array of the ids of the
@@ -193,7 +247,8 @@ async fn update_intent(conn: &mut SqliteConnection, intent: &Intent) -> Result<(
          queued_at = ?, sent_at = ?, resolved_at = ?, last_start_error = ?, \
          base_branch = ?, origin_json = COALESCE(?, origin_json), program = ?, \
          more_repo_ids_json = ?, flow_run_id = ?, parent_intent_id = ?, \
-         flow_step_id = COALESCE(?, flow_step_id) WHERE id = ?",
+         flow_step_id = COALESCE(?, flow_step_id), group_id = ?, role = ?, \
+         references_json = ?, skills_json = ? WHERE id = ?",
     )
     .bind(intent.repo_id.to_string())
     .bind(&intent.slug)
@@ -215,6 +270,10 @@ async fn update_intent(conn: &mut SqliteConnection, intent: &Intent) -> Result<(
     .bind(intent.flow_run_id.map(|id| id.to_string()))
     .bind(intent.parent_intent_id.map(|id| id.to_string()))
     .bind(flow_step_column(intent))
+    .bind(intent.group_id.map(|id| id.to_string()))
+    .bind(intent.role.as_ref().map(RoleName::as_str))
+    .bind(references_json(intent)?)
+    .bind(skills_json(intent)?)
     .bind(intent.id.to_string())
     .execute(conn)
     .await
@@ -413,8 +472,9 @@ impl IntentRows for Store {
             "INSERT INTO intents (id, repo_id, slug, state, phase_json, seed_json, \
              content_json, agent_id, created_at, updated_at, queued_at, sent_at, \
              resolved_at, last_start_error, base_branch, origin_json, program, \
-             more_repo_ids_json, flow_run_id, parent_intent_id, flow_step_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             more_repo_ids_json, flow_run_id, parent_intent_id, flow_step_id, group_id, \
+             role, references_json, skills_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(intent.id.to_string())
         .bind(intent.repo_id.to_string())
@@ -437,6 +497,10 @@ impl IntentRows for Store {
         .bind(intent.flow_run_id.map(|id| id.to_string()))
         .bind(intent.parent_intent_id.map(|id| id.to_string()))
         .bind(flow_step_column(intent))
+        .bind(intent.group_id.map(|id| id.to_string()))
+        .bind(intent.role.as_ref().map(RoleName::as_str))
+        .bind(references_json(intent)?)
+        .bind(skills_json(intent)?)
         .execute(&mut *tx)
         .await
         .map_err(map_intent_conflict)?;

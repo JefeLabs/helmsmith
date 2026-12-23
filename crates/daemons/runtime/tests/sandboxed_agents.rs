@@ -639,6 +639,10 @@ impl Sx {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         };
         let first = IntentVersion {
             intent_id: intent.id,
@@ -1457,6 +1461,7 @@ async fn the_polish_pass_is_never_sandboxed() {
             repo_id: Some(sx.git.id),
             seed: SeedInput::Text("make it faster".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e}"));

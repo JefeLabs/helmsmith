@@ -3,6 +3,7 @@ use crate::rows::intents::IntentRows;
 use helmsmith_agents_service::rows::agents::AgentRows;
 use helmsmith_agents_service::rows::messages::MessageRows;
 use helmsmith_isolation_service::sandbox::settings::unplaced_refusal;
+use helmsmith_protocol::references::{check_references, Reference};
 
 impl IntentService {
     pub async fn get(&self, id: IntentId) -> Result<Intent, IntentError> {
@@ -138,6 +139,7 @@ impl IntentService {
             .await?
             .ok_or(IntentError::RepoNotFound)?;
         let more_repo_ids = error::checked_more_repos(store, repo_id, &req.more_repo_ids).await?;
+        let references = self.checked_references(req.references).await?;
         let CreateExtras {
             base_branch,
             origin,
@@ -194,6 +196,10 @@ impl IntentService {
             program,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references,
+            skills: vec![],
         };
         let first = IntentVersion {
             intent_id: id,
@@ -208,6 +214,23 @@ impl IntentService {
             .publish(EventKind::IntentCreated(intent.clone()));
         self.start_polish(id, 1);
         Ok(intent)
+    }
+
+    /// `refs` as an intent's References, when each passes
+    /// [`check_references`] and the checks that need this computer
+    /// ([`Self::refuse_secret_references`]).
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` naming the first Reference that fails, never its text; the
+    /// store's.
+    pub(super) async fn checked_references(
+        &self,
+        refs: Vec<Reference>,
+    ) -> Result<Vec<Reference>, IntentError> {
+        check_references(&refs).map_err(IntentError::Invalid)?;
+        self.refuse_secret_references(&refs).await?;
+        Ok(refs)
     }
 
     pub async fn update(&self, id: IntentId, patch: Patch) -> Result<Intent, IntentError> {
@@ -278,13 +301,21 @@ impl IntentService {
         }
         let more_repo_ids =
             patched_more_repos(store, &intent, new_repo, patch.more_repo_ids).await?;
+        let references = match patch.references {
+            Some(refs) => Some(self.checked_references(refs).await?),
+            None => None,
+        };
         if title.is_none()
             && new_repo.is_none()
             && patch.kind.is_none()
             && patch.current_behavior.is_none()
             && more_repo_ids.is_none()
+            && references.is_none()
         {
             return Ok(intent);
+        }
+        if let Some(refs) = references {
+            intent.references = refs;
         }
         if let Some(ids) = more_repo_ids {
             intent.more_repo_ids = ids;

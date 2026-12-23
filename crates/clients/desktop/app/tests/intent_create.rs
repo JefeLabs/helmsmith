@@ -286,6 +286,7 @@ fn create_request(repo: &Repo, kind: IntentKind, text: &str) -> CreateIntentRequ
         kind: Some(kind),
         seed: SeedInput::Text(text.to_owned()),
         more_repo_ids: Vec::new(),
+        references: vec![],
     }
 }
 
@@ -881,6 +882,7 @@ fn a_new_intent_is_sent_with_the_repositories_ticked(cx: &mut TestAppContext) {
             kind: Some(IntentKind::Bug),
             seed: SeedInput::Text("make it faster".into()),
             more_repo_ids: vec![api.id],
+            references: vec![],
         })]
     );
 }

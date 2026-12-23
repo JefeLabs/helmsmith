@@ -17,6 +17,7 @@
 
 use helmsmith_protocol::feedback::IdeaPackage;
 use helmsmith_protocol::intent::{name_text, Answer, Intent, IntentKind, Item, ItemStatus};
+use helmsmith_protocol::references::{ReferenceKind, ANCHOR_MAX, LABEL_MAX};
 use helmsmith_protocol::text::line;
 
 use helmsmith_agents_service::{
@@ -245,9 +246,72 @@ fn left_out_sentence(place: &Place, left_out: &[String]) -> String {
 /// write its document.
 pub const DOCUMENT_TITLE: &str = "The document";
 
+/// Title of the section that lists an intent's References.
+pub const REFERENCES_TITLE: &str = "References";
+
+/// The References section's first sentence.
+const REFERENCES_NOTE: &str =
+    "Read these before you start. The copies are read-only, and are as they were when you started.";
+
+/// The most characters of a Reference's name in a brief: its label, then
+/// ` §` and its anchor.
+const SHOWN_LABEL_MAX: usize = LABEL_MAX + 2 + ANCHOR_MAX;
+
+/// How one of an intent's References reaches its agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Given {
+    /// Copied, read-only, to `path` (relative to the agent's folder); `note`
+    /// says how old the copy is.
+    Copied { path: String, note: String },
+    /// Where it is in the agent's own copy.
+    InCopy(String),
+    /// Not given, and why; empty: nothing is said but its label (a flow
+    /// run's trigger).
+    NotGiven(String),
+}
+
+/// One of an intent's References as its brief lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenReference {
+    pub kind: ReferenceKind,
+    /// Its shown label ([`helmsmith_protocol::references::Reference::shown_label`]).
+    pub label: String,
+    pub given: Given,
+}
+
+/// The References section, right after the acceptance criteria: none when
+/// the intent has none. Each label is written on one line.
+fn references_section(references: &[GivenReference]) -> Option<String> {
+    if references.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = references
+        .iter()
+        .map(|r| {
+            let label = line(&r.label, SHOWN_LABEL_MAX);
+            let kind = r.kind.words();
+            match &r.given {
+                Given::Copied { path, note } => format!("- {label} ({kind}): `{path}` ({note})"),
+                Given::InCopy(path) => format!("- {label} ({kind}): `{path}`, in your copy"),
+                // A flow run's trigger names its References by label alone.
+                Given::NotGiven(why) if why.is_empty() => format!("- {label} ({kind})"),
+                Given::NotGiven(why) => format!("- {label} ({kind}): {why}"),
+            }
+        })
+        .collect();
+    Some(format!(
+        "## {REFERENCES_TITLE}\n\n{REFERENCES_NOTE}\n\n{}",
+        lines.join("\n")
+    ))
+}
+
 /// What an intent's start adds to its brief beyond the intent itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BriefExtras {
+    /// The intent's References, as its start gives each.
+    pub references: Vec<GivenReference>,
+    /// The Role and skills section, when the intent has a role or skills.
+    pub skills: Option<String>,
     /// Where the agent writes the document its intent asks for, relative to
     /// the folder it starts in (`../.artifacts/design.md`): for an intent
     /// whose result is a document ([`files_document`]), in a set.
@@ -500,6 +564,7 @@ pub fn compose_with(
         .map(|(n, i)| format!("{}. {}", n + 1, i.text))
         .collect();
     parts.extend(section("Acceptance criteria", criteria));
+    parts.extend(references_section(&extras.references));
     let document = extras
         .document
         .as_deref()

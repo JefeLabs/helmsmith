@@ -81,6 +81,7 @@ use helmsmith_protocol::prompt_operation::{
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
     PromptOperation, PromptOperationOrigin,
 };
+use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
     SandboxChoice, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxSettings, SandboxState,
@@ -94,7 +95,7 @@ use helmsmith_protocol::sign_ins::{
 };
 use helmsmith_protocol::skill_packs::{
     FetchAnswer, FetchSkillPacksRequest, PackRef, PackTag, PackTags, PackTagsRequest,
-    PutSkillPacksRequest, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
+    PutSkillPacksRequest, RoleName, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
     SkillPacks,
 };
 use helmsmith_protocol::terminal::{
@@ -412,6 +413,9 @@ macro_rules! wire_types {
             RecordLinksQuery,
             RecordState,
             RecordSummary,
+            Reference,
+            ReferenceAt,
+            ReferenceKind,
             RefusedFile,
             Repo,
             RepoHost,
@@ -424,6 +428,7 @@ macro_rules! wire_types {
             ReviewAction,
             ReviewFindings,
             Role,
+            RoleName,
             RouteHeader,
             RouteKind,
             RunFilter,

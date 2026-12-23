@@ -841,6 +841,7 @@ async fn an_unreadable_intent_of_an_automatic_run_counts_as_polishing() {
             kind: None,
             seed: SeedInput::Text("Made-up seed".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();

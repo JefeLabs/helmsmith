@@ -560,9 +560,14 @@ impl IntentService {
         step: Option<&StepBrief>,
     ) -> Result<(brief::Brief, Option<SetPlan>), IntentError> {
         let deps = self.dep_summaries(intent).await?;
+        let words_only = brief::BriefExtras {
+            references: self.references_not_copied(intent).await?,
+            ..brief::BriefExtras::default()
+        };
         if !set {
             let left_out = self.left_out_names(intent).await;
-            return Ok((brief::compose(intent, &deps, place, &left_out), None));
+            let brief = brief::compose_with(intent, &deps, place, &left_out, &words_only);
+            return Ok((brief, None));
         }
         // A Docker Sandboxes start's set is cloned in its sandbox; one that
         // would hold the primary alone is the sandbox's own copy, as before.
@@ -575,14 +580,16 @@ impl IntentService {
                 .map_err(|e| start_failed(intent, base.is_some(), e))?;
             let Some(plan) = planned else {
                 let left_out = self.left_out_names(intent).await;
-                return Ok((brief::compose(intent, &deps, place, &left_out), None));
+                let brief = brief::compose_with(intent, &deps, place, &left_out, &words_only);
+                return Ok((brief, None));
             };
             let branch = plan.branch.clone().unwrap_or_default();
             let set = Place::SandboxSet {
                 repository: repository.clone(),
                 set: plan.brief(&branch),
             };
-            return Ok((brief::compose(intent, &deps, set, &[]), Some(plan)));
+            let brief = brief::compose_with(intent, &deps, set, &[], &words_only);
+            return Ok((brief, Some(plan)));
         }
         // A Strands Box start's set is made on this computer, as a worktree
         // agent's, and its program runs in the folder that holds the copies.
@@ -603,7 +610,7 @@ impl IntentService {
         } else {
             Place::Set(set)
         };
-        let extras = self.brief_extras(intent, &place).await?;
+        let extras = self.brief_extras(intent, &place, words_only).await?;
         let brief = brief::compose_with(intent, &deps, place, &[], &extras);
         Ok((brief, Some(plan)))
     }
@@ -617,12 +624,13 @@ impl IntentService {
         &self,
         intent: &Intent,
         place: &Place,
+        extras: brief::BriefExtras,
     ) -> Result<brief::BriefExtras, IntentError> {
         let Place::Set(set) = place else {
-            return Ok(brief::BriefExtras::default());
+            return Ok(extras);
         };
         let Some(file) = intent.content.kind.document_file() else {
-            return Ok(brief::BriefExtras::default());
+            return Ok(extras);
         };
         let store = &self.inner.store;
         let read = store.readable_repos().await?;
@@ -635,6 +643,7 @@ impl IntentService {
             meta_copy: meta_is_primary
                 .then(|| set.primary().map(str::to_owned))
                 .flatten(),
+            ..extras
         })
     }
 
@@ -1393,6 +1402,10 @@ mod tests {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         }
     }
 

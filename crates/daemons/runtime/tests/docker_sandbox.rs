@@ -5097,6 +5097,7 @@ impl Dx {
                 repo_id: Some(primary.id),
                 seed: SeedInput::Text("fix the login".into()),
                 more_repo_ids: more.iter().map(|repo| repo.id).collect(),
+                references: vec![],
             })
             .await
             .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"));

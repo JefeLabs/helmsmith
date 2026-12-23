@@ -447,6 +447,7 @@ pub(crate) async fn start_intent(
         kind: None,
         seed: SeedInput::Text(prepared.composed.message.clone()),
         more_repo_ids: Vec::new(),
+        references: vec![],
     };
     let extras = CreateExtras {
         origin: Some(IntentOrigin::Operation(OperationCallOrigin {

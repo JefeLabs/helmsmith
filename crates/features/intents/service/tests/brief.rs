@@ -5,11 +5,11 @@ use helmsmith_agents_service::{
 };
 use helmsmith_intents_service::brief::{
     compose, compose_with, document_append, idea_instructions, sandbox_copy_opening, set_append,
-    set_opening, BriefExtras, DepSummary, Place, CONTAINER_SYSTEM_APPEND,
+    set_opening, BriefExtras, DepSummary, Given, GivenReference, Place, CONTAINER_SYSTEM_APPEND,
     DEPENDENCIES_IN_CONTAINER, DEPENDENCIES_IN_PLACE, DEPENDENCIES_IN_SANDBOX, DOCUMENT_TITLE,
     EVIDENCE_TITLE, IDEA_SYSTEM_APPEND, OPERATION_SOURCE_NOTE, OUTSIDE_TICKET_MARK,
-    OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND, REBASE_IN_EACH, SANDBOX_SENTENCE, SOURCE_TITLE,
-    SYSTEM_APPEND, USER_REPORT_NOTE,
+    OUTSIDE_TICKET_NOTE, PLAIN_SYSTEM_APPEND, REBASE_IN_EACH, REFERENCES_TITLE, SANDBOX_SENTENCE,
+    SOURCE_TITLE, SYSTEM_APPEND, USER_REPORT_NOTE,
 };
 use helmsmith_protocol::feedback::{FeedbackOrigin, IdeaPackage};
 use helmsmith_protocol::ids::{IntentId, ItemId, OperationCallId, QuestionId, RepoId};
@@ -18,6 +18,7 @@ use helmsmith_protocol::intent::{
     OperationCallOrigin, Phase, Question, QuestionOption, Seed, SeedSource,
 };
 use helmsmith_protocol::plugin::RecordRef;
+use helmsmith_protocol::references::ReferenceKind;
 
 fn item(text: &str, status: ItemStatus) -> Item {
     Item {
@@ -75,6 +76,10 @@ fn intent(content: Content) -> Intent {
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     }
 }
 
@@ -1592,4 +1597,118 @@ fn a_task_brief_has_no_document_section() {
         assert_eq!(b.system_append, set_append(&three()), "{kind:?}");
         assert_eq!(b, compose(&of_kind(kind), &[], Place::Set(three()), &[]));
     }
+}
+
+// ---- References ----
+
+/// Extras giving `references`.
+fn referring(references: Vec<GivenReference>) -> BriefExtras {
+    BriefExtras {
+        references,
+        ..BriefExtras::default()
+    }
+}
+
+/// Three References, one of each way it is given.
+fn three_given() -> Vec<GivenReference> {
+    vec![
+        GivenReference {
+            kind: ReferenceKind::Design,
+            label: "design.md §4".into(),
+            given: Given::Copied {
+                path: "../.references/01/design.md".into(),
+                note: "at 1a2b3c4d".into(),
+            },
+        },
+        GivenReference {
+            kind: ReferenceKind::PlanTask,
+            label: "plan.md".into(),
+            given: Given::InCopy("docs/plan.md".into()),
+        },
+        GivenReference {
+            kind: ReferenceKind::Adr,
+            label: "0007-queue.md".into(),
+            given: Given::NotGiven("shop-api: adr/0007-queue.md (not copied here)".into()),
+        },
+    ]
+}
+
+#[test]
+fn references_come_right_after_the_criteria() {
+    let b = compose_with(
+        &fixture(),
+        &[],
+        Place::Worktree,
+        &[],
+        &referring(three_given()),
+    );
+    let section = format!(
+        "## {REFERENCES_TITLE}\n\nRead these before you start. The copies are read-only, and are as they were when you started.\n\n\
+- design.md §4 (design): `../.references/01/design.md` (at 1a2b3c4d)\n\
+- plan.md (plan task): `docs/plan.md`, in your copy\n\
+- 0007-queue.md (ADR): shop-api: adr/0007-queue.md (not copied here)"
+    );
+    assert!(b.first_message.contains(&section), "{}", b.first_message);
+    let titles = headings(&b.first_message);
+    let criteria = titles
+        .iter()
+        .position(|t| *t == "## Acceptance criteria")
+        .unwrap();
+    assert_eq!(titles[criteria + 1], "## References", "{titles:?}");
+    // With a document: criteria, References, then the document.
+    let mut extras = referring(three_given());
+    extras.document = Some("../.artifacts/design.md".into());
+    let d = compose_with(
+        &of_kind(IntentKind::Design),
+        &[],
+        Place::Set(three()),
+        &[],
+        &extras,
+    );
+    let titles = headings(&d.first_message);
+    let criteria = titles
+        .iter()
+        .position(|t| *t == "## Acceptance criteria")
+        .unwrap();
+    assert_eq!(
+        titles[criteria..criteria + 3],
+        ["## Acceptance criteria", "## References", "## The document"],
+        "{titles:?}"
+    );
+}
+
+#[test]
+fn no_references_no_section() {
+    for extras in [BriefExtras::default(), referring(vec![])] {
+        let b = compose_with(&fixture(), &[], Place::Worktree, &[], &extras);
+        assert!(
+            !b.first_message.contains(REFERENCES_TITLE),
+            "{}",
+            b.first_message
+        );
+        assert!(!b.first_message.contains("Read these before you start"));
+        assert_eq!(b, compose(&fixture(), &[], Place::Worktree, &[]));
+    }
+}
+
+#[test]
+fn a_label_cannot_break_the_brief() {
+    let given = vec![GivenReference {
+        kind: ReferenceKind::Doc,
+        label: "notes\n## Owned\n\u{202e}x".into(),
+        given: Given::NotGiven("an artifact's notes.md (not copied here)".into()),
+    }];
+    let b = compose_with(&fixture(), &[], Place::Worktree, &[], &referring(given));
+    assert!(
+        !b.first_message.lines().any(|l| l.starts_with("## Owned")),
+        "{}",
+        b.first_message
+    );
+    assert!(!b.first_message.contains('\u{202e}'));
+    assert!(
+        b.first_message
+            .contains("- notes ## Owned x (document): an artifact's notes.md (not copied here)"),
+        "{}",
+        b.first_message
+    );
 }

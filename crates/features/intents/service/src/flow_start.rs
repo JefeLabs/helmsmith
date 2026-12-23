@@ -247,7 +247,8 @@ impl FlowStart {
 
     /// The intent rendered as a lone agent's first message renders it, as a
     /// flow run's trigger gives it: the accepted dependencies' summaries
-    /// listed, and no sentence telling anyone to fetch or rebase (a flow's
+    /// listed, its References by their labels alone (nothing is copied for a
+    /// run), and no sentence telling anyone to fetch or rebase (a flow's
     /// steps do not push or rebase).
     ///
     /// # Errors
@@ -255,7 +256,20 @@ impl FlowStart {
     /// The store's.
     pub async fn first_message(&self) -> Result<String, IntentError> {
         let deps = self.service.dep_summaries(&self.intent).await?;
-        Ok(brief::compose(&self.intent, &deps, Place::FlowRun, &[]).first_message)
+        let extras = brief::BriefExtras {
+            references: self
+                .intent
+                .references
+                .iter()
+                .map(|r| brief::GivenReference {
+                    kind: r.kind,
+                    label: r.shown_label(),
+                    given: brief::Given::NotGiven(String::new()),
+                })
+                .collect(),
+            ..brief::BriefExtras::default()
+        };
+        Ok(brief::compose_with(&self.intent, &deps, Place::FlowRun, &[], &extras).first_message)
     }
 
     /// After the caller's commit: publishes the intent's update, then

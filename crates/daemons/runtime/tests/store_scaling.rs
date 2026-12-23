@@ -142,6 +142,10 @@ fn make_intent(repo_id: RepoId, slug: &str, updated_at: DateTime<Utc>) -> Intent
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     }
 }
 

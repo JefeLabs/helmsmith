@@ -1144,6 +1144,7 @@ async fn real_claude_polish_smoke() {
                     to_seq: None,
                 },
                 more_repo_ids: Vec::new(),
+                references: vec![],
             })
             .await
             .unwrap();

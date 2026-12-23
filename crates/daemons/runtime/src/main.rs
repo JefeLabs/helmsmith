@@ -678,6 +678,8 @@ async fn run(
         tasks: tasks.clone(),
     })
     .with_polish_model(polish_model_from(polish_model_env()));
+    // No Reference may name a key in the home of the OS user the daemon runs as.
+    intents.set_user_home(user_home(std::env::var_os("HOME")));
     // Polish passes that were running when the last daemon died are marked
     // failed, so the user can retry them. Must precede the scheduler.
     let recovered = intents.recover().await?;

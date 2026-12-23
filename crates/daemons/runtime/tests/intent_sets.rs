@@ -75,6 +75,7 @@ async fn complete_intent(fx: &SetFx, primary: &Repo, more: Vec<RepoId>) -> Inten
             repo_id: Some(primary.id),
             seed: SeedInput::Text("fix the login".into()),
             more_repo_ids: more,
+            references: vec![],
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"));

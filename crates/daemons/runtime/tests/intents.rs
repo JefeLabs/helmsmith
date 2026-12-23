@@ -473,6 +473,7 @@ impl Fx {
                 repo_id: Some(repo.id),
                 seed: SeedInput::Text("make it faster".into()),
                 more_repo_ids: Vec::new(),
+                references: vec![],
             })
             .await
             .unwrap()
@@ -520,6 +521,7 @@ async fn create_from_chat_tags_source_and_defaults_repo() {
                 to_seq: None,
             },
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();
@@ -570,6 +572,7 @@ async fn create_from_unknown_agent_is_agent_not_found() {
                 to_seq: None,
             },
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_err();
@@ -597,6 +600,7 @@ async fn tool_only_chat_is_invalid() {
                 to_seq: None,
             },
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_err();
@@ -624,6 +628,7 @@ async fn bad_range_is_invalid() {
                 to_seq: Some(2),
             },
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_err();
@@ -640,6 +645,7 @@ async fn text_seed_requires_repository() {
             repo_id: None,
             seed: SeedInput::Text("hello".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_err();
@@ -658,6 +664,7 @@ async fn blank_text_seed_is_invalid_and_unknown_repo_not_found() {
             repo_id: Some(repo.id),
             seed: SeedInput::Text("  \n ".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_err();
@@ -669,6 +676,7 @@ async fn blank_text_seed_is_invalid_and_unknown_repo_not_found() {
             repo_id: Some(RepoId::new()),
             seed: SeedInput::Text("hi".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_err();
@@ -684,6 +692,7 @@ async fn text_seed_over_the_seed_limit_is_invalid() {
         repo_id: Some(repo.id),
         seed: SeedInput::Text(text),
         more_repo_ids: Vec::new(),
+        references: vec![],
     };
     let err = f
         .svc
@@ -728,6 +737,7 @@ async fn explicit_repo_overrides_agent_repo() {
                 to_seq: Some(1),
             },
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();
@@ -786,6 +796,7 @@ async fn update_title_and_kind_publishes_event() {
                 current_behavior: Some("slow".into()),
                 repo_id: None,
                 more_repo_ids: None,
+                references: None,
             },
         )
         .await
@@ -1022,6 +1033,7 @@ fn request(primary: RepoId, more_repo_ids: Vec<RepoId>) -> CreateIntentRequest {
         repo_id: Some(primary),
         seed: SeedInput::Text("make it faster".into()),
         more_repo_ids,
+        references: vec![],
     }
 }
 
@@ -1671,6 +1683,7 @@ async fn polish_model_is_passed_to_the_harness() {
             repo_id: Some(repo.id),
             seed: SeedInput::Text("x".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();
@@ -2610,6 +2623,7 @@ async fn every_intents_polish_runs_in_its_repositorys_folder() {
             to_seq: None,
         },
         more_repo_ids: Vec::new(),
+        references: vec![],
     };
     let feedback = FeedbackOrigin {
         folder: "docs/issues/x".into(),
@@ -2985,6 +2999,7 @@ async fn pass_two_sees_same_repo_candidates_and_skip_marker() {
                     repo_id: Some(repo),
                     seed: SeedInput::Text("other".into()),
                     more_repo_ids: Vec::new(),
+                    references: vec![],
                 })
                 .await
                 .unwrap();
@@ -3230,6 +3245,7 @@ async fn dropped_answer_calls_never_strand_pass_two() {
                 repo_id: Some(repo.id),
                 seed: SeedInput::Text("x".into()),
                 more_repo_ids: Vec::new(),
+                references: vec![],
             })
             .await
             .unwrap();
@@ -3306,6 +3322,7 @@ async fn dropped_create_and_retry_calls_never_strand_polishing() {
             repo_id: Some(repo.id),
             seed: SeedInput::Text("x".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
     };
     let starts = |id: IntentId, pass: u8| {
@@ -3820,6 +3837,7 @@ async fn create_with_a_kind_survives_pass_one() {
             repo_id: Some(repo.id),
             seed: SeedInput::Text("tidy the build".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();
@@ -3838,6 +3856,7 @@ async fn create_with_a_kind_survives_pass_one() {
             repo_id: Some(repo.id),
             seed: SeedInput::Text("tidy more".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();
@@ -3862,6 +3881,7 @@ async fn a_kind_patched_after_a_failed_pass_one_survives_the_retry() {
             repo_id: Some(repo.id),
             seed: SeedInput::Text("the build breaks".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap();
@@ -3997,6 +4017,7 @@ impl Fx {
                     repo_id: Some(repo.id),
                     seed: SeedInput::Text("make it faster".into()),
                     more_repo_ids: Vec::new(),
+                    references: vec![],
                 },
                 extras,
             )
@@ -4286,6 +4307,7 @@ fn text_request(repo: &Repo) -> CreateIntentRequest {
         repo_id: Some(repo.id),
         seed: SeedInput::Text("make it faster".into()),
         more_repo_ids: Vec::new(),
+        references: vec![],
     }
 }
 
@@ -5236,6 +5258,7 @@ mod agent_env {
             repo_id: Some(repo.id),
             seed: SeedInput::Text("make it faster".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         }
     }
 
@@ -5326,6 +5349,10 @@ mod agent_env {
                 program: None,
                 flow_run_id: None,
                 parent_intent_id: None,
+                group_id: None,
+                role: None,
+                references: vec![],
+                skills: vec![],
             };
             let first = IntentVersion {
                 intent_id: intent.id,

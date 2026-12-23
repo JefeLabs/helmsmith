@@ -8,16 +8,18 @@ mod flow_runs;
 #[path = "common/flows.rs"]
 mod flows_support;
 
+use axum::http::Method;
 use flow_runs::*;
-use flows_support::{isolate_git_config, Must};
+use flows_support::{call, isolate_git_config, Must};
 use helmsmith_kernel::store::AGENT_DEFAULTS_KEY;
-use helmsmith_protocol::agent::{Isolation, Repo};
+use helmsmith_protocol::agent::{AddSourceControl, Isolation, Repo};
 use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{CreateIntentRequest, IntentKind, IntentState, Phase, SeedInput};
 use helmsmith_protocol::sandbox::SandboxKind;
 use helmsmith_runtime::agents::rows::agents::AgentRows;
 use helmsmith_runtime::intents::rows::intents::IntentRows;
 use helmsmith_runtime::intents::IntentError;
+use serde_json::{json, Value};
 
 use common::sets::{daemon_git, SetFx};
 
@@ -34,6 +36,7 @@ async fn intent_of(fx: &SetFx, repo: &Repo, kind: IntentKind, state: IntentState
             repo_id: Some(repo.id),
             seed: SeedInput::Text("design the applicants' page".into()),
             more_repo_ids: Vec::new(),
+            references: vec![],
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e:?}"));
@@ -143,4 +146,212 @@ async fn a_design_intent_cannot_be_sent_with_a_flow() {
         (IntentState::Complete, None)
     );
     assert!(s.fx.store.list_agents(true).await.must().is_empty());
+}
+
+// ---- References ----
+
+/// A Reference to `path` of `repo`, of kind design, as the wire has it.
+fn reference_to(repo: &Repo, path: &str) -> Value {
+    json!({"kind": "design", "at": {"repo": {"repo_id": repo.id, "path": path}}})
+}
+
+/// The world of the References' route tests: the flows' world with its router.
+async fn routed() -> (StartWorld, axum::Router) {
+    isolate_git_config();
+    daemon_git();
+    let s = StartWorld::new().await;
+    let app = app_with_runs(&s).await;
+    (s, app)
+}
+
+/// `POST /v1/intents` on shop-web with `references`.
+async fn post_intent(s: &StartWorld, app: &axum::Router, references: Value) -> (u16, Value) {
+    call(
+        app,
+        Method::POST,
+        "/v1/intents",
+        Some(json!({"repo_id": s.web.id, "seed": {"text": "write the page"}, "references": references})),
+    )
+    .await
+}
+
+/// Intent `id` moved to `Complete` (phase `Review`), as polish and review would.
+async fn completed(s: &StartWorld, id: IntentId) {
+    let mut row = s.fx.store.get_intent(id).await.must().must();
+    row.phase = Phase::Review;
+    row.state = IntentState::Complete;
+    s.fx.store.save_intent(&row).await.must();
+}
+
+/// The intents the store holds.
+async fn stored(s: &StartWorld) -> usize {
+    s.fx.store
+        .list_intents(helmsmith_protocol::intent::IntentFilter::default())
+        .await
+        .must()
+        .len()
+}
+
+/// `body` is a 400 `invalid` refusal naming Reference `n` and `why`, and never `never`.
+fn refused(status: u16, body: &Value, n: usize, why: &str, never: &str) {
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (400, Some("invalid")),
+        "{body}"
+    );
+    let message = body["message"].as_str().unwrap_or_default();
+    assert_eq!(message, format!("Reference {n}: {why}"), "{body}");
+    assert!(!message.contains(never), "{body}");
+}
+
+#[tokio::test]
+async fn create_and_patch_keep_references() {
+    let (s, app) = routed().await;
+    let two = json!([
+        reference_to(&s.web, "docs/design.md"),
+        {"kind": "plan_task", "at": {"repo": {"repo_id": s.api.id, "path": "docs/plan.md",
+          "commit": "a1".repeat(20)}}, "anchor": "Task 3", "label": "The plan"}
+    ]);
+    let (status, made) = post_intent(&s, &app, two.clone()).await;
+    assert_eq!(status, 201, "{made}");
+    let id = made["id"].as_str().must().to_owned();
+    let (status, got) = call(&app, Method::GET, &format!("/v1/intents/{id}"), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(got["references"], two);
+
+    let id: IntentId = serde_json::from_value(json!(id)).must();
+    completed(&s, id).await;
+    let (status, patched) = call(
+        &app,
+        Method::PATCH,
+        &format!("/v1/intents/{id}"),
+        Some(json!({"references": []})),
+    )
+    .await;
+    assert_eq!(status, 200, "{patched}");
+    assert!(
+        patched.get("references").is_none(),
+        "none is sent as absent: {patched}"
+    );
+    assert!(s.fx.intents.get(id).await.must().references.is_empty());
+
+    let mut row = s.fx.store.get_intent(id).await.must().must();
+    row.state = IntentState::Sent;
+    s.fx.store.save_intent(&row).await.must();
+    let (status, _) = call(
+        &app,
+        Method::PATCH,
+        &format!("/v1/intents/{id}"),
+        Some(json!({"references": two})),
+    )
+    .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test]
+async fn a_reference_to_another_runtime_s_repository_is_refused() {
+    let (s, app) = routed().await;
+    let elsewhere = json!([{"kind": "doc", "at": {"repo": {
+        "repo_id": helmsmith_protocol::ids::RepoId::new(), "path": "docs/x.md"}}}]);
+    let (status, body) = post_intent(&s, &app, elsewhere).await;
+    refused(
+        status,
+        &body,
+        1,
+        "no such repository on this runtime.",
+        "docs/x.md",
+    );
+    assert_eq!(stored(&s).await, 0);
+}
+
+#[tokio::test]
+async fn a_secret_file_or_git_s_own_file_is_refused_at_create() {
+    let (s, app) = routed().await;
+    let (status, body) = post_intent(&s, &app, json!([reference_to(&s.web, "config/.env")])).await;
+    refused(
+        status,
+        &body,
+        1,
+        "a secret file cannot be referenced.",
+        ".env",
+    );
+    assert_eq!(stored(&s).await, 0);
+
+    let (status, made) = post_intent(&s, &app, json!([])).await;
+    assert_eq!(status, 201, "{made}");
+    let id: IntentId = serde_json::from_value(made["id"].clone()).must();
+    completed(&s, id).await;
+    let (status, body) = call(
+        &app,
+        Method::PATCH,
+        &format!("/v1/intents/{id}"),
+        Some(json!({"references": [reference_to(&s.web, "docs/a.md"), reference_to(&s.web, ".git/config")]})),
+    )
+    .await;
+    refused(
+        status,
+        &body,
+        2,
+        "git's own files cannot be referenced.",
+        "config",
+    );
+    assert!(s.fx.intents.get(id).await.must().references.is_empty());
+
+    // A plain folder that is the daemon's user's home: its keys are refused.
+    let home = s.fx.tmp.path().join("home-of-the-user");
+    std::fs::create_dir_all(home.join(".ssh")).must();
+    let folder =
+        s.fx.agents
+            .add_repo(&home, AddSourceControl::None)
+            .await
+            .must();
+    s.fx.intents.set_user_home(Some(home.clone()));
+    let (status, body) = post_intent(&s, &app, json!([reference_to(&folder, ".ssh/config")])).await;
+    refused(
+        status,
+        &body,
+        1,
+        "a secret file cannot be referenced.",
+        ".ssh",
+    );
+    let (status, body) = post_intent(
+        &s,
+        &app,
+        json!([
+            reference_to(&folder, "notes/todo.md"),
+            reference_to(&folder, ".aws/credentials")
+        ]),
+    )
+    .await;
+    refused(
+        status,
+        &body,
+        2,
+        "a secret file cannot be referenced.",
+        ".aws",
+    );
+    assert_eq!(stored(&s).await, 1);
+    // Another folder of the home is taken.
+    let (status, body) =
+        post_intent(&s, &app, json!([reference_to(&folder, "notes/todo.md")])).await;
+    assert_eq!(status, 201, "{body}");
+}
+
+#[tokio::test]
+async fn an_old_row_reads_with_no_references() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let old = intent_of(&fx, &web, IntentKind::Bug, IntentState::Complete).await;
+    let bad = intent_of(&fx, &web, IntentKind::Task, IntentState::Complete).await;
+    sqlx::query("UPDATE intents SET references_json = 'not json', skills_json = '{}' WHERE id = ?")
+        .bind(bad.to_string())
+        .execute(fx.store.writer())
+        .await
+        .must();
+    for id in [old, bad] {
+        let read = fx.intents.get(id).await.must();
+        assert!(read.references.is_empty(), "{id}");
+        assert!(read.skills.is_empty(), "{id}");
+        assert_eq!((read.group_id, read.role), (None, None));
+    }
 }

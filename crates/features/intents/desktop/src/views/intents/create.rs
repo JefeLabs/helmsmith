@@ -246,6 +246,7 @@ impl IntentsPane {
             kind: Some(kind),
             seed: SeedInput::Text(text.clone()),
             more_repo_ids,
+            references: vec![],
         };
         let Some(command) = self
             .services

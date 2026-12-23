@@ -180,6 +180,92 @@ impl WorkRole {
     }
 }
 
+/// A role's id, as an intent and an agent carry it: `[a-z][a-z0-9_]{0,39}`.
+/// The built-in roles are [`WorkRole`]'s words; others may be added, so the
+/// wire and the store hold the id as text. Made only by [`RoleName::new`],
+/// and read from the wire only when it passes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(with = "String"))]
+#[serde(try_from = "String", into = "String")]
+pub struct RoleName(String);
+
+/// The most characters of a role's id.
+pub const ROLE_NAME_MAX: usize = 40;
+
+impl RoleName {
+    /// `name` as a role's id, when it is one: a lower-case ASCII letter,
+    /// then at most 39 lower-case letters, digits and `_`.
+    pub fn new(name: &str) -> Option<RoleName> {
+        let bytes = name.as_bytes();
+        let valid = bytes.first().is_some_and(u8::is_ascii_lowercase)
+            && bytes.len() <= ROLE_NAME_MAX
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_');
+        valid.then(|| RoleName(name.to_owned()))
+    }
+
+    /// The id itself.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for RoleName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        RoleName::new(&name).ok_or("not a role's id")
+    }
+}
+
+impl From<RoleName> for String {
+    fn from(role: RoleName) -> String {
+        role.0
+    }
+}
+
+/// The most skills one intent names.
+pub const MAX_SKILLS: usize = 8;
+
+/// The most characters of a skill's own name.
+const SKILL_NAME_MAX: usize = 64;
+
+/// Whether `name` names a skill as an intent does: `<pack>:<skill>`, the
+/// pack's name by [`is_pack_name`], the skill's 1 to 64 of ASCII letters,
+/// digits, `.`, `_` and `-`.
+pub fn is_skill_name(name: &str) -> bool {
+    let Some((pack, skill)) = name.split_once(':') else {
+        return false;
+    };
+    is_pack_name(pack)
+        && (1..=SKILL_NAME_MAX).contains(&skill.len())
+        && skill
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Checks the skills an intent names: at most [`MAX_SKILLS`], each
+/// [`is_skill_name`]. The error names the skill's 1-based number, never the
+/// name.
+///
+/// # Errors
+///
+/// The sentence of the first rule broken.
+pub fn check_skills(skills: &[String]) -> Result<(), String> {
+    if skills.len() > MAX_SKILLS {
+        return Err(format!("At most {MAX_SKILLS} skills."));
+    }
+    match skills.iter().position(|s| !is_skill_name(s)) {
+        Some(n) => Err(format!(
+            "Skill {}: a skill is named as <pack>:<skill>.",
+            n + 1
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Which addresses a pack may come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddressRule {
@@ -377,6 +463,62 @@ pub fn default_choices() -> Vec<SkillPackChoice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn role_names_are_checked() {
+        for name in ["reviewer", "checker", "a", "role_2", &"a".repeat(40)] {
+            let role = RoleName::new(name).unwrap_or_else(|| panic!("{name} refused"));
+            assert_eq!(role.as_str(), name);
+        }
+        for name in ["Reviewer", "", "a-b", "2a", "_a", "a b", &"a".repeat(41)] {
+            assert_eq!(RoleName::new(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_role_name_deserialises_only_when_checked() {
+        let role: RoleName = serde_json::from_str("\"reviewer\"").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(role.as_str(), "reviewer");
+        assert_eq!(
+            serde_json::to_string(&role).unwrap_or_else(|e| panic!("{e}")),
+            "\"reviewer\""
+        );
+        for bad in ["\"Reviewer\"", "\"\"", "\"a-b\"", "3"] {
+            assert!(serde_json::from_str::<RoleName>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn skill_names_are_pack_colon_skill() {
+        for name in [
+            "shop-pack:brainstorming",
+            "p:a.b_c-D9",
+            &format!("p:{}", "s".repeat(64)),
+        ] {
+            assert!(is_skill_name(name), "{name}");
+        }
+        for name in [
+            "brainstorming",
+            ":skill",
+            "pack:",
+            "Pack:skill",
+            "pack:a b",
+            "pack:a:b",
+            "pack:a/b",
+            &format!("p:{}", "s".repeat(65)),
+        ] {
+            assert!(!is_skill_name(name), "{name}");
+        }
+        let eight: Vec<String> = (0..MAX_SKILLS).map(|n| format!("p:s{n}")).collect();
+        assert_eq!(check_skills(&eight), Ok(()));
+        let mut nine = eight.clone();
+        nine.push("p:s9".into());
+        assert_eq!(check_skills(&nine), Err("At most 8 skills.".to_owned()));
+        assert_eq!(
+            check_skills(&["p:a".into(), "SECRET\nx".into()]),
+            Err("Skill 2: a skill is named as <pack>:<skill>.".to_owned())
+        );
+    }
 
     fn choice(name: &str) -> SkillPackChoice {
         SkillPackChoice {

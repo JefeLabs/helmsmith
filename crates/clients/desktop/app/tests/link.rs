@@ -325,6 +325,7 @@ fn text_seed(repo: &Repo, text: &str) -> CreateIntentRequest {
         kind: Some(IntentKind::Bug),
         seed: SeedInput::Text(text.into()),
         more_repo_ids: Vec::new(),
+        references: vec![],
     }
 }
 
