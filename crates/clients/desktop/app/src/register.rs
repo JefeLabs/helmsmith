@@ -150,8 +150,10 @@ fn given(folder: &std::path::Path, runtime: &crate::app::workspaces::RuntimeId) 
 }
 
 /// The full views, each a button on the left between the Workspace card and
-/// the agents, in the order drawn.
-pub fn register_full_views(_registry: &mut Registry, _services: &ShellServices) {}
+/// the agents, in the order drawn: Flows.
+pub fn register_full_views(registry: &mut Registry, services: &ShellServices) {
+    helmsmith_flows_desktop::register_full_view(registry, services);
+}
 
 /// What each feature's link reads besides what a connect needs, in the
 /// order the link sends them: the plugins', then the secrets', sign-ins'

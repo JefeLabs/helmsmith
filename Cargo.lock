@@ -4912,8 +4912,10 @@ dependencies = [
 name = "helmsmith-flows-desktop"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "futures",
  "gpui-kit",
+ "helmsmith-center-host",
  "helmsmith-client",
  "helmsmith-desktop",
  "helmsmith-desktop-model",

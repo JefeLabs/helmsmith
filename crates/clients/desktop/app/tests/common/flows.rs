@@ -95,6 +95,9 @@ fn pull_request_of(reply: FlowReply) -> Result<FlowPullRequestAnswer, LinkError>
 pub struct FakeFlows {
     pub calls: RefCell<Vec<FlowCall>>,
     replies: RefCell<VecDeque<FlowReply>>,
+    /// The answers of the list's reads, apart: a view reads the list by itself, and never
+    /// takes an answer queued for another call.
+    lists: RefCell<VecDeque<FlowReply>>,
     pending: RefCell<Vec<(FlowCall, oneshot::Sender<FlowReply>)>>,
 }
 
@@ -102,6 +105,17 @@ impl FakeFlows {
     /// The answer of the next call.
     pub fn queue(&self, reply: FlowReply) {
         self.replies.borrow_mut().push_back(reply);
+    }
+
+    /// The answer of the next read of the list. A read with none queued here takes the next
+    /// queued answer only when it is a list's.
+    pub fn queue_list(&self, reply: FlowReply) {
+        self.lists.borrow_mut().push_back(reply);
+    }
+
+    /// The calls made so far.
+    pub fn calls(&self) -> Vec<FlowCall> {
+        self.calls.borrow().clone()
     }
 
     /// How many calls wait for an answer.
@@ -126,7 +140,18 @@ impl FakeFlows {
         take: fn(FlowReply) -> Result<T, LinkError>,
     ) -> FlowAnswer<T> {
         self.calls.borrow_mut().push(call.clone());
-        if let Some(reply) = self.replies.borrow_mut().pop_front() {
+        let reply = if call == FlowCall::List {
+            let own = self.lists.borrow_mut().pop_front();
+            own.or_else(|| {
+                let mut replies = self.replies.borrow_mut();
+                matches!(replies.front(), Some(FlowReply::List(_)))
+                    .then(|| replies.pop_front())
+                    .flatten()
+            })
+        } else {
+            self.replies.borrow_mut().pop_front()
+        };
+        if let Some(reply) = reply {
             let answer = take(reply);
             return async move { answer }.boxed_local();
         }

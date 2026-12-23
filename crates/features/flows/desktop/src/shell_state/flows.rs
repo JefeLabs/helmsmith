@@ -40,6 +40,8 @@ pub struct FlowsState {
     list_reads: u64,
     list_task: Option<Task<()>>,
     files: FlowFiles,
+    /// This process does not hold the app home's lock.
+    not_held: bool,
     kept: Option<Kept>,
     early: Early,
     load_task: Option<Task<()>>,
@@ -69,6 +71,7 @@ impl FlowsState {
             list_reads: 0,
             list_task: None,
             files,
+            not_held: false,
             kept: None,
             early: Early::default(),
             load_task: Some(load_task),
@@ -134,6 +137,13 @@ impl FlowsState {
     /// app home's lock, so a flow's tab keeps its edits in memory only.
     pub fn in_memory(&self) -> bool {
         self.files.is_in_memory()
+    }
+
+    /// Whether this process does not hold the app home's lock, so edits are kept in memory
+    /// only until the other window closes. Files kept nowhere at all (a shell given none) are
+    /// not this.
+    pub fn not_held(&self) -> bool {
+        self.not_held
     }
 
     /// Keeps `draft` for flow `id` (`None` empties it): in memory at once,
@@ -253,6 +263,7 @@ pub fn event_subscriber(flows: &Entity<FlowsState>) -> EventSubscriber {
 /// process that does not hold the app home's lock.
 pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
     let connection = parts.connection().clone();
+    let not_held = connection.read(cx).given().get::<HomeNotHeld>().is_some();
     let files = {
         let given = connection.read(cx).given();
         let mut files = given.get::<FlowFiles>().cloned();
@@ -261,7 +272,6 @@ pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
         {
             *f = f.clone().with_worker(worker.clone());
         }
-        let not_held = given.get::<HomeNotHeld>().is_some();
         match files {
             Some(files) if !not_held => files,
             Some(files) => files.in_memory(),
@@ -269,6 +279,10 @@ pub fn provide(parts: &StateParts<'_>, cx: &mut App) {
         }
     };
     let weak = connection.downgrade();
-    let flows = cx.new(|cx| FlowsState::new(weak, files, cx));
+    let flows = cx.new(|cx| {
+        let mut flows = FlowsState::new(weak, files, cx);
+        flows.not_held = not_held;
+        flows
+    });
     parts.parts().provide(flows);
 }

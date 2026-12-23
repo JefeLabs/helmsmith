@@ -12,7 +12,9 @@ workspace = true
 # shell, the desktop model, its own model and the client.
 [dependencies]
 gpui-kit.workspace = true
+chrono.workspace = true
 futures.workspace = true
+helmsmith-center-host.workspace = true
 helmsmith-client.workspace = true
 helmsmith-desktop.workspace = true
 helmsmith-desktop-model.workspace = true

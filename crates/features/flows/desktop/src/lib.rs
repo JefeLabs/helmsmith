@@ -1,5 +1,6 @@
 //! The flows feature's desktop part: the flows' state
-//! ([`shell_state::flows`]) and their link ([`link::flows`]). It fills the
+//! ([`shell_state::flows`]), their link ([`link::flows`]) and the Flows view
+//! ([`views::flow_panel`]). It fills the
 //! shell (`helmsmith-desktop`).
 
 use std::path::Path;
@@ -26,6 +27,13 @@ pub mod link {
 
     pub use flows::{FlowAnswer, FlowCommands, FlowCommandsOf};
 }
+
+/// The feature's views: the Flows view.
+pub mod views {
+    pub mod flow_panel;
+}
+
+pub use views::flow_panel::{register as register_full_view, FlowPanel, FLOWS_VIEW};
 
 /// What the flows give the shell of runtime `runtime`, whose Workspace's
 /// folder on this computer is `folder`: the files of its drafts and canvas

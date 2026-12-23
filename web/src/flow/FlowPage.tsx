@@ -2,10 +2,22 @@
 // app only through the bridge, holds no port, no token and no route to the daemon, and keeps no positions of
 // its own: the app keeps them.
 import type { Catalog, FlowDef } from "@helmsmith/flow-spec";
-import { FlowDesigner, FlowPreview, type FlowLayout, type LayoutMap } from "@helmsmith/flow-designer";
+import {
+  type AgentProgram,
+  FlowDesigner,
+  FlowPreview,
+  type FlowLayout,
+  type LayoutMap,
+} from "@helmsmith/flow-designer";
 import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { drawable, type FlowPageEvent, type FlowPageMessage, Outbox, takeEdit, unwrap, wrap, isTextField } from "./contract";
 import { differences } from "./differences";
+
+/** The programs an agent step may run on, as Helmsmith runs them: a new step takes the first. */
+const AGENT_PROGRAMS: readonly AgentProgram[] = [
+  { adapter: "claude-code-cli", label: "Claude Code" },
+  { adapter: "agy-cli", label: "agy" },
+];
 
 /** What the page says when a flow cannot be drawn. */
 export const CANNOT_SHOW = "This flow's file cannot be drawn.";
@@ -255,6 +267,7 @@ export function FlowPage({ bridge }: { bridge: Bridge }) {
                 onLayoutChange={onLayoutChange}
                 serverBase={null}
                 brand={null}
+                agentPrograms={AGENT_PROGRAMS}
               />
             )}
           </Guard>

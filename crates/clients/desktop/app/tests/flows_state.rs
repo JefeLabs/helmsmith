@@ -133,7 +133,7 @@ fn a_failed_read_says_so_and_the_next_one_clears_it(cx: &mut TestAppContext) {
     let fake = Rc::new(FakeFlows::default());
     let services = open(cx, options(&fake, None));
     let state = flows(cx, &services);
-    fake.queue(FlowReply::refused(
+    fake.queue_list(FlowReply::refused(
         503,
         "flows_unavailable",
         "Flows are not kept here.",

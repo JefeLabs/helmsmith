@@ -117,6 +117,16 @@ describe("the flow page", () => {
     expect(p.sent).toEqual([]);
   });
 
+  test("the_designer_is_given_the_programs_helmsmith_runs", async () => {
+    const p = page();
+    p.tell(open(1));
+    await settle();
+    expect(designer.props.at(-1)?.agentPrograms).toEqual([
+      { adapter: "claude-code-cli", label: "Claude Code" },
+      { adapter: "agy-cli", label: "agy" },
+    ]);
+  });
+
   test("a_new_round_makes_the_designer_anew", async () => {
     const p = page();
     p.tell(open(1));
