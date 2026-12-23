@@ -4777,6 +4777,8 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-repositories-desktop",
  "helmsmith-repositories-model",
+ "helmsmith-routines-desktop",
+ "helmsmith-routines-model",
  "helmsmith-runtime-ssh",
  "helmsmith-secrets-desktop",
  "helmsmith-secrets-model",
@@ -5638,6 +5640,31 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "helmsmith-routines-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "gpui-kit",
+ "helmsmith-client",
+ "helmsmith-desktop",
+ "helmsmith-protocol",
+ "helmsmith-routines-model",
+ "tracing",
+]
+
+[[package]]
+name = "helmsmith-routines-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "helmsmith-desktop-model",
+ "helmsmith-protocol",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

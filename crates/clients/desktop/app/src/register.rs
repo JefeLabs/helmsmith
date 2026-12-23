@@ -72,6 +72,9 @@ use crate::app::shell_state::plugins::{
     action_routes as plugins_action_routes, batch_hook as plugins_batch,
     event_subscriber as plugins_events, shell_watch as plugins_shell_watch,
 };
+use crate::app::shell_state::routines::{
+    action_route as routines_action_route, events as routines_events, RoutinesOf as _,
+};
 use crate::app::shell_state::secrets::{action_taker as secrets_actions, SecretsOf};
 use crate::app::shell_state::sign_ins::action_taker as sign_ins_actions;
 use crate::app::shell_state::skill_packs::{action_taker as skill_packs_actions, SkillPacksOf};
@@ -111,6 +114,7 @@ use crate::app::views::rail::AgentToolButton;
 use crate::app::views::rail::RailEntry as RightDockEntry;
 use crate::app::views::record_clone::fill_record_pane as fill_record_clone;
 use crate::app::views::record_pane::{RecordPaneReads, RecordPanel};
+use crate::app::views::routines_watch::{RoutinesWatch, ROUTINES_WATCH};
 use crate::app::views::settings::skill_packs::SkillPacksSection;
 use crate::app::views::settings::{
     AgentDefaultsSection, AgentProgramsGroup, AppearanceSection, DefaultsCoordinator,
@@ -294,6 +298,7 @@ pub fn states(parts: &StateParts<'_>, cx: &mut App) {
     crate::app::shell_state::plugins::provide(parts, cx);
     crate::app::shell_state::monitors::host(parts, cx);
     crate::app::shell_state::operations::host(parts, cx);
+    crate::app::shell_state::routines::provide(parts, cx);
     crate::app::shell_state::secrets::provide(parts, cx);
     crate::app::shell_state::sign_ins::provide(parts, cx);
     crate::app::shell_state::skill_packs::provide(parts, cx);
@@ -347,12 +352,14 @@ pub fn register_actions(registry: &mut Registry, services: &ShellServices) {
     for (feature, route) in [
         monitors_action_route(&services.plugins()),
         operations_action_route(&services.plugins()),
+        routines_action_route(&services.routines()),
     ] {
         registry.on_action(feature, route);
     }
     registry.on_event(agents_events(&services.agents()));
     registry.on_event(intents_events(&services.intents()));
     registry.on_event(plugins_events(&services.plugins()));
+    registry.on_event(routines_events(&services.routines()));
     registry.on_shell_actions(agents_actions(&services.agents()));
     registry.on_shell_actions(intents_actions(&services.intents()));
     registry.on_shell_actions(secrets_actions(&services.secrets()));
@@ -636,6 +643,11 @@ fn register_watches(
     registry.watch(
         HOSTS_WATCH,
         Box::new(move |cx| cx.new(|cx| HostsWatch::new(s.clone(), cx)).into()),
+    );
+    let s = services.clone();
+    registry.watch(
+        ROUTINES_WATCH,
+        Box::new(move |cx| cx.new(|cx| RoutinesWatch::new(s.clone(), cx)).into()),
     );
     let told = runs.clone();
     registry.on_news(

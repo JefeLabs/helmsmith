@@ -48,6 +48,7 @@ pub use helmsmith_plugins_model::{
 };
 pub use helmsmith_programs_model::programs_vm;
 pub use helmsmith_repositories_model::{deliver_vm, hosts_vm, pull_request_vm};
+pub use helmsmith_routines_model::routines;
 pub use helmsmith_secrets_model::secrets_vm;
 pub use helmsmith_sign_ins_model::sign_ins_vm;
 pub use helmsmith_skill_packs_model::skill_packs_vm;

@@ -1,0 +1,359 @@
+//! The routines' fake commands ([`FakeRoutines`]) and the routines and runs
+//! the whole-app tests of routines hold, with made-up names only.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use chrono::{DateTime, Utc};
+use futures::channel::oneshot;
+use futures::future::{FutureExt as _, LocalBoxFuture};
+use helmsmith_client::ClientError;
+use helmsmith_desktop_app::app::link::{LinkError, RoutineCommands};
+use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
+use helmsmith_protocol::intent::FlowTypeName;
+use helmsmith_protocol::routine::{
+    ChangedBy, NewRoutine, Routine, RoutineRun, RoutineRunsPage, Routines, RunPreview, RunState,
+    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, StartedBy,
+};
+
+/// The time `text` (RFC 3339) names.
+pub fn at(text: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(text)
+        .unwrap_or_else(|e| panic!("{text}: {e}"))
+        .with_timezone(&Utc)
+}
+
+/// A routine's spec from JSON, as the daemon would read it.
+pub fn spec(value: serde_json::Value) -> NewRoutine {
+    serde_json::from_value(value).unwrap_or_else(|e| panic!("not a routine: {e}"))
+}
+
+/// An on-demand Solo routine called `label`, made by the app, with nothing
+/// to say.
+pub fn routine(label: &str) -> Routine {
+    Routine {
+        id: RoutineId::new(),
+        spec: spec(serde_json::json!({"label": label, "prompt": "Plan the day"})),
+        enabled: true,
+        newer: false,
+        next_due_at: None,
+        changed_by: ChangedBy::App,
+        changed_outside_app: false,
+        last_run: None,
+        runs_need_you: 0,
+        created_at: at("2027-01-10T08:00:00Z"),
+        updated_at: at("2027-01-10T08:00:00Z"),
+        preset: None,
+    }
+}
+
+/// A run of `routine` in `state`, made (and changed) `when`.
+pub fn run(routine: RoutineId, state: RunState, when: &str) -> RoutineRun {
+    RoutineRun {
+        id: RoutineRunId::new(),
+        routine_id: routine,
+        label: "Start of day".into(),
+        flow_type: FlowTypeName::Solo,
+        started_by: StartedBy::Schedule,
+        automatic: true,
+        state,
+        due_at: Some(at(when)),
+        started_at: None,
+        first_missed: None,
+        missed_count: 0,
+        intent_id: None,
+        flow_run_id: None,
+        flow_revision: None,
+        goal_id: None,
+        message_id: None,
+        record_count: 0,
+        left_out: 0,
+        reason_code: None,
+        reason: None,
+        created_at: at(when),
+        updated_at: at(when),
+    }
+}
+
+/// `routines` as a list read at `read_at` that accepts Solo.
+pub fn listing(routines: Vec<Routine>, read_at: &str) -> Routines {
+    Routines {
+        routines,
+        flow_types: vec![FlowTypeName::Solo],
+        read_at: at(read_at),
+    }
+}
+
+/// One routine command, as the app sent it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RoutineCommand {
+    Routines,
+    Create(SaveRoutine),
+    Update(RoutineId, SaveRoutine),
+    Delete(RoutineId),
+    Enabled(RoutineId, bool),
+    Runs(RoutineId, Option<RoutineRunId>),
+    RunsSeen(DateTime<Utc>),
+    Seen(RoutineId),
+    Check(ScheduleCheckRequest),
+    Preview(RoutineId),
+    Run(RoutineId),
+    Cancel(RoutineId, RoutineRunId),
+}
+
+type Q<T> = RefCell<VecDeque<Result<T, LinkError>>>;
+
+/// The answers queued for each kind of command, the routines the fake
+/// lists when none is queued, the commands sent and those held back.
+#[derive(Default)]
+struct Inner {
+    sent: RefCell<Vec<RoutineCommand>>,
+    /// What `routines()` answers when nothing is queued for it.
+    list: RefCell<Option<Routines>>,
+    lists: Q<Routines>,
+    routine: Q<Routine>,
+    delete: Q<()>,
+    runs: Q<RoutineRunsPage>,
+    seen: Q<()>,
+    check: Q<ScheduleCheck>,
+    preview: Q<RunPreview>,
+    run: Q<RoutineRun>,
+    cancel: Q<RoutineRun>,
+    held: Cell<bool>,
+    pending: RefCell<Vec<Box<dyn FnOnce()>>>,
+}
+
+/// Which queue answers a command, and what it answers with none queued.
+type Answer<T> = fn(&Inner) -> Result<T, LinkError>;
+
+/// Records each command and answers it from its queue, in order; with none
+/// queued, the list it holds, an empty page or `Ok` for runs-seen and seen,
+/// else a refusal. While it holds answers a command waits until
+/// [`release`](Self::release). A clone shares everything.
+#[derive(Clone, Default)]
+pub struct FakeRoutines {
+    inner: Rc<Inner>,
+}
+
+/// The daemon's refusal with this status, code and message.
+pub fn api_error(status: u16, code: &str, message: &str) -> LinkError {
+    LinkError::Client(ClientError::Api {
+        status,
+        code: code.to_owned(),
+        message: message.to_owned(),
+    })
+}
+
+fn pop<T>(queue: &Q<T>) -> Option<Result<T, LinkError>> {
+    queue.borrow_mut().pop_front()
+}
+
+fn unanswered<T>() -> Result<T, LinkError> {
+    Err(api_error(500, "internal", "no answer queued"))
+}
+
+impl FakeRoutines {
+    /// The fake listing `routines`, read at `read_at`, until told otherwise.
+    pub fn listing(routines: Vec<Routine>, read_at: &str) -> Self {
+        let fake = Self::default();
+        fake.set_list(listing(routines, read_at));
+        fake
+    }
+
+    /// What `routines()` answers from now on, when nothing is queued.
+    pub fn set_list(&self, list: Routines) {
+        *self.inner.list.borrow_mut() = Some(list);
+    }
+
+    pub fn answer_list(&self, answer: Result<Routines, LinkError>) {
+        self.inner.lists.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_routine(&self, answer: Result<Routine, LinkError>) {
+        self.inner.routine.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_delete(&self, answer: Result<(), LinkError>) {
+        self.inner.delete.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_runs(&self, answer: Result<RoutineRunsPage, LinkError>) {
+        self.inner.runs.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_seen(&self, answer: Result<(), LinkError>) {
+        self.inner.seen.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_check(&self, answer: Result<ScheduleCheck, LinkError>) {
+        self.inner.check.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_preview(&self, answer: Result<RunPreview, LinkError>) {
+        self.inner.preview.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_run(&self, answer: Result<RoutineRun, LinkError>) {
+        self.inner.run.borrow_mut().push_back(answer);
+    }
+
+    pub fn answer_cancel(&self, answer: Result<RoutineRun, LinkError>) {
+        self.inner.cancel.borrow_mut().push_back(answer);
+    }
+
+    /// From now on a command waits until [`release`](Self::release).
+    pub fn hold_answers(&self) {
+        self.inner.held.set(true);
+    }
+
+    /// Ends the hold: each command held takes its answer, in order.
+    pub fn release(&self) {
+        self.inner.held.set(false);
+        let waiting = std::mem::take(&mut *self.inner.pending.borrow_mut());
+        for answer in waiting {
+            answer();
+        }
+    }
+
+    /// Answers the command held last, and keeps the hold.
+    pub fn release_last(&self) {
+        let last = self.inner.pending.borrow_mut().pop();
+        if let Some(answer) = last {
+            answer();
+        }
+    }
+
+    /// The commands sent so far, in order.
+    pub fn sent(&self) -> Vec<RoutineCommand> {
+        self.inner.sent.borrow().clone()
+    }
+
+    /// How many commands `matches` sent so far.
+    pub fn count(&self, matches: impl Fn(&RoutineCommand) -> bool) -> usize {
+        self.inner
+            .sent
+            .borrow()
+            .iter()
+            .filter(|c| matches(c))
+            .count()
+    }
+
+    fn reply<T: 'static>(
+        &self,
+        command: RoutineCommand,
+        answer: Answer<T>,
+    ) -> LocalBoxFuture<'static, Result<T, LinkError>> {
+        self.inner.sent.borrow_mut().push(command);
+        if !self.inner.held.get() {
+            let answered = answer(&self.inner);
+            return async move { answered }.boxed_local();
+        }
+        let (tx, rx) = oneshot::channel();
+        let inner = self.inner.clone();
+        self.inner.pending.borrow_mut().push(Box::new(move || {
+            let _ = tx.send(answer(&inner));
+        }));
+        async move { rx.await.unwrap_or(Err(LinkError::Stopped)) }.boxed_local()
+    }
+}
+
+impl RoutineCommands for FakeRoutines {
+    fn routines(&self) -> LocalBoxFuture<'static, Result<Routines, LinkError>> {
+        self.reply(RoutineCommand::Routines, |i| {
+            pop(&i.lists).unwrap_or_else(|| i.list.borrow().clone().ok_or(LinkError::NotConnected))
+        })
+    }
+
+    fn create_routine(
+        &self,
+        save: SaveRoutine,
+    ) -> LocalBoxFuture<'static, Result<Routine, LinkError>> {
+        self.reply(RoutineCommand::Create(save), |i| {
+            pop(&i.routine).unwrap_or_else(unanswered)
+        })
+    }
+
+    fn update_routine(
+        &self,
+        id: RoutineId,
+        save: SaveRoutine,
+    ) -> LocalBoxFuture<'static, Result<Routine, LinkError>> {
+        self.reply(RoutineCommand::Update(id, save), |i| {
+            pop(&i.routine).unwrap_or_else(unanswered)
+        })
+    }
+
+    fn delete_routine(&self, id: RoutineId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        self.reply(RoutineCommand::Delete(id), |i| {
+            pop(&i.delete).unwrap_or(Ok(()))
+        })
+    }
+
+    fn set_routine_enabled(
+        &self,
+        id: RoutineId,
+        enabled: bool,
+    ) -> LocalBoxFuture<'static, Result<Routine, LinkError>> {
+        self.reply(RoutineCommand::Enabled(id, enabled), |i| {
+            pop(&i.routine).unwrap_or_else(unanswered)
+        })
+    }
+
+    fn routine_runs(
+        &self,
+        id: RoutineId,
+        before: Option<RoutineRunId>,
+    ) -> LocalBoxFuture<'static, Result<RoutineRunsPage, LinkError>> {
+        self.reply(RoutineCommand::Runs(id, before), |i| {
+            pop(&i.runs).unwrap_or(Ok(RoutineRunsPage {
+                runs: Vec::new(),
+                more: false,
+            }))
+        })
+    }
+
+    fn routine_runs_seen(
+        &self,
+        until: DateTime<Utc>,
+    ) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        self.reply(RoutineCommand::RunsSeen(until), |i| {
+            pop(&i.seen).unwrap_or(Ok(()))
+        })
+    }
+
+    fn routine_seen(&self, id: RoutineId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        self.reply(RoutineCommand::Seen(id), |i| pop(&i.seen).unwrap_or(Ok(())))
+    }
+
+    fn check_routine_schedule(
+        &self,
+        req: ScheduleCheckRequest,
+    ) -> LocalBoxFuture<'static, Result<ScheduleCheck, LinkError>> {
+        self.reply(RoutineCommand::Check(req), |i| {
+            pop(&i.check).unwrap_or_else(unanswered)
+        })
+    }
+
+    fn preview_run(&self, id: RoutineId) -> LocalBoxFuture<'static, Result<RunPreview, LinkError>> {
+        self.reply(RoutineCommand::Preview(id), |i| {
+            pop(&i.preview).unwrap_or_else(unanswered)
+        })
+    }
+
+    fn run_routine(&self, id: RoutineId) -> LocalBoxFuture<'static, Result<RoutineRun, LinkError>> {
+        self.reply(RoutineCommand::Run(id), |i| {
+            pop(&i.run).unwrap_or_else(unanswered)
+        })
+    }
+
+    fn cancel_routine_run(
+        &self,
+        id: RoutineId,
+        run: RoutineRunId,
+    ) -> LocalBoxFuture<'static, Result<RoutineRun, LinkError>> {
+        self.reply(RoutineCommand::Cancel(id, run), |i| {
+            pop(&i.cancel).unwrap_or_else(unanswered)
+        })
+    }
+}

@@ -16,8 +16,9 @@ use crate::app::feedback::state::FeedbackOptions;
 use crate::app::layout_store::LayoutStore;
 use crate::app::link::{
     AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, HostCommands, IntentCommands,
-    LinkConfig, MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands,
-    SecretCommands, SignInCommands, SkillPackCommands, ToolCommands, VocabularyCommands,
+    LinkConfig, MonitorCommands, OperationCommands, ProgramCommands, RoutineCommands,
+    SandboxCommands, SecretCommands, SignInCommands, SkillPackCommands, ToolCommands,
+    VocabularyCommands,
 };
 use crate::app::model::{Action, ShellModel};
 use crate::app::notifier::Notifier;
@@ -65,6 +66,8 @@ pub struct ShellOptions {
     pub program_commands: Option<Rc<dyn ProgramCommands>>,
     pub monitor_commands: Option<Rc<dyn MonitorCommands>>,
     pub operation_commands: Option<Rc<dyn OperationCommands>>,
+    /// The routines' commands (the list, a routine's changes, its runs).
+    pub routine_commands: Option<Rc<dyn RoutineCommands>>,
     pub vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     pub chat_commands: Option<Rc<dyn ChatCommands>>,
     pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
@@ -117,6 +120,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             program_commands,
             monitor_commands,
             operation_commands,
+            routine_commands,
             vocabulary_commands,
             chat_commands,
             agent_tool_commands,
@@ -148,6 +152,7 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, program_commands);
         give(&mut given, monitor_commands);
         give(&mut given, operation_commands);
+        give(&mut given, routine_commands);
         give(&mut given, vocabulary_commands);
         give(&mut given, chat_commands);
         give(&mut given, agent_tool_commands);

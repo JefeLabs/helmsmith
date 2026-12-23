@@ -78,6 +78,8 @@ members = [
     "crates/features/plugins/desktop",
     "crates/features/programs/model",
     "crates/features/programs/desktop",
+    "crates/features/routines/model",
+    "crates/features/routines/desktop",
     "crates/features/repositories/model",
     "crates/features/repositories/desktop",
     "crates/features/secrets/model",
@@ -293,6 +295,8 @@ helmsmith-plugins-model = { path = "crates/features/plugins/model" }
 helmsmith-plugins-desktop = { path = "crates/features/plugins/desktop" }
 helmsmith-programs-model = { path = "crates/features/programs/model" }
 helmsmith-programs-desktop = { path = "crates/features/programs/desktop" }
+helmsmith-routines-model = { path = "crates/features/routines/model" }
+helmsmith-routines-desktop = { path = "crates/features/routines/desktop" }
 helmsmith-repositories-model = { path = "crates/features/repositories/model" }
 helmsmith-repositories-desktop = { path = "crates/features/repositories/desktop" }
 helmsmith-runtime-ssh = { path = "crates/providers/runtime/ssh" }

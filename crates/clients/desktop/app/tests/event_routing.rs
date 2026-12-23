@@ -268,6 +268,7 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
     const AGENTS: &[&str] = &["agents", "facade"];
     const INTENTS: &[&str] = &["facade", "intents"];
     const PLUGINS: &[&str] = &["facade", "plugins"];
+    const ROUTINES: &[&str] = &["facade", "routines"];
     const NONE: &[&str] = &[];
     match kind {
         EventKind::AgentCreated(_) | EventKind::AgentUpdated(_) | EventKind::AgentClosed { .. } => {
@@ -294,9 +295,8 @@ fn expected(kind: &EventKind) -> &'static [&'static str] {
         | EventKind::ProgramsUpdated {}
         | EventKind::SignInsUpdated {}
         | EventKind::FlowsChanged {}
-        | EventKind::FlowRunUpdated { .. }
-        | EventKind::RoutinesChanged {}
-        | EventKind::RoutineRunUpdated(_) => NONE,
+        | EventKind::FlowRunUpdated { .. } => NONE,
+        EventKind::RoutinesChanged {} | EventKind::RoutineRunUpdated(_) => ROUTINES,
     }
 }
 
@@ -354,6 +354,7 @@ fn told_by(
         ("intents", counted(cx, &s.intents())),
         ("meta", counted(cx, &s.meta)),
         ("plugins", counted(cx, &s.plugins())),
+        ("routines", counted(cx, &s.routines())),
         ("secrets", counted(cx, &s.secrets())),
         ("sign_ins", counted(cx, &s.sign_ins())),
     ];
