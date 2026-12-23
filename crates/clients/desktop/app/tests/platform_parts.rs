@@ -257,7 +257,8 @@ fn no_test_names_what_makes_the_platform_s_parts() {
 }
 
 /// The app's platform parts, as `main` gives them, hold each feature's: feedback's capturer
-/// and file dialog, and the flows' Import and Export dialogs. Built on a bare `Given`, with no
+/// and file dialog, the flows' Import and Export dialogs, and the routines' zone name and
+/// folder shower. Built on a bare `Given`, with no
 /// shell: nothing is captured and no dialog opens. A feature's part dropped from the one place
 /// that composes them turns this red.
 #[test]
@@ -277,5 +278,17 @@ fn the_app_s_platform_parts_hold_each_feature_s() {
             .get::<helmsmith_flows_desktop::FlowFileDialogs>()
             .is_some(),
         "the flows' Import and Export dialogs"
+    );
+    assert!(
+        given
+            .get::<std::rc::Rc<dyn helmsmith_routines_desktop::app_zone::AppZone>>()
+            .is_some(),
+        "the routines' zone name"
+    );
+    assert!(
+        given
+            .get::<std::rc::Rc<dyn helmsmith_routines_desktop::folder_show::FolderShow>>()
+            .is_some(),
+        "the routines' folder shower"
     );
 }
