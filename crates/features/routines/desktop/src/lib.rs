@@ -13,6 +13,7 @@ use helmsmith_routines_model::routines;
 pub mod views {
     pub use helmsmith_desktop::views::*;
 
+    pub mod routine_form;
     pub mod routine_row;
     pub mod routines_view;
     pub mod routines_watch;

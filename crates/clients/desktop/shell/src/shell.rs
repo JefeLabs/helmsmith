@@ -1292,6 +1292,14 @@ impl Shell {
             .update(cx, |tabs, _| tabs.shut_down_tabs());
     }
 
+    /// The full view `id`'s view, once it was made (at its first opening).
+    pub fn full_view_made(&self, id: &str) -> Option<AnyView> {
+        self.full_panes
+            .iter()
+            .find(|(made, _)| *made == id)
+            .map(|(_, pane)| pane.view.clone())
+    }
+
     /// The full view open over the center, by its id.
     pub fn full_view(&self, cx: &App) -> Option<&'static str> {
         self.services.chrome.read(cx).full_view()

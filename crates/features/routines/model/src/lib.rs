@@ -3,6 +3,8 @@
 //! ([`routines`]), and what the app says of them: the list
 //! ([`list_vm`]) and a schedule in words ([`schedule_words`]).
 
+pub mod form_vm;
 pub mod list_vm;
 pub mod routines;
+pub mod schedule_form;
 pub mod schedule_words;

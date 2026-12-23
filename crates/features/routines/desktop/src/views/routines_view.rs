@@ -18,7 +18,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, App, AppContext as _, Context, ElementId, FocusHandle, Focusable,
+    div, px, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     Window,
@@ -26,6 +26,7 @@ use gpui_kit::{
 use helmsmith_desktop_model::words::NOT_CONNECTED_TEXT;
 use helmsmith_desktop_model::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 use helmsmith_protocol::ids::RoutineId;
+use helmsmith_routines_model::list_vm::shown_label;
 use helmsmith_routines_model::list_vm::{
     header_text, mark, rows, RoutineRowVm, DELETE_LABEL, EDIT_LABEL, EMPTY_TEXT, NEW_ROUTINE_LABEL,
     PAUSE_LABEL, READING_TEXT, READ_FAILED_TEXT, RESUME_LABEL, ROUTINES_NAME, RUN_NOW_LABEL,
@@ -40,7 +41,10 @@ use crate::routines::RoutinesAction;
 use crate::shell_state::routines::RoutinesOf;
 use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::answered;
+use crate::views::question::{ask, Question};
+use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
 use crate::views::routine_row::{routine_row, RowActions};
+use helmsmith_routines_model::form_vm::{delete_title, DELETE_CONFIRM_LABEL, DELETE_TEXT};
 
 gpui_kit::actions!(
     helmsmith_routines,
@@ -74,6 +78,11 @@ pub const DETAIL_RUN_NOW_ID: &str = "routine-detail-run-now";
 pub const DETAIL_PAUSE_ID: &str = "routine-detail-pause";
 pub const DETAIL_EDIT_ID: &str = "routine-detail-edit";
 pub const DETAIL_DELETE_ID: &str = "routine-detail-delete";
+/// Delete's question.
+pub const DELETE_TITLE_ID: &str = "routine-delete-title";
+pub const DELETE_TEXT_ID: &str = "routine-delete-text";
+pub const DELETE_CANCEL_ID: &str = "routine-delete-cancel";
+pub const DELETE_CONFIRM_ID: &str = "routine-delete-confirm";
 /// The list's width.
 const LIST_WIDTH: f32 = 360.;
 
@@ -84,6 +93,23 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("down", SelectNextRoutine, Some(LIST_CONTEXT)),
         KeyBinding::new("enter", RunSelectedRoutine, Some(LIST_CONTEXT)),
     ]);
+    crate::views::routine_form::init(cx);
+}
+
+/// What opened a form: New routine, or a routine's Edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opener {
+    New,
+    Edit(RoutineId),
+}
+
+/// The one form kept: shown in place of the detail, or kept hidden after
+/// Escape until its opener opens it again.
+struct KeptForm {
+    form: Entity<RoutineForm>,
+    opener: Opener,
+    shown: bool,
+    _events: Subscription,
 }
 
 /// The Routines full view, as the app registers it: its button's mark is
@@ -129,6 +155,7 @@ pub struct RoutinesView {
     first_selected: bool,
     /// Routines whose pause or resume waits for its answer.
     toggling: HashSet<RoutineId>,
+    form: Option<KeptForm>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -161,6 +188,7 @@ impl RoutinesView {
             selected: None,
             first_selected: false,
             toggling: HashSet::new(),
+            form: None,
             _subscriptions: subscriptions,
         };
         view.keep_selection(cx);
@@ -330,6 +358,193 @@ impl RoutinesView {
         cx.notify();
     }
 
+    /// The form shown, if any.
+    pub fn form(&self) -> Option<&Entity<RoutineForm>> {
+        self.form
+            .as_ref()
+            .filter(|kept| kept.shown)
+            .map(|kept| &kept.form)
+    }
+
+    /// New routine or Edit: the kept form when the same button opened it,
+    /// else a fresh one in its place; the keyboard on Label.
+    fn open_form(&mut self, opener: Opener, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = self.form.as_mut().filter(|kept| {
+            kept.opener == opener
+                && kept
+                    .form
+                    .read(cx)
+                    .edit_of()
+                    .map_or(Opener::New, Opener::Edit)
+                    == opener
+        });
+        if let Some(kept) = kept {
+            kept.shown = true;
+            let form = kept.form.clone();
+            let label = form.read(cx).label_focus(cx);
+            label.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        let routine = match opener {
+            Opener::New => None,
+            Opener::Edit(id) => {
+                let Some(routine) = self
+                    .services
+                    .routines()
+                    .read(cx)
+                    .model()
+                    .routine(id)
+                    .cloned()
+                else {
+                    return;
+                };
+                Some(routine)
+            }
+        };
+        if let Some(routine) = routine
+            .as_ref()
+            .filter(|routine| routine.changed_outside_app)
+        {
+            self.send_seen(routine.id, cx);
+        }
+        let (draft, stored) = draft_for(routine.as_ref());
+        let services = self.services.clone();
+        let form = cx.new(|cx| RoutineForm::new(services, draft, stored, window, cx));
+        let events = cx.subscribe_in(&form, window, |this, _, event: &FormEvent, window, cx| {
+            this.form_event(*event, window, cx);
+        });
+        tracing::debug!(?opener, "routine form opened");
+        self.form = Some(KeptForm {
+            form: form.clone(),
+            opener,
+            shown: true,
+            _events: events,
+        });
+        let label = form.read(cx).label_focus(cx);
+        label.focus(window, cx);
+        cx.notify();
+    }
+
+    fn form_event(&mut self, event: FormEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let opener = self.form.as_ref().map(|kept| kept.opener);
+        match event {
+            FormEvent::Saved(id) => {
+                self.form = None;
+                self.selected = Some(id);
+                self.list_focus.focus(window, cx);
+            }
+            FormEvent::Cancelled => {
+                self.form = None;
+                self.focus_opener(opener, window, cx);
+            }
+            FormEvent::Closed => {
+                if let Some(kept) = self.form.as_mut() {
+                    kept.shown = false;
+                }
+                self.focus_opener(opener, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn focus_opener(&self, opener: Option<Opener>, window: &mut Window, cx: &mut App) {
+        match opener {
+            Some(Opener::New) => self.new_focus.focus(window, cx),
+            Some(Opener::Edit(_)) => self.detail_edit.focus(window, cx),
+            None => self.list_focus.focus(window, cx),
+        }
+    }
+
+    /// A person opened a routine saved through the API: it is seen.
+    fn send_seen(&self, id: RoutineId, cx: &mut Context<Self>) {
+        let seen = self
+            .services
+            .connection
+            .read(cx)
+            .routine_commands()
+            .map(|commands| commands.routine_seen(id));
+        if let Some(seen) = seen {
+            tracing::debug!(routine = %id, "routine seen sent");
+            cx.spawn(async move |_, _| {
+                if let Err(error) = seen.await {
+                    tracing::warn!(error = %error.logged(), "routine seen refused");
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// Delete…: asks, then deletes; the answer drops the routine.
+    fn ask_delete(&mut self, id: RoutineId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(label) = self
+            .services
+            .routines()
+            .read(cx)
+            .model()
+            .routine(id)
+            .map(|routine| shown_label(&routine.spec.label))
+        else {
+            return;
+        };
+        // The question gives the keyboard back to what had it: Delete….
+        self.detail_delete.focus(window, cx);
+        let weak = cx.entity().downgrade();
+        ask(
+            Question::new(
+                DELETE_TITLE_ID,
+                delete_title(&label),
+                DELETE_TEXT_ID,
+                DELETE_TEXT,
+                DELETE_CANCEL_ID,
+                DELETE_CONFIRM_ID,
+                DELETE_CONFIRM_LABEL,
+            )
+            .confirm_ignoring_enter(),
+            move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.delete(id, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn delete(&mut self, id: RoutineId, cx: &mut Context<Self>) {
+        let (command, timeout) = {
+            let conn = self.services.connection.read(cx);
+            (
+                conn.routine_commands()
+                    .map(|commands| commands.delete_routine(id)),
+                conn.command_timeout(),
+            )
+        };
+        let Some(command) = command else {
+            return;
+        };
+        tracing::debug!(routine = %id, "routine delete sent");
+        let timer = cx.background_executor().timer(timeout);
+        cx.spawn(async move |this, cx| {
+            let answer = answered(command, timer).await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Some(Ok(())) => {
+                    if this.form.as_ref().is_some_and(|kept| kept.opener == Opener::Edit(id)) {
+                        this.form = None;
+                    }
+                    ShellDispatcher::dispatch(
+                        &this.services,
+                        Action::feature(RoutinesAction::Removed(id)),
+                        cx,
+                    );
+                }
+                Some(Err(error)) => {
+                    tracing::warn!(routine = %id, error = %error.logged(), "routine delete refused");
+                }
+                None => tracing::warn!(routine = %id, "routine delete: no answer in time"),
+            });
+        })
+        .detach();
+    }
+
     /// Try again: the routines are marked to be read, and the watch reads.
     fn try_again(&mut self, cx: &mut Context<Self>) {
         ShellDispatcher::dispatch(&self.services, Action::feature(RoutinesAction::Stale), cx);
@@ -370,7 +585,14 @@ impl RoutinesView {
                     .small()
                     .label(NEW_ROUTINE_LABEL)
                     .track_focus(&self.new_focus)
-                    .disabled(!connected),
+                    .disabled(!connected)
+                    .on_click({
+                        let weak = cx.entity().downgrade();
+                        move |_, window, cx| {
+                            let _ =
+                                weak.update(cx, |this, cx| this.open_form(Opener::New, window, cx));
+                        }
+                    }),
             )
     }
 
@@ -526,14 +748,29 @@ impl RoutinesView {
                                 .small()
                                 .label(EDIT_LABEL)
                                 .track_focus(&self.detail_edit)
-                                .disabled(!row.can_edit),
+                                .disabled(!row.can_edit)
+                                .on_click({
+                                    let weak = weak.clone();
+                                    move |_, window, cx| {
+                                        let _ = weak.update(cx, |this, cx| {
+                                            this.open_form(Opener::Edit(id), window, cx);
+                                        });
+                                    }
+                                }),
                         )
                         .child(
                             Button::new(DETAIL_DELETE_ID)
                                 .small()
                                 .label(DELETE_LABEL)
                                 .track_focus(&self.detail_delete)
-                                .disabled(row.greyed),
+                                .disabled(row.greyed)
+                                .on_click({
+                                    let weak = weak.clone();
+                                    move |_, window, cx| {
+                                        let _ = weak
+                                            .update(cx, |this, cx| this.ask_delete(id, window, cx));
+                                    }
+                                }),
                         ),
                 )
             })
@@ -574,7 +811,10 @@ impl Render for RoutinesView {
                     .min_h_0()
                     .w_full()
                     .child(self.list(&rows, cx))
-                    .child(self.detail(selected.as_ref(), cx)),
+                    .map(|this| match self.form().cloned() {
+                        Some(form) => this.child(div().flex_1().min_w_0().h_full().child(form)),
+                        None => this.child(self.detail(selected.as_ref(), cx)),
+                    }),
             )
     }
 }

@@ -48,6 +48,11 @@ pub fn header_text(runtime: &str) -> String {
     format!("Routines on {runtime}")
 }
 
+/// A label on one clean line, as the list and the form's title show it.
+pub fn shown_label(label: &str) -> String {
+    shown_text(label, LABEL_MAX)
+}
+
 /// "Next {moment}".
 pub fn next_text(moment: &str) -> String {
     format!("Next {moment}")
@@ -149,7 +154,7 @@ fn row(
     };
     RoutineRowVm {
         id: routine.id,
-        label: shown_text(&spec.label, LABEL_MAX),
+        label: shown_label(&spec.label),
         schedule: schedule_text(spec.schedule.as_ref(), routine.preset.as_ref()),
         flow_type: flow_type_text(&spec.flow_type),
         shape,

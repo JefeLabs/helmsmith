@@ -12,6 +12,9 @@ workspace = true
 [dependencies]
 chrono.workspace = true
 helmsmith-desktop-model.workspace = true
+# The operation editor's menus (program, caps, repository) and New intent's kinds.
+helmsmith-intents-model.workspace = true
+helmsmith-operations-model.workspace = true
 helmsmith-protocol.workspace = true
 # Which events and reads reach the routines' model: ids and counts only.
 tracing.workspace = true
