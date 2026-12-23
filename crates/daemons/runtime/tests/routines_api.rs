@@ -187,6 +187,7 @@ impl Fx {
                 service.set_runs(RunParts {
                     gate: gate.clone(),
                     solo: solo.clone(),
+                    work: helmsmith_runtime::routines::run::fakes::FakeWork::new(),
                     tasks: TaskScope::new(),
                 });
                 Some((gate, solo))
@@ -576,7 +577,8 @@ async fn a_newer_row_is_listed_as_it_is() {
             "last_run": null,
             "runs_need_you": 0,
             "created_at": START,
-            "updated_at": START
+            "updated_at": START,
+            "preset": null
         })
     );
 }
@@ -853,4 +855,37 @@ async fn cancel_a_queued_run_now_through_http() {
         (cancelled["state"].clone(), cancelled["reason_code"].clone()),
         (json!("not_run"), json!("cancelled"))
     );
+}
+
+#[tokio::test]
+async fn work_of_an_unknown_routine_is_404() {
+    let fx = Fx::new().await;
+    let (status, body) = fx
+        .call(
+            Method::GET,
+            &format!("/v1/routines/{}/work", RoutineId::new()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "routine_not_found");
+}
+
+#[tokio::test]
+async fn the_work_answer_holds_no_path() {
+    let fx = Fx::new().await;
+    let (_, made) = fx
+        .call(Method::POST, "/v1/routines", Some(fx.routine("A")))
+        .await;
+    let id = made["id"].as_str().unwrap_or_else(|| panic!("an id"));
+    let (status, body) = fx
+        .call(Method::GET, &format!("/v1/routines/{id}/work"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        serde_json::json!({"waiting": [], "unread": [], "looked_at": 0, "more": false})
+    );
+    let text = body.to_string();
+    assert!(!text.contains('/'), "no path in the answer");
 }

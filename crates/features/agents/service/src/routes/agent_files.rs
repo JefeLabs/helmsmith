@@ -7,27 +7,28 @@ use axum::routing::get;
 use axum::{Json, Router};
 use helmsmith_contracts::secret::agent_env::AgentEnv;
 use helmsmith_kernel::mask::Masker;
-use helmsmith_protocol::agent::{Agent, Repo};
+use helmsmith_protocol::agent::{Agent, Isolation, Repo};
 use helmsmith_protocol::agent_files::{
     AgentChanges, FileDiff, FileText, FolderListing, MAX_FILE_TEXT,
 };
-use helmsmith_protocol::ids::IntentId;
+use helmsmith_protocol::ids::{AgentId, IntentId};
 use helmsmith_protocol::intent::Intent;
 use std::sync::Arc;
 
 use super::agents::AgentRoutes;
 use crate::agent_files::{
-    changes_of, diff_sides, invalid_path, list_folder_of, open_text, text_of, CopyToRead,
+    changes_of, diff_sides, invalid_path, list_folder_of, open_text, text_of, CopyToRead, CopyWork,
     FilesRefusal, OpenedFile,
 };
 use crate::ServiceError;
 use helmsmith_kernel::git;
 use helmsmith_kernel::http::{agent_id, once, query_pairs, ApiError, ApiPath};
 
+use crate::rows::agents::AgentRows as _;
 use crate::rows::working_copies::WorkingCopyRows;
 use helmsmith_kernel::git::{ContentGit, CopyRecord, GitError};
 use helmsmith_kernel::paths::{repo_folder_name, UnitKey};
-use helmsmith_kernel::store::StoreError;
+use helmsmith_kernel::store::{Store, StoreError};
 use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// The intents' rows an agent's folder's routes read: the intent an agent
@@ -40,6 +41,85 @@ pub trait AgentIntents: Send + Sync {
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
     async fn get_intent(&self, id: IntentId) -> Result<Option<Intent>, StoreError>;
+}
+
+/// What an agent's folder's reads ask: the store, and the intents' rows.
+pub struct FolderReads<'a> {
+    pub store: &'a Store,
+    pub intents: &'a dyn AgentIntents,
+}
+
+impl AgentRoutes {
+    /// What this state's reads of an agent's folder ask.
+    fn reads(&self) -> FolderReads<'_> {
+        FolderReads {
+            store: &self.store,
+            intents: &*self.intents,
+        }
+    }
+}
+
+/// What an agent's copies hold that is not pushed or merged, open or closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentWork {
+    /// A copy has an uncommitted change, or a commit reachable neither from a remote-tracking
+    /// ref nor from its base's tip.
+    Waiting,
+    /// Every copy is neither, or gone; or a container agent that delivered.
+    Clean,
+    /// A copy could not be read, or not in its time; or the daemon does not read the agent's
+    /// folder (a sandbox the changes route refuses, a container agent that did not deliver).
+    Unread,
+    /// A repository added without source control: its work is in the person's own folder.
+    LeftOut,
+}
+
+/// What agent `id`'s copies hold that is not pushed or merged, open or closed, read as the
+/// changes route reads them (the same copies, bases, guard rules and time per copy), from
+/// local refs only. An agent or repository the store no longer has, or a store that cannot
+/// answer, reads `Unread`. Nothing is logged but the agent's id and the answer's class.
+pub async fn work_of(reads: &FolderReads<'_>, id: AgentId) -> AgentWork {
+    let work = work_read(reads, id).await;
+    tracing::debug!(agent_id = %id, work = ?work, "an agent's work read");
+    work
+}
+
+async fn work_read(reads: &FolderReads<'_>, id: AgentId) -> AgentWork {
+    let Ok(Some(agent)) = reads.store.get_agent(id).await else {
+        return AgentWork::Unread;
+    };
+    let Ok(Some(repo)) = reads.store.get_repo(agent.repo_id).await else {
+        return AgentWork::Unread;
+    };
+    if agent.isolation == Isolation::Container {
+        return if agent.delivery.is_some() {
+            AgentWork::Clean
+        } else {
+            AgentWork::Unread
+        };
+    }
+    if repo.is_plain() && !agent.has_set {
+        return AgentWork::LeftOut;
+    }
+    if !agent.folder_is_readable() {
+        return AgentWork::Unread;
+    }
+    let copies = if agent.has_set {
+        set_copies(reads, &agent).await
+    } else {
+        own_copy(reads, &agent, &repo).await.map(|copy| vec![copy])
+    };
+    let Ok(copies) = copies else {
+        return AgentWork::Unread;
+    };
+    let read = futures::future::join_all(copies.iter().map(crate::agent_files::copy_work)).await;
+    if read.contains(&CopyWork::Waiting) {
+        AgentWork::Waiting
+    } else if read.contains(&CopyWork::Unread) {
+        AgentWork::Unread
+    } else {
+        AgentWork::Clean
+    }
 }
 
 /// An agent's folder's routes.
@@ -71,7 +151,7 @@ pub(super) async fn agent_files(
 ) -> Result<Json<FolderListing>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
     let path = folder_path(&uri)?;
-    let content = folder_content(&s, &agent, &path).await?;
+    let content = folder_content(&s.reads(), &agent, &path).await?;
     in_time(list_folder_of(&agent, &repo, &path, &content))
         .await
         .map(Json)
@@ -125,9 +205,9 @@ pub(super) async fn agent_diff(
     let (agent, repo) = readable_agent(&s, &id).await?;
     let asked = diff_query(&uri)?;
     let copies = if agent.has_set {
-        set_copies(&s, &agent).await?
+        set_copies(&s.reads(), &agent).await?
     } else {
-        vec![own_copy(&s, &agent, &repo).await?]
+        vec![own_copy(&s.reads(), &agent, &repo).await?]
     };
     let copy = copies
         .into_iter()
@@ -183,9 +263,9 @@ pub(super) async fn agent_changes(
 ) -> Result<Json<AgentChanges>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
     let copies = if agent.has_set {
-        set_copies(&s, &agent).await?
+        set_copies(&s.reads(), &agent).await?
     } else {
-        vec![own_copy(&s, &agent, &repo).await?]
+        vec![own_copy(&s.reads(), &agent, &repo).await?]
     };
     Ok(Json(changes_of(agent.id, copies).await?))
 }
@@ -200,8 +280,8 @@ pub(super) async fn agent_changes(
 ///
 /// A sandboxed agent is never read `Trusted`: one with a set whose row names no unit (no
 /// record could guard its copies) answers 409 `agent_files_unavailable`, and no git runs.
-async fn guarded_unit(s: &AgentRoutes, agent: &Agent) -> Result<Option<UnitKey>, ApiError> {
-    Ok(crate::agent_files::guarded_unit(&s.store, agent).await?)
+async fn guarded_unit(s: &FolderReads<'_>, agent: &Agent) -> Result<Option<UnitKey>, ApiError> {
+    Ok(crate::agent_files::guarded_unit(s.store, agent).await?)
 }
 
 /// How the daemon's git treats the folder `path` names for Files: `Trusted`, or, in a guarded
@@ -209,7 +289,7 @@ async fn guarded_unit(s: &AgentRoutes, agent: &Agent) -> Result<Option<UnitKey>,
 /// names. When no such copy has a folder here, the record names no repository and no entry,
 /// so git never runs guarded there. The record's folders are found only when git runs.
 async fn folder_content(
-    s: &AgentRoutes,
+    s: &FolderReads<'_>,
     agent: &Agent,
     path: &str,
 ) -> Result<ContentGit, ApiError> {
@@ -243,15 +323,15 @@ async fn folder_content(
 /// against its own base, and guarded when its unit is ([`guarded_unit`]). A copy with no
 /// folder of its own here (inside a sandbox) is left out, and an agent with no unit has none
 /// (a sandboxed one is refused).
-async fn set_copies(s: &AgentRoutes, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
-    Ok(crate::agent_files::unit_copies_to_read(&s.store, agent).await?)
+async fn set_copies(s: &FolderReads<'_>, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
+    Ok(crate::agent_files::unit_copies_to_read(s.store, agent).await?)
 }
 
 /// The one copy of `agent`, which has no working copies: its folder, named as its
 /// `working_copies` names it, counted against its intent's base branch, else the
 /// repository's default branch; with no base and no git for a repository added without
 /// source control.
-async fn own_copy(s: &AgentRoutes, agent: &Agent, repo: &Repo) -> Result<CopyToRead, ApiError> {
+async fn own_copy(s: &FolderReads<'_>, agent: &Agent, repo: &Repo) -> Result<CopyToRead, ApiError> {
     let base = if repo.is_plain() {
         None
     } else {

@@ -31,6 +31,7 @@ helmsmith-monitors-model.workspace = true
 helmsmith-operations-model.workspace = true
 helmsmith-plugins-model.workspace = true
 helmsmith-programs-model.workspace = true
+helmsmith-routines-model.workspace = true
 helmsmith-repositories-model.workspace = true
 helmsmith-secrets-model.workspace = true
 helmsmith-sign-ins-model.workspace = true
@@ -46,6 +47,7 @@ helmsmith-monitors-desktop.workspace = true
 helmsmith-operations-desktop.workspace = true
 helmsmith-plugins-desktop.workspace = true
 helmsmith-programs-desktop.workspace = true
+helmsmith-routines-desktop.workspace = true
 helmsmith-repositories-desktop.workspace = true
 helmsmith-secrets-desktop.workspace = true
 helmsmith-sign-ins-desktop.workspace = true
@@ -81,6 +83,7 @@ test-support = [
     "helmsmith-operations-desktop/test-support",
     "helmsmith-plugins-desktop/test-support",
     "helmsmith-programs-desktop/test-support",
+    "helmsmith-routines-desktop/test-support",
     "helmsmith-secrets-desktop/test-support",
     "helmsmith-sign-ins-desktop/test-support",
     "helmsmith-skill-packs-desktop/test-support",

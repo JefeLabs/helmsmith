@@ -78,6 +78,17 @@ pub enum PageEvent {
     /// The steps' `Try again`: the root asks the question of the run the
     /// steps are of again. It runs nothing by itself.
     TryAgain,
+    /// This computer's runtime menu's `Restart daemon…`: the root reads its
+    /// daemon's health, then has the page ask (or says why not).
+    AskLocalRestart {
+        workspace: WorkspaceId,
+        runtime: RuntimeId,
+    },
+    /// The local restart's question confirmed: its `Restart` was pressed.
+    LocalRestartConfirmed {
+        workspace: WorkspaceId,
+        runtime: RuntimeId,
+    },
     /// The steps' `Cancel`, on the row of "Copy the daemon" while it runs:
     /// the root ends the copy, and nothing else of the run.
     CancelCopy,
@@ -158,6 +169,16 @@ impl fmt::Debug for PageEvent {
                 .field("kind", kind)
                 .finish_non_exhaustive(),
             PageEvent::TryAgain => f.write_str("TryAgain"),
+            PageEvent::AskLocalRestart { workspace, runtime } => f
+                .debug_struct("AskLocalRestart")
+                .field("workspace", workspace)
+                .field("runtime", runtime)
+                .finish(),
+            PageEvent::LocalRestartConfirmed { workspace, runtime } => f
+                .debug_struct("LocalRestartConfirmed")
+                .field("workspace", workspace)
+                .field("runtime", runtime)
+                .finish(),
             PageEvent::CancelCopy => f.write_str("CancelCopy"),
             PageEvent::ShowLog { workspace, runtime } => f
                 .debug_struct("ShowLog")
@@ -254,6 +275,17 @@ pub trait StartPageView {
         runtime: &RuntimeId,
         kind: InstallKind,
         context: QuestionContext,
+        window: &mut Window,
+        cx: &mut App,
+    );
+    /// Asks whether this computer's daemon is restarted: the title, `text`,
+    /// `Cancel` (focused) and `Restart`, which says
+    /// [`PageEvent::LocalRestartConfirmed`].
+    fn ask_local_restart(
+        &self,
+        workspace: &WorkspaceId,
+        runtime: &RuntimeId,
+        text: String,
         window: &mut Window,
         cx: &mut App,
     );

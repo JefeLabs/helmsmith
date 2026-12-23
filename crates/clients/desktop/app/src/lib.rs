@@ -23,6 +23,7 @@ pub mod accessors {
     pub use crate::app::shell_state::monitors::MonitorsIn;
     pub use crate::app::shell_state::operations::OperationsIn;
     pub use crate::app::shell_state::plugins::PluginsOf;
+    pub use crate::app::shell_state::routines::RoutinesOf;
     pub use crate::app::shell_state::secrets::SecretsOf;
     pub use crate::app::shell_state::sign_ins::SignInsOf;
 }

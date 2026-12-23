@@ -86,9 +86,9 @@ use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
 use helmsmith_protocol::routine::{
     ChangedBy, ClockTime, DayOfWeek, DueTime, EnabledRequest, MissedRuns, NewRoutine, Routine,
     RoutineErrorBody, RoutineField, RoutineProblem, RoutineRun, RoutineRunsPage, RoutineSchedule,
-    Routines, RunNowAnswer, RunNowRequest, RunPreview, RunReason, RunState, RunsSeenRequest,
-    SaveRoutine, ScheduleCheck, ScheduleCheckRequest, SchedulePreset, ScheduleWarning, StartedBy,
-    WarningCode,
+    RoutineWork, Routines, RunNowAnswer, RunNowRequest, RunPreview, RunReason, RunState,
+    RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, SchedulePreset,
+    ScheduleWarning, StartedBy, WarningCode, WorkRun,
 };
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
@@ -462,6 +462,7 @@ macro_rules! wire_types {
             RoutineRunOrigin,
             RoutineRunsPage,
             RoutineSchedule,
+            RoutineWork,
             Routines,
             RunFilter,
             RunNowAnswer,
@@ -534,6 +535,7 @@ macro_rules! wire_types {
             ValuesQuery,
             VocabularyOverrides,
             WarningCode,
+            WorkRun,
         }
     };
 }

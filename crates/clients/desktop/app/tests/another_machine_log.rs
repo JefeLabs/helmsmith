@@ -361,6 +361,7 @@ fn factories(
             remotes,
             bundles,
             side_push: common::root::no_side_push(),
+            local: None,
         },
         shells,
     )

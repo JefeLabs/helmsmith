@@ -329,11 +329,11 @@ fn a_runtimes_row_checks_its_machine_and_create_is_never_stopped(cx: &mut TestAp
         "Check the machine".to_owned()
     ]));
     assert_eq!(menu_lines(cx, window), MENU);
-    // A runtime on this computer has none of them; the built-in
-    // Workspace's first has no Remove… either.
+    // A runtime on this computer has none of them but Restart daemon…;
+    // the built-in Workspace's first has no Remove… either.
     press(cx, window, "escape");
     open_runtime_menu(cx, window, &WorkspaceId::local());
-    assert_eq!(menu_lines(cx, window), ["Edit…"]);
+    assert_eq!(menu_lines(cx, window), ["Edit…", "Restart daemon…"]);
     press(cx, window, "escape");
 
     open_runtime_menu(cx, window, &studio());

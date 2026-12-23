@@ -78,9 +78,9 @@ fn main() {
 }
 
 /// The platform's parts a shell gets from `main` alone: feedback's screen capturer and file
-/// dialog, then the flows' file dialogs.
+/// dialog, the routines' zone name and folder shower, then the flows' file dialogs.
 fn platform_parts(given: &mut helmsmith_desktop_app::app::shell_state::Given) {
-    helmsmith_desktop_app::app::feedback::state::with_platform(given);
+    helmsmith_desktop_app::register::with_platform(given);
     helmsmith_flows_desktop::with_platform(given);
 }
 

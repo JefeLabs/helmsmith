@@ -819,6 +819,54 @@ pub async fn start_from(
     })
 }
 
+/// How many commits on `folder`'s `HEAD` are reachable neither from any remote-tracking ref
+/// nor from its base branch `base`'s tip: `git rev-list --count HEAD --not --remotes <base>`,
+/// local refs only (never a fetch). A push with or without an upstream set leaves 0, and so
+/// does a merge into `base`. A `base` that names no branch is left out, so the count is
+/// against the remotes alone; an unborn `HEAD` counts 0. `content` says how the copy's git is
+/// treated ([`ContentGit`]).
+///
+/// # Errors
+///
+/// As [`start_of`].
+pub async fn commits_not_pushed(
+    folder: &Path,
+    base: &str,
+    content: &ContentGit,
+) -> Result<u64, GitError> {
+    let guard = content.guard(folder, folder).await?;
+    let guard = guard.as_ref();
+    let head = read_only(
+        folder,
+        guard,
+        &["rev-parse", "--verify", "-q", "HEAD^{commit}"],
+    )
+    .await?;
+    if !head.status.success() {
+        if head_is_unborn(folder, guard).await? {
+            return Ok(0);
+        }
+        return Err(GitError::Failed {
+            status: head.status.code(),
+        });
+    }
+    let base = branch_or_commit(base).ok();
+    let resolved = match &base {
+        Some(base) => read_only(folder, guard, &["rev-parse", "--verify", "-q", base])
+            .await?
+            .status
+            .success(),
+        None => false,
+    };
+    let mut args = vec!["rev-list", "--count", "HEAD", "--not", "--remotes"];
+    if let (true, Some(base)) = (resolved, base.as_deref()) {
+        args.push(base);
+    }
+    let ran = read_only(folder, guard, &args).await?;
+    ran.ok()?;
+    Ok(ran.stdout_text().parse().unwrap_or(0))
+}
+
 /// Whether `folder`'s `HEAD` names a branch with no commit yet: it names a branch
 /// (`symbolic-ref -q`), and that branch names nothing (`rev-parse --verify -q`). A `HEAD`
 /// naming a commit that is not there resolves, and is not one.

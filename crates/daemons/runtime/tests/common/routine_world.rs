@@ -248,6 +248,10 @@ async fn wired(
     routines.set_runs(RunParts {
         gate: Arc::new(gate.clone()),
         solo: solo.clone(),
+        work: Arc::new(helmsmith_runtime::routine_runs::RuntimeWorkReads {
+            store: store.clone(),
+            intents: helmsmith_runtime::intents::rows::intents::agent_intents(store),
+        }),
         tasks: tasks.clone(),
     });
     gate.set_other(Arc::new(routines.clone()));

@@ -3740,7 +3740,7 @@ fn the_open_workspace_can_be_renamed_but_not_removed_and_local_is_never_removed(
     open_runtime_menu(cx, window, &studio());
     assert_eq!(
         menu_lines(cx, window),
-        [LAST_RUNTIME_TEXT, "Edit…", "Remove…"]
+        [LAST_RUNTIME_TEXT, "Edit…", "Remove…", "", "Restart daemon…"]
     );
     press(cx, window, "escape");
     assert!(!menu_open(cx, window));
@@ -3757,7 +3757,8 @@ fn the_open_workspace_can_be_renamed_but_not_removed_and_local_is_never_removed(
     choose_in_menu(cx, window, RENAME_LABEL);
     assert_eq!(label(cx, window, FORM_TITLE_ID), "Rename Local");
     open_runtime_menu(cx, window, &WorkspaceId::local());
-    assert_eq!(menu_lines(cx, window), ["Edit…"]);
+    // This computer's runtime: Edit…, then Restart daemon… after a separator.
+    assert_eq!(menu_lines(cx, window), ["Edit…", "", "Restart daemon…"]);
     choose_in_menu(cx, window, EDIT_LABEL);
     assert_eq!(label(cx, window, FORM_TITLE_ID), "Edit This computer");
 
@@ -8297,7 +8298,7 @@ fn a_workspace_on_the_page_has_its_runtimes_rows_and_two_menus(cx: &mut TestAppC
     open_runtime_menu(cx, window, &studio());
     assert_eq!(
         menu_lines(cx, window),
-        [LAST_RUNTIME_TEXT, "Edit…", "Remove…"]
+        [LAST_RUNTIME_TEXT, "Edit…", "Remove…", "", "Restart daemon…"]
     );
     press(cx, window, "escape");
     assert!(!menu_open(cx, window));
@@ -8347,7 +8348,10 @@ fn a_workspace_on_the_page_has_its_runtimes_rows_and_two_menus(cx: &mut TestAppC
         "the kind it does not know has a menu: Remove…"
     );
     open_runtime_menu(cx, window, &lab);
-    assert_eq!(menu_lines(cx, window), ["Edit…", "Remove…"]);
+    assert_eq!(
+        menu_lines(cx, window),
+        ["Edit…", "Remove…", "", "Restart daemon…"]
+    );
     choose_in_menu(cx, window, EDIT_LABEL);
     assert_eq!(label(cx, window, FORM_TITLE_ID), "Edit Laptop");
 
@@ -8392,7 +8396,7 @@ fn the_keyboard_goes_through_a_card_open_then_its_menu_then_its_runtimes(cx: &mu
     ));
     press(cx, window, "enter");
     assert!(menu_open(cx, window));
-    assert_eq!(menu_lines(cx, window), ["Edit…"]);
+    assert_eq!(menu_lines(cx, window), ["Edit…", "", "Restart daemon…"]);
     press(cx, window, "escape");
     assert!(!menu_open(cx, window));
     assert!(has_focus(
@@ -10142,6 +10146,7 @@ fn open_side(
             list_read_only: false,
             remote: RemoteOptions {
                 side_push: scripted_side_push(calls),
+                local: None,
                 ..no_remote(home)
             },
         },

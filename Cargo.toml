@@ -80,6 +80,8 @@ members = [
     "crates/features/plugins/desktop",
     "crates/features/programs/model",
     "crates/features/programs/desktop",
+    "crates/features/routines/model",
+    "crates/features/routines/desktop",
     "crates/features/repositories/model",
     "crates/features/repositories/desktop",
     "crates/features/secrets/model",
@@ -127,6 +129,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 chrono = { version = "0.4.45", features = ["serde"] }
+# This computer's IANA zone name (the routines' form), as chrono's own Local reads it.
+iana-time-zone = "0.1.65"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 # Without `tracing-log` (a default feature): it makes `init()` forward the
@@ -298,6 +302,8 @@ helmsmith-plugins-model = { path = "crates/features/plugins/model" }
 helmsmith-plugins-desktop = { path = "crates/features/plugins/desktop" }
 helmsmith-programs-model = { path = "crates/features/programs/model" }
 helmsmith-programs-desktop = { path = "crates/features/programs/desktop" }
+helmsmith-routines-model = { path = "crates/features/routines/model" }
+helmsmith-routines-desktop = { path = "crates/features/routines/desktop" }
 helmsmith-repositories-model = { path = "crates/features/repositories/model" }
 helmsmith-repositories-desktop = { path = "crates/features/repositories/desktop" }
 helmsmith-runtime-ssh = { path = "crates/providers/runtime/ssh" }

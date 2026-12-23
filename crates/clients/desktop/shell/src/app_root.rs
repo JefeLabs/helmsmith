@@ -284,6 +284,25 @@ pub enum SideTarget {
     Ssh { ssh: SshRuntime, runtime: String },
 }
 
+/// This computer's daemon as the start page's `Restart daemon…` reaches it:
+/// a port, so no test signals a process. Its futures run on the root's
+/// runner.
+pub trait LocalDaemon: Send + Sync {
+    /// The health of the daemon that holds `home`, its identity proved;
+    /// `None` when nothing answers.
+    fn health(
+        &self,
+        home: &Path,
+    ) -> futures::future::BoxFuture<'static, Option<helmsmith_protocol::daemon::Health>>;
+    /// A person's Restart (`helmsmith_client::restart_local`): `Ok(true)`
+    /// restarted, `Ok(false)` nothing was stopped and this build's daemon
+    /// was started.
+    fn restart(
+        &self,
+        home: &Path,
+    ) -> futures::future::BoxFuture<'static, Result<bool, helmsmith_client::EnsureError>>;
+}
+
 /// How the root reaches another machine.
 pub struct RemoteOptions {
     /// The [`Remote`] of each runtime on another machine; `run`'s is over the
@@ -293,6 +312,9 @@ pub struct RemoteOptions {
     pub bundles: BundleRoots,
     /// The side push of a Workspace's skill packs to its runtimes not shown.
     pub side_push: SidePush,
+    /// This computer's daemon, for `Restart daemon…`; `None` offers nothing
+    /// to run it with (a test that does not restart one).
+    pub local: Option<Arc<dyn LocalDaemon>>,
 }
 
 /// How to build an [`AppRoot`].
@@ -1006,6 +1028,12 @@ impl AppRoot {
                 asked,
             } => self.question_confirmed(workspace, runtime, *kind, *asked, window, cx),
             PageEvent::TryAgain => self.try_again(window, cx),
+            PageEvent::AskLocalRestart { workspace, runtime } => {
+                self.ask_local_restart(workspace, runtime, window, cx)
+            }
+            PageEvent::LocalRestartConfirmed { workspace, runtime } => {
+                self.local_restart_confirmed(workspace, runtime, window, cx)
+            }
             PageEvent::ShowLog { workspace, runtime } => {
                 if let Err(text) = self.show_daemon_log(workspace, runtime, window, cx) {
                     self.page

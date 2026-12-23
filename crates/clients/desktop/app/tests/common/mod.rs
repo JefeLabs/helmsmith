@@ -38,6 +38,7 @@ pub mod panes;
 pub mod programs;
 pub mod remote;
 pub mod root;
+pub mod routines;
 pub mod sandbox_part;
 pub mod sandboxes;
 pub mod secrets;

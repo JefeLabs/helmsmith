@@ -13,6 +13,7 @@ pub use helmsmith_operations_desktop::link::operations;
 pub use helmsmith_plugins_desktop::link::{tools, vocabulary};
 pub use helmsmith_programs_desktop::link::programs;
 pub use helmsmith_repositories_desktop::link::hosts;
+pub use helmsmith_routines_desktop::link::routines;
 pub use helmsmith_secrets_desktop::link::secrets;
 pub use helmsmith_sign_ins_desktop::link::sign_ins;
 pub use helmsmith_skill_packs_desktop::link::skill_packs;
@@ -32,6 +33,7 @@ pub use operations::{OperationCommands, OperationCommandsOf};
 pub use programs::{
     InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands, ProgramCommandsOf,
 };
+pub use routines::{RoutineCommands, RoutineCommandsOf};
 pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands, SandboxCommandsOf};
 pub use secrets::{SecretAnswer, SecretCommands, SecretCommandsOf};
 pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands, SignInCommandsOf};

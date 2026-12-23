@@ -75,7 +75,7 @@ use helmsmith_runtime::queue::Scheduler;
 use helmsmith_runtime::repo_coord::RepoCoordinator;
 use helmsmith_runtime::repo_lock::RepoLocks;
 use helmsmith_runtime::repositories::rows::repos::repo_folders;
-use helmsmith_runtime::routine_runs::RuntimeSoloRuns;
+use helmsmith_runtime::routine_runs::{RuntimeSoloRuns, RuntimeWorkReads};
 use helmsmith_runtime::routines::run::{RoutineRuns, RunParts as RoutineRunParts};
 use helmsmith_runtime::routines::tick::ClockParts;
 use helmsmith_runtime::routines::{RoutineError, RoutineService, RoutinesConfig, SystemTickClock};
@@ -718,6 +718,10 @@ async fn run(
                 intents: intents.clone(),
                 agents: service.clone(),
                 store: store.clone(),
+            }),
+            work: Arc::new(RuntimeWorkReads {
+                store: store.clone(),
+                intents: helmsmith_runtime::intents::rows::intents::agent_intents(&store),
             }),
             tasks: tasks.clone(),
         });

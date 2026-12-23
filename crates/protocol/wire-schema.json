@@ -1,5 +1,5 @@
 {
-  "protocol": 36,
+  "protocol": 37,
   "routes": [
     {
       "method": "POST",
@@ -556,6 +556,10 @@
     {
       "method": "POST",
       "path": "/v1/routines/{id}/seen"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/routines/{id}/work"
     },
     {
       "method": "GET",
@@ -37862,6 +37866,28 @@
           ],
           "type": "string"
         },
+        "ClockTime": {
+          "description": "A time of day, 00:00 to 23:59.",
+          "properties": {
+            "hour": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minute": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "hour",
+            "minute"
+          ],
+          "type": "object"
+        },
         "CrewAs": {
           "description": "What the chief of staff takes a Crew run's prompt as.",
           "oneOf": [
@@ -37881,6 +37907,19 @@
               "type": "string"
             }
           ]
+        },
+        "DayOfWeek": {
+          "description": "A day of the week; cron's 0 is Sunday.",
+          "enum": [
+            "sunday",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday"
+          ],
+          "type": "string"
         },
         "Effort": {
           "description": "How much effort a program is asked to spend on a run.",
@@ -38398,6 +38437,131 @@
             }
           ]
         },
+        "SchedulePreset": {
+          "description": "The form's schedules, each written as cron lines and read back from them.",
+          "oneOf": [
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "preset": {
+                  "const": "daily",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "preset": {
+                  "const": "weekdays",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "day": {
+                  "$ref": "#/$defs/DayOfWeek"
+                },
+                "preset": {
+                  "const": "weekly",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "day",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every `hours` hours (1, 2, 3, 4, 6, 8 or 12), counted in local hours,\nthrough `from`.",
+              "properties": {
+                "from": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "hours": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "preset": {
+                  "const": "every_hours",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "hours",
+                "from"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "On `day` (1 to 28) of every month.",
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "day": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "preset": {
+                  "const": "monthly",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "day",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "2 to 8 times a day.",
+              "properties": {
+                "preset": {
+                  "const": "times_of_day",
+                  "type": "string"
+                },
+                "times": {
+                  "items": {
+                    "$ref": "#/$defs/ClockTime"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "preset",
+                "times"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "StartedBy": {
           "description": "Who or what started a run.",
           "oneOf": [
@@ -38458,6 +38622,17 @@
             "string",
             "null"
           ]
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchedulePreset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The form's preset the daemon reads in `spec.schedule`'s lines, as a\nschedule check reads them; None for lines no preset says, for none,\nand for a newer routine's."
         },
         "runs_need_you": {
           "description": "Its runs since History was last opened that need a person.",
@@ -39321,6 +39496,87 @@
       "title": "RoutineSchedule",
       "type": "object"
     },
+    "RoutineWork": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "WorkRun": {
+          "description": "One run a work read counted, with what the app needs to open it.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "agent_open": {
+              "description": "Its agent is not closed.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "intent": {
+              "$ref": "#/$defs/IntentId"
+            },
+            "run": {
+              "$ref": "#/$defs/RoutineRunId"
+            }
+          },
+          "required": [
+            "run",
+            "created_at",
+            "intent",
+            "agent",
+            "agent_open"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/routines/{id}/work`: which of a routine's runs have work not yet\npushed or merged in their copies. Ids, times and counts only: never a\npath, a branch or a file name.",
+      "properties": {
+        "looked_at": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "more": {
+          "description": "More runs were left past [`WORK_RUNS_MAX`]: the counts are \"at least\".",
+          "type": "boolean"
+        },
+        "unread": {
+          "description": "Runs a copy of which could not be read, or not by the read's deadline.",
+          "items": {
+            "$ref": "#/$defs/WorkRun"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/WorkRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "waiting",
+        "unread",
+        "looked_at",
+        "more"
+      ],
+      "title": "RoutineWork",
+      "type": "object"
+    },
     "Routines": {
       "$defs": {
         "AgentProgram": {
@@ -39366,6 +39622,28 @@
           ],
           "type": "string"
         },
+        "ClockTime": {
+          "description": "A time of day, 00:00 to 23:59.",
+          "properties": {
+            "hour": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minute": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "hour",
+            "minute"
+          ],
+          "type": "object"
+        },
         "CrewAs": {
           "description": "What the chief of staff takes a Crew run's prompt as.",
           "oneOf": [
@@ -39385,6 +39663,19 @@
               "type": "string"
             }
           ]
+        },
+        "DayOfWeek": {
+          "description": "A day of the week; cron's 0 is Sunday.",
+          "enum": [
+            "sunday",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday"
+          ],
+          "type": "string"
         },
         "Effort": {
           "description": "How much effort a program is asked to spend on a run.",
@@ -39685,6 +39976,17 @@
                 "null"
               ]
             },
+            "preset": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SchedulePreset"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The form's preset the daemon reads in `spec.schedule`'s lines, as a\nschedule check reads them; None for lines no preset says, for none,\nand for a newer routine's."
+            },
             "runs_need_you": {
               "description": "Its runs since History was last opened that need a person.",
               "format": "uint32",
@@ -39973,6 +40275,131 @@
             }
           ]
         },
+        "SchedulePreset": {
+          "description": "The form's schedules, each written as cron lines and read back from them.",
+          "oneOf": [
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "preset": {
+                  "const": "daily",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "preset": {
+                  "const": "weekdays",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "day": {
+                  "$ref": "#/$defs/DayOfWeek"
+                },
+                "preset": {
+                  "const": "weekly",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "day",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every `hours` hours (1, 2, 3, 4, 6, 8 or 12), counted in local hours,\nthrough `from`.",
+              "properties": {
+                "from": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "hours": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "preset": {
+                  "const": "every_hours",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "hours",
+                "from"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "On `day` (1 to 28) of every month.",
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/ClockTime"
+                },
+                "day": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "preset": {
+                  "const": "monthly",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "preset",
+                "day",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "2 to 8 times a day.",
+              "properties": {
+                "preset": {
+                  "const": "times_of_day",
+                  "type": "string"
+                },
+                "times": {
+                  "items": {
+                    "$ref": "#/$defs/ClockTime"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "preset",
+                "times"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "StartedBy": {
           "description": "Who or what started a run.",
           "oneOf": [
@@ -40000,6 +40427,11 @@
           },
           "type": "array"
         },
+        "read_at": {
+          "description": "The daemon's clock just before it read the routines.\n`POST /v1/routines/runs-seen` with this `until` clears what this\nanswer counted, and nothing that changed after it.",
+          "format": "date-time",
+          "type": "string"
+        },
         "routines": {
           "items": {
             "$ref": "#/$defs/Routine"
@@ -40009,7 +40441,8 @@
       },
       "required": [
         "routines",
-        "flow_types"
+        "flow_types",
+        "read_at"
       ],
       "title": "Routines",
       "type": "object"
@@ -46477,6 +46910,52 @@
         }
       ],
       "title": "WarningCode"
+    },
+    "WorkRun": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One run a work read counted, with what the app needs to open it.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "agent_open": {
+          "description": "Its agent is not closed.",
+          "type": "boolean"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "intent": {
+          "$ref": "#/$defs/IntentId"
+        },
+        "run": {
+          "$ref": "#/$defs/RoutineRunId"
+        }
+      },
+      "required": [
+        "run",
+        "created_at",
+        "intent",
+        "agent",
+        "agent_open"
+      ],
+      "title": "WorkRun",
+      "type": "object"
     }
   }
 }

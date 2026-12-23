@@ -18,8 +18,8 @@ use crate::app::layout_store::LayoutStore;
 use crate::app::link::{
     AgentCommands, AgentToolCommands, ChatCommands, FeedbackCommands, FlowCommands, HostCommands,
     IntentCommands, LinkConfig, MonitorCommands, OperationCommands, ProgramCommands,
-    SandboxCommands, SecretCommands, SignInCommands, SkillPackCommands, ToolCommands,
-    VocabularyCommands,
+    RoutineCommands, SandboxCommands, SecretCommands, SignInCommands, SkillPackCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::app::model::{Action, ShellModel};
 use crate::app::notifier::Notifier;
@@ -33,6 +33,8 @@ use crate::app::shell_state::{
 use crate::app::terminals::TerminalCommands;
 use crate::app::theme_adapter::SystemAppearanceSource;
 use crate::app::update::Updater;
+use helmsmith_routines_desktop::app_zone::AppZone;
+use helmsmith_routines_desktop::folder_show::FolderShow;
 use helmsmith_theme::tokens::ThemeSet;
 
 /// How a test builds a [`Shell`](crate::app::shell::Shell): the shell's
@@ -67,6 +69,12 @@ pub struct ShellOptions {
     pub program_commands: Option<Rc<dyn ProgramCommands>>,
     pub monitor_commands: Option<Rc<dyn MonitorCommands>>,
     pub operation_commands: Option<Rc<dyn OperationCommands>>,
+    /// The routines' commands (the list, a routine's changes, its runs).
+    pub routine_commands: Option<Rc<dyn RoutineCommands>>,
+    /// This computer's zone name, for the routines' form; tests give a fixed one.
+    pub app_zone: Option<Rc<dyn AppZone>>,
+    /// Shows a closed run's worktree; the app's `main` gives the system's.
+    pub folder_show: Option<Rc<dyn FolderShow>>,
     pub vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     pub chat_commands: Option<Rc<dyn ChatCommands>>,
     pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
@@ -126,6 +134,9 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
             program_commands,
             monitor_commands,
             operation_commands,
+            routine_commands,
+            app_zone,
+            folder_show,
             vocabulary_commands,
             chat_commands,
             agent_tool_commands,
@@ -160,14 +171,13 @@ impl From<ShellOptions> for crate::app::shell::ShellOptions {
         give(&mut given, program_commands);
         give(&mut given, monitor_commands);
         give(&mut given, operation_commands);
+        give_three(&mut given, routine_commands, app_zone, folder_show);
         give(&mut given, vocabulary_commands);
         give(&mut given, chat_commands);
         give(&mut given, agent_tool_commands);
         give(&mut given, host_commands);
         give(&mut given, sandbox_commands);
-        give(&mut given, flow_commands);
-        give(&mut given, flow_files);
-        give(&mut given, flow_dialogs);
+        give_three(&mut given, flow_commands, flow_files, flow_dialogs);
         give(&mut given, skill_pack_commands);
         give(&mut given, terminal_commands);
         give(&mut given, feedback);
@@ -208,4 +218,16 @@ fn give<T: 'static>(given: &mut Given, part: Option<T>) {
     if let Some(part) = part {
         given.set(part);
     }
+}
+
+/// One feature's three parts, each given by its type ([`give`]).
+fn give_three<A: 'static, B: 'static, C: 'static>(
+    given: &mut Given,
+    a: Option<A>,
+    b: Option<B>,
+    c: Option<C>,
+) {
+    give(given, a);
+    give(given, b);
+    give(given, c);
 }

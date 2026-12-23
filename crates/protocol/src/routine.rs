@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentProgram, Effort, Isolation};
-use crate::ids::{FlowRunId, IntentId, MessageId, RepoId, RoutineId, RoutineRunId};
+use crate::ids::{AgentId, FlowRunId, IntentId, MessageId, RepoId, RoutineId, RoutineRunId};
 use crate::intent::{FlowType, FlowTypeName, IntentKind};
 use crate::prompt_operation::CapSetting;
 
@@ -195,6 +195,45 @@ pub struct Routine {
         schemars(schema_with = "crate::schema_helpers::date_time")
     )]
     pub updated_at: DateTime<Utc>,
+    /// The form's preset the daemon reads in `spec.schedule`'s lines, as a
+    /// schedule check reads them; None for lines no preset says, for none,
+    /// and for a newer routine's.
+    pub preset: Option<SchedulePreset>,
+}
+
+/// The most runs a work read looks at: the newest `started` runs with an
+/// agent, after the runs left out (a plain folder's, a working agent's).
+pub const WORK_RUNS_MAX: usize = 50;
+
+/// `GET /v1/routines/{id}/work`: which of a routine's runs have work not yet
+/// pushed or merged in their copies. Ids, times and counts only: never a
+/// path, a branch or a file name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RoutineWork {
+    /// Newest first.
+    pub waiting: Vec<WorkRun>,
+    /// Runs a copy of which could not be read, or not by the read's deadline.
+    pub unread: Vec<WorkRun>,
+    pub looked_at: u32,
+    /// More runs were left past [`WORK_RUNS_MAX`]: the counts are "at least".
+    pub more: bool,
+}
+
+/// One run a work read counted, with what the app needs to open it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkRun {
+    pub run: RoutineRunId,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub created_at: DateTime<Utc>,
+    pub intent: IntentId,
+    pub agent: AgentId,
+    /// Its agent is not closed.
+    pub agent_open: bool,
 }
 
 /// `GET /v1/routines`: every routine, and the flow types this daemon accepts.
@@ -203,6 +242,14 @@ pub struct Routine {
 pub struct Routines {
     pub routines: Vec<Routine>,
     pub flow_types: Vec<FlowTypeName>,
+    /// The daemon's clock just before it read the routines.
+    /// `POST /v1/routines/runs-seen` with this `until` clears what this
+    /// answer counted, and nothing that changed after it.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub read_at: DateTime<Utc>,
 }
 
 /// Where a run of a routine is.

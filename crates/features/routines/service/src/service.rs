@@ -30,6 +30,7 @@ use crate::rows::{
 use crate::rules;
 use crate::run::RunParts;
 use crate::schedule::check::{check_schedule, counted_a_day, CheckInput};
+use crate::schedule::preset::preset_of;
 use helmsmith_repositories_service::rows::repos::RepoRows;
 
 /// What the routines service needs.
@@ -53,6 +54,8 @@ struct Inner {
     /// What the runs are wired with, set once; until then due times are
     /// recorded and not run.
     runs: OnceLock<RunParts>,
+    /// The work read out for each routine.
+    work_reads: crate::run::work::WorkReadsOut,
 }
 
 fn log_store_failure(e: &StoreError, what: &'static str) {
@@ -71,6 +74,7 @@ impl RoutineService {
                 config,
                 keep_alive: AtomicUsize::new(0),
                 runs: OnceLock::new(),
+                work_reads: Default::default(),
             }),
         };
         let count = service.count_keeping_up().await?;
@@ -86,6 +90,11 @@ impl RoutineService {
     /// What the runs are wired with; `None` until they are.
     pub fn run_parts(&self) -> Option<&RunParts> {
         self.inner.runs.get()
+    }
+
+    /// The work reads out, by routine.
+    pub(crate) fn work_reads_out(&self) -> &crate::run::work::WorkReadsOut {
+        &self.inner.work_reads
     }
 
     pub(crate) fn store(&self) -> &Store {
@@ -116,6 +125,9 @@ impl RoutineService {
     ///
     /// [`RoutineError::Store`] when the rows cannot be read.
     pub async fn list(&self) -> Result<Routines, RoutineError> {
+        // Before the first read: a run changed after it is not in this
+        // answer's count, so runs-seen with it leaves that run counted.
+        let read_at = self.now();
         let store = self.store();
         let stored = store.routines().await?;
         let mut last = store.last_runs().await?;
@@ -130,6 +142,7 @@ impl RoutineService {
                 })
                 .collect(),
             flow_types: self.accepted_flow_types(),
+            read_at,
         })
     }
 
@@ -515,9 +528,13 @@ fn unwritable() -> RoutineError {
     ))
 }
 
-/// A stored routine as the listing shows it.
+/// A stored routine as the listing shows it, with the preset the schedule
+/// check would read in its lines.
 fn routine_of(stored: StoredRoutine, last_run: Option<RoutineRun>, need: u32) -> Routine {
     let changed_outside_app = stored.changed_outside_app();
+    let preset = stored
+        .schedule()
+        .and_then(|schedule| preset_of(schedule.lines()));
     let next_due_at = if stored.newer || !stored.enabled {
         None
     } else {
@@ -535,5 +552,6 @@ fn routine_of(stored: StoredRoutine, last_run: Option<RoutineRun>, need: u32) ->
         runs_need_you: need,
         created_at: stored.created_at,
         updated_at: stored.updated_at,
+        preset,
     }
 }

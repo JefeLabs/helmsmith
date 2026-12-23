@@ -383,7 +383,8 @@ fn the_features_set_the_app_up_in_today_s_order() {
             "intents",
             "feedback",
             "terminals",
-            "flows"
+            "flows",
+            "routines"
         ]
     );
 }
