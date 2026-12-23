@@ -158,9 +158,9 @@ struct Walking {
     /// room.
     waiting: usize,
     added: Vec<Artifact>,
-    /// Beside each of `added`: its remembered key, and its content's fingerprint before the
-    /// mark, so a mark raised after it was kept is remembered too.
-    kept: Vec<((Owner, String), [u8; 32])>,
+    /// The artifacts already kept that this filing found its candidates unchanged from: a
+    /// reviewer's mark raised in this filing raises them too.
+    current: Vec<ArtifactId>,
 }
 
 /// Takes an agent out of the filings being run when its filing ends
@@ -197,7 +197,8 @@ enum Room {
 /// What filing one artifact came to.
 enum Filed {
     Added(Box<Artifact>),
-    Unchanged,
+    /// The same content as the artifact kept, this one.
+    Unchanged(ArtifactId),
     /// Refused for what it holds: not looked at again until it changes.
     Refused,
     /// Not kept for a reason of the daemon's: tried again next time.
@@ -546,7 +547,7 @@ impl ArtifactsService {
             skipped: 0,
             waiting: 0,
             added: Vec::new(),
-            kept: Vec::new(),
+            current: Vec::new(),
         };
         for candidate in scan.candidates {
             if !self.file_candidate(&mut walk, candidate).await {
@@ -563,39 +564,57 @@ impl ArtifactsService {
                 "a filing's budget was spent; the rest waits for the next turn's end"
             );
         }
-        if walk.reviews && !walk.added.is_empty() {
+        if walk.reviews && !(walk.added.is_empty() && walk.current.is_empty()) {
             self.mark_the_whole_filing(&mut walk).await;
         }
         walk.added
     }
 
-    /// The mark covers the whole filing: after its last commit a reviewer's copies are
-    /// checked once more, and every artifact this filing kept with a weaker mark than the
-    /// strictest seen (mid-filing or now) is raised to it, in the store and on disk, with no
-    /// new artifact ([`ArtifactsService::raise_marks`]). What is remembered of each is
-    /// raised too, so the next filing finds it unchanged.
+    /// The mark covers the whole filing: once its candidates are done, a reviewer's copies
+    /// are checked once more, and every artifact the filing kept or found unchanged with a
+    /// weaker mark than the strictest seen (mid-filing or now) is raised to it, in the store
+    /// and on disk, with no new artifact ([`ArtifactsService::raise_marks`]).
     async fn mark_the_whole_filing(&self, walk: &mut Walking) {
         let last = use_of(self.inner.changes.copies_changed(walk.id).await);
         walk.use_ = stricter(walk.use_, last);
-        let weaker: Vec<ArtifactId> = walk
+        let ids: Vec<ArtifactId> = walk
             .added
             .iter()
             .filter(|artifact| mark_rank(artifact.use_) < mark_rank(walk.use_))
             .map(|artifact| artifact.id)
+            .chain(walk.current.iter().copied())
             .collect();
-        if weaker.is_empty() {
+        if ids.is_empty() {
             return;
         }
-        if let Err(e) = self.raise_marks(&weaker, walk.use_).await {
-            tracing::warn!(agent_id = %walk.id, class = e.class(), "a filing's raised mark could not be kept");
-            return;
-        }
-        for (artifact, (key, content)) in walk.added.iter_mut().zip(&walk.kept) {
-            if weaker.contains(&artifact.id) {
+        let raised = match self.raise_marks(&ids, walk.use_).await {
+            Ok(raised) => raised,
+            Err(e) => {
+                tracing::warn!(agent_id = %walk.id, class = e.class(), "a filing's raised mark could not be kept");
+                return;
+            }
+        };
+        for artifact in &mut walk.added {
+            if raised.iter().any(|done| done.id == artifact.id) {
                 artifact.use_ = walk.use_;
-                self.remember(key.clone(), marked_fingerprint(*content, walk.use_));
             }
         }
+    }
+
+    /// The artifact kept from `key` of `owner`, its newest, when there is one.
+    async fn kept_from(&self, owner: &Owner, key: &str) -> Option<ArtifactId> {
+        let newest: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM artifacts WHERE intent_id IS ? AND group_id IS ? AND source = ? \
+             ORDER BY made_at DESC, rowid DESC LIMIT 1",
+        )
+        .bind(owner.intent().map(|i| i.to_string()))
+        .bind(owner.group().map(|g| g.to_string()))
+        .bind(key)
+        .fetch_optional(self.inner.store.reader())
+        .await
+        .ok()
+        .flatten();
+        newest.and_then(|id| id.parse().ok())
     }
 
     /// Files one candidate of a filing, staging it only when it changed
@@ -623,10 +642,15 @@ impl ArtifactsService {
         walk.folders += usize::from(is_folder);
         self.after_survey(&survey.key.stored());
         let remembered = (walk.owner, survey.key.stored());
-        // The mark is part of what was filed: the same file marked otherwise
-        // is filed again.
-        let fingerprint = marked_fingerprint(survey.fingerprint, walk.use_);
+        // The mark is not part of what is remembered: the same file is never filed again
+        // for a mark, which raises the artifact kept instead.
+        let fingerprint = survey.fingerprint;
         if self.fingerprint_of(&remembered) == Some(fingerprint) {
+            if walk.reviews {
+                if let Some(kept) = self.kept_from(&walk.owner, &remembered.1).await {
+                    walk.current.push(kept);
+                }
+            }
             return true;
         }
         let budget = self.inner.limits.artifact_bytes;
@@ -661,12 +685,7 @@ impl ArtifactsService {
             artifact_bytes: room.min(self.inner.limits.artifact_bytes.saturating_sub(walk.spent)),
             ..self.inner.limits
         };
-        let Survey {
-            key,
-            plan,
-            fingerprint: content,
-            ..
-        } = survey;
+        let Survey { key, plan, .. } = survey;
         let staged =
             tokio::task::spawn_blocking(move || stage(&folder, key, plan, &dir, limits)).await;
         let Ok(Staged { prepared, read }) = staged else {
@@ -689,7 +708,6 @@ impl ArtifactsService {
         if !self.check_again(walk).await {
             return false;
         }
-        let fingerprint = marked_fingerprint(content, walk.use_);
         let made_by = MadeBy {
             agent: Some(walk.id),
             role: walk.role.clone(),
@@ -699,11 +717,14 @@ impl ArtifactsService {
             .await
         {
             Filed::Added(artifact) => {
-                walk.kept.push((remembered.clone(), content));
                 self.remember(remembered, fingerprint);
                 walk.added.push(*artifact);
             }
-            Filed::Unchanged | Filed::Refused => self.remember(remembered, fingerprint),
+            Filed::Unchanged(kept) => {
+                self.remember(remembered, fingerprint);
+                walk.current.push(kept);
+            }
+            Filed::Refused => self.remember(remembered, fingerprint),
             Filed::Failed => {}
         }
         true
@@ -860,7 +881,7 @@ impl ArtifactsService {
         };
         match committed {
             Ok(Committed::Added(artifact)) => Filed::Added(Box::new(artifact)),
-            Ok(Committed::Unchanged(_)) => Filed::Unchanged,
+            Ok(Committed::Unchanged(kept)) => Filed::Unchanged(kept),
             Err(e @ (ArtifactsError::BadManifest(_) | ArtifactsError::Invalid(_))) => {
                 tracing::info!(agent_id = %id, class = e.class(), "an artifact folder was not filed");
                 Filed::Refused
@@ -1032,16 +1053,4 @@ fn stricter(a: ArtifactUse, b: ArtifactUse) -> ArtifactUse {
     } else {
         a
     }
-}
-
-/// A survey's fingerprint with the filing's mark: unchanged for a filing
-/// whose findings may be used.
-fn marked_fingerprint(fingerprint: [u8; 32], use_: ArtifactUse) -> [u8; 32] {
-    if use_.is_used() {
-        return fingerprint;
-    }
-    let mut digest = Sha256::new();
-    digest.update(fingerprint);
-    digest.update(use_.word().as_bytes());
-    digest.finalize().into()
 }

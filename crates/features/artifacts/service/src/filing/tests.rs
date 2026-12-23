@@ -1190,22 +1190,21 @@ async fn a_builder_is_never_asked() {
 }
 
 #[tokio::test]
-async fn a_change_after_an_unchanged_findings_file_still_marks_it() {
+async fn a_later_change_raises_the_findings_already_filed() {
     let w = World::new().await;
     let agent = w.with_role(Some("reviewer")).await;
     write(&folder(&agent).join("findings.md"), "# Findings\n");
     w.changes.answer(CopiesChanged::Unchanged);
     let first = w.service.file_from(&agent).await;
     assert_eq!(first[0].use_, ArtifactUse::Used);
+    // A later turn changes files and leaves findings.md as it was: the artifact already
+    // filed is raised, and nothing is filed again.
     w.changes.answer(CopiesChanged::Changed);
-    let second = w.service.file_from(&agent).await;
-    assert_eq!(
-        second.len(),
-        1,
-        "the same bytes, now marked, are a new artifact"
-    );
-    assert_eq!(second[0].use_, ArtifactUse::ChangedFiles);
-    assert_eq!(second[0].supersedes, Some(first[0].id));
+    assert!(w.service.file_from(&agent).await.is_empty());
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 1, "no new artifact");
+    assert_eq!(stored[0].id, first[0].id);
+    assert_eq!(stored[0].use_, ArtifactUse::ChangedFiles);
 }
 
 #[tokio::test]
@@ -1216,11 +1215,14 @@ async fn the_mark_survives_a_restart() {
     w.changes.answer(CopiesChanged::Unchanged);
     let first = w.service.file_from(&agent).await;
     assert_eq!(first.len(), 1);
+    // After a restart nothing is remembered: the same bytes are staged, found unchanged,
+    // and the artifact kept is raised.
     let restarted = w.reopened().await;
     w.changes.answer(CopiesChanged::Changed);
-    let second = restarted.file_from(&agent).await;
-    assert_eq!(second.len(), 1, "the mark makes it new after a restart too");
-    assert_eq!(second[0].use_, ArtifactUse::ChangedFiles);
+    assert!(restarted.file_from(&agent).await.is_empty());
+    let stored = w.of(&agent).await;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].use_, ArtifactUse::ChangedFiles);
 }
 
 // ---- a check that is skipped, and one made again before the commit ----

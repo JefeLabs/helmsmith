@@ -434,8 +434,9 @@ fn content_hash(header: &ArtifactHeader, staging: &Staging) -> String {
         part(file.name.as_bytes());
         part(digest);
     }
-    // The mark is not hashed: a commit compares it beside the hash, so a mark raised on
-    // a kept artifact ([`ArtifactsService::raise_marks`]) needs no new hash.
+    // The mark is not hashed: the same content is never kept again for its mark. A
+    // reviewer's filing raises the mark of the artifact kept instead
+    // ([`ArtifactsService::raise_marks`]).
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -755,11 +756,11 @@ impl ArtifactsService {
                 newest_from_in(&mut reader, &header.owner, key).await?
             };
             match newest {
-                Some((newest, newest_hash, use_)) if newest_hash == hash && use_ == header.use_ => {
+                Some((newest, newest_hash)) if newest_hash == hash => {
                     blocking("remove a staging folder", move || staging.discard()).await?;
                     return Ok(Committed::Unchanged(newest));
                 }
-                Some((newest, _, _)) => artifact.supersedes = Some(newest),
+                Some((newest, _)) => artifact.supersedes = Some(newest),
                 None => {}
             }
         }
@@ -858,11 +859,11 @@ impl ArtifactsService {
         let mut tx = self.inner.store.begin_write().await?;
         if let Some(key) = &header.key {
             match newest_from_in(&mut tx, &header.owner, key).await? {
-                Some((newest, newest_hash, use_)) if newest_hash == hash && use_ == header.use_ => {
+                Some((newest, newest_hash)) if newest_hash == hash => {
                     tx.rollback().await.map_err(StoreError::from)?;
                     return Ok(Rows::Unchanged(newest));
                 }
-                Some((newest, _, _)) => artifact.supersedes = Some(newest),
+                Some((newest, _)) => artifact.supersedes = Some(newest),
                 None => artifact.supersedes = None,
             }
         }
