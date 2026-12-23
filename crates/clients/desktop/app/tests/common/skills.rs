@@ -422,3 +422,31 @@ pub fn bounds(
     let id = id.into();
     with_window(cx, shell.window, |window, _| window.find(id).bounds())
 }
+
+/// A stand-in for the Workspace card, under which the full views are the
+/// left menu's Configs list.
+struct Card;
+
+impl gpui_kit::Render for Card {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, TestSupportExt as _};
+        gpui_kit::div()
+            .id("stand-in-card")
+            .test_support()
+            .child("Studio")
+    }
+}
+
+/// Gives the shell a Workspace card, as the app's root does.
+pub fn with_card(cx: &mut TestAppContext, shell: &SkillsShell) {
+    use gpui_kit::AppContext as _;
+    let card = cx.new(|_| Card);
+    shell
+        .shell
+        .update(cx, |shell, cx| shell.set_workspace_card(card.into(), cx));
+    frame(cx, shell.window);
+}

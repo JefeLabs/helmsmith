@@ -12,6 +12,8 @@ use common::steps::{click, drawn, frame, with_window};
 use common::ui::{agent, show_runtime, studio_of_two};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, Bounds, Pixels, TestAppContext};
+use helmsmith_desktop::left_menu_state::CONFIGS_ORDER;
+use helmsmith_desktop::views::full_views::full_view_button_id;
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell_state::FullViewAt;
 use helmsmith_desktop_app::app::view_models::SettingsSection;
@@ -19,6 +21,7 @@ use helmsmith_desktop_app::app::views::full_view_frame::ids::{
     add_card_id, card_id, cards_id, crumb_id, explainer_id, heading_id, notes_id, switcher_id,
     switcher_list_id, try_again_id,
 };
+use helmsmith_desktop_app::app::views::left_menu::LEFT_MENU_CONFIGS_TOGGLE_ID;
 use helmsmith_desktop_app::app::views::rail::RailEntry;
 use helmsmith_protocol::agent_files::FileText;
 use helmsmith_protocol::intent::{IntentState, Phase};
@@ -72,6 +75,35 @@ fn skills_comes_before_flows_and_routines(cx: &mut TestAppContext) {
     assert!(place(SKILLS_VIEW) < place("flows"), "{views:?}");
     assert!(place("flows") < place("routines"), "{views:?}");
     assert!(views.contains(&(SKILLS_VIEW, SKILLS_LABEL)));
+}
+
+#[gpui_kit::test]
+fn the_configs_list_holds_skills_before_flows_and_opens_it(cx: &mut TestAppContext) {
+    let shell = open(cx);
+    with_card(cx, &shell);
+    click(cx, shell.window, LEFT_MENU_CONFIGS_TOGGLE_ID);
+    let place = |id: &str| {
+        CONFIGS_ORDER
+            .iter()
+            .position(|known| *known == id)
+            .unwrap_or_else(|| panic!("{id} is in the Configs order"))
+    };
+    assert!(place(SKILLS_VIEW) < place("flows"));
+    assert!(
+        drawn(cx, shell.window, full_view_button_id(SKILLS_VIEW)),
+        "Skills & Tools is listed"
+    );
+    let skills = bounds(cx, &shell, full_view_button_id(SKILLS_VIEW));
+    let flows = bounds(cx, &shell, full_view_button_id("flows"));
+    assert!(
+        skills.top() < flows.top() || skills.left() < flows.left(),
+        "Skills & Tools is drawn before Flows: {skills:?} then {flows:?}"
+    );
+    let label = name(cx, &shell, full_view_button_id(SKILLS_VIEW));
+    assert!(label.starts_with(SKILLS_LABEL), "{label}");
+    click(cx, shell.window, full_view_button_id(SKILLS_VIEW));
+    assert_eq!(at(cx, &shell), (Some(SKILLS_VIEW), FullViewAt::Cards));
+    assert!(drawn(cx, shell.window, card(SHOP)));
 }
 
 #[gpui_kit::test]
