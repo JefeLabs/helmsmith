@@ -2630,6 +2630,15 @@ async fn a_put_publishes_plugin_updated_and_the_status_route_shows_the_new_field
 #[tokio::test]
 async fn an_events_status_leaves_out_what_the_plugin_declares() {
     let fx = typed_fixture().await;
+    // A sync's records are stored before it records its end: a disable in
+    // between cuts it off, and it never records `last_ok_at`. Every sync
+    // ends first, as the API shows it.
+    fx.until("typed", "every sync ended", |p| {
+        ["repository", "branch", "issue"]
+            .into_iter()
+            .all(|kind| !resource(p, kind)["last_ok_at"].is_null())
+    })
+    .await;
     fx.post("/v1/plugins/typed/disable").await;
     // The syncs' updates are published a step after the counts show.
     let events = fx
