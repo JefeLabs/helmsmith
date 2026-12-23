@@ -28,7 +28,8 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use futures::{Stream, StreamExt};
 use helmsmith_client::{
-    ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, SpawnOptions,
+    ensure_daemon_restarting, Client, ClientError, DaemonStop, EnsureError, EventStreamError,
+    LoginItem, NoLoginItem, RestartOlder, RestartParts, SignalStop, SpawnOptions,
 };
 use helmsmith_protocol::daemon::{read_lockfile, DaemonToken, DaemonVersion};
 use helmsmith_protocol::event::{Event, EventKind};
@@ -45,6 +46,7 @@ use crate::workspace_vm::remote_failure_text;
 
 pub use crate::desktop_model::link_types::logged_client_error;
 pub use crate::desktop_model::link_types::{LinkError, LinkErrorKind, LinkFailure, SideOutcome};
+use crate::desktop_model::words::{NEWER_DAEMON_BANNER, STILL_MISMATCHED_BANNER};
 
 /// Actions buffered between the link and the UI.
 const CHANNEL_CAPACITY: usize = 256;
@@ -178,7 +180,7 @@ impl Reread {
 }
 
 /// Where the daemon is, and how the link connects to it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LinkConfig {
     /// Where the daemon runs: on this computer, or on another machine.
     pub daemon: DaemonPlace,
@@ -225,6 +227,36 @@ pub struct LinkConfig {
     /// What the link reads besides what its connect needs: the features'
     /// reads ([`ConnectReads`]); none until [`with_reads`](Self::with_reads).
     reads: ConnectReads,
+    /// What the link's first attempt may do about an older local daemon
+    /// (`IfIdle` by default). The link keeps its own copy as it goes: this
+    /// field never changes.
+    pub restart: RestartOlder,
+    /// How a local daemon is stopped for a restart (`SignalStop` by default).
+    pub stop: Arc<dyn DaemonStop>,
+    /// The login item that starts the next daemon, when it is on
+    /// (`NoLoginItem` by default).
+    pub login_item: Arc<dyn LoginItem>,
+}
+
+impl fmt::Debug for LinkConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinkConfig")
+            .field("daemon", &self.daemon)
+            .field("version", &self.version)
+            .field("backoff_min", &self.backoff_min)
+            .field("backoff_max", &self.backoff_max)
+            .field("refused_backoff_min", &self.refused_backoff_min)
+            .field("refused_backoff_max", &self.refused_backoff_max)
+            .field("steady", &self.steady)
+            .field("snapshot_timeout", &self.snapshot_timeout)
+            .field("limits_first", &self.limits_first)
+            .field("limits_interval", &self.limits_interval)
+            .field("events_silence", &self.events_silence)
+            .field("still_starting", &self.still_starting)
+            .field("reads", &self.reads)
+            .field("restart", &self.restart)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A feature's overview the link keeps known ([`Known`]): its read at each
@@ -293,6 +325,7 @@ pub struct ConnectReads {
     sign_ins: Option<OverviewReads>,
     programs: Option<OverviewReads>,
     skill_packs: Option<OverviewReads>,
+    queue_groups: Option<OverviewReads>,
 }
 
 impl ConnectReads {
@@ -311,6 +344,7 @@ impl ConnectReads {
             Known::SignIns => &mut self.sign_ins,
             Known::Programs => &mut self.programs,
             Known::SkillPacks => &mut self.skill_packs,
+            Known::QueueGroups => &mut self.queue_groups,
         };
         *slot = Some(reads);
         self
@@ -323,6 +357,7 @@ impl ConnectReads {
             && self.sign_ins.is_none()
             && self.programs.is_none()
             && self.skill_packs.is_none()
+            && self.queue_groups.is_none()
     }
 }
 
@@ -335,6 +370,7 @@ impl fmt::Debug for ConnectReads {
             ("sign-ins", self.sign_ins.is_some()),
             ("programs", self.programs.is_some()),
             ("skill packs", self.skill_packs.is_some()),
+            ("queue groups", self.queue_groups.is_some()),
         ];
         f.debug_list()
             .entries(filled.iter().filter(|(_, is)| *is).map(|(name, _)| name))
@@ -434,6 +470,9 @@ impl LinkConfig {
             events_silence: EVENTS_SILENCE,
             still_starting: STILL_STARTING,
             reads: ConnectReads::default(),
+            restart: RestartOlder::IfIdle,
+            stop: Arc::new(SignalStop),
+            login_item: Arc::new(NoLoginItem),
         }
     }
 
@@ -638,6 +677,7 @@ struct Live {
     sign_ins_known: Arc<AtomicBool>,
     programs_known: Arc<AtomicBool>,
     skill_packs_known: Arc<AtomicBool>,
+    queue_groups_known: Arc<AtomicBool>,
 }
 
 impl Live {
@@ -660,6 +700,11 @@ impl Live {
     fn skill_packs_read<F>(&self, reread: F) -> OverviewRead<F> {
         OverviewRead::shared(reread, Arc::clone(&self.skill_packs_known))
     }
+
+    /// The queue groups' reread, ticking on this connection's own flag.
+    fn queue_groups_read<F>(&self, reread: F) -> OverviewRead<F> {
+        OverviewRead::shared(reread, Arc::clone(&self.queue_groups_known))
+    }
 }
 
 #[derive(Default)]
@@ -667,6 +712,10 @@ struct Shared {
     /// Set while connected (snapshot taken, events subscribed).
     connected: Mutex<Option<Live>>,
     last_error: Mutex<Option<LinkFailure>>,
+    /// A press of Restart or Retry in the banner: one more stop, the
+    /// person's own. Only a link waiting for it is woken; a press is never
+    /// kept for later.
+    restart_pressed: Notify,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -698,8 +747,9 @@ impl DaemonLink {
     /// (`PluginsLoaded` while the plugins are not known), each
     /// `secrets_updated` by `SecretsLoaded`, each `sign_ins_updated` by
     /// `SignInsLoaded`, each `programs_updated` by `ProgramsLoaded` and each
-    /// `skill_packs_updated` by `SkillPacksLoaded` (or `SkillPacksOlder`), when
-    /// that read succeeds, with
+    /// `skill_packs_updated` by `SkillPacksLoaded` (or `SkillPacksOlder`) and
+    /// each `queue_groups_updated` by `QueueGroupsLoaded` (or `QueueGroupsOlder`),
+    /// when that read succeeds, with
     /// `LimitsLoaded` again [`LinkConfig::limits_first`] after
     /// connecting and then every [`LinkConfig::limits_interval`] (each
     /// followed by a read of the overview while the connect's read has not
@@ -802,6 +852,19 @@ impl DaemonLink {
         }
     }
 
+    /// The person pressed Restart (or Retry): a link waiting on a restart's
+    /// question tries again, with one stop allowed, and the question is
+    /// gone meanwhile. A press while the link waits for nothing (a second
+    /// click while the first restart goes) does nothing.
+    pub fn press_restart(&self) {
+        let mut last = lock(&self.shared.last_error);
+        if last.as_ref().is_some_and(waits_for_a_press) {
+            *last = None;
+            drop(last);
+            self.shared.restart_pressed.notify_waiters();
+        }
+    }
+
     /// The latest connect error, cleared once connected again.
     pub fn last_failure(&self) -> Option<LinkFailure> {
         lock(&self.shared.last_error).clone()
@@ -870,6 +933,7 @@ pub enum Known {
     SignIns,
     Programs,
     SkillPacks,
+    QueueGroups,
 }
 
 impl Runner {
@@ -884,6 +948,7 @@ impl Runner {
                     Known::SignIns => &live.sign_ins_known,
                     Known::Programs => &live.programs_known,
                     Known::SkillPacks => &live.skill_packs_known,
+                    Known::QueueGroups => &live.queue_groups_known,
                 })
             })
     }
@@ -1010,13 +1075,24 @@ async fn run(config: LinkConfig, shared: Arc<Shared>, tx: mpsc::Sender<Action>) 
     let (backoff_min, backoff_max) = clamp_backoff(config.backoff_min, config.backoff_max);
     let mut delay = backoff_min;
     let mut announced = false;
+    // At most one restart of the local daemon by itself per link, and one
+    // more per press of Restart (or Retry): see `reach_local`.
+    let mut restart = config.restart;
     let mut source = match Source::open(&config).await {
         Ok(source) => source,
         Err(failure) => return stopped(failure, &shared, &tx, announced).await,
     };
     loop {
         let mut connected_at = None;
-        let exit = session(&config, &mut source, &shared, &tx, &mut connected_at).await;
+        let exit = session(
+            &config,
+            &mut source,
+            &mut restart,
+            &shared,
+            &tx,
+            &mut connected_at,
+        )
+        .await;
         // At once, before any wait: until the next connect has finished, the
         // relay carries nothing to a port-forward.
         source.pause();
@@ -1029,33 +1105,123 @@ async fn run(config: LinkConfig, shared: Arc<Shared>, tx: mpsc::Sender<Action>) 
                 delay = backoff_min;
             }
         }
-        match exit {
-            Exit::ReceiverGone => return,
-            Exit::StreamEnded => tracing::debug!("event stream ended; reconnecting"),
-            Exit::Failed(failure @ LinkFailure::Stopped { .. }) => {
-                // What reaches the other machine goes now; the relay keeps
-                // its port, where the chat pages still send the token, until
-                // the link is dropped.
-                source.disconnect();
-                return stopped(failure, &shared, &tx, announced).await;
+        match after_exit(exit, &mut source, &shared, &tx, &mut announced).await {
+            AfterExit::Gone => return,
+            AfterExit::Pressed => {
+                restart = RestartOlder::Confirmed;
+                delay = backoff_min;
+                continue;
             }
-            Exit::Failed(failure) => {
-                tracing::debug!(kind = ?failure.kind(), "daemon link failed");
-                *lock(&shared.last_error) = Some(failure);
-            }
+            AfterExit::Wait => {}
         }
-        if !announced {
-            announced = true;
-            if tx
-                .send(Action::ConnectionChanged(Connection::Reconnecting))
-                .await
-                .is_err()
-            {
-                return;
-            }
+        if !announce(&tx, &mut announced).await {
+            return;
         }
         tokio::time::sleep(delay).await;
         delay = next_delay(delay, backoff_max);
+    }
+}
+
+/// What the link's loop does once a session has ended.
+enum AfterExit {
+    /// The UI is gone, or the link stopped: the loop ends.
+    Gone,
+    /// The person pressed Restart (or Retry): try again at once, with one
+    /// stop allowed.
+    Pressed,
+    /// Wait the back-off, then try again.
+    Wait,
+}
+
+/// A session's `exit`, handled: a failure recorded, a stop held, or a
+/// press of Restart awaited.
+async fn after_exit(
+    exit: Exit,
+    source: &mut Source,
+    shared: &Shared,
+    tx: &mpsc::Sender<Action>,
+    announced: &mut bool,
+) -> AfterExit {
+    match exit {
+        Exit::ReceiverGone => AfterExit::Gone,
+        Exit::StreamEnded => {
+            tracing::debug!("event stream ended; reconnecting");
+            AfterExit::Wait
+        }
+        // The person decides: the link waits for a press of Restart (or
+        // Retry), then tries again with one stop allowed. It never asks or
+        // stops again by itself.
+        Exit::Failed(failure) if waits_for_a_press(&failure) => {
+            if wait_for_a_press(failure, shared, tx, announced).await {
+                AfterExit::Pressed
+            } else {
+                AfterExit::Gone
+            }
+        }
+        Exit::Failed(failure @ LinkFailure::Stopped { .. }) => {
+            // What reaches the other machine goes now; the relay keeps its
+            // port, where the chat pages still send the token, until the
+            // link is dropped.
+            source.disconnect();
+            stopped(failure, shared, tx, *announced).await;
+            AfterExit::Gone
+        }
+        Exit::Failed(failure) => {
+            tracing::debug!(kind = ?failure.kind(), "daemon link failed");
+            *lock(&shared.last_error) = Some(failure);
+            AfterExit::Wait
+        }
+    }
+}
+
+/// Shows `failure`, which waits for the person, and waits for a press of
+/// Restart (or Retry): true once pressed, false when the UI is gone.
+async fn wait_for_a_press(
+    failure: LinkFailure,
+    shared: &Shared,
+    tx: &mpsc::Sender<Action>,
+    announced: &mut bool,
+) -> bool {
+    tracing::debug!(kind = ?failure.kind(), "daemon link waits for a restart");
+    // Listening before the failure is shown: a press right after it is not
+    // lost.
+    let pressed = shared.restart_pressed.notified();
+    tokio::pin!(pressed);
+    pressed.as_mut().enable();
+    *lock(&shared.last_error) = Some(failure);
+    if !announce(tx, announced).await {
+        return false;
+    }
+    tokio::select! {
+        () = pressed => true,
+        () = tx.closed() => false,
+    }
+}
+
+/// Tells the UI the link is reconnecting, once until the next connect;
+/// false when the UI is gone.
+async fn announce(tx: &mpsc::Sender<Action>, announced: &mut bool) -> bool {
+    if *announced {
+        return true;
+    }
+    *announced = true;
+    tx.send(Action::ConnectionChanged(Connection::Reconnecting))
+        .await
+        .is_ok()
+}
+
+/// Whether `failure` waits for the person: a restart's question, a mismatch
+/// left after a restart, or a stop that failed.
+fn waits_for_a_press(failure: &LinkFailure) -> bool {
+    match failure {
+        LinkFailure::RestartAsked { .. } => true,
+        LinkFailure::Stopped { kind, .. } => {
+            matches!(
+                kind,
+                LinkErrorKind::StillMismatched | LinkErrorKind::RestartFailed
+            )
+        }
+        LinkFailure::VersionMismatch { .. } | LinkFailure::Other { .. } => false,
     }
 }
 
@@ -1130,13 +1296,17 @@ impl Source {
         }
     }
 
-    async fn reach(&mut self, config: &LinkConfig) -> Result<Reached, Exit> {
+    async fn reach(
+        &mut self,
+        config: &LinkConfig,
+        restart: &mut RestartOlder,
+    ) -> Result<Reached, Exit> {
         match self {
             Source::Local {
                 home,
                 daemon_bin,
                 spawn,
-            } => reach_local(home, daemon_bin, &config.version, spawn).await,
+            } => reach_local(home, daemon_bin, &config.version, spawn, restart, config).await,
             Source::Remote(remote) => remote.reach(config.still_starting).await,
         }
     }
@@ -1270,31 +1440,78 @@ struct Reached {
 }
 
 /// The daemon of `home` on this computer, started from `daemon_bin` when
-/// none runs there.
+/// none runs there. An older build's daemon is restarted as `restart` allows
+/// ([`ensure_daemon_restarting`]): `Confirmed` is used by this attempt alone,
+/// and after any restart the link restarts nothing more by itself.
 async fn reach_local(
     home: &Path,
     daemon_bin: &Path,
     version: &str,
     spawn: &SpawnOptions,
+    restart: &mut RestartOlder,
+    config: &LinkConfig,
 ) -> Result<Reached, Exit> {
-    let client = ensure_daemon_with(home, daemon_bin, version, spawn)
-        .await
-        .map_err(|e| match e {
+    let parts = RestartParts {
+        stop: &*config.stop,
+        login_item: &*config.login_item,
+    };
+    let asked = *restart;
+    if asked == RestartOlder::Confirmed {
+        *restart = RestartOlder::IfIdle;
+    }
+    let answer = ensure_daemon_restarting(home, daemon_bin, version, spawn, asked, parts).await;
+    let restarted = match &answer {
+        Ok(ensured) => ensured.restarted,
+        Err(e) => matches!(
+            e,
+            EnsureError::StillMismatched { .. }
+                | EnsureError::RestartStopFailed { .. }
+                | EnsureError::RestartStartFailed { .. }
+        ),
+    };
+    if restarted {
+        *restart = RestartOlder::Never;
+    }
+    let client = answer.map(|ensured| ensured.client).map_err(|e| {
+        Exit::Failed(match e {
             EnsureError::VersionMismatch { running, expected } => {
-                Exit::Failed(LinkFailure::VersionMismatch { running, expected })
+                LinkFailure::VersionMismatch { running, expected }
             }
             EnsureError::ProtocolMismatch {
                 version,
                 running,
                 expected,
-            } => Exit::Failed(LinkFailure::protocol_mismatch(&version, running, expected)),
+            } => LinkFailure::protocol_mismatch(&version, running, expected),
+            EnsureError::RestartAsked {
+                running_agents,
+                busy,
+                order,
+                ..
+            } => LinkFailure::RestartAsked {
+                running_agents,
+                busy,
+                order,
+            },
+            EnsureError::NewerDaemon { .. } => LinkFailure::Stopped {
+                message: NEWER_DAEMON_BANNER.to_owned(),
+                kind: LinkErrorKind::Newer,
+            },
+            EnsureError::StillMismatched { .. } => LinkFailure::Stopped {
+                message: STILL_MISMATCHED_BANNER.to_owned(),
+                kind: LinkErrorKind::StillMismatched,
+            },
+            e @ EnsureError::RestartStopFailed { .. } => LinkFailure::Stopped {
+                message: e.to_string(),
+                kind: LinkErrorKind::RestartFailed,
+            },
             // The error names what failed: the daemon binary, or a file or
             // folder of the home that the start needs.
-            e => Exit::Failed(LinkFailure::Other {
+            e => LinkFailure::Other {
                 message: e.to_string(),
                 kind: LinkErrorKind::StartFailed,
-            }),
-        })?;
+            },
+        })
+    })?;
     let info = read_lockfile(home)
         .map_err(unreachable)?
         .ok_or_else(|| unreachable("the daemon's lockfile is gone"))?;
@@ -1313,11 +1530,12 @@ async fn reach_local(
 async fn session(
     config: &LinkConfig,
     source: &mut Source,
+    restart: &mut RestartOlder,
     shared: &Shared,
     tx: &mpsc::Sender<Action>,
     connected_at: &mut Option<Instant>,
 ) -> Exit {
-    match connect_and_forward(config, source, shared, tx, connected_at).await {
+    match connect_and_forward(config, source, restart, shared, tx, connected_at).await {
         Ok(()) => Exit::StreamEnded,
         Err(exit) => exit,
     }
@@ -1326,6 +1544,7 @@ async fn session(
 async fn connect_and_forward(
     config: &LinkConfig,
     source: &mut Source,
+    restart: &mut RestartOlder,
     shared: &Shared,
     tx: &mpsc::Sender<Action>,
     connected_at: &mut Option<Instant>,
@@ -1334,7 +1553,7 @@ async fn connect_and_forward(
         client,
         endpoint,
         path,
-    } = source.reach(config).await?;
+    } = source.reach(config, restart).await?;
     let remote = source.is_remote();
     // The seq is read before listing, so an event between the lists and the
     // subscription is replayed rather than missed; the model drops duplicates.
@@ -1353,12 +1572,17 @@ async fn connect_and_forward(
         let defaults = client.agent_defaults().await?;
         let feedback = client.feedback_settings().await?;
         let reads = config.reads;
-        let ((limits, plugins), secrets, sign_ins, programs, skill_packs) = tokio::join!(
+        let ((limits, plugins), secrets, sign_ins, programs, (skill_packs, queue_groups)) = tokio::join!(
             limits_and_plugins_at_connect(reads.plugins, &client),
             at_connect(reads.secrets.map(|read| read.at_connect), &client),
             at_connect(reads.sign_ins.map(|read| read.at_connect), &client),
             at_connect(reads.programs.map(|read| read.at_connect), &client),
-            at_connect(reads.skill_packs.map(|read| read.at_connect), &client),
+            async {
+                tokio::join!(
+                    at_connect(reads.skill_packs.map(|read| read.at_connect), &client),
+                    at_connect(reads.queue_groups.map(|read| read.at_connect), &client),
+                )
+            },
         );
         let events = if remote {
             client
@@ -1380,7 +1604,7 @@ async fn connect_and_forward(
             secrets,
             sign_ins,
             programs,
-            skill_packs,
+            (skill_packs, queue_groups),
             events,
         ))
     };
@@ -1397,7 +1621,7 @@ async fn connect_and_forward(
         secrets,
         sign_ins,
         programs,
-        skill_packs,
+        (skill_packs, queue_groups),
         events,
     ) = match tokio::time::timeout(config.snapshot_timeout, fetch).await {
         Ok(fetched) => fetched.map_err(unreachable)?,
@@ -1435,6 +1659,7 @@ async fn connect_and_forward(
     })
     .await?;
     let skill_packs_known = sent_at_connect(tx, skill_packs, skill_packs_answered).await?;
+    let queue_groups_known = sent_at_connect(tx, queue_groups, queue_groups_answered).await?;
     send(tx, Action::DaemonHostLoaded(host)).await?;
     send(tx, Action::DataPathChanged(path)).await?;
     // Commands work from here on; the UI sees `Connected` after this.
@@ -1448,11 +1673,13 @@ async fn connect_and_forward(
         sign_ins_known: Arc::new(AtomicBool::new(sign_ins_known)),
         programs_known: Arc::new(AtomicBool::new(programs_known)),
         skill_packs_known: Arc::new(AtomicBool::new(skill_packs_known)),
+        queue_groups_known: Arc::new(AtomicBool::new(queue_groups_known)),
     };
     let secrets = live.secrets_read(overview_reread(reads.secrets, &client));
     let sign_ins = live.sign_ins_read(overview_reread(reads.sign_ins, &client));
     let programs = live.programs_read(overview_reread(reads.programs, &client));
     let skill_packs = live.skill_packs_read(overview_reread(reads.skill_packs, &client));
+    let queue_groups = live.queue_groups_read(overview_reread(reads.queue_groups, &client));
     *lock(&shared.connected) = Some(live);
     *lock(&shared.last_error) = None;
     send(tx, Action::ConnectionChanged(Connection::Connected)).await?;
@@ -1496,7 +1723,7 @@ async fn connect_and_forward(
             secrets,
             sign_ins,
             programs,
-            skill_packs,
+            (skill_packs, queue_groups),
             tx,
         ) => forwarded,
         () = lost_connection => {
@@ -1556,6 +1783,15 @@ fn skill_packs_answered(action: &Action) -> bool {
     matches!(
         action,
         Action::SkillPacksLoaded(_) | Action::SkillPacksOlder
+    )
+}
+
+/// Whether a queue groups read answered: with them, or with the daemon saying it has
+/// none (it is older).
+fn queue_groups_answered(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::QueueGroupsLoaded(_) | Action::QueueGroupsOlder
     )
 }
 
@@ -1746,11 +1982,12 @@ where
 /// 3. secrets rereads (woken on `SecretsUpdated` or by limits ticks while unknown),
 /// 4. sign-ins rereads (woken on `SignInsUpdated` or by limits ticks while unknown),
 /// 5. programs rereads (woken on `ProgramsUpdated` or by limits ticks while unknown),
-/// 6. skill packs rereads (woken on `SkillPacksUpdated` or by limits ticks while unknown).
+/// 6. skill packs rereads (woken on `SkillPacksUpdated` or by limits ticks while unknown),
+/// 7. queue groups rereads (woken on `QueueGroupsUpdated` or by limits ticks while unknown).
 ///
-/// All six tasks cancel and join when `forward` ends.
+/// All seven tasks cancel and join when `forward` ends.
 #[allow(clippy::too_many_arguments)]
-async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut, K, KFut>(
+async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut, K, KFut, L, LFut>(
     mut events: impl Stream<Item = Result<Event, EventStreamError>> + Unpin,
     first: Duration,
     every: Duration,
@@ -1761,7 +1998,7 @@ async fn forward<R, Fut, P, PFut, S, SFut, G, GFut, Q, QFut, K, KFut>(
     secrets: OverviewRead<S>,
     sign_ins: OverviewRead<G>,
     programs: OverviewRead<Q>,
-    skill_packs: OverviewRead<K>,
+    (skill_packs, queue_groups): (OverviewRead<K>, OverviewRead<L>),
     tx: &mpsc::Sender<Action>,
 ) -> Result<(), Exit>
 where
@@ -1777,6 +2014,8 @@ where
     QFut: Future<Output = Option<Action>> + Send + 'static,
     K: FnMut() -> KFut + Send + 'static,
     KFut: Future<Output = Option<Action>> + Send + 'static,
+    L: FnMut() -> LFut + Send + 'static,
+    LFut: Future<Output = Option<Action>> + Send + 'static,
 {
     let shortest = Duration::from_millis(1);
     let (first, every) = (first.max(shortest), every.max(shortest));
@@ -1787,6 +2026,7 @@ where
     let sign_ins_wake = Wake::new(Arc::clone(&sign_ins.known));
     let programs_wake = Wake::new(Arc::clone(&programs.known));
     let skill_packs_wake = Wake::new(Arc::clone(&skill_packs.known));
+    let queue_groups_wake = Wake::new(Arc::clone(&queue_groups.known));
 
     let limits_dirty = Arc::new(AtomicBool::new(false));
     let limits_notify = Arc::new(Notify::new());
@@ -1811,6 +2051,7 @@ where
         let sign_ins_wake = sign_ins_wake.clone();
         let programs_wake = programs_wake.clone();
         let skill_packs_wake = skill_packs_wake.clone();
+        let queue_groups_wake = queue_groups_wake.clone();
         async move {
             let mut ticks = tokio::time::interval_at(Instant::now() + first, every);
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -1854,6 +2095,7 @@ where
                 sign_ins_wake.mark_if_unknown();
                 programs_wake.mark_if_unknown();
                 skill_packs_wake.mark_if_unknown();
+                queue_groups_wake.mark_if_unknown();
             }
         }
     });
@@ -1932,8 +2174,17 @@ where
         skill_packs.reread,
         skill_packs_wake.clone(),
         tx.clone(),
-        cancel_rx,
+        cancel_rx.clone(),
         skill_packs_answered,
+    );
+    // 7. And for the queue's groups.
+    let queue_groups_task = spawn_overview_reread(
+        "queue groups",
+        queue_groups.reread,
+        queue_groups_wake.clone(),
+        tx.clone(),
+        cancel_rx,
+        queue_groups_answered,
     );
 
     let result = loop {
@@ -1947,6 +2198,7 @@ where
                 let sign_ins_event = matches!(event.kind, EventKind::SignInsUpdated {});
                 let programs_event = matches!(event.kind, EventKind::ProgramsUpdated {});
                 let skill_packs_event = matches!(event.kind, EventKind::SkillPacksUpdated {});
+                let queue_groups_event = matches!(event.kind, EventKind::QueueGroupsUpdated {});
                 if let Err(e) = send(tx, Action::Event(event)).await {
                     break Err(e);
                 }
@@ -1967,6 +2219,9 @@ where
                 if skill_packs_event {
                     skill_packs_wake.mark();
                 }
+                if queue_groups_event {
+                    queue_groups_wake.mark();
+                }
             }
             Some(Err(err)) => {
                 log_stream_error(&err);
@@ -1982,7 +2237,8 @@ where
         secrets_task,
         sign_ins_task,
         programs_task,
-        skill_packs_task
+        skill_packs_task,
+        queue_groups_task
     );
     result
 }
@@ -2125,6 +2381,7 @@ pub mod test_support {
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
             skill_packs_known: Arc::new(AtomicBool::new(false)),
+            queue_groups_known: Arc::new(AtomicBool::new(false)),
         });
         let link = DaemonLink {
             cmd: Runner {
@@ -2326,6 +2583,7 @@ mod tests {
             Action::SignInsLoaded(_) => "sign-ins".to_owned(),
             Action::ProgramsLoaded(_) => "programs".to_owned(),
             Action::ProgramsUnknown => "programs unknown".to_owned(),
+            Action::QueueGroupsLoaded(_) => "queue groups".to_owned(),
             other => panic!("forward sent {other:?}"),
         }
     }
@@ -2413,7 +2671,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -2498,7 +2756,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -2721,7 +2979,7 @@ mod tests {
                     secrets,
                     sign_ins,
                     programs,
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3024,7 +3282,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3079,7 +3337,7 @@ mod tests {
                     no_overview(),
                     no_overview(),
                     no_overview(),
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3210,7 +3468,7 @@ mod tests {
                     secrets,
                     sign_ins,
                     programs,
-                    no_overview(),
+                    (no_overview(), no_overview()),
                     &tx,
                 ),
                 ui
@@ -3526,6 +3784,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queue_groups_are_read_at_connect_and_on_their_event() {
+        use helmsmith_protocol::queue::QueueGroups;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // At connect: the read's answer is sent, and an answer (or an older daemon's)
+        // is known; a failed read is not, and the ticks read it again.
+        let at_connect = read_at_connect(
+            Duration::from_millis(20),
+            async { Ok::<_, ClientError>(QueueGroups::default()) },
+            Action::QueueGroupsLoaded,
+            Action::QueueGroupsUnknown,
+        )
+        .await;
+        assert_eq!(
+            at_connect,
+            Action::QueueGroupsLoaded(QueueGroups::default())
+        );
+        assert!(queue_groups_answered(&at_connect));
+        assert!(queue_groups_answered(&Action::QueueGroupsOlder));
+        assert!(!queue_groups_answered(&Action::QueueGroupsUnknown));
+        // Each `queue_groups_updated` reads them again.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reread = {
+            let calls = calls.clone();
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Some(Action::QueueGroupsLoaded(QueueGroups::default())))
+            }
+        };
+        let event = Event {
+            seq: 1,
+            at: "2026-12-22T10:00:00Z".parse().unwrap(),
+            kind: EventKind::QueueGroupsUpdated {},
+        };
+        let (tx, mut rx) = mpsc::channel(16);
+        let (events_tx, events) =
+            futures::channel::mpsc::unbounded::<Result<Event, EventStreamError>>();
+        events_tx.unbounded_send(Ok(event)).unwrap();
+        let ui = async {
+            let mut seen = Vec::new();
+            while seen.len() < 2 {
+                seen.push(short(&rx.recv().await.expect("the link goes on")));
+            }
+            drop(events_tx);
+            seen
+        };
+        let hour = Duration::from_secs(3600);
+        let both = async {
+            tokio::join!(
+                forward(
+                    events,
+                    hour,
+                    hour,
+                    || async { Ok(status(1.0)) },
+                    true,
+                    |_, _| async { Reread::default() },
+                    lists_stand_in,
+                    no_overview(),
+                    no_overview(),
+                    no_overview(),
+                    (no_overview(), OverviewRead::new(reread, true)),
+                    &tx,
+                ),
+                ui
+            )
+        };
+        let (forwarded, seen) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("the forwarding ends with the stream");
+        assert!(matches!(forwarded, Ok(())));
+        assert_eq!(seen, ["event 1", "queue groups"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn a_programs_event_reads_the_status_again_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -3671,6 +4004,7 @@ mod tests {
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
             skill_packs_known: Arc::new(AtomicBool::new(false)),
+            queue_groups_known: Arc::new(AtomicBool::new(false)),
         };
         let secrets = live.secrets_read(|| std::future::ready(None::<Action>));
         let sign_ins = live.sign_ins_read(|| std::future::ready(None::<Action>));
@@ -3714,6 +4048,7 @@ mod tests {
                 sign_ins_known: Arc::new(AtomicBool::new(sign_ins_known)),
                 programs_known: Arc::new(AtomicBool::new(programs_known)),
                 skill_packs_known: Arc::new(AtomicBool::new(false)),
+                queue_groups_known: Arc::new(AtomicBool::new(false)),
             });
         };
         // A command starts on connection A and holds its read.

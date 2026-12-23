@@ -107,6 +107,7 @@ helmsmith-theme.workspace = true
 helmsmith-test-support.workspace = true
 # For testing catalog icons against the daemon's SVG check without pulling roxmltree into core.
 helmsmith-plugin-host.workspace = true
+async-trait.workspace = true
 chrono.workspace = true
 fs2.workspace = true
 futures.workspace = true

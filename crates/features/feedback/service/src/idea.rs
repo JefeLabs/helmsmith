@@ -605,6 +605,7 @@ impl FeedbackService {
             kind: Some(intent.content.kind),
             seed: SeedInput::Text(implementation_seed(&intent, &origin.folder)),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let extras = CreateExtras {
             base_branch: Some(branch.to_owned()),
@@ -620,6 +621,9 @@ impl FeedbackService {
             fixed_criteria: Vec::new(),
             fixed_dependency: Some(id),
             program: None,
+            group_id: None,
+            role: None,
+            skills: vec![],
         };
         // Its origin keeps source control on: made only while the
         // repository still has it.

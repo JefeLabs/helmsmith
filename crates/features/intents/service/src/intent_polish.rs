@@ -197,7 +197,7 @@ impl IntentService {
             *title = masker.mask_for_log(title);
         }
         let mut polished = intent.content.clone();
-        apply_pass1(&mut polished, &raw)?;
+        apply_pass1(&mut polished, &raw, intent.seed.kind)?;
 
         let reservation = self.reserve(id).await;
         // Nothing else changes an intent while it polishes; re-read anyway so
@@ -406,8 +406,9 @@ impl IntentService {
         })
     }
 
-    /// Candidates are the other intents of the same repository, in any state;
-    /// edges are their confirmed (accepted) depends-on items.
+    /// Candidates are the other intents of the same repository, in any state,
+    /// but a routine's (hidden, and sent only by its routine); edges are
+    /// their confirmed (accepted) depends-on items.
     pub(super) async fn dep_context(&self, intent: &Intent) -> Result<DepContext, StoreError> {
         let same_repo = self
             .inner
@@ -419,7 +420,10 @@ impl IntentService {
             .await?;
         let mut candidates = Vec::new();
         let mut edges = HashMap::new();
-        for other in same_repo.into_iter().filter(|o| o.id != intent.id) {
+        let others = same_repo
+            .into_iter()
+            .filter(|o| o.id != intent.id && o.routine_origin().is_none());
+        for other in others {
             let confirmed: Vec<IntentId> = other
                 .content
                 .depends_on

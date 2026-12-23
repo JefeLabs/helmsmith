@@ -1747,6 +1747,7 @@ fn a_working_agent(tmp: &Path) -> (Repo, Agent) {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     };
     (repo, agent)
 }
@@ -1911,6 +1912,7 @@ fn idle_agent(
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     }
 }
 
@@ -2491,6 +2493,7 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     };
     let sent = ChatMessage {
         id: MessageId::new(),
@@ -4466,6 +4469,10 @@ async fn home_with_queued_intents(
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         };
         let first = IntentVersion {
             intent_id: intent.id,

@@ -9,6 +9,8 @@ use helmsmith_agents_service::{
     could_not_start, named_repo_of_start, set_start_error, SetPlan, StartGate,
 };
 use helmsmith_protocol::agent::AgentPatch;
+use helmsmith_protocol::intent::RoutineRunOrigin;
+use helmsmith_protocol::skill_packs::RoleName;
 use helmsmith_repositories_service::meta::{readable_meta_repo, ReadMeta};
 use helmsmith_repositories_service::rows::repos::{ReadableRepos, RepoRows};
 
@@ -26,7 +28,7 @@ impl IntentService {
     pub async fn send(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.send_now(id).await
         })
         .await
@@ -62,7 +64,12 @@ impl IntentService {
         let mut queued = store.queued_intents().await?;
         queued.push(candidate);
         let resolved = queue::resolved_ids(store).await?;
-        if self.startable(&queued, &resolved).await?.now.contains(&id) {
+        if self
+            .startable(&queued, &resolved, None)
+            .await?
+            .now
+            .contains(&id)
+        {
             return self
                 .start_reserved(intent)
                 .await
@@ -112,11 +119,13 @@ impl IntentService {
     /// spaced (so Send and the scheduler start the same, oldest intent); with
     /// a hold on every intent, none. `waiting` counts the ids of the first
     /// list that are not in the second. A gate that cannot read the store is
-    /// the store's error, and nothing starts.
+    /// the store's error, and nothing starts. `freeing` is a `Sent` intent
+    /// the caller resolves first: its plain folder is not held by it.
     pub(crate) async fn startable(
         &self,
         queued: &[Intent],
         resolved: &HashSet<IntentId>,
+        freeing: Option<IntentId>,
     ) -> Result<Startable, IntentError> {
         let running = queue::running_count(&self.inner.agents);
         let AgentDefaults {
@@ -126,7 +135,10 @@ impl IntentService {
             isolation,
             ..
         } = self.agent_defaults().await?;
-        let mut held = self.held_folders().await?;
+        let mut held = self.held_folders(freeing).await?;
+        // The queue's groups, read once: Send and the scheduler order and cap
+        // alike.
+        let gate = self.group_gate().await?;
         let programs = self
             .inner
             .agents
@@ -137,9 +149,10 @@ impl IntentService {
             queued,
             default_program,
             &programs,
-            ready_to_start(resolved, &held),
+            ready_to_start(resolved, &held, &gate),
+            &gate,
         );
-        let free = queue::next_startable(&open, resolved, running, limit, &held);
+        let free = queue::next_startable(&open, resolved, running, limit, &held, &gate);
         let Some(monitor) = self.inner.agents.limits().filter(|_| !limits.is_off()) else {
             return Ok(Startable {
                 now: free,
@@ -147,27 +160,28 @@ impl IntentService {
                 program_waiting,
             });
         };
-        let gate = monitor.gate().await?;
-        let mut now = if gate.all.is_empty() {
+        let limits_gate = monitor.gate().await?;
+        let mut now = if limits_gate.all.is_empty() {
             // A repository whose disk is under the floor waits as a held
             // folder does: its intents take no slot.
-            held.extend(gate.repos.iter().copied());
+            held.extend(limits_gate.repos.iter().copied());
             // The same for a program a plan hold keeps waiting: its intents
             // (under the intent's own program, else the default) take no slot.
             let (mut open, _) = queue::apply_program_holds(
                 queued,
                 default_program,
                 &programs,
-                ready_to_start(resolved, &held),
+                ready_to_start(resolved, &held, &gate),
+                &gate,
             );
             open.retain(|i| {
-                !gate
+                !limits_gate
                     .programs
                     .contains(&i.program.unwrap_or(default_program))
             });
-            self.hold_sets_on_low_disks(&mut open, &gate.repos, &isolation)
+            self.hold_sets_on_low_disks(&mut open, &limits_gate.repos, &isolation)
                 .await?;
-            queue::next_startable(&open, resolved, running, limit, &held)
+            queue::next_startable(&open, resolved, running, limit, &held, &gate)
         } else {
             Vec::new()
         };
@@ -215,8 +229,12 @@ impl IntentService {
     /// agents work in the folder itself, so one intent has it at a time: a
     /// plain repository is held while a turn is in flight in it, or while
     /// one of its intents is `Sent` and that intent's agent is not closed.
-    /// Resolving the intent or closing its agent frees the folder.
-    pub(crate) async fn held_folders(&self) -> Result<HashSet<RepoId>, IntentError> {
+    /// Resolving the intent or closing its agent frees the folder. `except`
+    /// is an intent whose folder is not held by it.
+    pub(crate) async fn held_folders(
+        &self,
+        except: Option<IntentId>,
+    ) -> Result<HashSet<RepoId>, IntentError> {
         let store = &self.inner.store;
         let plain = store.plain_repo_ids().await?;
         if plain.is_empty() {
@@ -227,8 +245,44 @@ impl IntentService {
             .copied()
             .filter(|&repo| self.inner.agents.folder_busy(repo))
             .collect();
-        held.extend(store.held_plain_repo_ids().await?);
+        held.extend(store.held_plain_repo_ids_except(except).await?);
         Ok(held)
+    }
+
+    /// Whether the queue would start `candidate` now, were it queued last:
+    /// Send's decision ([`Self::startable`]), read only. `freeing` is a
+    /// `Sent` intent the caller resolves first: its plain folder is not held
+    /// by it. A candidate whose plain folder is held waits by its folder
+    /// alone (`folder`); one that waits for older intents or a hold waits as
+    /// every start would. Writes nothing, starts nothing and takes no lock,
+    /// neither the start lock nor a reservation.
+    ///
+    /// # Errors
+    ///
+    /// The store's, as [`Self::startable`]'s.
+    pub async fn would_start_now(
+        &self,
+        candidate: &Intent,
+        freeing: Option<IntentId>,
+    ) -> Result<StartCheck, IntentError> {
+        let store = &self.inner.store;
+        let held = self.held_folders(freeing).await?;
+        if held.contains(&candidate.repo_id) {
+            return Ok(StartCheck::Waits { folder: true });
+        }
+        let mut last = candidate.clone();
+        last.state = IntentState::Queued;
+        last.queued_at = Some(Utc::now());
+        let mut queued = store.queued_intents().await?;
+        queued.retain(|i| i.id != last.id);
+        queued.push(last);
+        let resolved = queue::resolved_ids(store).await?;
+        let startable = self.startable(&queued, &resolved, freeing).await?;
+        if startable.now.contains(&candidate.id) {
+            Ok(StartCheck::Now)
+        } else {
+            Ok(StartCheck::Waits { folder: false })
+        }
     }
 
     /// Starts the intent's agent now, from `Complete` (writing the `Send`
@@ -244,7 +298,7 @@ impl IntentService {
         self.inner
             .tasks
             .run_detached(async move {
-                svc.refuse_step_intent_id(id).await?;
+                svc.refuse_owned_intent_id(id).await?;
                 svc.try_start(id).await
             })
             .await
@@ -459,6 +513,15 @@ impl IntentService {
         let defaults = self.inner.store.agent_defaults().await?;
         let program = intent.program.unwrap_or(defaults.program);
         let (isolation, sandbox) = start_isolation(intent, in_place, &defaults.isolation);
+        // A document is filed only from a worktree agent's set on this
+        // computer with no sandbox: anywhere else nothing is made, and no
+        // other place is tried, since a container or a sandbox default is
+        // the person's choice and is never weakened.
+        if brief::files_document(intent)
+            && (in_place || isolation == Isolation::Container || sandbox.is_some())
+        {
+            return Err(IntentError::DocumentPlace);
+        }
         // A flow's steps run as worktree agents, never in a sandbox: a default
         // set after the run started refuses the step, before anything is made.
         if let (Some(_), Some(kind)) = (step, sandbox) {
@@ -467,7 +530,8 @@ impl IntentService {
         let gate = self.inner.agents.start_gate(program).await;
         let host_program = isolation != Isolation::Container
             && !sandbox.is_some_and(SandboxKind::runs_its_own_program);
-        let mut claim = self.admit_start(program, host_program).await?;
+        let automatic = intent.routine_origin().is_some_and(|run| run.automatic);
+        let mut claim = self.admit_start(program, host_program, automatic).await?;
         let env = self
             .inner
             .agents
@@ -490,19 +554,24 @@ impl IntentService {
         } else {
             self.checked_base_branch(intent, &repo).await?
         };
-        let place = match (isolation, sandbox) {
-            (Isolation::Folder, None) => Place::Folder,
-            (Isolation::Folder, Some(_)) => Place::SandboxedFolder,
-            (Isolation::Worktree, None) => Place::Worktree,
-            (Isolation::Worktree, Some(SandboxKind::StrandsBox)) => Place::SandboxedWorktree,
-            (Isolation::Worktree, Some(SandboxKind::DockerSandboxes)) => Place::SandboxCopy {
-                repository: repo.path.display().to_string(),
-            },
-            (Isolation::Container, _) => Place::Container,
-        };
+        let place = place_of(isolation, sandbox, &repo);
         let set = gets_set(!in_place, isolation, sandbox);
-        let (brief, plan) = self
-            .plan_and_compose(intent, &repo, base.as_deref(), place, set, step)
+        // The role and the skills the brief names, for this program.
+        let skills = self.inner.agents.skills_of(
+            intent.role.as_ref().and_then(RoleName::work_role),
+            &intent.skills,
+        );
+        let extras = brief::BriefExtras {
+            skills: brief::skills_section(
+                &skills,
+                intent.role.as_ref(),
+                program,
+                sandbox.is_some(),
+            ),
+            ..brief::BriefExtras::default()
+        };
+        let (brief, plan, references) = self
+            .plan_and_compose(intent, &repo, base.as_deref(), (place, set), step, extras)
             .await?;
         // Asked again: a hold made while the environment resolved stops the
         // start here, before anything is made.
@@ -516,6 +585,7 @@ impl IntentService {
             sandbox,
             env: &env,
             plan,
+            references,
         };
         let agent = self.create_intent_agent(intent, made).await?;
         // A probe's claim is bound to the agent it made, so another run's end
@@ -524,7 +594,13 @@ impl IntentService {
             claim.bind(agent.id);
         }
         if let Err(e) = self
-            .send_first(agent.id, brief.first_message, env, step)
+            .send_first(
+                agent.id,
+                brief.first_message,
+                env,
+                step,
+                intent.routine_origin(),
+            )
             .await
         {
             self.discard_agent(agent.id).await;
@@ -544,19 +620,26 @@ impl IntentService {
     /// start [`AgentService::plan_sandbox_intent_set`]), and the brief then
     /// names each copy on the unit's branch. `base` is the intent's base
     /// branch, checked.
+    #[allow(clippy::too_many_lines)]
     async fn plan_and_compose(
         &self,
         intent: &Intent,
         repo: &Repo,
         base: Option<&str>,
-        place: Place,
-        set: bool,
+        (place, set): (Place, bool),
         step: Option<&StepBrief>,
-    ) -> Result<(brief::Brief, Option<SetPlan>), IntentError> {
+        extras: brief::BriefExtras,
+    ) -> Result<Composed, IntentError> {
         let deps = self.dep_summaries(intent).await?;
         if !set {
             let left_out = self.left_out_names(intent).await;
-            return Ok((brief::compose(intent, &deps, place, &left_out), None));
+            let given = self.resolve_references(intent, &place, None).await.given;
+            let words = brief::BriefExtras {
+                references: given,
+                ..extras
+            };
+            let brief = brief::compose_with(intent, &deps, place, &left_out, &words);
+            return Ok((brief, None, None));
         }
         // A Docker Sandboxes start's set is cloned in its sandbox; one that
         // would hold the primary alone is the sandbox's own copy, as before.
@@ -569,14 +652,29 @@ impl IntentService {
                 .map_err(|e| start_failed(intent, base.is_some(), e))?;
             let Some(plan) = planned else {
                 let left_out = self.left_out_names(intent).await;
-                return Ok((brief::compose(intent, &deps, place, &left_out), None));
+                let given = self.resolve_references(intent, &place, None).await.given;
+                let words = brief::BriefExtras {
+                    references: given,
+                    ..extras
+                };
+                let brief = brief::compose_with(intent, &deps, place, &left_out, &words);
+                return Ok((brief, None, None));
             };
             let branch = plan.branch.clone().unwrap_or_default();
             let set = Place::SandboxSet {
                 repository: repository.clone(),
                 set: plan.brief(&branch),
             };
-            return Ok((brief::compose(intent, &deps, set, &[]), Some(plan)));
+            let given = self
+                .resolve_references(intent, &set, Some(&plan))
+                .await
+                .given;
+            let words = brief::BriefExtras {
+                references: given,
+                ..extras
+            };
+            let brief = brief::compose_with(intent, &deps, set, &[], &words);
+            return Ok((brief, Some(plan), None));
         }
         // A Strands Box start's set is made on this computer, as a worktree
         // agent's, and its program runs in the folder that holds the copies.
@@ -590,15 +688,55 @@ impl IntentService {
         let branch = plan.branch.clone().unwrap_or_default();
         let set = plan.brief(&branch);
         if let Some(step) = step {
-            return Ok((brief::step_brief(&set, step), Some(plan)));
+            return Ok((brief::step_brief(&set, step), Some(plan), None));
         }
         let place = if boxed {
             Place::BoxSet(set)
         } else {
             Place::Set(set)
         };
-        let brief = brief::compose(intent, &deps, place, &[]);
-        Ok((brief, Some(plan)))
+        // Read before anything is made, under the start lock and its budget;
+        // the brief may say `Copied`, since a write that fails makes no agent.
+        let resolved = self.resolve_references(intent, &place, Some(&plan)).await;
+        let words = brief::BriefExtras {
+            references: resolved.given,
+            ..extras
+        };
+        let extras = self.brief_extras(intent, &place, words).await?;
+        let brief = brief::compose_with(intent, &deps, place, &[], &extras);
+        Ok((brief, Some(plan), Some(resolved.copies)))
+    }
+
+    /// What `intent`'s start in `place` adds to its brief: for a design or
+    /// plan intent in a set, where its document is written, relative to the
+    /// folder its agent starts in (never an absolute path: the brief is a
+    /// chat message), and META's copy when META is the intent's own
+    /// repository.
+    async fn brief_extras(
+        &self,
+        intent: &Intent,
+        place: &Place,
+        extras: brief::BriefExtras,
+    ) -> Result<brief::BriefExtras, IntentError> {
+        let Place::Set(set) = place else {
+            return Ok(extras);
+        };
+        let Some(file) = brief::document_file_of(intent) else {
+            return Ok(extras);
+        };
+        let store = &self.inner.store;
+        let read = store.readable_repos().await?;
+        let meta_is_primary = matches!(
+            readable_meta_repo(store, &read).await?,
+            ReadMeta::Known(Some(meta)) if meta == intent.repo_id
+        );
+        Ok(brief::BriefExtras {
+            document: Some(format!("../.artifacts/{file}")),
+            meta_copy: meta_is_primary
+                .then(|| set.primary().map(str::to_owned))
+                .flatten(),
+            ..extras
+        })
     }
 
     /// Makes the agent of an intent's start as `made` says: with a set's
@@ -620,6 +758,7 @@ impl IntentService {
             sandbox,
             env,
             plan,
+            references,
         } = made;
         let agents = &self.inner.agents;
         let options = |branch: Option<String>| CreateAgentOptions {
@@ -639,6 +778,8 @@ impl IntentService {
             // once.
             env: (isolation == Isolation::Container || sandbox.is_some()).then(|| env.clone()),
             sandbox,
+            role: intent.role.clone(),
+            references: references.clone(),
         };
         let created = match isolation {
             Isolation::Folder => agents.create_agent_with(repo.id, options(None)).await,
@@ -684,16 +825,25 @@ impl IntentService {
     /// The first message of an intent's agent, given the environment its
     /// start resolved. A flow step's (`step`) takes the brief's model and
     /// effort first, and is sent once under the brief's id: sent already
-    /// counts as sent.
+    /// counts as sent. A routine's run's (`routine`) takes the run's model
+    /// and effort first, when either is set.
     async fn send_first(
         &self,
         agent: AgentId,
         text: String,
         env: AgentEnv,
         step: Option<&StepBrief>,
+        routine: Option<&RoutineRunOrigin>,
     ) -> Result<(), IntentError> {
         let agents = &self.inner.agents;
         let Some(step) = step else {
+            if let Some(run) = routine.filter(|r| r.model.is_some() || r.effort.is_some()) {
+                let patch = AgentPatch {
+                    model: run.model.clone().map(Some),
+                    effort: run.effort.map(Some),
+                };
+                agents.update_agent(agent, patch).await?;
+            }
             agents.send_message_with(agent, text, env).await?;
             return Ok(());
         };
@@ -721,10 +871,15 @@ impl IntentService {
     ///
     /// A start asks the hold twice: here, first, and again through
     /// [`Self::admit_again`] just before its agent is made.
+    ///
+    /// An `automatic` start (a routine's scheduled run) never tries a probing
+    /// program: its claim is given back unused and the start is held, by
+    /// class, so the intent waits `Queued`.
     async fn admit_start(
         &self,
         program: AgentProgram,
         host_program: bool,
+        automatic: bool,
     ) -> Result<Option<ProbeClaim>, IntentError> {
         let Some(programs) = self.inner.agents.programs() else {
             return Ok(None);
@@ -742,6 +897,10 @@ impl IntentService {
         }
         match programs.admit(program, Use::Start) {
             Ok(Admit::Free) => Ok(None),
+            Ok(Admit::Probe(claim)) if automatic => {
+                drop(claim);
+                Err(IntentError::ProgramHeld(PROGRAM_HELD_CLASS.to_owned()))
+            }
             Ok(Admit::Probe(claim)) => Ok(Some(claim)),
             Err(NotAdmitted::Held { sentence, .. }) => Err(IntentError::ProgramHeld(sentence)),
             Err(NotAdmitted::ProbeBusy) => {
@@ -918,7 +1077,18 @@ struct NewIntentAgent<'a> {
     env: &'a AgentEnv,
     /// The plan of its set, for a start that makes one.
     plan: Option<SetPlan>,
+    /// The copies of its References a set with no sandbox writes; `None`
+    /// for every other start.
+    references: Option<helmsmith_agents_service::ReferenceCopies>,
 }
+
+/// A start's brief, its set's plan when it makes one, and the copies of its
+/// References its set writes.
+type Composed = (
+    brief::Brief,
+    Option<SetPlan>,
+    Option<helmsmith_agents_service::ReferenceCopies>,
+);
 
 /// `e`, met while `intent`'s agent was made or its set planned, as the
 /// start's error. What git said of a branch the user's repository holds is
@@ -1206,7 +1376,11 @@ pub(super) fn agent_start_error(e: &IntentError) -> String {
     match e {
         IntentError::Service(ServiceError::Set(refusal)) => set_start_error(refusal),
         // A flow step refused for a sandbox: the run's own sentence.
-        IntentError::FlowIsolation(_) => e.to_string(),
+        // A document intent refused for its place: its own sentence.
+        // References that could not be copied: their own sentence.
+        IntentError::FlowIsolation(_)
+        | IntentError::DocumentPlace
+        | IntentError::Service(ServiceError::ReferencesNotCopied(_)) => e.to_string(),
         _ => could_not_start(e),
     }
 }
@@ -1217,12 +1391,19 @@ pub(super) fn repeats_start_error(intent: &Intent, message: &str) -> bool {
 }
 
 /// What `next_startable` accepts of an intent besides the program holds: its
-/// accepted dependencies are resolved and its folder is not held.
+/// accepted dependencies are resolved, its folder is not held, and its
+/// group lets it start ([`queue::group_ready`]), so a capped or held intent
+/// is never a probing program's pick.
 fn ready_to_start<'a>(
     resolved: &'a HashSet<IntentId>,
     held: &'a HashSet<RepoId>,
+    gate: &'a queue::GroupGate,
 ) -> impl Fn(&Intent) -> bool + 'a {
-    move |i| queue::dependencies_resolved(i, resolved) && !held.contains(&i.repo_id)
+    move |i| {
+        queue::dependencies_resolved(i, resolved)
+            && !held.contains(&i.repo_id)
+            && queue::group_ready(i, gate)
+    }
 }
 
 /// `InvalidState` for an intent outside `expected_phase`: names the phase
@@ -1244,6 +1425,21 @@ pub(super) fn state_text(actual: &IntentState, phase: &Option<Phase>) -> String 
         Some(Phase::Questions) => "in the questions phase".into(),
         Some(Phase::Review) => "in the review phase".into(),
         Some(Phase::Failed { pass, .. }) => format!("in the failed phase (pass {pass})"),
+    }
+}
+
+/// Where an agent of `isolation` and `sandbox` works, for its brief: `repository`'s folder
+/// is named for a Docker Sandboxes copy.
+fn place_of(isolation: Isolation, sandbox: Option<SandboxKind>, repository: &Repo) -> Place {
+    match (isolation, sandbox) {
+        (Isolation::Folder, None) => Place::Folder,
+        (Isolation::Folder, Some(_)) => Place::SandboxedFolder,
+        (Isolation::Worktree, None) => Place::Worktree,
+        (Isolation::Worktree, Some(SandboxKind::StrandsBox)) => Place::SandboxedWorktree,
+        (Isolation::Worktree, Some(SandboxKind::DockerSandboxes)) => Place::SandboxCopy {
+            repository: repository.path.display().to_string(),
+        },
+        (Isolation::Container, _) => Place::Container,
     }
 }
 
@@ -1351,6 +1547,10 @@ mod tests {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         }
     }
 

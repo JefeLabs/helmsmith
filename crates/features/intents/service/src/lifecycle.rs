@@ -3,6 +3,8 @@ use crate::rows::intents::IntentRows;
 use helmsmith_agents_service::rows::agents::AgentRows;
 use helmsmith_agents_service::rows::messages::MessageRows;
 use helmsmith_isolation_service::sandbox::settings::unplaced_refusal;
+use helmsmith_protocol::references::{check_references, Reference};
+use helmsmith_protocol::skill_packs::{check_skills, RoleName, WorkRole};
 
 impl IntentService {
     pub async fn get(&self, id: IntentId) -> Result<Intent, IntentError> {
@@ -138,13 +140,18 @@ impl IntentService {
             .await?
             .ok_or(IntentError::RepoNotFound)?;
         let more_repo_ids = error::checked_more_repos(store, repo_id, &req.more_repo_ids).await?;
+        let references = self.checked_references(req.references).await?;
         let CreateExtras {
             base_branch,
             origin,
             fixed_criteria,
             fixed_dependency,
             program,
+            group_id,
+            role,
+            skills,
         } = extras;
+        check_role_and_skills(role.as_ref(), &skills)?;
         let depends_on = match fixed_dependency {
             None => vec![],
             Some(target) => {
@@ -194,6 +201,10 @@ impl IntentService {
             program,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id,
+            role,
+            references,
+            skills,
         };
         let first = IntentVersion {
             intent_id: id,
@@ -210,10 +221,139 @@ impl IntentService {
         Ok(intent)
     }
 
+    /// Makes a `Complete` intent with no polish, phase `Review`, from what
+    /// its caller already decided: its title, kind, current behavior and
+    /// criteria (accepted and fixed, in order), References, role, skills and
+    /// group. It is checked as a create is (the title, the repositories, the
+    /// References, the role and the skills), gets a free slug from its
+    /// title and its first version, and is published. It takes no
+    /// dependency and no origin.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for a rule broken; `RepoNotFound`; `InvalidRepositories`;
+    /// the store's.
+    pub async fn make_complete_intent(
+        &self,
+        new: NewCompleteIntent,
+    ) -> Result<Intent, IntentError> {
+        let svc = self.clone();
+        self.detached(async move { svc.make_complete_now(new).await })
+            .await
+    }
+
+    /// Body of [`Self::make_complete_intent`], run detached from the caller.
+    async fn make_complete_now(&self, new: NewCompleteIntent) -> Result<Intent, IntentError> {
+        let store = &self.inner.store;
+        let title = new.title.trim().to_owned();
+        if title.is_empty() || title.chars().count() > TITLE_MAX || title.contains('\n') {
+            return Err(IntentError::Invalid(format!(
+                "title must be one line of 1 to {TITLE_MAX} characters"
+            )));
+        }
+        if new.behavior.chars().count() > BEHAVIOR_MAX {
+            return Err(IntentError::Invalid(format!(
+                "current behavior must be at most {BEHAVIOR_MAX} characters"
+            )));
+        }
+        error::named_repo(store, new.repo_id)
+            .await?
+            .ok_or(IntentError::RepoNotFound)?;
+        let more_repo_ids =
+            error::checked_more_repos(store, new.repo_id, &new.more_repo_ids).await?;
+        check_role_and_skills(new.role.as_ref(), &new.skills)?;
+        let references = self.checked_references(new.references).await?;
+        let content = Content {
+            title: title.clone(),
+            kind: new.kind,
+            current_behavior: new.behavior,
+            questions: vec![],
+            preconditions: vec![],
+            criteria: new
+                .criteria
+                .into_iter()
+                .map(|text| fixed_item(text, None))
+                .collect(),
+            stories: vec![],
+            depends_on: vec![],
+        };
+        let id = IntentId::new();
+        let base_slug = slugify(&title);
+        let mut attempt = 0;
+        loop {
+            let now = Utc::now();
+            let intent = Intent {
+                id,
+                repo_id: new.repo_id,
+                more_repo_ids: more_repo_ids.clone(),
+                slug: self.free_slug(new.repo_id, &base_slug, "").await?,
+                state: IntentState::Complete,
+                phase: Phase::Review,
+                seed: Seed {
+                    source: SeedSource::Text,
+                    text: title.clone(),
+                    kind: Some(new.kind),
+                },
+                content: content.clone(),
+                agent_id: None,
+                created_at: now,
+                updated_at: now,
+                queued_at: None,
+                sent_at: None,
+                resolved_at: None,
+                last_start_error: None,
+                base_branch: new.base_branch.clone(),
+                origin: None,
+                program: new.program,
+                flow_run_id: None,
+                parent_intent_id: None,
+                group_id: new.group_id,
+                role: new.role.clone(),
+                references: references.clone(),
+                skills: new.skills.clone(),
+            };
+            let first = IntentVersion {
+                intent_id: id,
+                version: 1,
+                author: VersionAuthor::Seed,
+                content: content.clone(),
+                at: now,
+            };
+            match store.insert_intent(&intent, &first).await {
+                Ok(()) => {
+                    self.inner
+                        .bus
+                        .publish(EventKind::IntentCreated(intent.clone()));
+                    return Ok(intent);
+                }
+                // Another intent took the slug since it was picked.
+                Err(StoreError::Conflict(_)) if attempt < SLUG_SAVE_ATTEMPTS => attempt += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// `refs` as an intent's References, when each passes
+    /// [`check_references`] and the checks that need this computer
+    /// ([`Self::refuse_secret_references`]).
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` naming the first Reference that fails, never its text; the
+    /// store's.
+    pub(super) async fn checked_references(
+        &self,
+        refs: Vec<Reference>,
+    ) -> Result<Vec<Reference>, IntentError> {
+        check_references(&refs).map_err(IntentError::Invalid)?;
+        self.refuse_secret_references(&refs).await?;
+        Ok(refs)
+    }
+
     pub async fn update(&self, id: IntentId, patch: Patch) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.update_now(id, patch).await
         })
         .await
@@ -278,13 +418,21 @@ impl IntentService {
         }
         let more_repo_ids =
             patched_more_repos(store, &intent, new_repo, patch.more_repo_ids).await?;
+        let references = match patch.references {
+            Some(refs) => Some(self.checked_references(refs).await?),
+            None => None,
+        };
         if title.is_none()
             && new_repo.is_none()
             && patch.kind.is_none()
             && patch.current_behavior.is_none()
             && more_repo_ids.is_none()
+            && references.is_none()
         {
             return Ok(intent);
+        }
+        if let Some(refs) = references {
+            intent.references = refs;
         }
         if let Some(ids) = more_repo_ids {
             intent.more_repo_ids = ids;
@@ -332,7 +480,7 @@ impl IntentService {
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.set_program_now(id, program).await
         })
         .await
@@ -383,7 +531,7 @@ impl IntentService {
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.review_now(id, item_id, action).await
         })
         .await
@@ -494,6 +642,11 @@ impl IntentService {
                 crate::flow_step::NOT_A_DEPENDENCY.into(),
             ));
         }
+        if other.routine_origin().is_some() {
+            return Err(IntentError::Invalid(
+                crate::routine_intent::NOT_A_DEPENDENCY_ROUTINE.into(),
+            ));
+        }
         if other.repo_id != intent.repo_id {
             return Err(IntentError::DependencyCrossRepo);
         }
@@ -537,7 +690,7 @@ impl IntentService {
     ) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.answer_now(id, question_id, answer).await
         })
         .await
@@ -591,7 +744,7 @@ impl IntentService {
     pub async fn retry_polish(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
-            svc.refuse_step_intent_id(id).await?;
+            svc.refuse_owned_intent_id(id).await?;
             svc.retry_polish_now(id).await
         })
         .await
@@ -656,11 +809,26 @@ impl IntentService {
     }
 
     /// Marks a `Sent` intent `Resolved` (whatever its agent is doing), which
-    /// may let intents depending on it start.
+    /// may let intents depending on it start. A routine's intent waiting
+    /// `Queued` is resolved too, in one step under the start lock, so the
+    /// queue cannot start it in between; its run ends at its routine's next
+    /// pass.
     pub async fn resolve(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
             svc.refuse_step_intent_id(id).await?;
+            let waiting_routine =
+                svc.inner.store.get_intent(id).await?.is_some_and(|i| {
+                    i.routine_origin().is_some() && i.state == IntentState::Queued
+                });
+            if waiting_routine {
+                match svc.withdraw_and_resolve_now(id).await? {
+                    crate::Withdrawn::Ended(intent) => return Ok(intent),
+                    crate::Withdrawn::Gone => return Err(IntentError::NotFound),
+                    // The queue started it first: resolved as any sent intent is.
+                    crate::Withdrawn::NotWaiting(_) => {}
+                }
+            }
             svc.resolve_now(id).await
         })
         .await
@@ -935,6 +1103,24 @@ pub(super) async fn load_messages(
             None,
         )
         .await
+}
+
+/// Checks an intent's role and skills as the daemon's callers give them: the
+/// role is never the chief of staff's, and the skills pass [`check_skills`].
+///
+/// # Errors
+///
+/// `Invalid` with the rule.
+pub(super) fn check_role_and_skills(
+    role: Option<&RoleName>,
+    skills: &[String],
+) -> Result<(), IntentError> {
+    if role.and_then(RoleName::work_role) == Some(WorkRole::ChiefOfStaff) {
+        return Err(IntentError::Invalid(
+            "An intent cannot be the chief of staff's.".into(),
+        ));
+    }
+    check_skills(skills).map_err(IntentError::Invalid)
 }
 
 /// An item the daemon sets (see [`CreateExtras`]): accepted, and kept as it

@@ -92,6 +92,16 @@ pub enum IntentError {
     /// (HTTP 409): a flow's steps run as worktree agents, without one.
     #[error("Flow steps run as worktree agents for now, without a sandbox. This runtime's agents run in {0}. Change the default, or send this intent without a flow.")]
     FlowIsolation(&'static str),
+    /// A flow's start, on an intent whose result is a document (a design or
+    /// a plan), which one agent writes (HTTP 409).
+    #[error("A design or a plan is written by one agent: send it without a flow.")]
+    FlowDocumentKind,
+    /// The start of an intent whose result is a document, where it could not
+    /// be filed: on a repository with no source control, or where the
+    /// runtime's agents run in a container or a sandbox (HTTP 409). Nothing
+    /// is made, and no other place is tried.
+    #[error("This intent's result is a document, which is kept only from a worktree on this computer with no sandbox. Choose a repository with source control, or run this runtime's agents with no sandbox.")]
+    DocumentPlace,
     /// A resolve of an intent whose flow run is live (HTTP 409): the
     /// sentence the run's guard gives.
     #[error("{0}")]
@@ -101,6 +111,10 @@ pub enum IntentError {
     /// that run's row could not be read.
     #[error("{}", made_by_flow(.flow.as_deref()))]
     MadeByFlow { flow: Option<String> },
+    /// A person's start or change of an intent a routine's run made (HTTP 409): the
+    /// routine starts it. Resolving it is not refused.
+    #[error("This intent was made by a routine and is started by it.")]
+    MadeByRoutine,
     #[error(transparent)]
     Service(ServiceError),
     #[error(transparent)]
@@ -157,8 +171,11 @@ impl IntentError {
             IntentError::DependenciesUnresolved => "dependencies_unresolved",
             IntentError::FlowNeedsSourceControl(_) => "needs_source_control",
             IntentError::FlowIsolation(_) => "flow_isolation",
+            IntentError::FlowDocumentKind => "flow_document_kind",
+            IntentError::DocumentPlace => "document_place",
             IntentError::FlowRunning(_) => "flow_running",
             IntentError::MadeByFlow { .. } => "made_by_flow",
+            IntentError::MadeByRoutine => "made_by_routine",
             IntentError::Service(_) => "service_error",
             IntentError::Store(_) => "store_error",
             IntentError::Panicked => "internal",
@@ -201,9 +218,13 @@ impl IntentError {
             | IntentError::NeedsSourceControl
             | IntentError::DependenciesUnresolved
             | IntentError::FlowIsolation(_)
+            | IntentError::FlowDocumentKind
             | IntentError::FlowRunning(_)
             | IntentError::MadeByFlow { .. }
+            | IntentError::MadeByRoutine
             | IntentError::Store(_) => Cow::Owned(self.to_string()),
+            // By its code, as the start's refusals for a place are.
+            IntentError::DocumentPlace => Cow::Borrowed(self.code()),
             // Its sentence names a repository's folder: the code only.
             IntentError::FlowNeedsSourceControl(_) => Cow::Borrowed(self.code()),
         }
@@ -232,8 +253,11 @@ impl IntentError {
             | IntentError::DependenciesUnresolved
             | IntentError::FlowNeedsSourceControl(_)
             | IntentError::FlowIsolation(_)
+            | IntentError::FlowDocumentKind
+            | IntentError::DocumentPlace
             | IntentError::FlowRunning(_)
-            | IntentError::MadeByFlow { .. } => S::CONFLICT,
+            | IntentError::MadeByFlow { .. }
+            | IntentError::MadeByRoutine => S::CONFLICT,
             IntentError::Invalid(_)
             | IntentError::InvalidModel
             | IntentError::InvalidIsolation

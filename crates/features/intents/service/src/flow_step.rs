@@ -102,6 +102,15 @@ pub(crate) fn step_slug(intent_slug: &str, step: &str) -> String {
     format!("{intent_part}{STEP_SEPARATOR}{step_part}")
 }
 
+/// `InvalidState` for an intent neither a flow step nor a routine made: only they are
+/// withdrawn and resolved by their owner.
+fn refuse_unowned(intent: &Intent) -> Result<(), IntentError> {
+    if intent.flow_step_origin().is_some() || intent.routine_origin().is_some() {
+        return Ok(());
+    }
+    Err(wrong_state_or_phase(intent, "a flow step's or a routine's"))
+}
+
 /// A step intent's title: `{role} · {intent title}`, at most [`TITLE_MAX`] characters.
 fn step_title(role: &str, title: &str) -> String {
     format!("{role} · {title}")
@@ -192,6 +201,10 @@ impl IntentService {
                 program: Some(new.program),
                 flow_run_id: None,
                 parent_intent_id: Some(parent.id),
+                group_id: None,
+                role: None,
+                references: vec![],
+                skills: vec![],
             };
             let first = IntentVersion {
                 intent_id: id,
@@ -288,17 +301,20 @@ impl IntentService {
         Ok(read.is_some_and(|agent| agent.closed_at.is_none()))
     }
 
-    /// A `Queued` step intent back to `Complete`; any other state is left as it is.
+    /// A `Queued` flow step's or routine's intent back to `Complete`; any other state is
+    /// left as it is.
     ///
     /// # Errors
     ///
-    /// `NotFound`; the store's.
-    pub async fn withdraw_step(&self, id: IntentId) -> Result<Intent, IntentError> {
+    /// `NotFound`; `InvalidState` for an intent neither a flow step nor a routine made;
+    /// the store's.
+    pub async fn withdraw_owned(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
             let _starts = svc.lock_starts().await;
             let _reservation = svc.reserve(id).await;
             let mut intent = svc.get(id).await?;
+            refuse_unowned(&intent)?;
             if intent.state == IntentState::Queued {
                 svc.back_to_complete(&mut intent).await?;
             }
@@ -307,17 +323,19 @@ impl IntentService {
         .await
     }
 
-    /// The step intent `Resolved`, whatever its state but `Resolved`: no guard is asked
-    /// and no copy is removed.
+    /// A flow step's or routine's intent `Resolved`, whatever its state but `Resolved`: no
+    /// guard is asked and no copy is removed.
     ///
     /// # Errors
     ///
-    /// `NotFound`; the store's.
-    pub async fn resolve_step(&self, id: IntentId) -> Result<Intent, IntentError> {
+    /// `NotFound`; `InvalidState` for an intent neither a flow step nor a routine made;
+    /// the store's.
+    pub async fn resolve_owned(&self, id: IntentId) -> Result<Intent, IntentError> {
         let svc = self.clone();
         self.detached(async move {
             let _reservation = svc.reserve(id).await;
             let mut intent = svc.get(id).await?;
+            refuse_unowned(&intent)?;
             if intent.state != IntentState::Resolved {
                 intent.state = IntentState::Resolved;
                 intent.queued_at = None;
@@ -358,8 +376,9 @@ impl IntentService {
         Err(IntentError::MadeByFlow { flow })
     }
 
-    /// [`Self::refuse_step_intent`] of the intent `id`, read first; an intent that is
-    /// not there is left to the caller to refuse.
+    /// [`Self::refuse_step_intent`] of the intent `id`, read first (steps only: a person
+    /// may resolve a routine's intent); an intent that is not there is left to the caller
+    /// to refuse.
     pub(crate) async fn refuse_step_intent_id(&self, id: IntentId) -> Result<(), IntentError> {
         match self.inner.store.get_intent(id).await? {
             Some(intent) => self.refuse_step_intent(&intent).await,

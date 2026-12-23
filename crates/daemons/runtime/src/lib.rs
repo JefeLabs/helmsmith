@@ -5,6 +5,7 @@ pub mod live_inputs;
 pub mod move_home;
 pub mod programs;
 pub mod record_link_sources;
+pub mod routine_runs;
 #[cfg(all(test, feature = "test-util"))]
 mod service_intents_tests;
 pub mod store;

@@ -1,6 +1,10 @@
 //! The commands the Intents pane and Settings → Agent defaults send: an
 //! intent made, changed, answered, reviewed, sent or resolved, its program,
-//! and the agent defaults.
+//! and the agent defaults. And what the link reads of the queue's groups
+//! (`GET /v1/queue-groups`), at each connect and after each
+//! `queue_groups_updated`, as it reads the skill packs: a daemon older than
+//! them answers 404 (`QueueGroupsOlder`). No log line here holds a group's
+//! sentence.
 
 use std::future::Future;
 
@@ -14,7 +18,7 @@ use helmsmith_protocol::intent::{
 };
 use std::rc::Rc;
 
-use super::{CommandSource, DaemonLink, LinkError, Runner};
+use super::{logged_client_error, CommandSource, DaemonLink, LinkError, OverviewReads, Runner};
 use crate::model::Action;
 use crate::shell_state::ConnectionState;
 use crate::views::settings::WriteDefaults;
@@ -287,6 +291,46 @@ where
     })
 }
 
+/// Whether `e` is a daemon's 404: one older than the queue's groups.
+fn is_older(e: &ClientError) -> bool {
+    matches!(e, ClientError::Api { status: 404, .. })
+}
+
+/// The queue's groups read at connect, given up on after `limit`.
+async fn queue_groups_at_connect(limit: std::time::Duration, client: Client) -> Action {
+    let failure = match tokio::time::timeout(limit, client.queue_groups()).await {
+        Ok(Ok(groups)) => return Action::QueueGroupsLoaded(groups),
+        Ok(Err(e)) if is_older(&e) => return Action::QueueGroupsOlder,
+        Ok(Err(e)) => logged_client_error(&e),
+        Err(_) => format!("no answer in {limit:?}"),
+    };
+    tracing::warn!("cannot read the queue's groups at connect, connecting without them: {failure}");
+    Action::QueueGroupsUnknown
+}
+
+/// The queue's groups read again; nothing sent when the read fails.
+async fn queue_groups_reread(client: Client) -> Option<Action> {
+    match client.queue_groups().await {
+        Ok(groups) => Some(Action::QueueGroupsLoaded(groups)),
+        Err(e) if is_older(&e) => Some(Action::QueueGroupsOlder),
+        Err(e) => {
+            tracing::debug!(
+                "cannot read the queue's groups again: {}",
+                logged_client_error(&e)
+            );
+            None
+        }
+    }
+}
+
+/// The queue's groups' reads at connect and after each `queue_groups_updated`.
+pub fn queue_groups_connect_reads() -> OverviewReads {
+    OverviewReads::new(
+        |limit, client| queue_groups_at_connect(limit, client).boxed(),
+        |client| queue_groups_reread(client).boxed(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +369,25 @@ mod tests {
 
         assert_eq!((intent.id, intent.program), (id, Some(AgentProgram::Agy)));
         assert_eq!(rx.try_recv().ok(), Some(Action::IntentUpserted(intent)));
+    }
+
+    /// A daemon with no `GET /v1/queue-groups` answers 404: the reads say it is older,
+    /// and the model then keeps no groups. The app refuses a daemon of another
+    /// `PROTOCOL`, so this is the skill packs' pattern, kept, and decides nothing today.
+    #[tokio::test]
+    async fn an_older_daemon_s_404_is_queue_groups_older() {
+        let (client, _closed, server) = stand_in(|_, _| Answer::Now(404, NO_ROUTE)).await;
+        let at_connect =
+            queue_groups_at_connect(std::time::Duration::from_secs(5), client.clone()).await;
+        let again = queue_groups_reread(client).await;
+        server.abort();
+        assert_eq!(at_connect, Action::QueueGroupsOlder);
+        assert_eq!(again, Some(Action::QueueGroupsOlder));
+        let mut model = crate::model::ShellModel::new();
+        model.apply(at_connect);
+        assert_eq!(
+            model.queue_groups(),
+            Some(&helmsmith_protocol::queue::QueueGroups::default())
+        );
     }
 }

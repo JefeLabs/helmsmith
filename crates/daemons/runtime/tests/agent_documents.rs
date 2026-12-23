@@ -414,6 +414,9 @@ async fn each_copy_of_a_set_is_diffed_against_its_own_base() {
         git_entry: None,
         ord: i64::try_from(*ord).unwrap_or_default(),
         from_sandbox: false,
+        start_commit: None,
+        settings_hash: None,
+        review_baseline: None,
     };
     let agent = Agent {
         has_set: true,

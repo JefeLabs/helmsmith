@@ -11,12 +11,13 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::impostor::{impostor, older_health, FakeStop};
 use common::remote::{
     check_report, https_on, local_daemon, not_running, pid_alive, running, scripted_config, Asked,
     FakeRemote, Forwards, ScriptedRemote, Switch, READY_PATIENCE,
 };
 use common::{daemon_bin, fake_claude, init_repo, KillPidFile, TestHome};
-use helmsmith_client::{Client, ClientError, SpawnOptions};
+use helmsmith_client::{BuildOrder, Client, ClientError, RestartOlder, SpawnOptions};
 use helmsmith_desktop_app::app::link::AgentLinkCommands as _;
 use helmsmith_desktop_app::app::link::FeedbackLinkCommands as _;
 use helmsmith_desktop_app::app::link::{
@@ -25,7 +26,10 @@ use helmsmith_desktop_app::app::link::{
 };
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::plugins_model::PluginsAction;
-use helmsmith_desktop_app::app::view_models::{banner_text, repo_error_text};
+use helmsmith_desktop_app::app::view_models::{
+    banner_text, connection_banner, repo_error_text, BannerAction, NEWER_DAEMON_BANNER,
+    RESTART_FAILED_BANNER, STILL_MISMATCHED_BANNER,
+};
 use helmsmith_protocol::agent::{AddSourceControl, AgentState, Isolation, Repo};
 use helmsmith_protocol::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, DaemonVersion, HostInfo, TlsEndpoint,
@@ -122,7 +126,7 @@ type Loads = (
     SecretsOverview,
 );
 
-/// The next actions are the programs' status, then the skill packs' list, as
+/// The next actions are the programs' status, the skill packs' list, then the queue's groups, as
 /// a connect reads them.
 async fn programs_then_skill_packs(rx: &mut Receiver<Action>) {
     assert!(matches!(
@@ -133,12 +137,16 @@ async fn programs_then_skill_packs(rx: &mut Receiver<Action>) {
         next(rx, "skill packs").await,
         Action::SkillPacksLoaded(_)
     ));
+    assert!(matches!(
+        next(rx, "queue groups").await,
+        Action::QueueGroupsLoaded(_)
+    ));
 }
 
 /// What follows a snapshot: the intent list, the agent defaults, the feedback
 /// settings, the limits status, the plugins and their tools, the secrets
 /// overview, the sign-ins overview, the programs status, the skill packs,
-/// the daemon's host (this computer's), no path (the daemon is on
+/// the queue's groups, the daemon's host (this computer's), no path (the daemon is on
 /// this computer), then `Connected`. Returns the seven loads.
 async fn loads_then_connected(rx: &mut Receiver<Action>) -> Loads {
     let intents = match next(rx, "intents").await {
@@ -325,6 +333,7 @@ fn text_seed(repo: &Repo, text: &str) -> CreateIntentRequest {
         kind: Some(IntentKind::Bug),
         seed: SeedInput::Text(text.into()),
         more_repo_ids: Vec::new(),
+        references: vec![],
     }
 }
 
@@ -1088,12 +1097,13 @@ async fn a_working_agent_is_dead_in_the_snapshot_after_the_daemon_is_killed() {
 }
 
 #[tokio::test]
-async fn a_version_mismatch_is_reported_and_no_second_daemon_starts() {
+async fn a_newer_daemon_is_reported_and_never_stopped() {
     let home = TestHome::new();
     let (link, _rx) = connected(&home).await;
     let pid = read_lockfile(home.path()).unwrap().unwrap().pid;
     drop(link);
 
+    // This app is older than the daemon that runs.
     let mut cfg = config(&home);
     cfg.version = "0.0.0-other".into();
     let (link, mut rx2) = DaemonLink::start(cfg).expect("daemon link started");
@@ -1101,10 +1111,166 @@ async fn a_version_mismatch_is_reported_and_no_second_daemon_starts() {
         next(&mut rx2, "reconnecting").await,
         Action::ConnectionChanged(Connection::Reconnecting)
     );
-    assert_eq!(link.last_error_kind(), Some(LinkErrorKind::VersionMismatch));
-    assert!(link.last_error().unwrap().contains("0.0.0-other"));
+    assert_eq!(link.last_error_kind(), Some(LinkErrorKind::Newer));
+    assert_eq!(link.last_error().as_deref(), Some(NEWER_DAEMON_BANNER));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(read_lockfile(home.path()).unwrap().unwrap().pid, pid);
+}
+
+/// Waits until the link's last failure is `pick`ed.
+async fn failure_until(
+    link: &DaemonLink,
+    what: &str,
+    pick: impl Fn(&LinkFailure) -> bool,
+) -> LinkFailure {
+    within(what, async {
+        loop {
+            if let Some(failure) = link.last_failure().filter(|f| pick(f)) {
+                return failure;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+}
+
+fn still_mismatched(failure: &LinkFailure) -> bool {
+    failure.message() == STILL_MISMATCHED_BANNER
+}
+
+/// Two of the test link's backoffs, and some.
+const TWO_BACKOFFS: Duration = Duration::from_millis(600);
+
+#[tokio::test]
+async fn the_link_restarts_an_older_idle_daemon_once() {
+    let home = TestHome::new();
+    let (link, _rx) = connected(&home).await;
+    let pid = read_lockfile(home.path()).unwrap().unwrap().pid;
+    drop(link);
+
+    // This app is newer than the idle daemon that runs: it is restarted, and
+    // the daemon that starts is the same older one.
+    let mut cfg = config(&home);
+    cfg.version = "999.0.0".into();
+    let (link, _rx2) = DaemonLink::start(cfg).expect("daemon link started");
+    let failure = failure_until(&link, "the mismatch after the restart", still_mismatched).await;
+    assert_eq!(failure.kind(), LinkErrorKind::StillMismatched);
+    let restarted = read_lockfile(home.path()).unwrap().unwrap().pid;
+    assert_ne!(restarted, pid);
+    tokio::time::sleep(TWO_BACKOFFS).await;
+    assert_eq!(read_lockfile(home.path()).unwrap().unwrap().pid, restarted);
+    let banner = connection_banner("Local", &Connection::Reconnecting, Some(&failure)).unwrap();
+    assert_eq!(banner.actions, vec![BannerAction::RestartDaemon]);
+    drop_promptly(link).await;
+}
+
+#[tokio::test]
+async fn a_confirmed_restart_is_used_once() {
+    let home = TestHome::new();
+    let guard = impostor(home.path(), older_health(2)).await;
+    let stop = Arc::new(FakeStop::then(guard, older_health(2)));
+    let mut cfg = config_with_bin(&home, &home.scratch().join("no-such-daemon"));
+    cfg.restart = RestartOlder::Confirmed;
+    cfg.stop = stop.clone();
+    let (link, _rx) = DaemonLink::start(cfg).expect("daemon link started");
+    failure_until(&link, "the mismatch after the restart", still_mismatched).await;
+    tokio::time::sleep(TWO_BACKOFFS).await;
+    assert_eq!(stop.calls(), 1);
+
+    // A press of Restart: one more stop, the person's own. A second click
+    // while it goes is no second stop.
+    link.press_restart();
+    link.press_restart();
+    within("the second stop", async {
+        while stop.calls() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    failure_until(&link, "the mismatch again", still_mismatched).await;
+    tokio::time::sleep(TWO_BACKOFFS).await;
+    assert_eq!(stop.calls(), 2);
+    drop_promptly(link).await;
+}
+
+#[tokio::test]
+async fn the_link_asks_before_stopping_working_agents() {
+    let home = TestHome::new();
+    let guard = impostor(home.path(), older_health(2)).await;
+    let stop = Arc::new(FakeStop::new(guard));
+    let mut cfg = config_with_bin(&home, &home.scratch().join("no-such-daemon"));
+    cfg.stop = stop.clone();
+    let (link, _rx) = DaemonLink::start(cfg).expect("daemon link started");
+    let failure = failure_until(&link, "the question", |f| {
+        matches!(f, LinkFailure::RestartAsked { .. })
+    })
+    .await;
+    assert_eq!(
+        failure,
+        LinkFailure::RestartAsked {
+            running_agents: 2,
+            busy: Some(0),
+            order: BuildOrder::Older,
+        }
+    );
+    tokio::time::sleep(TWO_BACKOFFS).await;
+    assert_eq!(stop.calls(), 0, "nothing was stopped");
+    drop_promptly(link).await;
+}
+
+#[tokio::test]
+async fn a_failed_stop_is_not_retried_by_the_link() {
+    let home = TestHome::new();
+    let guard = impostor(home.path(), older_health(2)).await;
+    let stop = Arc::new(FakeStop::failing(guard));
+    let mut cfg = config_with_bin(&home, &home.scratch().join("no-such-daemon"));
+    cfg.restart = RestartOlder::Confirmed;
+    cfg.stop = stop.clone();
+    let (link, _rx) = DaemonLink::start(cfg).expect("daemon link started");
+    let failure = failure_until(&link, "the failed stop", |f| {
+        f.kind() == LinkErrorKind::RestartFailed
+    })
+    .await;
+    let banner = connection_banner("Local", &Connection::Reconnecting, Some(&failure)).unwrap();
+    assert!(
+        banner.text.starts_with(RESTART_FAILED_BANNER),
+        "{}",
+        banner.text
+    );
+    assert!(!banner.text.contains("Quit it"), "{}", banner.text);
+    assert_eq!(banner.actions, vec![BannerAction::RetryRestart]);
+    tokio::time::sleep(TWO_BACKOFFS).await;
+    assert_eq!(stop.calls(), 1);
+    drop_promptly(link).await;
+}
+
+#[tokio::test]
+async fn a_failed_start_after_a_stop_is_a_start_failure() {
+    let home = TestHome::new();
+    let guard = impostor(home.path(), older_health(2)).await;
+    let stop = Arc::new(FakeStop::new(guard));
+    let mut cfg = config_with_bin(&home, &home.scratch().join("no-such-daemon"));
+    cfg.restart = RestartOlder::Confirmed;
+    cfg.stop = stop.clone();
+    // Slow enough to read the first failure before the next attempt.
+    cfg.backoff_min = Duration::from_secs(2);
+    cfg.backoff_max = Duration::from_secs(2);
+    let (link, mut rx) = DaemonLink::start(cfg).expect("daemon link started");
+    assert_eq!(
+        next(&mut rx, "reconnecting").await,
+        Action::ConnectionChanged(Connection::Reconnecting)
+    );
+    assert_eq!(link.last_error_kind(), Some(LinkErrorKind::StartFailed));
+    let error = link.last_error().unwrap_or_default();
+    assert!(
+        error.contains("stopped its older background service"),
+        "{error}"
+    );
+    // The retries are the app's normal start: no second stop.
+    tokio::time::sleep(Duration::from_millis(4500)).await;
+    assert_eq!(link.last_error_kind(), Some(LinkErrorKind::StartFailed));
+    assert_eq!(stop.calls(), 1);
+    drop_promptly(link).await;
 }
 
 #[tokio::test]
@@ -1856,6 +2022,7 @@ async fn an_ssh_link_connects_through_the_relay_and_says_the_path() {
             "SignInsLoaded",
             "ProgramsLoaded",
             "SkillPacksLoaded",
+            "QueueGroupsLoaded",
             "DaemonHostLoaded",
             "DataPathChanged",
             "Connected"
@@ -1863,15 +2030,15 @@ async fn an_ssh_link_connects_through_the_relay_and_says_the_path() {
         "{:?}",
         actions.iter().map(kind_of).collect::<Vec<_>>()
     );
-    let Action::DaemonHostLoaded(Some(host)) = &actions[from + 10] else {
-        panic!("no host: {:?}", actions[from + 10]);
+    let Action::DaemonHostLoaded(Some(host)) = &actions[from + 11] else {
+        panic!("no host: {:?}", actions[from + 11]);
     };
     assert_eq!(
         (host.os.as_str(), host.arch.as_str()),
         (std::env::consts::OS, std::env::consts::ARCH)
     );
     assert_eq!(
-        actions[from + 11],
+        actions[from + 12],
         Action::DataPathChanged(Some(PathInUse::Https {
             host: "127.0.0.1".into(),
             port: tls.port
@@ -2230,6 +2397,7 @@ fn kind_of(action: &Action) -> &'static str {
         Action::ProgramsUnknown => "ProgramsUnknown",
         Action::SkillPacksLoaded(_) => "SkillPacksLoaded",
         Action::SkillPacksUnknown => "SkillPacksUnknown",
+        Action::QueueGroupsLoaded(_) => "QueueGroupsLoaded",
         Action::DaemonHostLoaded(_) => "DaemonHostLoaded",
         Action::DataPathChanged(_) => "DataPathChanged",
         Action::ConnectionChanged(Connection::Connected) => "Connected",

@@ -140,6 +140,7 @@ mod inspect;
 mod merge;
 mod pinned;
 mod repo;
+mod review;
 mod sandbox;
 mod worktree;
 
@@ -164,6 +165,8 @@ pub use merge::*;
 pub use pinned::*;
 #[allow(unused_imports)]
 pub use repo::*;
+#[allow(unused_imports)]
+pub use review::*;
 #[allow(unused_imports)]
 pub use sandbox::*;
 #[allow(unused_imports)]

@@ -137,6 +137,16 @@ fn an_alert_s_line_says_what_its_operation_did() {
 }
 
 #[test]
+fn a_waiting_call_s_line() {
+    let mut waiting = call(5, CallState::Waiting, automatic(1));
+    waiting.reason = Some("waits for a free slot: a made-up slot".into());
+    assert_eq!(
+        alert_line(&waiting),
+        "Operation Triage this issue: waits for a free slot."
+    );
+}
+
+#[test]
 fn the_menu_keeps_an_operation_it_does_not_list() {
     let ops = [operation("triage", OperationScope::Row)];
     let offered: Vec<&PromptOperation> = ops.iter().collect();

@@ -2498,6 +2498,7 @@ fn banner(text: &str, severity: BannerSeverity) -> BannerVm {
         text: text.into(),
         severity,
         hint: None,
+        actions: Vec::new(),
     }
 }
 

@@ -496,6 +496,7 @@ pub(super) async fn map_method_not_allowed(req: Request<Body>, next: Next) -> Re
 
 mod auth;
 mod connection;
+pub use connection::report_work_in_flight;
 #[cfg(test)]
 mod error;
 mod events;

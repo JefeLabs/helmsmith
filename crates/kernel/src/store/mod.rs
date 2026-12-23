@@ -321,6 +321,9 @@ pub struct Store {
     /// shared by a store's clones, so two services over one store never
     /// interleave their reads and writes.
     operation_writes: Arc<tokio::sync::Mutex<()>>,
+    /// The lock every automatic start (a monitor's operation, a routine's
+    /// run) checks and claims under, shared by a store's clones.
+    automatic_starts: Arc<tokio::sync::Mutex<()>>,
     /// Whether a new agent's read-back fails, for the creators' tests.
     #[cfg(any(test, feature = "test-util"))]
     read_backs_fail: Arc<std::sync::atomic::AtomicBool>,
@@ -380,6 +383,7 @@ impl Store {
             unreadable_routines: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            automatic_starts: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
             read_backs_fail: Arc::default(),
         })
@@ -415,6 +419,7 @@ impl Store {
             unreadable_routines: WarnedOnce::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            automatic_starts: Arc::default(),
             #[cfg(any(test, feature = "test-util"))]
             read_backs_fail: Arc::default(),
         })
@@ -430,6 +435,12 @@ impl Store {
     /// for this store and its clones, whichever service holds it.
     pub fn operation_writes(&self) -> Arc<tokio::sync::Mutex<()>> {
         Arc::clone(&self.operation_writes)
+    }
+
+    /// The lock every automatic start checks and claims under: one for this
+    /// store and its clones, whichever service holds it.
+    pub fn automatic_starts(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.automatic_starts)
     }
 
     /// The state database's read-only connections.
@@ -519,5 +530,76 @@ impl Store {
     pub fn read_backs_fail(&self) -> bool {
         self.read_backs_fail
             .load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Store;
+
+    /// The columns of `table`: (name, type, not null, default).
+    async fn columns(store: &Store, table: &str) -> Vec<(String, String, bool, Option<String>)> {
+        sqlx::query_as::<_, (String, String, bool, Option<String>)>(
+            "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info(?)",
+        )
+        .bind(table)
+        .fetch_all(store.reader())
+        .await
+        .expect("table info")
+    }
+
+    fn column<'a>(
+        cols: &'a [(String, String, bool, Option<String>)],
+        name: &str,
+    ) -> &'a (String, String, bool, Option<String>) {
+        cols.iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no column {name}"))
+    }
+
+    #[tokio::test]
+    async fn the_intents_for_goals_schema_is_there() {
+        let store = Store::open_in_memory().await.expect("store");
+
+        let intents = columns(&store, "intents").await;
+        assert_eq!(column(&intents, "group_id").1, "TEXT");
+        assert!(!column(&intents, "group_id").2);
+        assert_eq!(column(&intents, "role").1, "TEXT");
+        assert!(!column(&intents, "role").2);
+        for name in ["references_json", "skills_json"] {
+            let c = column(&intents, name);
+            assert_eq!(c.1, "TEXT", "{name}");
+            assert!(c.2, "{name} is not null");
+            assert_eq!(c.3.as_deref(), Some("'[]'"), "{name}'s default");
+        }
+
+        let agents = columns(&store, "agents").await;
+        assert_eq!(column(&agents, "role").1, "TEXT");
+        assert!(!column(&agents, "role").2);
+        assert_eq!(column(&agents, "review_mark").1, "TEXT");
+        assert!(!column(&agents, "review_mark").2);
+        let copies = columns(&store, "working_copies").await;
+        assert_eq!(column(&copies, "settings_hash").1, "TEXT");
+        assert!(!column(&copies, "settings_hash").2);
+        assert_eq!(column(&copies, "review_baseline").1, "BLOB");
+        assert!(!column(&copies, "review_baseline").2);
+
+        let groups = columns(&store, "queue_groups").await;
+        let names: Vec<&str> = groups.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(names, ["id", "rank", "cap", "hold"]);
+        assert!(column(&groups, "rank").2);
+
+        let caps = columns(&store, "queue_caps").await;
+        let names: Vec<&str> = caps.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(names, ["name", "max", "label"]);
+
+        let zero = sqlx::query("INSERT INTO queue_caps (name, max, label) VALUES ('crew', 0, 'x')")
+            .execute(store.writer())
+            .await;
+        assert!(zero.is_err(), "a cap of 0 is refused by its CHECK");
+        sqlx::query("INSERT INTO queue_caps (name, max, label) VALUES ('crew', 1, 'x')")
+            .execute(store.writer())
+            .await
+            .expect("a cap of 1 is taken");
     }
 }

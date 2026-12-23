@@ -94,7 +94,7 @@ impl IntentService {
     pub async fn flow_start(&self, id: IntentId) -> Result<FlowStart, IntentError> {
         let reservation = self.reserve(id).await;
         let intent = self.get(id).await?;
-        self.refuse_step_intent(&intent).await?;
+        self.refuse_owned_intent(&intent).await?;
         if intent.state != IntentState::Complete {
             return Err(wrong_state_or_phase(&intent, "complete"));
         }
@@ -157,8 +157,8 @@ impl FlowStart {
         &self.intent
     }
 
-    /// The checks of the start that make nothing: the intent's accepted
-    /// dependencies resolved; each of its repositories with source control
+    /// The checks of the start that make nothing: the intent not a design or
+    /// a plan; its accepted dependencies resolved; each of its repositories with source control
     /// (the primary, then the others in order); no sandbox default, which
     /// would apply to a step's agent (a step intent starts from a branch of
     /// this computer, so as a worktree agent: any sandbox default applies);
@@ -166,11 +166,17 @@ impl FlowStart {
     ///
     /// # Errors
     ///
-    /// `DependenciesUnresolved`; `FlowNeedsSourceControl` with the
+    /// `FlowDocumentKind` for a design or a plan; `DependenciesUnresolved`;
+    /// `FlowNeedsSourceControl` with the
     /// repository's folder name; `FlowIsolation` with the sandbox's name;
     /// `Invalid` for a base branch that is not valid or is gone; the
     /// store's.
     pub async fn check_set(&self) -> Result<(), IntentError> {
+        // A design or a plan is one agent's document: a flow's steps file
+        // nothing as the intent's.
+        if crate::brief::files_document(&self.intent) {
+            return Err(IntentError::FlowDocumentKind);
+        }
         let service = &self.service;
         let store = &service.inner.store;
         let resolved = queue::resolved_ids(store).await?;
@@ -241,7 +247,8 @@ impl FlowStart {
 
     /// The intent rendered as a lone agent's first message renders it, as a
     /// flow run's trigger gives it: the accepted dependencies' summaries
-    /// listed, and no sentence telling anyone to fetch or rebase (a flow's
+    /// listed, its References by their labels alone (nothing is copied for a
+    /// run), and no sentence telling anyone to fetch or rebase (a flow's
     /// steps do not push or rebase).
     ///
     /// # Errors
@@ -249,7 +256,20 @@ impl FlowStart {
     /// The store's.
     pub async fn first_message(&self) -> Result<String, IntentError> {
         let deps = self.service.dep_summaries(&self.intent).await?;
-        Ok(brief::compose(&self.intent, &deps, Place::FlowRun, &[]).first_message)
+        let extras = brief::BriefExtras {
+            references: self
+                .intent
+                .references
+                .iter()
+                .map(|r| brief::GivenReference {
+                    kind: r.kind,
+                    label: r.shown_label(),
+                    given: brief::Given::NotGiven(String::new()),
+                })
+                .collect(),
+            ..brief::BriefExtras::default()
+        };
+        Ok(brief::compose_with(&self.intent, &deps, Place::FlowRun, &[], &extras).first_message)
     }
 
     /// After the caller's commit: publishes the intent's update, then

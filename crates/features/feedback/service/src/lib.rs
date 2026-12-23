@@ -1334,6 +1334,7 @@ impl FeedbackService {
             kind: Some(request.kind.intent_kind()),
             seed: SeedInput::Text(seed),
             more_repo_ids: Vec::new(),
+            references: vec![],
         };
         let extras = CreateExtras {
             base_branch: Some(s.branch.clone()),
@@ -1349,6 +1350,9 @@ impl FeedbackService {
             fixed_criteria: request.idea.map(idea::fixed_criteria).unwrap_or_default(),
             fixed_dependency: None,
             program: None,
+            group_id: None,
+            role: None,
+            skills: vec![],
         };
         self.create_feedback_intent(req, extras).await
     }
@@ -1733,6 +1737,10 @@ mod meta_tests {
             program: None,
             flow_run_id: None,
             parent_intent_id: None,
+            group_id: None,
+            role: None,
+            references: vec![],
+            skills: vec![],
         };
         let first = IntentVersion {
             intent_id: intent.id,

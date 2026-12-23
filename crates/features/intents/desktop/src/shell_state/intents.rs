@@ -11,6 +11,7 @@ use helmsmith_protocol::ids::IntentId;
 use helmsmith_protocol::intent::{AgentDefaults, Intent};
 use helmsmith_protocol::limits::LimitsStatus;
 use helmsmith_protocol::program::ProgramsStatus;
+use helmsmith_protocol::queue::QueueGroups;
 use helmsmith_protocol::sign_ins::SignInsOverview;
 
 use crate::desktop_model::runtime_info::{given_lines, RuntimeInfoPart};
@@ -35,6 +36,8 @@ pub struct IntentsState {
     /// The daemon's programs status, beside the agent defaults it explains
     /// (the container engine's state and the agent image's).
     programs: Option<ProgramsStatus>,
+    /// The queue's groups and caps, which say why a grouped intent waits.
+    queue_groups: Option<QueueGroups>,
 }
 
 impl IntentsState {
@@ -75,6 +78,12 @@ impl IntentsState {
     /// and after one that failed.
     pub fn programs(&self) -> Option<&ProgramsStatus> {
         self.programs.as_ref()
+    }
+
+    /// The queue's groups and caps: `None` until a read answers and after one that
+    /// failed at connect; empty for a daemon older than them.
+    pub fn queue_groups(&self) -> Option<&QueueGroups> {
+        self.queue_groups.as_ref()
     }
 
     /// Computes [`RuntimeInfoVm`] from current limits, the programs status,
@@ -124,6 +133,7 @@ impl IntentsState {
         self.feedback_settings = model.feedback_settings().cloned();
         self.limits = model.limits().cloned();
         self.programs = model.programs().cloned();
+        self.queue_groups = model.queue_groups().cloned();
     }
 
     pub(crate) fn apply_action(&mut self, action: Action) -> bool {
@@ -148,6 +158,14 @@ impl IntentsState {
                 changed
             }
             Action::ProgramsUnknown => self.programs.take().is_some(),
+            Action::QueueGroupsLoaded(groups) => {
+                self.queue_groups.replace(groups.clone()) != Some(groups)
+            }
+            Action::QueueGroupsOlder => {
+                let none = QueueGroups::default();
+                self.queue_groups.replace(none.clone()) != Some(none)
+            }
+            Action::QueueGroupsUnknown => self.queue_groups.take().is_some(),
             Action::Event(event) => match event.kind {
                 EventKind::IntentCreated(intent) | EventKind::IntentUpdated(intent) => {
                     self.upsert_intent(intent)
@@ -238,7 +256,8 @@ pub fn shell_watch() -> ViewWatch<Shell> {
 }
 
 /// The intents' taker of the shell's own actions: the intents loaded or
-/// upserted, the feedback settings, the limits and the programs status.
+/// upserted, the feedback settings, the limits, the programs status and the
+/// queue's groups.
 pub fn action_taker(state: &Entity<IntentsState>) -> ActionTaker {
     let (take, notify) = (state.downgrade(), state.downgrade());
     ActionTaker {
@@ -253,6 +272,9 @@ pub fn action_taker(state: &Entity<IntentsState>) -> ActionTaker {
                     | Action::LimitsUnknown
                     | Action::ProgramsLoaded(_)
                     | Action::ProgramsUnknown
+                    | Action::QueueGroupsLoaded(_)
+                    | Action::QueueGroupsUnknown
+                    | Action::QueueGroupsOlder
             )
         },
         take: Box::new(move |action, cx| {

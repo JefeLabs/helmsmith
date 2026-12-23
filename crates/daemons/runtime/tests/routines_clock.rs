@@ -119,6 +119,7 @@ async fn a_starting_run_whose_intent_was_made_is_started() {
                 kind: None,
                 seed: SeedInput::Text("Plan the day".into()),
                 more_repo_ids: Vec::new(),
+                references: vec![],
             },
             CreateExtras {
                 origin: Some(IntentOrigin::Routine(RoutineRunOrigin {
@@ -128,6 +129,8 @@ async fn a_starting_run_whose_intent_was_made_is_started() {
                     automatic: true,
                     records: Vec::new(),
                     record_count: 0,
+                    model: None,
+                    effort: None,
                 })),
                 ..CreateExtras::default()
             },

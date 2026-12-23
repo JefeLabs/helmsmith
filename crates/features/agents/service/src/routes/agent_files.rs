@@ -23,12 +23,8 @@ use crate::agent_files::{
 use crate::ServiceError;
 use helmsmith_kernel::git;
 use helmsmith_kernel::http::{agent_id, once, query_pairs, ApiError, ApiPath};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
-use helmsmith_protocol::ids::RepoId;
-
-use crate::rows::working_copies::{unit_of, CopyRow, WorkingCopyRows};
+use crate::rows::working_copies::WorkingCopyRows;
 use helmsmith_kernel::git::{ContentGit, CopyRecord, GitError};
 use helmsmith_kernel::paths::{repo_folder_name, UnitKey};
 use helmsmith_kernel::store::StoreError;
@@ -205,16 +201,7 @@ pub(super) async fn agent_changes(
 /// A sandboxed agent is never read `Trusted`: one with a set whose row names no unit (no
 /// record could guard its copies) answers 409 `agent_files_unavailable`, and no git runs.
 async fn guarded_unit(s: &AgentRoutes, agent: &Agent) -> Result<Option<UnitKey>, ApiError> {
-    let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
-        if agent.sandbox.is_some() {
-            return Err(ServiceError::AgentFiles(FilesRefusal::Unavailable).into());
-        }
-        return Ok(None);
-    };
-    Ok(s.store
-        .unit_worked_in_sandbox_or_container(unit)
-        .await?
-        .then_some(unit))
+    Ok(crate::agent_files::guarded_unit(&s.store, agent).await?)
 }
 
 /// How the daemon's git treats the folder `path` names for Files: `Trusted`, or, in a guarded
@@ -257,73 +244,7 @@ async fn folder_content(
 /// folder of its own here (inside a sandbox) is left out, and an agent with no unit has none
 /// (a sandboxed one is refused).
 async fn set_copies(s: &AgentRoutes, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
-    // Asked first, so a sandboxed agent with no unit is refused ([`guarded_unit`]).
-    let guarded = guarded_unit(s, agent).await?.is_some();
-    let Some(unit) = unit_of(agent) else {
-        return Ok(Vec::new());
-    };
-    let rows = s.store.live_copies(unit).await?;
-    let repositories = if guarded {
-        Some(repositories_of(s, &rows).await?)
-    } else {
-        None
-    };
-    Ok(copies_to_read(
-        &agent.worktree_path,
-        rows,
-        repositories.as_ref(),
-    ))
-}
-
-/// The folder each repository of `rows` is registered at, by its id; one the store no longer
-/// has is left out.
-async fn repositories_of(
-    s: &AgentRoutes,
-    rows: &[CopyRow],
-) -> Result<HashMap<RepoId, PathBuf>, ApiError> {
-    let mut folders = HashMap::new();
-    for row in rows {
-        if folders.contains_key(&row.repo_id) {
-            continue;
-        }
-        if let Some(repo) = s.store.get_repo(row.repo_id).await? {
-            folders.insert(row.repo_id, repo.path);
-        }
-    }
-    Ok(folders)
-}
-
-/// The copies of `rows`, the live copies of a unit whose agent's folder is `agent_folder`, to
-/// read: in their order, each opened from that folder by its name, against its own base, and
-/// with no row that has no folder of its own here. With `repositories` (the folder each
-/// repository is registered at), each is `Guarded` with its row's record; else `Trusted`.
-fn copies_to_read(
-    agent_folder: &Path,
-    rows: Vec<CopyRow>,
-    repositories: Option<&HashMap<RepoId, PathBuf>>,
-) -> Vec<CopyToRead> {
-    rows.into_iter()
-        .filter_map(|row| {
-            let folder = row.path?;
-            let content = match repositories {
-                Some(repositories) => ContentGit::Guarded(CopyRecord {
-                    repository: repositories.get(&row.repo_id).cloned(),
-                    entry: row.git_entry,
-                    work_tree: folder.clone(),
-                }),
-                None => ContentGit::Trusted,
-            };
-            Some(CopyToRead {
-                folder,
-                within: Some(agent_folder.to_path_buf()),
-                name: row.name,
-                repo_id: row.repo_id,
-                base: Some(row.base),
-                git: true,
-                content,
-            })
-        })
-        .collect()
+    Ok(crate::agent_files::unit_copies_to_read(&s.store, agent).await?)
 }
 
 /// The one copy of `agent`, which has no working copies: its folder, named as its
@@ -356,6 +277,9 @@ async fn own_copy(s: &AgentRoutes, agent: &Agent, repo: &Repo) -> Result<CopyToR
         base,
         git: !repo.is_plain(),
         content: ContentGit::Trusted,
+        start_commit: None,
+        record: None,
+        baseline: None,
     })
 }
 
@@ -401,91 +325,4 @@ fn folder_path(uri: &Uri) -> Result<String, ApiError> {
         }
     }
     Ok(path.unwrap_or_default())
-}
-
-#[cfg(test)]
-mod tests {
-    use chrono::Utc;
-    use helmsmith_protocol::ids::{WorkSessionId, WorkingCopyId};
-
-    use super::*;
-
-    /// A live copy of a session named `name`, at `path`.
-    fn row(name: &str, path: Option<PathBuf>, ord: i64) -> CopyRow {
-        CopyRow {
-            id: WorkingCopyId::new(),
-            unit: UnitKey::Session(WorkSessionId::new()),
-            repo_id: RepoId::new(),
-            name: name.into(),
-            path,
-            branch: "agent/mercury-1a2b3c4d".into(),
-            base: "main".into(),
-            created_at: Utc::now(),
-            last_used_at: Utc::now(),
-            git_entry: None,
-            ord,
-            removed_at: None,
-            kept: None,
-            start_commit: None,
-        }
-    }
-
-    #[test]
-    fn a_copy_with_no_folder_here_is_left_out_and_the_others_are_read_from_the_agent_s_folder() {
-        let folder = Path::new("/path/to/worktree");
-        let rows = vec![
-            row("shop-web", Some(folder.join("shop-web")), 0),
-            row("shop-api", None, 1),
-            row("shop-meta", Some(folder.join("shop-meta")), 2),
-        ];
-
-        let copies = copies_to_read(folder, rows, None);
-
-        let names: Vec<&str> = copies.iter().map(|copy| copy.name.as_str()).collect();
-        assert_eq!(names, ["shop-web", "shop-meta"]);
-        assert!(copies
-            .iter()
-            .all(|copy| copy.git && copy.base.as_deref() == Some("main")));
-        assert!(
-            copies
-                .iter()
-                .all(|copy| copy.within.as_deref() == Some(folder)),
-            "a copy of a set is opened from the agent's folder"
-        );
-        assert!(copies
-            .iter()
-            .all(|copy| copy.content == ContentGit::Trusted));
-    }
-
-    #[test]
-    fn a_guarded_copy_is_read_with_its_own_row_s_record() {
-        let folder = Path::new("/path/to/worktree");
-        let web = CopyRow {
-            git_entry: Some("shop-web1".into()),
-            ..row("shop-web", Some(folder.join("shop-web")), 0)
-        };
-        let api = row("shop-api", Some(folder.join("shop-api")), 1);
-        let registered = PathBuf::from("/path/to/shop-web");
-        let repositories = HashMap::from([(web.repo_id, registered.clone())]);
-
-        let copies = copies_to_read(folder, vec![web, api], Some(&repositories));
-
-        let records: Vec<&ContentGit> = copies.iter().map(|copy| &copy.content).collect();
-        assert_eq!(
-            records,
-            [
-                &ContentGit::Guarded(CopyRecord {
-                    repository: Some(registered),
-                    entry: Some("shop-web1".into()),
-                    work_tree: folder.join("shop-web"),
-                }),
-                // A repository the store no longer has, and no entry: never read.
-                &ContentGit::Guarded(CopyRecord {
-                    repository: None,
-                    entry: None,
-                    work_tree: folder.join("shop-api"),
-                }),
-            ]
-        );
-    }
 }

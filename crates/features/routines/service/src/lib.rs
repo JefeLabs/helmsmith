@@ -5,6 +5,7 @@ pub mod error;
 pub mod routes;
 pub mod rows;
 mod rules;
+pub mod run;
 pub mod schedule;
 pub mod service;
 pub mod tick;

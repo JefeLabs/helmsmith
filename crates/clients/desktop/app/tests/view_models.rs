@@ -19,12 +19,15 @@ use helmsmith_desktop_app::app::tabs::TabError;
 use helmsmith_desktop_app::app::view_models::{
     agent_initial, banner_text, center_rect, close_description, command_error_text,
     connection_banner, create_wait, create_wait_placed, discard_title, is_undelivered_work,
-    new_set_copies, repo_title, status_to_show, tab_error_text, tab_title, BannerSeverity, DotFill,
-    DotStyle, LeftPaneMode, StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_BOX_SET_TEXT,
-    CLOSE_BOX_WORKTREE_TEXT, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_SANDBOX_SET_TEXT,
-    CLOSE_SANDBOX_WORKTREE_TEXT, CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT,
-    DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
-    SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
+    new_set_copies, repo_title, restart_banner, restart_failed_banner, restart_question,
+    status_to_show, still_mismatched_banner, tab_error_text, tab_title, BannerAction,
+    BannerSeverity, DotFill, DotStyle, LeftPaneMode, StateKind, StatusMessage,
+    CLOSE_AND_DISCARD_LABEL, CLOSE_BOX_SET_TEXT, CLOSE_BOX_WORKTREE_TEXT, CLOSE_CONTAINER_TEXT,
+    CLOSE_IN_PLACE_TEXT, CLOSE_SANDBOX_SET_TEXT, CLOSE_SANDBOX_WORKTREE_TEXT, CLOSE_SET_TEXT,
+    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT,
+    NEED_REPO_TEXT, NEWER_DAEMON_BANNER, NOT_CONNECTED_TEXT, OLDER_DAEMON_BANNER, OPEN_CHAT_FAILED,
+    OTHER_BUILD_BANNER, RESTART_FAILED_BANNER, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
+    STILL_MISMATCHED_BANNER,
 };
 use helmsmith_desktop_app::app::working_copies_vm::{
     gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY,
@@ -69,6 +72,7 @@ fn agent(name: &str) -> Agent {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     }
 }
 
@@ -178,6 +182,144 @@ fn the_banner_names_the_daemon_on_the_runtime() {
              0.1.0). Quit it to continue."
         )
     );
+}
+
+#[test]
+fn the_restart_question_counts_agents_and_work() {
+    use helmsmith_client::BuildOrder::{Older, Unknown};
+    assert_eq!(
+        restart_question(1, Some(0), Older),
+        "Restart the daemon? 1 agent is working in it."
+    );
+    assert_eq!(
+        restart_question(2, None, Older),
+        "Restart the daemon? 2 agents are working in it."
+    );
+    assert_eq!(
+        restart_question(0, Some(1), Older),
+        "Restart the daemon? It is still finishing work."
+    );
+    assert_eq!(
+        restart_question(0, None, Older),
+        "Restart the daemon? It may still be finishing work."
+    );
+    assert_eq!(
+        restart_question(0, Some(0), Unknown),
+        "Restart the daemon? It is another build of Helmsmith."
+    );
+}
+
+#[test]
+fn the_question_has_restart_and_not_now() {
+    let banner = restart_banner(2, Some(0), helmsmith_client::BuildOrder::Older, false);
+    assert_eq!(banner.severity, BannerSeverity::Error);
+    assert_eq!(
+        banner.text,
+        "Restart the daemon? 2 agents are working in it."
+    );
+    assert_eq!(
+        banner.actions,
+        vec![BannerAction::RestartDaemon, BannerAction::NotNow]
+    );
+    // The link's question reads the same.
+    let asked = LinkFailure::RestartAsked {
+        running_agents: 2,
+        busy: Some(0),
+        order: helmsmith_client::BuildOrder::Older,
+    };
+    assert_eq!(
+        connection_banner("Local", &Connection::Reconnecting, Some(&asked)),
+        Some(banner)
+    );
+}
+
+#[test]
+fn not_now_leaves_a_restart_banner() {
+    use helmsmith_client::BuildOrder::{Older, Unknown};
+    let older = restart_banner(2, Some(0), Older, true);
+    assert_eq!(older.text, OLDER_DAEMON_BANNER);
+    assert_eq!(older.actions, vec![BannerAction::RestartDaemon]);
+    let other = restart_banner(0, Some(0), Unknown, true);
+    assert_eq!(other.text, OTHER_BUILD_BANNER);
+    assert_eq!(other.actions, vec![BannerAction::RestartDaemon]);
+}
+
+#[test]
+fn a_mismatch_left_after_a_restart_has_restart() {
+    let banner = still_mismatched_banner();
+    assert_eq!(banner.text, STILL_MISMATCHED_BANNER);
+    assert_eq!(banner.actions, vec![BannerAction::RestartDaemon]);
+    assert!(!banner.text.contains("Quit it"));
+    let failure = LinkFailure::Stopped {
+        message: STILL_MISMATCHED_BANNER.into(),
+        kind: LinkErrorKind::StillMismatched,
+    };
+    assert_eq!(
+        connection_banner("Local", &Connection::Reconnecting, Some(&failure)),
+        Some(banner)
+    );
+}
+
+#[test]
+fn a_failed_stop_has_retry() {
+    let banner = restart_failed_banner("the daemon on this home did not stop");
+    assert!(
+        banner.text.starts_with(RESTART_FAILED_BANNER),
+        "{}",
+        banner.text
+    );
+    assert!(banner.text.contains("did not stop"), "{}", banner.text);
+    assert!(!banner.text.contains("Quit it"));
+    assert_eq!(banner.actions, vec![BannerAction::RetryRestart]);
+}
+
+#[test]
+fn a_newer_daemon_s_banner_has_no_restart() {
+    let failure = LinkFailure::Stopped {
+        message: NEWER_DAEMON_BANNER.into(),
+        kind: LinkErrorKind::Newer,
+    };
+    let banner = connection_banner("Local", &Connection::Reconnecting, Some(&failure)).unwrap();
+    assert_eq!(banner.text, NEWER_DAEMON_BANNER);
+    assert_eq!(banner.severity, BannerSeverity::Error);
+    assert!(banner.actions.is_empty());
+}
+
+#[test]
+fn every_other_banner_has_no_action() {
+    let mut failures = vec![
+        LinkFailure::VersionMismatch {
+            running: "0.0.9".into(),
+            expected: "0.1.0".into(),
+        },
+        LinkFailure::protocol_mismatch("0.1.0", 0, 1),
+    ];
+    for kind in [
+        LinkErrorKind::VersionMismatch,
+        LinkErrorKind::StartFailed,
+        LinkErrorKind::Unreachable,
+        LinkErrorKind::Other,
+        LinkErrorKind::NotInstalled,
+        LinkErrorKind::Older,
+        LinkErrorKind::Newer,
+    ] {
+        failures.push(LinkFailure::Stopped {
+            message: "x".into(),
+            kind,
+        });
+        failures.push(LinkFailure::Other {
+            message: "x".into(),
+            kind,
+        });
+    }
+    for connection in [Connection::Connecting, Connection::Reconnecting] {
+        let none = connection_banner("Local", &connection, None).unwrap();
+        assert!(none.actions.is_empty());
+        for failure in &failures {
+            let banner = connection_banner("Local", &connection, Some(failure)).unwrap();
+            assert!(banner.actions.is_empty(), "{failure:?}");
+        }
+    }
 }
 
 #[test]

@@ -52,6 +52,7 @@ pub fn agent(repo_id: RepoId, name: &str) -> Agent {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        role: None,
     }
 }
 
@@ -130,6 +131,10 @@ pub fn intent(repo_id: RepoId, slug: &str) -> Intent {
         program: None,
         flow_run_id: None,
         parent_intent_id: None,
+        group_id: None,
+        role: None,
+        references: vec![],
+        skills: vec![],
     }
 }
 
