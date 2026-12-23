@@ -3512,6 +3512,7 @@ async fn a_container_intent_s_branch_passes_over_a_live_copy_s_branch() {
         from_sandbox: false,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     };
     cx.store
         .insert_copies(UnitKey::Session(WorkSessionId::new()), &[held], Utc::now())

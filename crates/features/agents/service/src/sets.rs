@@ -239,6 +239,9 @@ pub(super) struct Made {
     /// The hash of the local settings this creation copied into it
     /// ([`crate::copy_settings::settings_hash`]); `None` when none was copied.
     settings_hash: Option<String>,
+    /// A reviewer's or checker's copy this creation checked out, as recorded right after
+    /// ([`git::record_baseline`]); `None` for any other.
+    review_baseline: Option<Vec<u8>>,
 }
 
 impl AgentService {
@@ -440,19 +443,32 @@ impl AgentService {
             }
             self.take_back_set(&plan, &held, &made).await;
         }
-        // A reviewer's or checker's copies as they are before its first turn: what its
-        // check compares with.
-        if let Ok(agent) = &created {
-            let reviews = opts
-                .role
-                .as_ref()
-                .and_then(RoleName::work_role)
-                .is_some_and(|role| matches!(role, WorkRole::Reviewer | WorkRole::Checker));
-            if reviews {
-                self.record_review_baselines(agent).await;
+        created
+    }
+
+    /// Each copy in `made` this creation checked out from its start (made here, with the
+    /// commit it was cut at) recorded as it is now ([`git::record_baseline`]); an adopted
+    /// copy, or one made on the unit's branch as it was, gets none and reads unread. One
+    /// that cannot be recorded gets none too.
+    async fn record_baselines(&self, plan: &SetPlan, held: &Held, made: &mut [Made]) {
+        let time = git::local_timeout().min(crate::agent_files::COPY_READ_TIME);
+        for copy in made
+            .iter_mut()
+            .filter(|copy| copy.made_here && copy.made_at.is_some())
+        {
+            let Some(member) = plan.members.get(copy.at) else {
+                continue;
+            };
+            copy.review_baseline =
+                match crate::agent_files::open_copy_folder(&held.worktree, &member.name).await {
+                    Some(folder) => git::record_baseline(folder, time).await,
+                    None => None,
+                };
+            if copy.review_baseline.is_none() {
+                held.maker
+                    .warn("a reviewer's copy could not be recorded; its check will read unread");
             }
         }
-        created
     }
 
     /// The names of the unit's live copies once `plan`'s set is made: its
@@ -534,6 +550,16 @@ impl AgentService {
     ) -> Result<Agent, ServiceError> {
         self.make_copies(plan, held, made, opts.sandbox.is_some())
             .await?;
+        // A reviewer's or checker's copies this creation checked out, as they are before
+        // any turn: kept with their rows, before the agent exists.
+        let reviews = opts
+            .role
+            .as_ref()
+            .and_then(RoleName::work_role)
+            .is_some_and(|role| matches!(role, WorkRole::Reviewer | WorkRole::Checker));
+        if reviews {
+            self.record_baselines(plan, held, made).await;
+        }
         // Before the rows: a write that fails makes no agent.
         if let Some(refs) = &opts.references {
             self.write_unit_references(plan, held, refs).await?;
@@ -794,6 +820,7 @@ impl AgentService {
             made_here: true,
             from_sandbox: checkout == git::Checkout::FromSandbox,
             settings_hash: None,
+            review_baseline: None,
         });
         if let Some(e) = unread {
             return Err(copy_refused(member, held, e));
@@ -871,6 +898,7 @@ impl AgentService {
             made_here: false,
             from_sandbox: [member.checkout, how.on_branch].contains(&git::Checkout::FromSandbox),
             settings_hash: None,
+            review_baseline: None,
         });
         Ok(())
     }
@@ -2048,6 +2076,7 @@ pub(super) fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCop
         from_sandbox: copy.from_sandbox,
         start_commit: copy.made_at.clone(),
         settings_hash: copy.settings_hash.clone(),
+        review_baseline: copy.review_baseline.clone(),
     })
 }
 

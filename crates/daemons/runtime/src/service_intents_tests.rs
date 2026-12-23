@@ -271,6 +271,7 @@ async fn a_live_copy_left_in_a_sandbox_is_answered_and_never_named_in_the_brief(
         from_sandbox: false,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     };
     fx.store
         .insert_agent_with_copies(&earlier, None, &[left], &[])

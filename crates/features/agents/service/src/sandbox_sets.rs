@@ -462,6 +462,7 @@ impl AgentService {
                 from_sandbox: false,
                 start_commit: None,
                 settings_hash: None,
+                review_baseline: None,
             })
             .collect();
         let removed: Vec<WorkingCopyId> = plan

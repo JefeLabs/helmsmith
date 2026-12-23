@@ -1498,47 +1498,13 @@ async fn review_copy(copy: &CopyToRead, time: Duration) -> Option<git::ReviewCha
     }
 }
 
-impl AgentService {
-    /// Records each live copy of reviewer or checker `agent`'s unit as it is now, right after
-    /// its making and before its first turn ([`git::record_baseline`]): what its check
-    /// compares with. A copy that cannot be recorded keeps none, and its check reads
-    /// unread; the store's failure is logged by its class.
-    pub(crate) async fn record_review_baselines(&self, agent: &Agent) {
-        let Some(unit) = unit_of(agent).filter(|_| agent.has_set) else {
-            return;
-        };
-        let rows = match self.inner.store.live_copies(unit).await {
-            Ok(rows) => rows,
-            Err(e) => {
-                tracing::warn!(agent_id = %agent.id, class = e.class(), "a reviewer's copies could not be read to record them");
-                return;
-            }
-        };
-        let time = git::local_timeout().min(COPY_READ_TIME);
-        for row in rows.iter().filter(|row| row.path.is_some()) {
-            self.record_review_baseline(agent, row, time).await;
-        }
-    }
-
-    /// Copy `row` of `agent`'s unit recorded and kept, as [`Self::record_review_baselines`]
-    /// says.
-    async fn record_review_baseline(&self, agent: &Agent, row: &CopyRow, time: Duration) {
-        let baseline = match open_folder(&agent.worktree_path, &[row.name.as_str()]).await {
-            Ok(folder) => git::record_baseline(Arc::clone(&folder.handle), time).await,
-            Err(_) => None,
-        };
-        if baseline.is_none() {
-            tracing::warn!(agent_id = %agent.id, "a reviewer's copy could not be recorded; its check will read unread");
-        }
-        let kept = self
-            .inner
-            .store
-            .set_review_baseline(row.id, baseline.as_deref())
-            .await;
-        if let Err(e) = kept {
-            tracing::warn!(agent_id = %agent.id, class = e.class(), "a reviewer's copy's record could not be kept");
-        }
-    }
+/// The copy `name` in the unit's `worktree` folder, opened from it by name and never through
+/// a link; `None` when it cannot be.
+pub(crate) async fn open_copy_folder(worktree: &Path, name: &str) -> Option<Arc<OwnedFd>> {
+    open_folder(worktree, &[name])
+        .await
+        .ok()
+        .map(|folder| folder.handle)
 }
 
 /// What a reviewer's working copies did, read for what it files

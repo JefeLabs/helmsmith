@@ -1921,6 +1921,116 @@ mod review_mark {
     }
 
     #[tokio::test]
+    async fn a_second_reviewer_on_a_reused_copy_with_edits_is_never_clean() {
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let first = fx.start(id).await;
+        turn_over(&fx, first.id).await;
+        // The first reviewer leaves an edit it never committed, and its start fails.
+        write_file(&first.worktree_path.join("shop-web/notes.txt"), b"x\n");
+        fx.as_after_a_failed_start(id, &first).await;
+        let second = fx.start(id).await;
+        turn_over(&fx, second.id).await;
+        assert_eq!(
+            second.worktree_path, first.worktree_path,
+            "the copy is reused"
+        );
+        let seen = fx.agents.copies_changed(second.id).await.must();
+        assert!(
+            matches!(seen, CopiesChanged::Changed | CopiesChanged::Unread),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_adopted_copy_has_no_baseline_and_reads_unread() {
+        use helmsmith_runtime::agents::rows::working_copies::WorkingCopyRows;
+        use helmsmith_runtime::paths::UnitKey;
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        // A start cut short: the branch stored, a worktree at the copy's place, no row.
+        fx.store
+            .fix_intent_work_branch(id, "intent/left-behind")
+            .await
+            .must();
+        let place = fx
+            .paths
+            .unit_worktree_dir(&UnitKey::Intent(id))
+            .join("shop-web");
+        scratch_git(
+            &web.path,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "intent/left-behind",
+                place.to_str().must(),
+            ],
+        );
+        let agent = fx.start(id).await;
+        turn_over(&fx, agent.id).await;
+        assert_eq!(
+            fx.agents.copies_changed(agent.id).await.must(),
+            CopiesChanged::Unread
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reviewer_s_baseline_is_kept_before_its_agent_exists() {
+        use helmsmith_protocol::event::{Event, EventKind};
+        let fx = SetFx::new().await;
+        let web = fx.repo("shop-web").await;
+        let extras = CreateExtras {
+            role: Some(role("reviewer")),
+            ..CreateExtras::default()
+        };
+        let id = made_with(&fx, &web, IntentKind::Bug, extras, IntentState::Complete)
+            .await
+            .must();
+        let mut events = fx.bus.subscribe(None).must().live;
+        let intents = fx.intents.clone();
+        let started = tokio::spawn(async move { intents.start(id).await });
+        let created = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(Event {
+                    kind: EventKind::AgentCreated(agent),
+                    ..
+                }) = events.recv().await
+                {
+                    return agent;
+                }
+            }
+        })
+        .await
+        .must();
+        // The moment the agent is there, its copies' baselines are.
+        let kept: Vec<Option<Vec<u8>>> =
+            sqlx::query_scalar("SELECT review_baseline FROM working_copies WHERE intent_id = ?")
+                .bind(id.to_string())
+                .fetch_all(fx.store.reader())
+                .await
+                .must();
+        assert!(!kept.is_empty());
+        assert!(kept.iter().all(Option::is_some), "agent {}", created.id);
+        let _ = started.await;
+    }
+
+    #[tokio::test]
     async fn a_reviewer_that_resets_its_head_changed_files() {
         let fx = SetFx::new().await;
         let web = fx.repo("shop-web").await;

@@ -48,6 +48,9 @@ pub struct NewCopy {
     /// The hash of the local settings the daemon copied into it, when it copied them
     /// ([`crate::copy_settings::settings_hash`]).
     pub settings_hash: Option<String>,
+    /// A reviewer's or checker's copy as recorded right after this making checked it out,
+    /// kept with the row; `None` for any other.
+    pub review_baseline: Option<Vec<u8>>,
 }
 
 /// A stored copy.
@@ -317,7 +320,8 @@ pub(crate) async fn insert_copies_in(
         sqlx::query(
             "INSERT INTO working_copies (id, intent_id, work_session_id, repo_id, name, path, \
              branch, base, ord, created_at, last_used_at, git_entry, from_sandbox, start_commit, \
-             settings_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             settings_hash, review_baseline) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(copy.id.to_string())
         .bind(intent_id.as_deref())
@@ -338,6 +342,7 @@ pub(crate) async fn insert_copies_in(
         .bind(copy.from_sandbox)
         .bind(copy.start_commit.as_deref())
         .bind(copy.settings_hash.as_deref())
+        .bind(copy.review_baseline.as_deref())
         .execute(&mut *conn)
         .await?;
     }
@@ -370,17 +375,6 @@ pub trait WorkingCopyRows {
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
     async fn live_copies(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError>;
-
-    /// Keeps `baseline` as copy `id`'s review baseline (none: forgets it).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on failure.
-    async fn set_review_baseline(
-        &self,
-        id: WorkingCopyId,
-        baseline: Option<&[u8]>,
-    ) -> Result<(), StoreError>;
 
     /// Every copy `unit` has had, the removed ones included, in the order of
     /// [`Self::live_copies`].
@@ -589,19 +583,6 @@ impl WorkingCopyRows for Store {
         let mut tx = self.begin_write().await?;
         insert_copies_in(&mut tx, unit, copies, at).await?;
         tx.commit().await?;
-        Ok(())
-    }
-
-    async fn set_review_baseline(
-        &self,
-        id: WorkingCopyId,
-        baseline: Option<&[u8]>,
-    ) -> Result<(), StoreError> {
-        sqlx::query("UPDATE working_copies SET review_baseline = ? WHERE id = ?")
-            .bind(baseline)
-            .bind(id.to_string())
-            .execute(self.writer())
-            .await?;
         Ok(())
     }
 

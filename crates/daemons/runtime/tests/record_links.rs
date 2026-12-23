@@ -433,6 +433,7 @@ fn copy_in(unit: &Path, repo: &Repo, name: &str, ord: i64) -> NewCopy {
         from_sandbox: false,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     }
 }
 

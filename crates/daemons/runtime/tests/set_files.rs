@@ -213,6 +213,7 @@ async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo,
         from_sandbox: false,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     };
     (repo, row)
 }

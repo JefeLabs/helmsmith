@@ -122,6 +122,7 @@ fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
         from_sandbox: false,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     }
 }
 

@@ -309,6 +309,7 @@ async fn an_agent_with_a_set_answers_its_unit_s_live_copies_in_order() {
         from_sandbox: false,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     };
     let copies = [
         new_copy(&web, "shop-web", 0),
@@ -352,6 +353,7 @@ fn set_copy(unit_dir: &std::path::Path, repo: &Repo, name: &str) -> NewCopy {
         from_sandbox: false,
         start_commit: None,
         settings_hash: None,
+        review_baseline: None,
     }
 }
 
