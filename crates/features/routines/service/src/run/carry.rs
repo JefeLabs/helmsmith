@@ -16,7 +16,7 @@ use helmsmith_repositories_service::rows::repos::RepoRows;
 use super::compose::{compose_message, run_slug, run_title};
 use super::ports::{FolderHolder, RunParts, SoloStart};
 use crate::error::RoutineError;
-use crate::rows::{update_run_from_in, RoutineRows, StoredRoutine};
+use crate::rows::{update_run_ended_unstarted_in, update_run_from_in, RoutineRows, StoredRoutine};
 use crate::service::RoutineService;
 use crate::tick::NEWEST_INTENT_NAMING_RUN;
 
@@ -26,6 +26,10 @@ pub(crate) const CARRIER_FAILED: &str =
     "couldn't start: the daemon could not read or write what it needed";
 /// A run whose carrier stopped part way (a panic).
 pub(crate) const CARRIER_STOPPED: &str = "couldn't start: its start stopped part way";
+/// A run the watchdog ended: still `starting` after [`STARTING_AT_MOST`].
+pub(crate) const STILL_STARTING: &str = "couldn't start: it was still starting after 10 minutes";
+/// How long a run may stay `starting` before the watchdog ends it.
+pub(crate) const STARTING_AT_MOST: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 /// Writes `run` while its stored row is still in `from`, and publishes it;
 /// the row as it now is (unchanged when the write lost to another).
@@ -261,14 +265,36 @@ async fn carried(
             }
         }
     };
-    let Some(written) = write_run(svc, next, RunState::Starting).await? else {
-        return Ok(run);
+    let Some(written) = write_run(svc, next.clone(), RunState::Starting).await? else {
+        return late(svc, run, next).await;
     };
     // 5. Elsewhere than a plain folder, the runs past `keep_runs` are tidied.
     if written.state == RunState::Started && !plain {
         tidy(svc, parts, &routine, written.id).await?;
     }
     Ok(written)
+}
+
+/// The carrier's answer `next` lost to another write: when the watchdog
+/// ended the run meanwhile and the carrier made its intent all the same,
+/// the run is `started` with it, late, so no intent goes on unsaid. The row
+/// as it now is.
+async fn late(
+    svc: &RoutineService,
+    run: RoutineRun,
+    next: RoutineRun,
+) -> Result<RoutineRun, StoreError> {
+    if next.state != RunState::Started {
+        return Ok(run);
+    }
+    let mut tx = svc.store().begin_write().await?;
+    let written = update_run_ended_unstarted_in(&mut tx, &next).await?;
+    tx.commit().await?;
+    if !written {
+        return Ok(run);
+    }
+    tracing::info!(run = %next.id, "a run the watchdog ended started late");
+    Ok(changed(svc, next))
 }
 
 /// Frees the plain folder of the idle run `freed` decided on: its agent began

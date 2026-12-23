@@ -2171,7 +2171,7 @@ async fn run_now_resolves_the_folder_s_idle_last_run_first() {
 // ---------------------------------------------------------------------------
 // A carrier that fails
 
-use super::carry::{CARRIER_FAILED, CARRIER_STOPPED};
+use super::carry::{CARRIER_FAILED, CARRIER_STOPPED, STILL_STARTING};
 use super::ports::RunGate;
 
 /// The fake gate's slot for a routine, with two operations of its own
@@ -2263,4 +2263,77 @@ async fn a_carrier_that_panics_frees_its_slot_at_once() {
         (RunState::NotRun, Some(CARRIER_STOPPED))
     );
     assert_eq!(rows_of(&w, id).await[0].state, RunState::NotRun);
+}
+
+#[tokio::test]
+async fn a_run_still_starting_after_ten_minutes_is_ended_by_the_watchdog() {
+    let mut w = world().await;
+    let made = w.solo.hold_make();
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    for _ in 0..10_000 {
+        if w.solo.made() == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    // Nine minutes on, the carrier still waits in its make-and-send.
+    tokio::time::advance(Duration::from_secs(9 * 60)).await;
+    tick(&mut w).await;
+    assert_eq!(due_row(&w, id).await.state, RunState::Starting);
+    assert_eq!(third_slot(&w).await, Some("automatic_at_once"));
+    // Past ten minutes, the next tick ends it, and its slot is free.
+    tokio::time::advance(Duration::from_secs(61)).await;
+    tick(&mut w).await;
+    let row = due_row(&w, id).await;
+    assert_eq!(
+        (row.state, row.reason_code, row.reason.as_deref()),
+        (
+            RunState::NotRun,
+            Some(RunReason::CouldNotStart),
+            Some(STILL_STARTING)
+        )
+    );
+    assert_eq!(third_slot(&w).await, None, "the slot is free again");
+    // A carrier that still sends its intent after that says so: the run
+    // started, late.
+    made.add_permits(1);
+    settle_tasks(&w).await;
+    let row = due_row(&w, id).await;
+    assert_eq!(row.state, RunState::Started);
+    assert!(row.intent_id.is_some());
+    no_lock_breach(&w);
+}
+
+#[tokio::test]
+async fn the_watchdog_ends_a_run_by_hand_too() {
+    let w = world().await;
+    let made = w.solo.hold_make();
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    let service = w.service.clone();
+    let running = tokio::spawn(async move { service.run_now(id).await });
+    for _ in 0..10_000 {
+        if w.solo.made() == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(w.solo.made(), 1, "the run's intent is being made");
+    assert_eq!(rows_of(&w, id).await[0].state, RunState::Starting);
+    tokio::time::advance(Duration::from_secs(10 * 60 + 1)).await;
+    let runs = RoutineRuns::new(w.service.clone());
+    runs.bounds(w.service.now()).await;
+    let row = rows_of(&w, id).await.remove(0);
+    assert_eq!(
+        (row.state, row.reason.as_deref()),
+        (RunState::NotRun, Some(STILL_STARTING))
+    );
+    // Its carrier then makes nothing that is not said: the late intent is
+    // the run's, started.
+    made.add_permits(1);
+    let answered = running
+        .await
+        .unwrap_or_else(|e| panic!("Run now ended: {e}"))
+        .unwrap_or_else(|e| panic!("runs: {e:?}"));
+    assert_eq!(answered.state, RunState::Started);
 }

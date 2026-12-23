@@ -213,6 +213,14 @@ pub trait RoutineRows {
     /// [`StoreError::Sqlx`] when the count cannot be read.
     async fn runs_starting(&self) -> Result<u32, StoreError>;
 
+    /// The runs `starting` since `before` or earlier, by hand included,
+    /// oldest first: the watchdog's.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn starting_since(&self, before: DateTime<Utc>) -> Result<Vec<RoutineRun>, StoreError>;
+
     /// The intents of the automatic runs `started` at or after `since`.
     ///
     /// # Errors
@@ -517,6 +525,19 @@ impl RoutineRows for Store {
                 .fetch_one(self.reader())
                 .await?;
         Ok(count_of(n))
+    }
+
+    async fn starting_since(&self, before: DateTime<Utc>) -> Result<Vec<RoutineRun>, StoreError> {
+        let rows = sqlx::query(select_run!(
+            "WHERE state = 'starting' AND started_at <= ? ORDER BY started_at, rowid"
+        ))
+        .bind(ts(before))
+        .fetch_all(self.reader())
+        .await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| readable_run(self, row))
+            .collect())
     }
 
     async fn automatic_started_intents(
@@ -925,6 +946,34 @@ pub(crate) async fn update_run_from_in(
 ) -> Result<bool, StoreError> {
     let from = enum_to_str(&from)?;
     let done = run_update(run, Some(from)).execute(&mut *conn).await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Writes `run` (its carrier's late answer) only while the stored row is
+/// the watchdog's ending: `not_run` for `could_not_start`; true when it was
+/// written.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlx`] when it cannot be written.
+pub(crate) async fn update_run_ended_unstarted_in(
+    conn: &mut SqliteConnection,
+    run: &RoutineRun,
+) -> Result<bool, StoreError> {
+    let done = sqlx::query(
+        "UPDATE routine_runs SET state = ?, started_at = ?, intent_id = ?, reason_code = ?, \
+         reason = ?, updated_at = ? WHERE id = ? AND state = 'not_run' \
+         AND reason_code = 'could_not_start'",
+    )
+    .bind(enum_to_str(&run.state)?)
+    .bind(opt_ts(run.started_at))
+    .bind(run.intent_id.map(|id| id.to_string()))
+    .bind(run.reason_code.map(RunReason::as_str))
+    .bind(run.reason.clone())
+    .bind(ts(run.updated_at))
+    .bind(run.id.to_string())
+    .execute(&mut *conn)
+    .await?;
     Ok(done.rows_affected() == 1)
 }
 

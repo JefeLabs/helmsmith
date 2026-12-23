@@ -18,7 +18,7 @@ use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::IntentState;
 use helmsmith_protocol::routine::{RoutineRun, RunReason, RunState};
 
-use super::carry::{carry_watched, write_run};
+use super::carry::{carry_watched, end_unstarted, write_run, STARTING_AT_MOST, STILL_STARTING};
 use super::decide::{decide, RoutineRuns, Starter};
 use super::ports::RunParts;
 use crate::error::RoutineError;
@@ -55,7 +55,9 @@ enum QueuedEnd {
 
 impl RoutineRuns {
     /// The bounds: under the starts lock, every held row whose routine is
-    /// gone, paused, changed or past the held row's bound ends `not_run`; the
+    /// gone, paused, changed or past the held row's bound ends `not_run`;
+    /// every run still `starting` after [`STARTING_AT_MOST`] is ended as a
+    /// carrier that failed is (the watchdog); the
     /// queued runs past their bound and the runs whose queued intent a
     /// person resolved are read. Then, with no lock of the routines, each
     /// queued one is withdrawn and resolved in one step, and each run is
@@ -143,6 +145,12 @@ impl RoutineRuns {
             if let Some(row) = row {
                 written.extend(write_run(svc, row, RunState::Held).await?);
             }
+        }
+        // The watchdog: a run still `starting` this long never waits for a
+        // daemon restart to give its slot back.
+        for run in store.starting_since(now - STARTING_AT_MOST).await? {
+            tracing::warn!(run = %run.id, "a routine's run was still starting; the watchdog ends it");
+            written.extend(end_unstarted(svc, &run, STILL_STARTING).await?);
         }
         let mut queued = Vec::new();
         for run in store.started_and_queued(true).await? {
