@@ -262,6 +262,8 @@ pub struct FakeSolo {
     pub fail_intent_of_off_lock: AtomicBool,
     /// While set, a make-and-send panics.
     pub panic_make: AtomicBool,
+    /// The id the next make-and-send gives its intent.
+    next_id: Mutex<Option<IntentId>>,
 }
 
 /// An answer a withdraw gives whatever the intent is.
@@ -294,7 +296,13 @@ impl FakeSolo {
             fail_holder_off_lock: AtomicBool::new(false),
             fail_intent_of_off_lock: AtomicBool::new(false),
             panic_make: AtomicBool::new(false),
+            next_id: Mutex::new(None),
         })
+    }
+
+    /// The next make-and-send makes its intent with the id `id`.
+    pub fn make_as(&self, id: IntentId) {
+        *lock(&self.next_id) = Some(id);
     }
 
     /// Sent intents and their agents are written to `store` too.
@@ -580,7 +588,7 @@ impl SoloRuns for FakeSolo {
             "a made-up panic in a make-and-send"
         );
         let answer = *lock(&self.answer);
-        let id = IntentId::new();
+        let id = lock(&self.next_id).take().unwrap_or_else(IntentId::new);
         let (state, agent) = match answer {
             SendAnswer::NotMade => return SoloStart::NotMade,
             SendAnswer::Sent => (IntentState::Sent, Some(AgentId::new())),
@@ -719,5 +727,48 @@ impl super::ports::WorkReads for FakeWork {
             .get(&agent)
             .copied()
             .unwrap_or(super::ports::WorkSeen::Clean)
+    }
+}
+
+/// Writes to `store` an intent `id` that run `run` of routine `routine`
+/// made on `repo`, `Complete` (made, not sent yet): what the watchdog finds
+/// naming the run.
+pub async fn write_made_intent(
+    store: &Store,
+    id: IntentId,
+    repo: RepoId,
+    routine: RoutineId,
+    run: helmsmith_protocol::ids::RoutineRunId,
+) {
+    use helmsmith_intents_service::rows::intents::IntentRows;
+    use helmsmith_protocol::intent::{IntentVersion, VersionAuthor};
+    let origin = IntentOrigin::Routine(RoutineRunOrigin {
+        run_id: run,
+        routine_id: routine,
+        label: "Start of day".into(),
+        automatic: true,
+        records: vec![],
+        record_count: 0,
+        model: None,
+        effort: None,
+    });
+    let intent = fake_intent(
+        id,
+        repo,
+        IntentState::Complete,
+        None,
+        Some(origin),
+        "made",
+        "t",
+    );
+    let version = IntentVersion {
+        intent_id: id,
+        version: 1,
+        author: VersionAuthor::Seed,
+        content: intent.content.clone(),
+        at: intent.created_at,
+    };
+    if let Err(e) = store.insert_intent(&intent, &version).await {
+        panic!("the made intent was not written: {e}");
     }
 }

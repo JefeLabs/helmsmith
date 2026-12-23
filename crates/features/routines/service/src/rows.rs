@@ -994,6 +994,34 @@ pub(crate) async fn update_run_ended_unstarted_in(
     Ok(done.rows_affected() == 1)
 }
 
+/// Writes `run`, failed, over the row the watchdog wrote `started` with the
+/// same intent: whether it was written.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlx`] when it cannot be written.
+pub(crate) async fn update_run_failed_after_started_in(
+    conn: &mut SqliteConnection,
+    run: &RoutineRun,
+) -> Result<bool, StoreError> {
+    let Some(intent) = run.intent_id else {
+        return Ok(false);
+    };
+    let done = sqlx::query(
+        "UPDATE routine_runs SET state = ?, reason_code = ?, reason = ?, updated_at = ? \
+         WHERE id = ? AND state = 'started' AND intent_id = ?",
+    )
+    .bind(enum_to_str(&run.state)?)
+    .bind(run.reason_code.map(RunReason::as_str))
+    .bind(run.reason.clone())
+    .bind(ts(run.updated_at))
+    .bind(run.id.to_string())
+    .bind(intent.to_string())
+    .execute(&mut *conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// The update of a run's changing columns, while its state is `from` when
 /// one is given.
 fn run_update(

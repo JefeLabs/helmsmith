@@ -16,7 +16,10 @@ use helmsmith_repositories_service::rows::repos::RepoRows;
 use super::compose::{compose_message, run_slug, run_title};
 use super::ports::{FolderHolder, RunParts, SoloStart};
 use crate::error::RoutineError;
-use crate::rows::{update_run_ended_unstarted_in, update_run_from_in, RoutineRows, StoredRoutine};
+use crate::rows::{
+    update_run_ended_unstarted_in, update_run_failed_after_started_in, update_run_from_in,
+    RoutineRows, StoredRoutine,
+};
 use crate::service::RoutineService;
 use crate::tick::NEWEST_INTENT_NAMING_RUN;
 
@@ -294,13 +297,25 @@ async fn answered(
 
 /// The carrier's answer `next` lost to another write: when the watchdog
 /// ended the run meanwhile and the carrier made its intent all the same,
-/// the run is `started` with it, late, so no intent goes on unsaid. The row
-/// as it now is.
+/// the run is `started` with it, late, so no intent goes on unsaid. When the
+/// watchdog found the intent made and wrote the run `started` with it, and
+/// the carrier's Send then refused it, the run ends `failed` (a late
+/// refusal). The row as it now is.
 async fn late(
     svc: &RoutineService,
     run: RoutineRun,
     next: RoutineRun,
 ) -> Result<RoutineRun, StoreError> {
+    if next.state == RunState::Failed {
+        let mut tx = svc.store().begin_write().await?;
+        let written = update_run_failed_after_started_in(&mut tx, &next).await?;
+        tx.commit().await?;
+        if !written {
+            return Ok(run);
+        }
+        tracing::info!(run = %next.id, "a run the watchdog marked started was refused late");
+        return Ok(changed(svc, next));
+    }
     if next.state != RunState::Started {
         return Ok(run);
     }

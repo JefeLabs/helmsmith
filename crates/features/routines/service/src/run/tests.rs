@@ -2318,6 +2318,44 @@ async fn a_run_still_starting_after_ten_minutes_is_ended_by_the_watchdog() {
     no_lock_breach(&w);
 }
 
+/// The watchdog found the run's intent made and wrote the run `started`
+/// with it; the carrier's Send then refused it. The run ends `failed`, not
+/// left `started` over a resolved intent.
+#[tokio::test]
+async fn a_late_refusal_ends_a_run_the_watchdog_marked_started() {
+    let mut w = world().await;
+    let made = w.solo.hold_make();
+    *w.solo.answer.lock().unwrap_or_else(|e| e.into_inner()) = SendAnswer::Refused;
+    let id = make(&w, "Start of day", w.web, json!({})).await;
+    to_due(&mut w).await;
+    for _ in 0..10_000 {
+        if w.solo.made() == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let run = due_row(&w, id).await;
+    assert_eq!(run.state, RunState::Starting);
+    let intent = helmsmith_protocol::ids::IntentId::new();
+    w.solo.make_as(intent);
+    super::fakes::write_made_intent(&w.store, intent, w.web, id, run.id).await;
+    tokio::time::advance(Duration::from_secs(10 * 60 + 1)).await;
+    tick(&mut w).await;
+    let row = due_row(&w, id).await;
+    assert_eq!(
+        (row.state, row.intent_id),
+        (RunState::Started, Some(intent))
+    );
+    made.add_permits(1);
+    settle_tasks(&w).await;
+    let row = due_row(&w, id).await;
+    assert_eq!(
+        (row.state, row.reason_code, row.intent_id),
+        (RunState::Failed, Some(RunReason::SendRefused), Some(intent))
+    );
+    no_lock_breach(&w);
+}
+
 #[tokio::test]
 async fn the_watchdog_ends_a_run_by_hand_too() {
     let w = world().await;
