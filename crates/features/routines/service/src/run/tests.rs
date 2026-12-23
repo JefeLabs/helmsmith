@@ -1089,9 +1089,16 @@ async fn the_carrier_never_runs_under_the_clock() {
     let made = w.solo.hold_make();
     let id = make(&w, "Start of day", w.web, json!({})).await;
     to_due(&mut w).await;
-    for _ in 0..100 {
+    // The carrier reaches its make-and-send before time moves: a carrier
+    // still waiting for a store connection when a minute passes would meet
+    // the pool's timeout, a store error that ends its run.
+    for _ in 0..10_000 {
+        if w.solo.made() == 1 {
+            break;
+        }
         tokio::task::yield_now().await;
     }
+    assert_eq!(w.solo.made(), 1, "the run's intent is being made");
     tokio::time::advance(Duration::from_secs(60)).await;
     tick(&mut w).await;
     assert_eq!(due_row(&w, id).await.state, RunState::Starting);
@@ -1412,7 +1419,9 @@ async fn five_routines_held_by_a_window_start_three_when_it_lifts() {
     // The window lifts: the update wakes the clock at once.
     w.gate.set(&w.gate.limits, None);
     w.bus.publish(EventKind::ProgramsUpdated {});
-    for _ in 0..2000 {
+    // Yields only (no time passes); the tick's reads answer from SQLite's
+    // own thread, so the bound is generous.
+    for _ in 0..20_000 {
         if ticks.borrow().0 > seen {
             break;
         }
