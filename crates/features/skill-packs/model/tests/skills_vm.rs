@@ -133,6 +133,7 @@ fn agent(name: &str, role: Option<&str>, intent: Option<IntentId>) -> Agent {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
         role: role.and_then(RoleName::new),
     }
 }
