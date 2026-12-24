@@ -1,7 +1,7 @@
 //! The agents pane's rows and New agent's choices: an agent's state as a
 //! kind, a label and a dot, its marks, and what New agent offers.
 
-use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation, Repo};
+use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation, Repo};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState};
@@ -18,20 +18,7 @@ use helmsmith_programs_model::programs_vm::{ProgramWarning, RowProgramVm, RowPro
 
 pub use helmsmith_programs_model::programs_vm::{program_text, warning_kind_in};
 
-/// The pane's kind for a daemon state. The chat-only daemon never sets
-/// `Blocked`, `Waiting` or `Stopped` (they arrive with Plan 2's queue); until
-/// they get kinds of their own they read as idle.
-pub fn state_kind(state: AgentState) -> StateKind {
-    match state {
-        AgentState::Idle | AgentState::Blocked | AgentState::Waiting | AgentState::Stopped => {
-            StateKind::Idle
-        }
-        AgentState::Working => StateKind::Working,
-        AgentState::Quiet => StateKind::Quiet,
-        AgentState::Done => StateKind::Done,
-        AgentState::Dead => StateKind::Dead,
-    }
-}
+pub use helmsmith_desktop_model::banners::state_kind;
 
 /// The words a state shows as.
 pub fn state_label(kind: StateKind) -> &'static str {

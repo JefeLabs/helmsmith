@@ -203,23 +203,23 @@ fn the_count_of_agents_waiting_on_you_sits_beside_agents_or_on_the_toggle(cx: &m
         cx,
         &[
             agent("Mercury"),
-            with_state("Venus", AgentState::Done),
+            with_state("Venus", AgentState::Waiting),
             with_state("Mars", AgentState::Working),
         ],
         ShellOptions::default(),
     );
     assert!(
         !drawn(cx, none.window, LEFT_MENU_WAITING_ID),
-        "none at 0; done is not waiting"
+        "none at 0; an agent queued at the gate does not wait on you"
     );
     assert_eq!(name(cx, &none, EXPANDED_TITLE_ID), "Agents");
 
     let two = open_with(
         cx,
         &[
-            with_state("Mercury", AgentState::Waiting),
-            with_state("Venus", AgentState::Waiting),
-            with_state("Mars", AgentState::Done),
+            with_state("Mercury", AgentState::Done),
+            with_state("Venus", AgentState::Done),
+            with_state("Mars", AgentState::Waiting),
         ],
         ShellOptions::default(),
     );
@@ -290,7 +290,7 @@ fn opening_a_full_view_never_changes_the_list(cx: &mut TestAppContext) {
 fn icons_only_puts_the_toggle_first(cx: &mut TestAppContext) {
     let shell = open_with(
         cx,
-        &[with_state("Mercury", AgentState::Waiting)],
+        &[with_state("Mercury", AgentState::Done)],
         ShellOptions::default(),
     );
     chrome(cx, &shell).update(cx, |chrome, cx| {
