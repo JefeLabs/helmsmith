@@ -22,6 +22,7 @@ pub mod action_runs;
 pub mod agent_tools;
 pub mod bar;
 pub mod breaker;
+pub mod calendar;
 pub mod chat;
 pub mod documents;
 pub mod feedback;

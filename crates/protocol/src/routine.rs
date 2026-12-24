@@ -797,6 +797,269 @@ impl SchedulePreset {
     }
 }
 
+/// A week's most day starts: 8 days (a week and a clock change's extra hour,
+/// rounded up) and the end of the last.
+pub const SCHEDULE_WEEK_STARTS_MAX: usize = 9;
+/// A month's most day starts: 42 days (a six-week grid) and the end of the last.
+pub const SCHEDULE_DAYS_STARTS_MAX: usize = 43;
+/// The most hours between two day starts.
+pub const SCHEDULE_DAY_MAX_HOURS: i64 = 26;
+/// The most due and missed times in a week's answer, together.
+pub const SCHEDULE_TIMES_MAX: usize = 10_000;
+/// The most runs in a week's answer.
+pub const SCHEDULE_RUNS_MAX: usize = 2_000;
+/// A week's whole answer, at both caps, stays under this many bytes.
+pub const SCHEDULE_ANSWER_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// The most times one read counts for the days' facts.
+pub const SCHEDULE_COUNT_MAX: usize = 200_000;
+/// The most rows one read takes from the store; never on the wire.
+pub const SCHEDULE_COUNT_RUNS_MAX: usize = 20_000;
+
+/// The body of `POST /v1/routines/schedule` and `/v1/routines/schedule/days`:
+/// the app's local day starts, ascending; the last is the end of the last day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduleRequest {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_times")
+    )]
+    pub starts: Vec<DateTime<Utc>>,
+}
+
+/// `POST /v1/routines/schedule`: a week's blocks and its days' facts. Ids,
+/// times, states, labels and reasons: never a prompt or a path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduleSpan {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_times")
+    )]
+    pub starts: Vec<DateTime<Utc>>,
+    /// Each routine's due times after the routine clock last looked, ascending.
+    pub due: Vec<RoutineDue>,
+    /// The runs shown in the span ([`RoutineRun::shown_at`]), and the missed
+    /// rows whose due times meet it; oldest first.
+    pub runs: Vec<RoutineRun>,
+    /// The missed rows' due times in the span.
+    pub missed: Vec<MissedTime>,
+    /// The started runs whose intent is still queued: Waiting, as History says.
+    pub queued: Vec<RoutineRunId>,
+    /// `days[i]` is [`starts[i]`, `starts[i + 1]`).
+    pub days: Vec<DayFacts>,
+    /// Every block before `cut.at` is here, none at or after it; none: all of them.
+    pub cut: Option<ScheduleCut>,
+}
+
+/// `POST /v1/routines/schedule/days`: a month's days' facts only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduleDays {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_times")
+    )]
+    pub starts: Vec<DateTime<Utc>>,
+    /// `days[i]` is [`starts[i]`, `starts[i + 1]`).
+    pub days: Vec<DayFacts>,
+    /// Where the count stopped, and why; none: every day is counted.
+    pub cut: Option<ScheduleCut>,
+}
+
+/// Where an answer stops, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ScheduleCut {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub at: DateTime<Utc>,
+    pub why: CutWhy,
+}
+
+/// Why an answer stops before its last start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CutWhy {
+    /// Too many times or runs to hold or count.
+    Full,
+    /// The runtime ran out of time reading them.
+    Late,
+}
+
+/// One routine's due times in a span.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RoutineDue {
+    pub routine: RoutineId,
+    pub label: String,
+    /// Ascending.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_times")
+    )]
+    pub at: Vec<DateTime<Utc>>,
+}
+
+/// One due time of a missed row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MissedTime {
+    pub run: RoutineRunId,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub at: DateTime<Utc>,
+}
+
+/// One day's facts, counted by the daemon for both the week and the month.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DayFacts {
+    pub counts: OutcomeCounts,
+    /// The busy windows that start in the day.
+    pub busy: Vec<BusyWindow>,
+    /// The starts the daily limit counts, as the gate counts them.
+    pub starts: u32,
+    /// False: the count stopped in or before this day.
+    pub complete: bool,
+}
+
+/// A day's items by what they are on the calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct OutcomeCounts {
+    pub due: u32,
+    pub ran: u32,
+    pub waiting: u32,
+    pub skipped: u32,
+    pub missed: u32,
+    pub not_run: u32,
+}
+
+/// An hour in which more automatic runs are due or ran than start at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct BusyWindow {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub from: DateTime<Utc>,
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::date_time")
+    )]
+    pub to: DateTime<Utc>,
+    /// The most distinct routines in one hour of the window.
+    pub routines: u32,
+}
+
+/// What a due time or a run is on the calendar, in the legend's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Due,
+    Ran,
+    Waiting,
+    Skipped,
+    Missed,
+    NotRun,
+}
+
+impl RunOutcome {
+    /// Every outcome, in the legend's order.
+    pub const ALL: [RunOutcome; 6] = [
+        RunOutcome::Due,
+        RunOutcome::Ran,
+        RunOutcome::Waiting,
+        RunOutcome::Skipped,
+        RunOutcome::Missed,
+        RunOutcome::NotRun,
+    ];
+
+    /// Skipped, Missed or Not run.
+    pub fn is_trouble(self) -> bool {
+        matches!(
+            self,
+            RunOutcome::Skipped | RunOutcome::Missed | RunOutcome::NotRun
+        )
+    }
+}
+
+impl OutcomeCounts {
+    /// Counts one more item with this outcome.
+    pub fn add(&mut self, outcome: RunOutcome) {
+        let count = match outcome {
+            RunOutcome::Due => &mut self.due,
+            RunOutcome::Ran => &mut self.ran,
+            RunOutcome::Waiting => &mut self.waiting,
+            RunOutcome::Skipped => &mut self.skipped,
+            RunOutcome::Missed => &mut self.missed,
+            RunOutcome::NotRun => &mut self.not_run,
+        };
+        *count = count.saturating_add(1);
+    }
+
+    /// The items with this outcome.
+    pub fn of(&self, outcome: RunOutcome) -> u32 {
+        match outcome {
+            RunOutcome::Due => self.due,
+            RunOutcome::Ran => self.ran,
+            RunOutcome::Waiting => self.waiting,
+            RunOutcome::Skipped => self.skipped,
+            RunOutcome::Missed => self.missed,
+            RunOutcome::NotRun => self.not_run,
+        }
+    }
+
+    /// Every item.
+    pub fn total(&self) -> u32 {
+        RunOutcome::ALL
+            .into_iter()
+            .fold(0u32, |sum, o| sum.saturating_add(self.of(o)))
+    }
+
+    /// Skipped, missed and not run.
+    pub fn trouble(&self) -> u32 {
+        RunOutcome::ALL
+            .into_iter()
+            .filter(|o| o.is_trouble())
+            .fold(0u32, |sum, o| sum.saturating_add(self.of(o)))
+    }
+}
+
+impl RoutineRun {
+    /// Where the calendar puts a run that is not a missed row: a scheduled
+    /// run at its due time; a catch-up when it started, else when it was
+    /// made; a run by hand when it was pressed.
+    pub fn shown_at(&self) -> DateTime<Utc> {
+        match self.started_by {
+            StartedBy::Schedule => self.due_at.unwrap_or(self.created_at),
+            StartedBy::CatchUp => self.started_at.unwrap_or(self.created_at),
+            StartedBy::Person => self.created_at,
+        }
+    }
+
+    /// What the run is on the calendar; `queued`: its intent still waits.
+    pub fn outcome(&self, queued: bool) -> RunOutcome {
+        match self.state {
+            RunState::Starting => RunOutcome::Ran,
+            RunState::Started if queued => RunOutcome::Waiting,
+            RunState::Started => RunOutcome::Ran,
+            RunState::Held => RunOutcome::Waiting,
+            RunState::Skipped => RunOutcome::Skipped,
+            RunState::Missed => RunOutcome::Missed,
+            RunState::NotRun | RunState::Failed => RunOutcome::NotRun,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1146,5 +1409,101 @@ mod tests {
     #[test]
     fn a_run_now_request_refuses_an_unknown_key() {
         assert!(serde_json::from_value::<RunNowRequest>(json!({"previw": true})).is_err());
+    }
+
+    fn schedule_run(state: RunState, started_by: StartedBy) -> RoutineRun {
+        let made = "2027-01-11T08:00:00Z".parse().unwrap();
+        RoutineRun {
+            id: RoutineRunId::new(),
+            routine_id: RoutineId::new(),
+            label: "Start of day".to_owned(),
+            flow_type: FlowTypeName::Solo,
+            started_by,
+            automatic: started_by != StartedBy::Person,
+            state,
+            due_at: None,
+            started_at: None,
+            first_missed: None,
+            missed_count: 0,
+            intent_id: None,
+            flow_run_id: None,
+            flow_revision: None,
+            goal_id: None,
+            message_id: None,
+            record_count: 0,
+            left_out: 0,
+            reason_code: None,
+            reason: None,
+            created_at: made,
+            updated_at: made,
+        }
+    }
+
+    #[test]
+    fn every_run_state_has_its_outcome() {
+        let table = [
+            (RunState::Starting, false, RunOutcome::Ran),
+            (RunState::Started, false, RunOutcome::Ran),
+            (RunState::Started, true, RunOutcome::Waiting),
+            (RunState::Held, false, RunOutcome::Waiting),
+            (RunState::Skipped, false, RunOutcome::Skipped),
+            (RunState::Missed, false, RunOutcome::Missed),
+            (RunState::NotRun, false, RunOutcome::NotRun),
+            (RunState::Failed, false, RunOutcome::NotRun),
+        ];
+        for (state, queued, outcome) in table {
+            let run = schedule_run(state, StartedBy::Schedule);
+            assert_eq!(run.outcome(queued), outcome, "{state:?}, queued {queued}");
+        }
+    }
+
+    #[test]
+    fn a_run_is_shown_by_how_it_started() {
+        let at = |s: &str| -> DateTime<Utc> { s.parse().unwrap() };
+        let mut scheduled = schedule_run(RunState::Started, StartedBy::Schedule);
+        scheduled.due_at = Some(at("2027-01-11T08:50:00Z"));
+        scheduled.started_at = Some(at("2027-01-11T08:51:00Z"));
+        scheduled.created_at = at("2027-01-11T08:50:30Z");
+        assert_eq!(scheduled.shown_at(), at("2027-01-11T08:50:00Z"));
+
+        let mut catch_up = schedule_run(RunState::Started, StartedBy::CatchUp);
+        catch_up.due_at = Some(at("2027-01-11T02:00:00Z"));
+        catch_up.created_at = at("2027-01-11T07:00:00Z");
+        catch_up.started_at = Some(at("2027-01-11T07:05:00Z"));
+        assert_eq!(catch_up.shown_at(), at("2027-01-11T07:05:00Z"));
+        catch_up.started_at = None;
+        assert_eq!(catch_up.shown_at(), at("2027-01-11T07:00:00Z"));
+
+        let mut by_hand = schedule_run(RunState::Started, StartedBy::Person);
+        by_hand.created_at = at("2027-01-11T10:12:00Z");
+        by_hand.started_at = Some(at("2027-01-11T14:00:00Z"));
+        assert_eq!(by_hand.shown_at(), at("2027-01-11T10:12:00Z"));
+    }
+
+    #[test]
+    fn outcome_counts_add_up() {
+        let mut counts = OutcomeCounts::default();
+        for (outcome, times) in RunOutcome::ALL.into_iter().zip(1..) {
+            for _ in 0..times {
+                counts.add(outcome);
+            }
+        }
+        for (outcome, times) in RunOutcome::ALL.into_iter().zip(1..) {
+            assert_eq!(counts.of(outcome), times, "{outcome:?}");
+        }
+        assert_eq!(counts.total(), 21);
+        assert_eq!(counts.trouble(), 4 + 5 + 6);
+        let trouble: Vec<_> = RunOutcome::ALL
+            .into_iter()
+            .filter(|o| o.is_trouble())
+            .collect();
+        assert_eq!(
+            trouble,
+            [RunOutcome::Skipped, RunOutcome::Missed, RunOutcome::NotRun]
+        );
+        assert_eq!(
+            serde_json::to_value(RunOutcome::NotRun).unwrap(),
+            json!("not_run")
+        );
     }
 }

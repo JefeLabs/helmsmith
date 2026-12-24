@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use helmsmith_kernel::store::{
     enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError, WarnedOnce,
     MAX_WARNED_ROWS,
@@ -72,6 +72,19 @@ macro_rules! select_run_joined {
 pub struct LiveRuns {
     pub newest: Option<RoutineRun>,
     pub last_started: Option<RoutineRun>,
+}
+
+/// The routines and their rows a range's schedule reads, in one snapshot.
+pub struct ScheduleRead {
+    pub routines: Vec<StoredRoutine>,
+    /// Runs made around the range, never missed rows, oldest first.
+    pub runs: Vec<RoutineRun>,
+    /// Missed rows whose due times may meet the range.
+    pub missed: Vec<RoutineRun>,
+    /// The started runs whose intent is still queued, by hand included.
+    pub queued: Vec<RoutineRunId>,
+    /// A read that was full holds every row before this instant only.
+    pub complete_until: Option<DateTime<Utc>>,
 }
 
 /// A routine as stored.
@@ -316,6 +329,20 @@ pub trait RoutineRows {
         routine: RoutineId,
         except: Option<RoutineRunId>,
     ) -> Result<Option<DateTime<Utc>>, StoreError>;
+
+    /// The routines and their rows in [`from`, `to`), in one read
+    /// transaction: one snapshot. Each of the two row reads takes at most
+    /// `limit` rows.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] when the rows cannot be read.
+    async fn schedule_read(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<ScheduleRead, StoreError>;
 }
 
 fn warn_unreadable_routine(warned: &WarnedOnce, id: &str) {
@@ -708,9 +735,126 @@ impl RoutineRows for Store {
         .await?;
         at.map(|text| parse_ts(&text)).transpose()
     }
+
+    async fn schedule_read(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<ScheduleRead, StoreError> {
+        schedule_read_with(self, from, to, limit, std::future::ready(())).await
+    }
 }
 
+/// [`RoutineRows::schedule_read`], running `between` after the routines'
+/// read and before the rows'.
+pub(crate) async fn schedule_read_with(
+    store: &Store,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    limit: usize,
+    between: impl std::future::Future<Output = ()> + Send,
+) -> Result<ScheduleRead, StoreError> {
+    let take = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+    let mut tx = store.reader().begin().await?;
+    let rows = sqlx::query(select_routine!("ORDER BY created_at, id"))
+        .fetch_all(&mut *tx)
+        .await?;
+    let routines = rows
+        .iter()
+        .filter_map(|row| {
+            let routine = routine_of(row);
+            if routine.is_none() {
+                warn_unreadable_routine(
+                    store.unreadable_routines(),
+                    &row.try_get::<String, _>("id").unwrap_or_default(),
+                );
+            }
+            routine
+        })
+        .collect();
+    between.await;
+    let mut run_rows = sqlx::query(select_run!(
+        "WHERE routine_id IN (SELECT id FROM routines) AND state <> 'missed' \
+         AND created_at >= ?1 AND created_at < ?2 ORDER BY created_at, rowid LIMIT ?3"
+    ))
+    .bind(ts(from - TimeDelta::hours(SCHEDULE_RUNS_BEFORE_HOURS)))
+    .bind(ts(to + TimeDelta::hours(SCHEDULE_RUNS_AFTER_HOURS)))
+    .bind(take)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut missed_rows = sqlx::query(select_run!(
+        "WHERE routine_id IN (SELECT id FROM routines) AND automatic = 1 \
+         AND state = 'missed' AND due_at >= ?1 AND first_missed < ?2 \
+         ORDER BY first_missed, rowid LIMIT ?3"
+    ))
+    .bind(ts(from))
+    .bind(ts(to))
+    .bind(take)
+    .fetch_all(&mut *tx)
+    .await?;
+    let queued: Vec<String> = sqlx::query_scalar(
+        "SELECT r.id FROM routine_runs r JOIN intents i ON i.id = r.intent_id \
+         WHERE r.state = 'started' AND i.state = 'queued'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    // A full read's extra row says where its rows stop being complete: a run
+    // is never shown more than an hour before its row was made, and a
+    // missed row never before its first time.
+    let mut complete_until: Option<DateTime<Utc>> = None;
+    let mut stops_at = |at: Option<DateTime<Utc>>| {
+        if let Some(at) = at {
+            complete_until = Some(complete_until.map_or(at, |was| was.min(at)));
+        }
+    };
+    if run_rows.len() > limit {
+        let extra = run_rows.pop();
+        stops_at(
+            extra
+                .and_then(|row| time(&row, "created_at"))
+                .map(|at| at - TimeDelta::hours(1)),
+        );
+    }
+    if missed_rows.len() > limit {
+        let extra = missed_rows.pop();
+        stops_at(extra.and_then(|row| opt_time(&row, "first_missed").flatten()));
+    }
+    Ok(ScheduleRead {
+        routines,
+        runs: run_rows
+            .iter()
+            .filter_map(|row| readable_run(store, row))
+            .collect(),
+        missed: missed_rows
+            .iter()
+            .filter_map(|row| readable_run(store, row))
+            .collect(),
+        queued: queued.iter().filter_map(|id| id.parse().ok()).collect(),
+        complete_until,
+    })
+}
+
+/// Runs made this many hours before a range may be shown in it: a catch-up
+/// is made at most 12 hours after its due time, and its row is read by when
+/// it was made.
+const SCHEDULE_RUNS_BEFORE_HOURS: i64 = 13;
+/// Runs made this many hours after a range may be shown in it: a scheduled
+/// run's row is made within minutes of its due time.
+const SCHEDULE_RUNS_AFTER_HOURS: i64 = 1;
+
 /// A count of the store's, held to `u32`.
+/// Whether a run in `state` counts toward its routine's cap and the day's
+/// 50: the states `started_since` counts.
+pub(crate) fn counts_toward_caps(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Starting | RunState::Started | RunState::Failed
+    )
+}
+
 fn count_of(n: i64) -> u32 {
     u32::try_from(n).unwrap_or(if n < 0 { 0 } else { u32::MAX })
 }

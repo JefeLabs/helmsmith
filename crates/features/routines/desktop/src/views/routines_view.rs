@@ -44,6 +44,7 @@ use crate::views::answered;
 use crate::views::question::{ask, Question};
 use crate::views::routine_form::{draft_for, FormEvent, RoutineForm};
 use crate::views::routine_work::{work_part, work_rows, WorkActions, WorkWatch};
+use crate::views::routines_calendar::{CalendarEvent, RoutinesCalendar};
 use crate::views::run_history::{history, HistoryActions};
 use crate::views::run_preview::{PreviewEvent, RunPreviewView};
 use helmsmith_agents_desktop::shell_state::agents::AgentsOf;
@@ -70,10 +71,22 @@ pub const DELETE_TITLE_ID: &str = "routine-delete-title";
 pub const DELETE_TEXT_ID: &str = "routine-delete-text";
 pub const DELETE_CANCEL_ID: &str = "routine-delete-cancel";
 pub const DELETE_CONFIRM_ID: &str = "routine-delete-confirm";
+/// The calendar switch's buttons.
+pub const MODE_LIST_ID: &str = "routines-mode-list";
+pub const MODE_CALENDAR_ID: &str = "routines-mode-calendar";
+
+/// What the view shows on its cards: the cards, or the calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    List,
+    Calendar,
+}
+
 /// The form's and the preview's keys.
 pub fn init(cx: &mut App) {
     crate::views::routine_form::init(cx);
     crate::views::run_preview::init(cx);
+    crate::views::routines_calendar::init(cx);
 }
 
 /// What opened a form: New routine, or a routine's Edit.
@@ -152,6 +165,12 @@ pub struct RoutinesView {
     preview: Option<(Entity<RunPreviewView>, Subscription)>,
     /// The selected routine's work read.
     work: Entity<WorkWatch>,
+    mode: ViewMode,
+    /// The calendar's own focus, never the page's.
+    calendar_focus: FocusHandle,
+    /// Made at the first press of Calendar, then kept, with its events.
+    calendar: Option<Entity<RoutinesCalendar>>,
+    calendar_events: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -197,6 +216,10 @@ impl RoutinesView {
             form: None,
             preview: None,
             work,
+            mode: ViewMode::List,
+            calendar_focus: cx.focus_handle().tab_stop(true),
+            calendar: None,
+            calendar_events: None,
             _subscriptions: subscriptions,
         };
         view.keep_selection(cx);
@@ -208,9 +231,60 @@ impl RoutinesView {
         &self.page_focus
     }
 
+    /// The calendar's own focus, which its grid tracks.
+    pub fn calendar_focus(&self) -> &FocusHandle {
+        &self.calendar_focus
+    }
+
     /// The selected routine.
     pub fn selected(&self) -> Option<RoutineId> {
         self.selected
+    }
+
+    /// What the view shows.
+    pub fn mode(&self) -> ViewMode {
+        self.mode
+    }
+
+    /// The calendar, once Calendar was pressed.
+    pub fn calendar(&self) -> Option<&Entity<RoutinesCalendar>> {
+        self.calendar.as_ref()
+    }
+
+    /// A block of the calendar opened routine `id`: the list shows it
+    /// selected, its History read, and has the keyboard.
+    fn open_from_calendar(&mut self, id: RoutineId, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::debug!(routine = %id, "routine opened from the calendar");
+        self.set_mode(ViewMode::List, window, cx);
+        self.select(id, cx);
+    }
+
+    /// Shows `mode`; the body focus goes with it.
+    fn set_mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == ViewMode::Calendar && self.calendar.is_none() {
+            let services = self.services.clone();
+            let body = self.calendar_focus.clone();
+            let calendar = cx.new(|cx| RoutinesCalendar::new(services, body, cx));
+            self.calendar_events = Some(cx.subscribe_in(
+                &calendar,
+                window,
+                |this, _, event: &CalendarEvent, window, cx| match *event {
+                    CalendarEvent::OpenRoutine(id) => this.open_from_calendar(id, window, cx),
+                },
+            ));
+            self.calendar = Some(calendar);
+        }
+        self.mode = mode;
+        tracing::debug!(?mode, "routines view mode");
+        if let Some(calendar) = self.calendar.clone() {
+            calendar.update(cx, |calendar, cx| {
+                calendar.set_in_calendar(mode == ViewMode::Calendar, cx);
+            });
+        }
+        if mode == ViewMode::Calendar {
+            self.calendar_focus.focus(window, cx);
+        }
+        cx.notify();
     }
 
     fn rows(&self, cx: &App) -> Vec<RoutineRowVm> {
@@ -539,6 +613,9 @@ impl RoutinesView {
     /// New routine or Edit: the kept form when the same button opened it,
     /// else a fresh one in its place; the keyboard on Label.
     fn open_form(&mut self, opener: Opener, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Calendar {
+            self.set_mode(ViewMode::List, window, cx);
+        }
         let kept = self.form.as_mut().filter(|kept| {
             kept.opener == opener
                 && kept

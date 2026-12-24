@@ -530,6 +530,14 @@
       "path": "/v1/routines/runs-seen"
     },
     {
+      "method": "POST",
+      "path": "/v1/routines/schedule"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/routines/schedule/days"
+    },
+    {
       "method": "DELETE",
       "path": "/v1/routines/{id}"
     },
@@ -5120,6 +5128,33 @@
         }
       },
       "title": "BoxSettings",
+      "type": "object"
+    },
+    "BusyWindow": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An hour in which more automatic runs are due or ran than start at once.",
+      "properties": {
+        "from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "routines": {
+          "description": "The most distinct routines in one hour of the window.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "routines"
+      ],
+      "title": "BusyWindow",
       "type": "object"
     },
     "ByeReason": {
@@ -10328,6 +10363,23 @@
       ],
       "title": "CrewAs"
     },
+    "CutWhy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why an answer stops before its last start.",
+      "oneOf": [
+        {
+          "const": "full",
+          "description": "Too many times or runs to hold or count.",
+          "type": "string"
+        },
+        {
+          "const": "late",
+          "description": "The runtime ran out of time reading them.",
+          "type": "string"
+        }
+      ],
+      "title": "CutWhy"
+    },
     "DaemonInfo": {
       "$defs": {
         "DaemonToken": {
@@ -10397,6 +10449,111 @@
         "version"
       ],
       "title": "DaemonInfo",
+      "type": "object"
+    },
+    "DayFacts": {
+      "$defs": {
+        "BusyWindow": {
+          "description": "An hour in which more automatic runs are due or ran than start at once.",
+          "properties": {
+            "from": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "routines": {
+              "description": "The most distinct routines in one hour of the window.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "routines"
+          ],
+          "type": "object"
+        },
+        "OutcomeCounts": {
+          "description": "A day's items by what they are on the calendar.",
+          "properties": {
+            "due": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "missed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "not_run": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ran": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "waiting": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "due",
+            "ran",
+            "waiting",
+            "skipped",
+            "missed",
+            "not_run"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One day's facts, counted by the daemon for both the week and the month.",
+      "properties": {
+        "busy": {
+          "description": "The busy windows that start in the day.",
+          "items": {
+            "$ref": "#/$defs/BusyWindow"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "description": "False: the count stopped in or before this day.",
+          "type": "boolean"
+        },
+        "counts": {
+          "$ref": "#/$defs/OutcomeCounts"
+        },
+        "starts": {
+          "description": "The starts the daily limit counts, as the gate counts them.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "counts",
+        "busy",
+        "starts",
+        "complete"
+      ],
+      "title": "DayFacts",
       "type": "object"
     },
     "DayOfWeek": {
@@ -32069,6 +32226,31 @@
       ],
       "title": "MissedRuns"
     },
+    "MissedTime": {
+      "$defs": {
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One due time of a missed row.",
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/$defs/RoutineRunId"
+        }
+      },
+      "required": [
+        "run",
+        "at"
+      ],
+      "title": "MissedTime",
+      "type": "object"
+    },
     "Monitor": {
       "$defs": {
         "AlertLevel": {
@@ -34121,6 +34303,52 @@
         "field"
       ],
       "title": "OrderKey",
+      "type": "object"
+    },
+    "OutcomeCounts": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A day's items by what they are on the calendar.",
+      "properties": {
+        "due": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "not_run": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ran": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skipped": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waiting": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "due",
+        "ran",
+        "waiting",
+        "skipped",
+        "missed",
+        "not_run"
+      ],
+      "title": "OutcomeCounts",
       "type": "object"
     },
     "PackRef": {
@@ -38678,6 +38906,39 @@
       "title": "Routine",
       "type": "object"
     },
+    "RoutineDue": {
+      "$defs": {
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One routine's due times in a span.",
+      "properties": {
+        "at": {
+          "description": "Ascending.",
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        },
+        "routine": {
+          "$ref": "#/$defs/RoutineId"
+        }
+      },
+      "required": [
+        "routine",
+        "label",
+        "at"
+      ],
+      "title": "RoutineDue",
+      "type": "object"
+    },
     "RoutineErrorBody": {
       "$defs": {
         "RoutineField": {
@@ -40963,6 +41224,20 @@
       "title": "RunNowRequest",
       "type": "object"
     },
+    "RunOutcome": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a due time or a run is on the calendar, in the legend's order.",
+      "enum": [
+        "due",
+        "ran",
+        "waiting",
+        "skipped",
+        "missed",
+        "not_run"
+      ],
+      "title": "RunOutcome",
+      "type": "string"
+    },
     "RunPreview": {
       "$defs": {
         "Isolation": {
@@ -42702,6 +42977,214 @@
       "title": "ScheduleCheckRequest",
       "type": "object"
     },
+    "ScheduleCut": {
+      "$defs": {
+        "CutWhy": {
+          "description": "Why an answer stops before its last start.",
+          "oneOf": [
+            {
+              "const": "full",
+              "description": "Too many times or runs to hold or count.",
+              "type": "string"
+            },
+            {
+              "const": "late",
+              "description": "The runtime ran out of time reading them.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where an answer stops, and why.",
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/CutWhy"
+        }
+      },
+      "required": [
+        "at",
+        "why"
+      ],
+      "title": "ScheduleCut",
+      "type": "object"
+    },
+    "ScheduleDays": {
+      "$defs": {
+        "BusyWindow": {
+          "description": "An hour in which more automatic runs are due or ran than start at once.",
+          "properties": {
+            "from": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "routines": {
+              "description": "The most distinct routines in one hour of the window.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "routines"
+          ],
+          "type": "object"
+        },
+        "CutWhy": {
+          "description": "Why an answer stops before its last start.",
+          "oneOf": [
+            {
+              "const": "full",
+              "description": "Too many times or runs to hold or count.",
+              "type": "string"
+            },
+            {
+              "const": "late",
+              "description": "The runtime ran out of time reading them.",
+              "type": "string"
+            }
+          ]
+        },
+        "DayFacts": {
+          "description": "One day's facts, counted by the daemon for both the week and the month.",
+          "properties": {
+            "busy": {
+              "description": "The busy windows that start in the day.",
+              "items": {
+                "$ref": "#/$defs/BusyWindow"
+              },
+              "type": "array"
+            },
+            "complete": {
+              "description": "False: the count stopped in or before this day.",
+              "type": "boolean"
+            },
+            "counts": {
+              "$ref": "#/$defs/OutcomeCounts"
+            },
+            "starts": {
+              "description": "The starts the daily limit counts, as the gate counts them.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "counts",
+            "busy",
+            "starts",
+            "complete"
+          ],
+          "type": "object"
+        },
+        "OutcomeCounts": {
+          "description": "A day's items by what they are on the calendar.",
+          "properties": {
+            "due": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "missed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "not_run": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ran": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "waiting": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "due",
+            "ran",
+            "waiting",
+            "skipped",
+            "missed",
+            "not_run"
+          ],
+          "type": "object"
+        },
+        "ScheduleCut": {
+          "description": "Where an answer stops, and why.",
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/CutWhy"
+            }
+          },
+          "required": [
+            "at",
+            "why"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /v1/routines/schedule/days`: a month's days' facts only.",
+      "properties": {
+        "cut": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleCut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the count stopped, and why; none: every day is counted."
+        },
+        "days": {
+          "description": "`days[i]` is [`starts[i]`, `starts[i + 1]`).",
+          "items": {
+            "$ref": "#/$defs/DayFacts"
+          },
+          "type": "array"
+        },
+        "starts": {
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "starts",
+        "days"
+      ],
+      "title": "ScheduleDays",
+      "type": "object"
+    },
     "SchedulePreset": {
       "$defs": {
         "ClockTime": {
@@ -42865,6 +43348,541 @@
         }
       ],
       "title": "SchedulePreset"
+    },
+    "ScheduleRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The body of `POST /v1/routines/schedule` and `/v1/routines/schedule/days`:\nthe app's local day starts, ascending; the last is the end of the last day.",
+      "properties": {
+        "starts": {
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "starts"
+      ],
+      "title": "ScheduleRequest",
+      "type": "object"
+    },
+    "ScheduleSpan": {
+      "$defs": {
+        "BusyWindow": {
+          "description": "An hour in which more automatic runs are due or ran than start at once.",
+          "properties": {
+            "from": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "routines": {
+              "description": "The most distinct routines in one hour of the window.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "routines"
+          ],
+          "type": "object"
+        },
+        "CutWhy": {
+          "description": "Why an answer stops before its last start.",
+          "oneOf": [
+            {
+              "const": "full",
+              "description": "Too many times or runs to hold or count.",
+              "type": "string"
+            },
+            {
+              "const": "late",
+              "description": "The runtime ran out of time reading them.",
+              "type": "string"
+            }
+          ]
+        },
+        "DayFacts": {
+          "description": "One day's facts, counted by the daemon for both the week and the month.",
+          "properties": {
+            "busy": {
+              "description": "The busy windows that start in the day.",
+              "items": {
+                "$ref": "#/$defs/BusyWindow"
+              },
+              "type": "array"
+            },
+            "complete": {
+              "description": "False: the count stopped in or before this day.",
+              "type": "boolean"
+            },
+            "counts": {
+              "$ref": "#/$defs/OutcomeCounts"
+            },
+            "starts": {
+              "description": "The starts the daily limit counts, as the gate counts them.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "counts",
+            "busy",
+            "starts",
+            "complete"
+          ],
+          "type": "object"
+        },
+        "FlowRunId": {
+          "description": "Identifies a flow run.",
+          "type": "string"
+        },
+        "FlowTypeName": {
+          "description": "A flow type's name alone, as a run records it and a daemon lists the\ntypes it accepts.",
+          "enum": [
+            "solo",
+            "crew",
+            "fleet"
+          ],
+          "type": "string"
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "MessageId": {
+          "description": "Identifies a chat message.",
+          "type": "string"
+        },
+        "MissedTime": {
+          "description": "One due time of a missed row.",
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "run": {
+              "$ref": "#/$defs/RoutineRunId"
+            }
+          },
+          "required": [
+            "run",
+            "at"
+          ],
+          "type": "object"
+        },
+        "OutcomeCounts": {
+          "description": "A day's items by what they are on the calendar.",
+          "properties": {
+            "due": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "missed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "not_run": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ran": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "waiting": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "due",
+            "ran",
+            "waiting",
+            "skipped",
+            "missed",
+            "not_run"
+          ],
+          "type": "object"
+        },
+        "RoutineDue": {
+          "description": "One routine's due times in a span.",
+          "properties": {
+            "at": {
+              "description": "Ascending.",
+              "items": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "label": {
+              "type": "string"
+            },
+            "routine": {
+              "$ref": "#/$defs/RoutineId"
+            }
+          },
+          "required": [
+            "routine",
+            "label",
+            "at"
+          ],
+          "type": "object"
+        },
+        "RoutineId": {
+          "description": "Identifies a routine.",
+          "type": "string"
+        },
+        "RoutineRun": {
+          "description": "One run of a routine, or one row of its missed due times.",
+          "properties": {
+            "automatic": {
+              "description": "Started by the schedule, on time or as a catch-up.",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "due_at": {
+              "description": "The due time; for a missed row, the last one missed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_missed": {
+              "description": "A missed row's first missed due time.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flow_run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FlowRunId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fleet: the flow run, and the flow's revision at its start."
+            },
+            "flow_type": {
+              "$ref": "#/$defs/FlowTypeName",
+              "description": "The routine's flow type when the run was made."
+            },
+            "goal_id": {
+              "description": "Crew: the goal or the message it made.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/RoutineRunId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo and Fleet: the intent it made."
+            },
+            "label": {
+              "description": "The routine's label when the run was made.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missed_count": {
+              "description": "A missed row's count of due times.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None also for a code a newer build wrote; `reason` still says it."
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routine_id": {
+              "$ref": "#/$defs/RoutineId"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_by": {
+              "$ref": "#/$defs/StartedBy"
+            },
+            "state": {
+              "$ref": "#/$defs/RunState"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "routine_id",
+            "label",
+            "flow_type",
+            "started_by",
+            "automatic",
+            "state",
+            "due_at",
+            "started_at",
+            "first_missed",
+            "missed_count",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "RoutineRunId": {
+          "description": "Identifies one run of a routine.",
+          "type": "string"
+        },
+        "RunReason": {
+          "description": "Why a run did not start, or was missed: a fixed code with its sentence.",
+          "enum": [
+            "runs_not_built",
+            "not_running",
+            "asleep",
+            "late",
+            "stopped_while_starting",
+            "held_too_long",
+            "routine_deleted",
+            "folder_yours",
+            "folder_routine",
+            "last_run_working",
+            "last_run_queued",
+            "last_run_waiting",
+            "routine_cap",
+            "daemon_ceiling",
+            "program_held",
+            "limits_hold",
+            "at_once",
+            "alert_waits",
+            "queue_limit",
+            "queue_waits",
+            "catching_up",
+            "cancelled",
+            "repository_gone",
+            "intent_not_made",
+            "send_refused",
+            "last_run_not_resolved",
+            "queued_too_long",
+            "routine_paused",
+            "routine_changed",
+            "could_not_start"
+          ],
+          "type": "string"
+        },
+        "RunState": {
+          "description": "Where a run of a routine is.",
+          "oneOf": [
+            {
+              "enum": [
+                "started",
+                "not_run",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "starting",
+              "description": "Claimed, its intent or message being made.",
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Waiting for the gate to let it start.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "Not started, for a reason a person may act on.",
+              "type": "string"
+            },
+            {
+              "const": "missed",
+              "description": "Due times that passed while nothing could run them: one row with\ntheir count.",
+              "type": "string"
+            }
+          ]
+        },
+        "ScheduleCut": {
+          "description": "Where an answer stops, and why.",
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/CutWhy"
+            }
+          },
+          "required": [
+            "at",
+            "why"
+          ],
+          "type": "object"
+        },
+        "StartedBy": {
+          "description": "Who or what started a run.",
+          "oneOf": [
+            {
+              "enum": [
+                "person",
+                "schedule"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "catch_up",
+              "description": "The one run made for due times that were missed.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /v1/routines/schedule`: a week's blocks and its days' facts. Ids,\ntimes, states, labels and reasons: never a prompt or a path.",
+      "properties": {
+        "cut": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleCut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every block before `cut.at` is here, none at or after it; none: all of them."
+        },
+        "days": {
+          "description": "`days[i]` is [`starts[i]`, `starts[i + 1]`).",
+          "items": {
+            "$ref": "#/$defs/DayFacts"
+          },
+          "type": "array"
+        },
+        "due": {
+          "description": "Each routine's due times after the routine clock last looked, ascending.",
+          "items": {
+            "$ref": "#/$defs/RoutineDue"
+          },
+          "type": "array"
+        },
+        "missed": {
+          "description": "The missed rows' due times in the span.",
+          "items": {
+            "$ref": "#/$defs/MissedTime"
+          },
+          "type": "array"
+        },
+        "queued": {
+          "description": "The started runs whose intent is still queued: Waiting, as History says.",
+          "items": {
+            "$ref": "#/$defs/RoutineRunId"
+          },
+          "type": "array"
+        },
+        "runs": {
+          "description": "The runs shown in the span ([`RoutineRun::shown_at`]), and the missed\nrows whose due times meet it; oldest first.",
+          "items": {
+            "$ref": "#/$defs/RoutineRun"
+          },
+          "type": "array"
+        },
+        "starts": {
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "starts",
+        "due",
+        "runs",
+        "missed",
+        "queued",
+        "days"
+      ],
+      "title": "ScheduleSpan",
+      "type": "object"
     },
     "ScheduleWarning": {
       "$defs": {

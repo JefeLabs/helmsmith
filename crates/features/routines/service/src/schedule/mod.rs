@@ -5,4 +5,5 @@ pub mod check;
 pub mod cron;
 pub mod due;
 pub mod preset;
+pub mod span;
 pub mod zones;

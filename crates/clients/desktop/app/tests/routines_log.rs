@@ -385,3 +385,34 @@ fn the_log_holds_no_text_of_the_mention(cx: &mut TestAppContext) {
         "the typed query is not logged"
     );
 }
+
+#[gpui_kit::test]
+fn the_log_holds_no_text_of_the_calendar(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::routines_view::MODE_CALENDAR_ID;
+    use helmsmith_protocol::routine::{RunReason, RunState};
+    let captured = capture();
+    let opened = private_with(cx, |made, fake| {
+        let mut skipped = common::routines::run(made.id, RunState::Skipped, "2027-01-12T13:50:00Z");
+        skipped.label = "private-label".into();
+        skipped.reason_code = Some(RunReason::LastRunWorking);
+        skipped.reason = Some("private-reason".into());
+        let mut span = common::routines::empty_span(&[]);
+        span.runs.push(skipped);
+        fake.set_span(span);
+        fake.answer_span(Err(common::routines::api_error(
+            503,
+            "routines_unavailable",
+            "private-sentence",
+        )));
+    });
+    click(cx, opened.window, MODE_CALENDAR_ID);
+    click(
+        cx,
+        opened.window,
+        helmsmith_desktop_app::app::views::routines_calendar::TRY_AGAIN_ID,
+    );
+    let text = captured.text();
+    assert!(text.contains("the calendar read"), "the read is logged");
+    assert!(text.contains("runs=1"), "with its counts");
+    assert_clean(&captured);
+}
