@@ -161,6 +161,7 @@ fn private_with(cx: &mut TestAppContext, prepare: impl FnOnce(&Routine, &FakeRou
     show_runtime(cx, &state, &list, &studio, &laptop);
     frame(cx, window);
     click(cx, window, "full-view-routines");
+    common::routines::open_routine(cx, window, made.id);
     Private {
         window,
         state,
@@ -212,6 +213,20 @@ fn the_log_holds_no_text_of_editing_or_run_now(cx: &mut TestAppContext) {
     click(cx, opened.window, DETAIL_RUN_NOW_ID);
     click(cx, opened.window, PREVIEW_RUN_ID);
     click(cx, opened.window, PREVIEW_CANCEL_ID);
+    // The switcher, searched for the routine, and a step with ⌘].
+    click(
+        cx,
+        opened.window,
+        helmsmith_desktop_app::app::views::full_view_frame::ids::switcher_id(
+            common::routines::ROUTINES,
+        ),
+    );
+    with_window(cx, opened.window, |window, cx| {
+        window.input("private-label", cx);
+        window.press("escape", cx);
+        window.press("cmd-]", cx);
+    });
+    frame(cx, opened.window);
     let _ = &opened.routine;
     assert_clean(&captured);
 }
@@ -341,10 +356,9 @@ fn the_log_holds_no_text_of_notices(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_log_holds_no_text_of_the_mention(cx: &mut TestAppContext) {
     use helmsmith_desktop_app::app::views::mention_menu::MENTION_MENU_ID;
-    use helmsmith_desktop_app::app::views::routines_view::NEW_ROUTINE_ID;
     let captured = capture();
     let opened = private(cx);
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    common::routines::new_routine(cx, opened.window);
     // Tab from Label to Prompt, as the form's order has it.
     with_window(cx, opened.window, |window, cx| window.press("tab", cx));
     frame(cx, opened.window);
@@ -370,4 +384,41 @@ fn the_log_holds_no_text_of_the_mention(cx: &mut TestAppContext) {
         !captured.text().contains("chiefpriv"),
         "the typed query is not logged"
     );
+}
+
+#[gpui_kit::test]
+fn the_log_holds_no_text_of_the_calendar(cx: &mut TestAppContext) {
+    use helmsmith_desktop_app::app::views::routines_view::MODE_CALENDAR_ID;
+    use helmsmith_protocol::routine::{RunReason, RunState};
+    let captured = capture();
+    let opened = private_with(cx, |made, fake| {
+        let mut skipped = common::routines::run(made.id, RunState::Skipped, "2027-01-12T13:50:00Z");
+        skipped.label = "private-label".into();
+        skipped.reason_code = Some(RunReason::LastRunWorking);
+        skipped.reason = Some("private-reason".into());
+        let mut span = common::routines::empty_span(&[]);
+        span.runs.push(skipped);
+        fake.set_span(span);
+        fake.answer_span(Err(common::routines::api_error(
+            503,
+            "routines_unavailable",
+            "private-sentence",
+        )));
+    });
+    // From the routine's page back to the cards, where the switch is.
+    click(
+        cx,
+        opened.window,
+        helmsmith_desktop_app::app::views::full_view_frame::ids::crumb_id("routines"),
+    );
+    click(cx, opened.window, MODE_CALENDAR_ID);
+    click(
+        cx,
+        opened.window,
+        helmsmith_desktop_app::app::views::routines_calendar::TRY_AGAIN_ID,
+    );
+    let text = captured.text();
+    assert!(text.contains("the calendar read"), "the read is logged");
+    assert!(text.contains("runs=1"), "with its counts");
+    assert_clean(&captured);
 }

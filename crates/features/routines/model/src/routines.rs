@@ -15,7 +15,7 @@
 //! a daemon's sentence: ids and counts only. The model's `Debug` prints
 //! counts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
 use chrono::{DateTime, Utc};
@@ -118,6 +118,24 @@ pub struct RoutinesModel {
     news: Vec<RoutineRun>,
     /// The last state each run was news in.
     news_states: HashMap<RoutineRunId, RunState>,
+    /// Routines reloads plus run updates, since the model was made.
+    changes: u64,
+    /// The last [`CHANGES_KEPT`] changes, numbered.
+    recent: VecDeque<(u64, Change)>,
+}
+
+/// The changes [`RoutinesModel::changed_in`] can tell apart.
+const CHANGES_KEPT: usize = 64;
+
+/// A change the calendar may need to read again for: a reload, or a run
+/// shown between `first` and `last` (a missed row's span, else one time).
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Reload,
+    Run {
+        first: DateTime<Utc>,
+        last: DateTime<Utc>,
+    },
 }
 
 impl fmt::Debug for RoutinesModel {
@@ -206,6 +224,43 @@ impl RoutinesModel {
     /// How many of routine `id`'s runs changed so far: a work read's trigger.
     pub fn run_changes(&self, id: RoutineId) -> u64 {
         self.run_changes.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Routines reloads plus run updates, since the model was made.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Whether a change after `since` is a routines reload, or a run update
+    /// whose shown time is in [`from`, `to`). The last 64 changes are kept;
+    /// older is true.
+    pub fn changed_in(&self, since: u64, from: DateTime<Utc>, to: DateTime<Utc>) -> bool {
+        if since >= self.changes {
+            return false;
+        }
+        let kept_from = self
+            .recent
+            .front()
+            .map_or(self.changes, |(number, _)| *number);
+        if since.saturating_add(1) < kept_from {
+            return true;
+        }
+        self.recent
+            .iter()
+            .filter(|(number, _)| *number > since)
+            .any(|(_, change)| match change {
+                Change::Reload => true,
+                Change::Run { first, last } => *first < to && *last >= from,
+            })
+    }
+
+    /// Counts a change, keeping the last [`CHANGES_KEPT`].
+    fn changed(&mut self, change: Change) {
+        self.changes += 1;
+        self.recent.push_back((self.changes, change));
+        while self.recent.len() > CHANGES_KEPT {
+            self.recent.pop_front();
+        }
     }
 
     /// Applies `action`; whether anything held changed.
@@ -313,6 +368,7 @@ impl RoutinesModel {
         self.flow_types = flow_types;
         self.read_at = Some(self.read_at.map_or(read_at, |held| held.max(read_at)));
         self.failure = None;
+        self.changed(Change::Reload);
         true
     }
 
@@ -396,6 +452,12 @@ impl RoutinesModel {
         // Held for the next read whatever else holds it: that is a change.
         let mut changed = self.touched.insert(run.id, run.clone()).as_ref() != Some(&run);
         *self.run_changes.entry(run.routine_id).or_default() += 1;
+        let shown = run.shown_at();
+        let first = match run.state {
+            RunState::Missed => run.first_missed.unwrap_or(shown),
+            _ => shown,
+        };
+        self.changed(Change::Run { first, last: shown });
         if let Some(held) = self.runs.get_mut(&run.routine_id) {
             match held.runs.iter_mut().find(|h| h.id == run.id) {
                 Some(row) => {

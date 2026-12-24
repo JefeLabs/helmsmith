@@ -9,16 +9,15 @@ use std::rc::Rc;
 
 use common::flow_view::*;
 use common::flows::{list, summary, FlowCall, FlowReply};
-use common::steps::{click, drawn, with_window};
+use common::steps::{click, drawn};
 use futures::FutureExt as _;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::TestAppContext;
+use helmsmith_desktop_app::app::views::full_view_frame::ids::crumb_id;
 use helmsmith_flows_desktop::views::flow_files::{
     kept_line, EXPORT_FAILED, FLOW_EXPORT_ID, FLOW_IMPORT_ID, FLOW_OPEN_LINK_ID,
     FLOW_PULL_REQUEST_ID, FLOW_QUESTION_ID, FLOW_QUESTION_OK_ID, PULL_REQUEST_OPENED,
 };
-use helmsmith_flows_desktop::views::flow_panel::FLOW_TITLE_ID;
-use helmsmith_flows_desktop::views::flow_picker::{flow_row_id, FLOW_MORE_ID, FLOW_NOTICE_ID};
+use helmsmith_flows_desktop::views::flow_picker::{FLOW_MORE_ID, FLOW_NOTICE_ID};
 use helmsmith_flows_desktop::FlowFileDialogs;
 use helmsmith_flows_model::editor::texts;
 use helmsmith_flows_model::files::export_bytes;
@@ -56,9 +55,16 @@ fn opened_with(
     first: Value,
 ) -> View {
     let view = View::open_with(cx, true, folder, dialogs);
+    let opens = listed
+        .iter()
+        .filter(|flow| !flow.deleted)
+        .map(|flow| flow.id.clone())
+        .min()
+        .unwrap_or_else(|| panic!("a flow that opens"));
     view.fake.queue_list(FlowReply::List(list(listed)));
     view.fake.queue(FlowReply::Record(record(first, "r1")));
     click(cx, view.window(), flows_button());
+    view.open_card(cx, &opens);
     view.ready(cx);
     view
 }
@@ -227,30 +233,25 @@ fn a_pull_request_refusal_is_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_deleted_flow_s_pull_request_is_offered_in_the_picker(cx: &mut TestAppContext) {
+fn a_deleted_flow_s_card_offers_its_pull_request_and_keeps_the_cards(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
     let mut gone = on_branch("gone");
     gone.deleted = true;
     let view = opened_with(cx, dir.path(), None, vec![gone, summary(RS, "r1")], A());
-    click(cx, view.window(), FLOW_TITLE_ID);
-    let label = with_window(cx, view.window(), |window, _| {
-        window
-            .try_find(flow_row_id("gone"))
-            .and_then(|e| e.label().map(str::to_owned))
-    });
+    click(cx, view.window(), crumb_id(FLOWS));
     assert!(
-        label
-            .as_deref()
-            .is_some_and(|l| l.contains("Open pull request…")),
-        "the row says what it does: {label:?}"
+        view.texts_of(cx, card("gone"))
+            .contains(&"Deleted, not merged".to_owned()),
+        "the card says what it is"
     );
-    click(cx, view.window(), flow_row_id("gone"));
+    view.open_card(cx, "gone");
+    assert!(!view.on_page(cx), "the cards stay");
     assert!(
         view.fake
             .calls()
             .iter()
             .all(|c| !matches!(c, FlowCall::PullRequest(..))),
-        "nothing is pushed by the row alone"
+        "nothing is pushed by the card alone"
     );
     assert!(view
         .texts_in(cx, FLOW_QUESTION_ID)

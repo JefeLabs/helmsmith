@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use helmsmith_protocol::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
+use helmsmith_protocol::agent::{Effort, TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
 use helmsmith_protocol::chat::{ChatFrame, LiveKind};
 use helmsmith_protocol::parts::{NoticeSeverity, PartKind};
 
@@ -34,8 +34,36 @@ pub const TURN_SETTINGS_UNWRITTEN: &str =
     "Could not prepare this turn's Claude Code settings, so the turn did not start.";
 
 /// A turn's settings file could not be written ([`TURN_SETTINGS_UNWRITTEN`]); the error's
-/// kind is logged where it happened.
-struct SettingsUnwritten;
+/// kind is logged where it happened. `own_model`: the agent's own model was chosen for it.
+pub(crate) struct SettingsUnwritten {
+    pub(crate) own_model: bool,
+}
+
+/// What a turn's process is assembled from, beside its prompt, mode and environment: the
+/// one place a turn's and a CLI's are made. `Debug` prints counts and whether each is set.
+pub(crate) struct TurnSetup {
+    pub(crate) cwd: PathBuf,
+    pub(crate) copies: TurnCopies,
+    pub(crate) packs: TurnPacks,
+    pub(crate) model: Option<String>,
+    /// The model is the agent's own, not its program's.
+    pub(crate) own_model: bool,
+    pub(crate) effort: Option<Effort>,
+    pub(crate) system_prompt_append: Option<String>,
+}
+
+impl std::fmt::Debug for TurnSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnSetup")
+            .field("copies", &self.copies)
+            .field("packs", &self.packs)
+            .field("model", &self.model.is_some())
+            .field("own_model", &self.own_model)
+            .field("effort", &self.effort.is_some())
+            .field("system_prompt_append", &self.system_prompt_append.is_some())
+            .finish_non_exhaustive()
+    }
+}
 
 /// What [`AgentService::send_message_once`] did with its message.
 #[derive(Debug, Clone, PartialEq)]
@@ -345,6 +373,8 @@ impl AgentService {
         id: AgentId,
     ) -> Result<(Agent, Reservation), ServiceError> {
         let mut reservation = self.reserve(id, Slot::Turn)?;
+        // A CLI's given-up warning still owed is written before any turn runs.
+        self.settle_owed_warning(id).await?;
         let agent = self.open_agent(id).await?;
         // An agent made while its repository had source control keeps its
         // own worktree, so only one that works in place takes the folder.
@@ -479,9 +509,51 @@ impl AgentService {
         self.inner.reserved().folders.contains(&repo)
     }
 
+    /// Whether agent `id` is held for its CLI: from the open until what CLI did is in the
+    /// chat. It is no turn: [`Self::turn_in_flight`] is false meanwhile.
+    pub fn in_cli(&self, id: AgentId) -> bool {
+        self.inner.reserved().agents.get(&id) == Some(&Slot::Cli)
+    }
+
+    /// Holds agent `id`'s CLI until its first turn has ended: an operation made it, and sends
+    /// its first message next. A refused open says [`AUTOMATIC_START`]. A close of the agent
+    /// lets it go too.
+    ///
+    /// [`AUTOMATIC_START`]: helmsmith_protocol::cli::AUTOMATIC_START
+    pub fn hold_cli_until_first_turn(&self, id: AgentId) {
+        self.inner.reserved().starting.insert(id);
+    }
+
+    /// Whether agent `id`'s CLI waits for its first turn ([`Self::hold_cli_until_first_turn`]).
+    pub fn cli_held_for_first_turn(&self, id: AgentId) -> bool {
+        self.inner.reserved().starting.contains(&id)
+    }
+
     /// Atomically claims `id` for `slot`, failing if it is already claimed.
     pub(super) fn reserve(&self, id: AgentId, slot: Slot) -> Result<Reservation, ServiceError> {
-        match self.inner.reserved().agents.entry(id) {
+        self.reserve_named(id, slot, None)
+    }
+
+    /// Atomically claims `id` for its CLI, under `name` for the refusals meanwhile, failing
+    /// if it is already claimed.
+    pub(crate) fn reserve_cli(&self, id: AgentId, name: &str) -> Result<Reservation, ServiceError> {
+        self.reserve_named(id, Slot::Cli, Some(name))
+    }
+
+    fn reserve_named(
+        &self,
+        id: AgentId,
+        slot: Slot,
+        name: Option<&str>,
+    ) -> Result<Reservation, ServiceError> {
+        let mut guard = self.inner.reserved();
+        let reserved = &mut *guard;
+        if slot == Slot::Cli && reserved.starting.contains(&id) {
+            return Err(ServiceError::CliUnavailable(
+                helmsmith_protocol::cli::AUTOMATIC_START.to_owned(),
+            ));
+        }
+        match reserved.agents.entry(id) {
             Entry::Occupied(held) => Err(match held.get() {
                 // A change of the program's sign-in folder answers as a
                 // turn does: the caller tries again when it ends.
@@ -489,9 +561,15 @@ impl AgentService {
                 Slot::Delivering => ServiceError::DeliveryInProgress,
                 Slot::Cleaning => ServiceError::SandboxCleaning,
                 Slot::Closing => ServiceError::AgentClosed,
+                Slot::Cli => ServiceError::InCli {
+                    name: reserved.cli_names.get(&id).cloned().unwrap_or_default(),
+                },
             }),
             Entry::Vacant(free) => {
                 free.insert(slot);
+                if let Some(name) = name {
+                    reserved.cli_names.insert(id, name.to_owned());
+                }
                 Ok(Reservation {
                     inner: Arc::clone(&self.inner),
                     id,
@@ -914,7 +992,7 @@ impl AgentService {
         &self,
         agent: &Agent,
         (place, mode): (&TurnPlace, TurnMode),
-        fence: MessageId,
+        fence: Option<MessageId>,
     ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
         if let Some(copies) = sandbox_set_copies(agent, place).await {
             let (cwd, _) = turn_folders(agent, None);
@@ -927,7 +1005,7 @@ impl AgentService {
         };
         let (cwd, _) = turn_folders(agent, start.as_deref());
         let copies = self
-            .turn_copies(agent, &fence, start.as_deref(), mode)
+            .turn_copies(agent, fence, start.as_deref(), mode)
             .await?;
         Ok(copies.map(|copies| (cwd, copies)))
     }
@@ -946,7 +1024,7 @@ impl AgentService {
     async fn turn_copies(
         &self,
         agent: &Agent,
-        fence: &MessageId,
+        fence: Option<MessageId>,
         start: Option<&str>,
         mode: TurnMode,
     ) -> Result<Result<TurnCopies, SettingsUnwritten>, ServiceError> {
@@ -972,7 +1050,7 @@ impl AgentService {
         }
         let others = self.others_to_gather(agent, start).await?;
         let gathered = gather_deny(&others).await;
-        self.tell_deny_rules(agent.id, *fence, &others, &gathered)
+        self.tell_deny_rules(agent.id, fence, &others, &gathered)
             .await?;
         if gathered.deny.is_empty() {
             return Ok(Ok(copies));
@@ -987,7 +1065,7 @@ impl AgentService {
             }
             Err(e) => {
                 tracing::warn!(agent_id = %agent.id, kind = ?e.kind(), "the turn's settings file was not written");
-                Ok(Err(SettingsUnwritten))
+                Ok(Err(SettingsUnwritten { own_model: false }))
             }
         }
     }
@@ -1026,14 +1104,14 @@ impl AgentService {
         Ok(others)
     }
 
-    /// Says, on the stream of the turn fenced by `fence`, which of `others`' rules do not
-    /// apply: for each in the set's order, [`DENY_RULES_UNREAD`] when a file of it could not be
+    /// Says, on the stream of the turn fenced by `fence` (outside any turn for a CLI's open),
+    /// which of `others`' rules do not apply: for each in the set's order, [`DENY_RULES_UNREAD`] when a file of it could not be
     /// read and none was, [`DENY_RULES_PARTIAL`] when some of its rules could not. The log gets
     /// codes and counts alone ([`log_deny_rules`]), then the gathering's counts.
     async fn tell_deny_rules(
         &self,
         id: AgentId,
-        fence: MessageId,
+        fence: Option<MessageId>,
         others: &[OtherCopy],
         gathered: &Gathered,
     ) -> Result<(), ServiceError> {
@@ -1046,14 +1124,8 @@ impl AgentService {
                 continue;
             };
             let sentence = line.replace("{name}", &other.name);
-            self.append_notice(
-                id,
-                Some(fence),
-                &sentence,
-                NoticeSeverity::Warning,
-                "settings",
-            )
-            .await?;
+            self.append_notice(id, fence, &sentence, NoticeSeverity::Warning, "settings")
+                .await?;
         }
         log_deny_rules(id, gathered);
         tracing::debug!(
@@ -1119,6 +1191,43 @@ impl AgentService {
         packs
     }
 
+    /// What a turn of `agent` at `place` in `mode` is assembled from, as things are now: the
+    /// agent's own model and effort, else its program's (a change of either reaches the next
+    /// turn; a stored model that is not a model name is no model, logged by its kind alone,
+    /// and an own one gives way to the program's), its folders and their deny rules (their
+    /// notices fenced by `fence`, or outside any turn without one), its packs and its
+    /// appended prompt. The inner error: the settings file could not be written.
+    pub(crate) async fn turn_setup(
+        &self,
+        agent: &Agent,
+        place: &TurnPlace,
+        mode: TurnMode,
+        fence: Option<MessageId>,
+    ) -> Result<Result<TurnSetup, SettingsUnwritten>, ServiceError> {
+        let defaults = self.inner.store.agent_defaults().await?;
+        let settings = defaults.programs.of(agent.program);
+        let own = self.inner.store.agent_turn_settings(agent.id).await?;
+        let (model, own_model) = self.turn_model(agent.program, own.model, settings.model.clone());
+        let (cwd, copies) = match self.turn_folders_of(agent, (place, mode), fence).await? {
+            Ok(folders) => folders,
+            Err(SettingsUnwritten { .. }) => return Ok(Err(SettingsUnwritten { own_model })),
+        };
+        let packs = self.turn_packs(agent.program, place, mode).await;
+        Ok(Ok(TurnSetup {
+            cwd,
+            copies,
+            packs,
+            model,
+            own_model,
+            effort: own.effort.or(settings.effort),
+            system_prompt_append: self
+                .inner
+                .store
+                .agent_system_prompt_append(agent.id)
+                .await?,
+        }))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn drive_turn(
         &self,
@@ -1159,44 +1268,38 @@ impl AgentService {
             intent_id: agent.intent_id,
             usage_reported: false,
         };
-        // The agent's own model and effort, else its program's, as they are
-        // now: a change of either reaches the next turn. A stored model that
-        // is not a model name is no model, and is logged by its kind alone:
-        // an own one gives way to the program's.
-        let defaults = self.inner.store.agent_defaults().await?;
-        let settings = defaults.programs.of(agent.program);
-        let own = self.inner.store.agent_turn_settings(id).await?;
-        let (model, own_model) = self.turn_model(agent.program, own.model, settings.model.clone());
-        if own_model {
-            // A failure that is the model's own holds no program.
-            watch.own_model();
-        }
-        let (cwd, copies) = match self
-            .turn_folders_of(&agent, (&place, mode), message_id)
+        let setup = match self
+            .turn_setup(&agent, &place, mode, Some(message_id))
             .await?
         {
-            Ok(folders) => folders,
+            Ok(setup) => setup,
             // As a program that could not be started ends its turn.
-            Err(SettingsUnwritten) => {
+            Err(SettingsUnwritten { own_model }) => {
+                if own_model {
+                    watch.own_model();
+                }
                 return self
                     .record_failure(id, message_id, None, TURN_SETTINGS_UNWRITTEN)
                     .await;
             }
         };
-        let packs = self.turn_packs(agent.program, &place, mode).await;
+        if setup.own_model {
+            // A failure that is the model's own holds no program.
+            watch.own_model();
+        }
         let request = TurnRequest {
             program: agent.program,
             prompt,
-            cwd,
+            cwd: setup.cwd,
             resume_session_id: agent.harness_session_id,
-            model,
-            effort: own.effort.or(settings.effort),
-            system_prompt_append: self.inner.store.agent_system_prompt_append(id).await?,
+            model: setup.model,
+            effort: setup.effort,
+            system_prompt_append: setup.system_prompt_append,
             env,
             place,
             mode,
-            copies,
-            packs,
+            copies: setup.copies,
+            packs: setup.packs,
         };
         // Everything that reads the turn's events reads them masked: the loop
         // below, and `wait_for_exit` after the turn's end.
@@ -1434,6 +1537,7 @@ impl AgentService {
             kind: PartKind::Text,
             part: None,
             open: false,
+            from_cli: false,
         };
         let store = &self.inner.store;
         self.store_new_row(id, Some(fence), || store.insert_message(id, new))

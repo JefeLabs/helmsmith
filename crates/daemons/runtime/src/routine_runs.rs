@@ -121,10 +121,10 @@ impl SoloRuns for RuntimeSoloRuns {
         self.agents.turn_in_flight(agent)
     }
 
-    fn waits_for_person(&self, _agent: AgentId) -> bool {
-        // Nothing in the daemon says yet that an agent waits on a question
-        // or an approval.
-        false
+    fn waits_for_person(&self, agent: AgentId) -> bool {
+        // A person works in the agent in CLI mode. Nothing in the daemon says yet that an
+        // agent waits on a question or an approval.
+        self.agents.in_cli(agent)
     }
 
     async fn folder_holder(&self, repo: RepoId) -> Result<Option<FolderHolder>, StoreError> {

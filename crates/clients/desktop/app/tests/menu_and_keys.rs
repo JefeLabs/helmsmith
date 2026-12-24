@@ -22,9 +22,9 @@ use helmsmith_desktop_app::app::app_root::ShowWorkspaces;
 use helmsmith_desktop_app::app::layout_store::{saved_left_pane, LayoutStore};
 use helmsmith_desktop_app::app::model::{Action as ModelAction, Connection, ShellModel};
 use helmsmith_desktop_app::app::shell::{
-    app_menus, ActualTextSize, CloseActiveTab, LargerText, NextTab, PreviousTab, Quit,
-    ShellOptions, SmallerText, ToggleAgentsPane, ToggleFeedbackPane, ToggleIntentsPane,
-    ToggleSettingsPane, ToggleZoomTab,
+    app_menus, ActualTextSize, CloseActiveTab, LargerText, NextItem, NextTab, PreviousItem,
+    PreviousTab, Quit, ShellOptions, SmallerText, ToggleAgentsPane, ToggleFeedbackPane,
+    ToggleIntentsPane, ToggleLeftMenu, ToggleSettingsPane, ToggleZoomTab,
 };
 use helmsmith_desktop_app::app::shell_state::ShellState;
 use helmsmith_desktop_app::app::tabs::SharedHost;
@@ -164,6 +164,9 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
                 "View".to_owned(),
                 vec![
                     item("Toggle Agents Pane", &ToggleAgentsPane),
+                    item("Toggle Left Menu", &ToggleLeftMenu),
+                    item("Next Item", &NextItem),
+                    item("Previous Item", &PreviousItem),
                     item("Toggle Settings", &ToggleSettingsPane),
                     item("Toggle Feedback", &ToggleFeedbackPane),
                     item("Toggle Intents", &ToggleIntentsPane),
@@ -224,6 +227,9 @@ fn every_menu_action_has_its_key(cx: &mut TestAppContext) {
         assert!(bound(&Quit, "cmd-q"), "cmd-q");
         assert!(bound(&ShowWorkspaces, "cmd-shift-o"), "cmd-shift-o");
         assert!(bound(&ToggleAgentsPane, "cmd-b"), "cmd-b");
+        assert!(bound(&ToggleLeftMenu, "cmd-\\"), "cmd-\\");
+        assert!(bound(&NextItem, "cmd-]"), "cmd-]");
+        assert!(bound(&PreviousItem, "cmd-["), "cmd-[");
         assert!(bound(&ToggleSettingsPane, "cmd-alt-b"), "cmd-alt-b");
         assert!(bound(&ToggleFeedbackPane, "cmd-alt-f"), "cmd-alt-f");
         assert!(bound(&ToggleIntentsPane, "cmd-alt-i"), "cmd-alt-i");

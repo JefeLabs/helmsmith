@@ -30,6 +30,10 @@ iana-time-zone.workspace = true
 helmsmith-routines-model.workspace = true
 tracing.workspace = true
 
+# This Mac's first day of the week, for the routines' calendar.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+
 [features]
 # The shell link's test support.
 test-support = [

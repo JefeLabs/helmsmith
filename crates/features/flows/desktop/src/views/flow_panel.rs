@@ -1,6 +1,8 @@
-//! The Flows view: [`FlowPanel`], the full view the Flows button opens over the center. It shows
-//! one flow at a time, in a page of its own with flow-designer on it, and runs the effects of
-//! that flow's [`FlowEditor`]: the rules are the editor's, the panel holds none of its own.
+//! The Flows view: [`FlowPanel`], the full view the Flows button opens over the center. The view
+//! opens on a card per flow ([`super::flow_items`]); a card shows its flow, one at a time, in a
+//! page of its own with flow-designer on it. The panel runs the effects of that flow's
+//! [`FlowEditor`]: the rules are the editor's, the panel holds none of its own. No flow is shown
+//! by itself: only one a person or a feature asked for.
 //!
 //! The flow shown is one value ([`Shown`]): its id, its editor, its page and its running reads,
 //! saves and timers, made and dropped together. A page or an editor is never given to another
@@ -24,9 +26,11 @@ use gpui_kit::{
 use helmsmith_center_host::{PageMessage, PageNews, TabEvent, TabKind as HostTabKind};
 use helmsmith_client::ClientError;
 use helmsmith_desktop::pages::{listen_to_page, PageListener};
-use helmsmith_desktop::registry::{FullView, FullViewPane, MarkSource, Registry, ViewMark};
+use helmsmith_desktop::registry::{
+    CardsCopy, FullView, FullViewCards, FullViewPane, MarkSource, Registry, ViewMark,
+};
 use helmsmith_desktop::shell::Shell;
-use helmsmith_desktop::shell_state::ShellServices;
+use helmsmith_desktop::shell_state::{FullViewAt, ShellServices};
 use helmsmith_desktop::view_models::tab_error_text;
 use helmsmith_desktop_model::connection::Connection;
 use helmsmith_flows_model::editor::{BannerAction, EditorVm, Effect, FlowEditor, Input, Refusal};
@@ -69,14 +73,11 @@ pub fn init(cx: &mut App) {
 
 /// Element ids.
 pub const FLOW_VIEW_ID: &str = "flow-view";
-pub const FLOW_TITLE_ID: &str = "flow-title";
 pub const FLOW_PLACE_ID: &str = "flow-place";
 pub const FLOW_BANNER_ID: &str = "flow-banner";
 pub const FLOW_PROBLEM_ID: &str = "flow-problem";
 pub const FLOW_NOT_RUN_ID: &str = "flow-not-run";
 pub const FLOW_TYPED_ID: &str = "flow-typed";
-pub const FLOW_STATE_ID: &str = "flow-list-state";
-pub const FLOW_LIST_TRY_AGAIN_ID: &str = "flow-list-try-again";
 pub const FLOW_IN_MEMORY_ID: &str = "flow-in-memory";
 pub const FLOW_SAVE_ID: &str = "flow-save";
 pub const FLOW_DISCARD_ID: &str = "flow-discard";
@@ -85,10 +86,9 @@ pub const FLOW_TYPED_COPY_ID: &str = "flow-typed-copy";
 pub const FLOW_TYPED_DISMISS_ID: &str = "flow-typed-dismiss";
 
 /// Texts the view shows of the list.
-pub const READING: &str = "Reading the flows…";
-pub const NO_FLOWS: &str = helmsmith_flows_model::list_vm::NO_FLOWS;
+pub const READING: &str = helmsmith_flows_model::card_vm::READING;
 pub const TYPED_TEXT: &str = "This text was being typed and is not part of the flow:";
-pub const LIST_FAILED: &str = "Could not read the flows.";
+pub const LIST_FAILED: &str = helmsmith_flows_model::card_vm::LIST_FAILED;
 pub const TRY_AGAIN: &str = "Try again";
 pub const CANNOT_RUN_HERE: &str = "Cannot run here:";
 pub const IN_MEMORY: &str = "Another Helmsmith window has this Workspace open, so edits here are not kept on this computer until it is closed.";
@@ -132,8 +132,8 @@ pub fn banner_action_label(action: BannerAction) -> &'static str {
 /// The Flows button's mark's words while a flow has unsaved edits.
 pub const UNSAVED_MARK: &str = "unsaved changes";
 
-/// Registers the Flows view: one button on the left, its view made at the first opening, and
-/// its mark while any flow has unsaved edits. The shell observes no feature's state, so the
+/// Registers the Flows view: one button on the left, its view made at the first opening with a
+/// card per flow, and its mark while any flow has unsaved edits. The shell observes no feature's state, so the
 /// flows draw the shell again when theirs changes, also while the view is closed.
 pub fn register(registry: &mut Registry, services: &ShellServices) {
     let flows = services.flows();
@@ -161,9 +161,18 @@ pub fn register(registry: &mut Registry, services: &ShellServices) {
             let services = services.clone();
             let panel = cx.new(|cx| FlowPanel::new(services, window, cx));
             let focus = panel.read(cx).focus.clone();
+            let items = super::flow_items::FlowItems::new(panel.clone());
             FullViewPane {
                 view: panel.into(),
                 focus,
+                cards: Some(FullViewCards {
+                    copy: CardsCopy {
+                        noun: "flow",
+                        add_label: super::flow_picker::NEW_FLOW,
+                        explainer: helmsmith_flows_model::card_vm::FLOWS_EXPLAINER,
+                    },
+                    items: Rc::new(items),
+                }),
             }
         }),
     });
@@ -213,8 +222,9 @@ pub struct FlowPanel {
     numbers: u64,
     /// The flow to show once the flow shown has closed.
     asked: Option<String>,
-    /// Whether the view is open, as last seen.
+    /// Whether the view is open, and on its page, as last seen.
     open: bool,
+    on_page: bool,
     /// The connection's count of connects, and the flows' count of changes, last seen.
     connects: u64,
     changes: u64,
@@ -269,6 +279,7 @@ impl FlowPanel {
             numbers: 0,
             asked,
             open: false,
+            on_page: false,
             connects,
             changes,
             picker: super::flow_picker::Picker::new(cx),
@@ -308,37 +319,22 @@ impl FlowPanel {
 
     // ----------------------------------------------------------- choosing
 
-    /// With no flow shown: the one asked for, else the first by id that opens, once the kept
-    /// files are loaded and the list is read: a listed flow not deleted, or one with a draft.
+    /// With no flow shown: the one asked for before the panel was made, on the view's page.
     fn choose(&mut self, cx: &mut Context<Self>) {
         if self.shown.is_some() {
             return;
         }
         if let Some(id) = self.asked.take() {
             self.show(id, cx);
-            return;
-        }
-        if let Some(id) = self.first_that_opens(None, cx) {
-            self.show(id, cx);
+            self.show_page(cx);
         }
     }
 
-    /// The first flow by id that opens, but `not`; none before the kept files and the list.
-    fn first_that_opens(&self, not: Option<&str>, cx: &App) -> Option<String> {
-        let state = self.flows.read(cx);
-        let kept = state.kept()?;
-        let list = state.list()?;
-        let listed = list
-            .flows
-            .iter()
-            .filter(|flow| !flow.deleted)
-            .map(|flow| flow.id.as_str());
-        let drafted = kept.drafts.keys().map(String::as_str);
-        listed
-            .chain(drafted)
-            .filter(|id| Some(*id) != not)
-            .min()
-            .map(str::to_owned)
+    /// Opens the view on its page, where the flow shown is.
+    fn show_page(&self, cx: &mut Context<Self>) {
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.show_full_view_page(FLOWS_VIEW, cx));
     }
 
     /// Reads the list, only while connected.
@@ -378,18 +374,24 @@ impl FlowPanel {
         self.read_again(cx);
     }
 
-    /// The view opened or was left: opened, it reads again; left, the page is asked for the
-    /// field being typed in, and nothing is refused.
+    /// The view opened or was left, or went from its page to its cards: opened, it reads again;
+    /// left or back on its cards, the page is asked for the field being typed in, and nothing is
+    /// refused.
     fn chrome_moved(&mut self, cx: &mut Context<Self>) {
-        let open = self.services.chrome.read(cx).full_view() == Some(FLOWS_VIEW);
-        if open == self.open {
-            return;
-        }
-        self.open = open;
-        tracing::debug!(open, "the Flows view");
-        if open {
-            self.read_again(cx);
-        } else {
+        let chrome = self.services.chrome.read(cx);
+        let open = chrome.full_view() == Some(FLOWS_VIEW);
+        let on_page = open && chrome.full_view_at() == FullViewAt::Page;
+        let left_page = std::mem::replace(&mut self.on_page, on_page) && !on_page;
+        if open != self.open {
+            self.open = open;
+            tracing::debug!(open, "the Flows view");
+            if open {
+                self.read_again(cx);
+            } else {
+                self.apply(Input::Rest, cx);
+            }
+        } else if left_page {
+            tracing::debug!(at = ?FullViewAt::Cards, "the Flows view");
             self.apply(Input::Rest, cx);
         }
     }
@@ -425,16 +427,13 @@ impl FlowPanel {
         self.apply(Input::Close, cx);
     }
 
-    /// Drops flow `id` at once, without asking, and shows the next; nothing for another flow.
+    /// Drops flow `id` at once, without asking, and shows none; nothing for another flow.
     pub fn close_flow(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.shown_id() != Some(id) {
             return;
         }
         self.asked = None;
         self.drop_shown(cx);
-        if let Some(next) = self.first_that_opens(Some(id), cx) {
-            self.show(next, cx);
-        }
         cx.notify();
     }
 
@@ -491,6 +490,9 @@ impl FlowPanel {
         });
         self.apply(Input::ReadAgain, cx);
         self.give_kept(cx);
+        if self.open {
+            self.show_page(cx);
+        }
         cx.notify();
     }
 
@@ -577,9 +579,7 @@ impl FlowPanel {
             for copy in shown.copies.drain(..) {
                 let _ = copy.send(None);
             }
-            self.services
-                .chrome
-                .update(cx, |chrome, cx| chrome.show_full_view(FLOWS_VIEW, cx));
+            self.show_page(cx);
         }
     }
 
@@ -632,7 +632,7 @@ impl FlowPanel {
             Effect::CloseTab => {
                 let asked = self.asked.take();
                 self.drop_shown(cx);
-                match asked.or_else(|| self.first_that_opens(Some(&id), cx)) {
+                match asked {
                     Some(next) => self.show(next, cx),
                     None => cx.notify(),
                 }
@@ -708,20 +708,20 @@ impl Focusable for FlowPanel {
     }
 }
 
-/// Shows flow `id` in the Flows view, opening the view. Before the view was ever made the id
-/// waits in the flows' state, and is shown once it is.
+/// Shows flow `id` on the Flows view's page, opening the view. Before the view was ever made
+/// the id waits in the flows' state, and is shown once the view is made, which opening it does.
 pub fn open_flow(id: &str, services: &ShellServices, cx: &mut App) {
     let flows = services.flows();
     let panel = flows.read(cx).panel();
     match panel {
         Some(panel) => {
-            services
-                .chrome
-                .update(cx, |chrome, cx| chrome.show_full_view(FLOWS_VIEW, cx));
             panel.update(cx, |panel, cx| panel.show_other(id.to_owned(), cx));
         }
         None => flows.update(cx, |flows, _| flows.ask_to_show(id)),
     }
+    services
+        .chrome
+        .update(cx, |chrome, cx| chrome.show_full_view_page(FLOWS_VIEW, cx));
 }
 
 /// The flow `id` as the person has it on screen, whether the view is open or not, when it is
@@ -736,7 +736,8 @@ pub fn flow_on_screen(
     panel.update(cx, |panel, cx| panel.flow_on_screen(id, cx))
 }
 
-/// Drops flow `id` from the view at once, when it is the flow shown, and shows the next.
+/// Drops flow `id` from the view at once, when it is the flow shown; the view then shows its
+/// cards.
 pub fn close_flow(id: &str, services: &ShellServices, cx: &mut App) {
     if let Some(panel) = services.flows().read(cx).panel() {
         panel.update(cx, |panel, cx| panel.close_flow(id, cx));
@@ -782,10 +783,6 @@ impl FlowPanel {
 
     pub(crate) fn description(&self) -> &Entity<InputState> {
         &self.description
-    }
-
-    pub(crate) fn is_connected(&self, cx: &App) -> bool {
-        self.connected(cx)
     }
 
     /// The page of the flow shown, or the sentence of its host's refusal.

@@ -1,6 +1,6 @@
-//! What the Flows view logs as a flow is opened, edited, refused on Save, left and replaced
-//! by another: never the flow's id, its description, a step, a page's message or the
-//! daemon's sentence. Headless (`#[gpui_kit::test]`), with the flows' commands and the pages
+//! What the Flows view logs as a flow is opened from its card, edited, refused on Save, left,
+//! looked for in the switcher, stepped from with ⌘] and replaced by another: never the flow's
+//! id, its description, a step, a page's message, the search's text or the daemon's sentence. Headless (`#[gpui_kit::test]`), with the flows' commands and the pages
 //! faked.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log line, one record of
@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex};
 
 use common::flows::{list, summary, FakeFlows, FlowReply};
 use common::pages::FakePages;
-use common::steps::{click, frame};
+use common::steps::{click, frame, with_window};
 use common::ui::{fake_connection, open_shell_options};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, TestAppContext};
 use helmsmith_center_host::{
     HostCall, PageMessage, PageNews, RecordingHost, TabEvent, TabKind as HostTabKind,
@@ -24,6 +25,7 @@ use helmsmith_center_host::{
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::TabHostFactory;
 use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::views::full_view_frame::ids::{card_id, switcher_id};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_flows_desktop::views::flow_panel::{open_flow, FLOW_SAVE_ID};
 use helmsmith_protocol::flow::{FlowPlace, FlowRecord};
@@ -168,6 +170,7 @@ fn the_flows_view_logs_none_of_a_flow(cx: &mut TestAppContext) {
     ])));
     fake.queue(FlowReply::Record(record(private_flow(&["start"]))));
     click(cx, window, ElementId::Name("full-view-flows".into()));
+    click(cx, window, card_id("flows", PRIVATE));
     say(cx, PageMessage::Ready);
     // Editing.
     say(
@@ -203,6 +206,15 @@ fn the_flows_view_logs_none_of_a_flow(cx: &mut TestAppContext) {
     fake.queue_list(FlowReply::List(list(vec![summary(PRIVATE, "r1")])));
     click(cx, window, ElementId::Name("full-view-flows".into()));
     click(cx, window, ElementId::Name("full-view-flows".into()));
+    click(cx, window, card_id("flows", PRIVATE));
+    // The switcher, searched for the flow, and a step to the next.
+    click(cx, window, switcher_id("flows"));
+    with_window(cx, window, |window, cx| {
+        window.input("private-flow", cx);
+        window.press("escape", cx);
+        window.press("cmd-]", cx);
+    });
+    frame(cx, window);
     // Another flow.
     let services = shell.read_with(cx, |shell, _| shell.services().clone());
     cx.update(|cx| open_flow("zz-other", &services, cx));
@@ -213,7 +225,7 @@ fn the_flows_view_logs_none_of_a_flow(cx: &mut TestAppContext) {
 
     let text = captured.text();
     assert!(!text.is_empty(), "the view logged something");
-    for word in [PRIVATE, DESCRIPTION, STEP, SENTENCE, "zz-other"] {
+    for word in ["private-flow", DESCRIPTION, STEP, SENTENCE, "zz-other"] {
         assert!(!text.contains(word), "the log holds {word:?}:\n{text}");
     }
 }

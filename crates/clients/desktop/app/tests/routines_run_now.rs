@@ -11,7 +11,9 @@ mod common;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::routines::{api_error, routine, run, studio_with_laptop, FakeRoutines, RoutineCommand};
+use common::routines::{
+    api_error, open_first, routine, run, studio_with_laptop, FakeRoutines, RoutineCommand,
+};
 use common::steps::{click, disabled, drawn, frame, label_of, with_window};
 use common::ui::{agent, open_shell_options, show_runtime};
 use gpui_kit::base::Root;
@@ -20,7 +22,6 @@ use gpui_kit::{ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::shell_state::ShellState;
-use helmsmith_desktop_app::app::views::routine_row::row_run_now_id;
 use helmsmith_desktop_app::app::views::routines_view::{DETAIL_PAUSE_ID, DETAIL_RUN_NOW_ID};
 use helmsmith_desktop_app::app::views::run_preview::{
     PREVIEW_ALSO_ID, PREVIEW_CANCEL_ID, PREVIEW_ID, PREVIEW_MESSAGE_ID, PREVIEW_PLACE_ID,
@@ -30,8 +31,6 @@ use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::agent::{Isolation, Repo, SourceControl};
 use helmsmith_protocol::ids::RepoId;
 use helmsmith_protocol::routine::{Routine, RunPreview, RunState};
-
-const BUTTON: &str = "full-view-routines";
 
 struct Opened {
     window: WindowHandle<Root>,
@@ -70,7 +69,7 @@ fn open(cx: &mut TestAppContext, routines: Vec<Routine>) -> Opened {
     let (list, studio, laptop, _) = studio_with_laptop();
     show_runtime(cx, &state, &list, &studio, &laptop);
     frame(cx, window);
-    click(cx, window, BUTTON);
+    open_first(cx, window, &shell);
     Opened {
         window,
         shell,
@@ -210,10 +209,8 @@ fn a_refusal_is_shown_in_the_preview(cx: &mut TestAppContext) {
 fn run_now_is_off_for_a_newer_routine(cx: &mut TestAppContext) {
     let mut newer = routine("Nightly deps");
     newer.newer = true;
-    let id = newer.id;
     let opened = open(cx, vec![newer]);
     assert!(disabled(cx, opened.window, DETAIL_RUN_NOW_ID));
-    assert!(disabled(cx, opened.window, row_run_now_id(id)));
 }
 
 #[gpui_kit::test]
@@ -279,10 +276,10 @@ fn run_now_leaves_the_view_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn enter_on_the_list_opens_the_preview(cx: &mut TestAppContext) {
+fn run_now_opens_the_preview_with_the_keyboard_on_its_run_now(cx: &mut TestAppContext) {
     let opened = open(cx, vec![routine("Start of day")]);
     opened.fake.answer_preview(Ok(preview_of(opened.repo.id)));
-    press(cx, opened.window, "enter");
+    click(cx, opened.window, DETAIL_RUN_NOW_ID);
     assert!(drawn(cx, opened.window, PREVIEW_ID));
     assert_eq!(
         runs_sent(&opened),
@@ -300,17 +297,10 @@ fn escape_closes_the_preview_and_focus_returns_to_run_now(cx: &mut TestAppContex
     let start = routine("Start of day");
     let opened = open(cx, vec![start.clone()]);
     opened.fake.answer_preview(Ok(preview_of(opened.repo.id)));
-    click(cx, opened.window, row_run_now_id(start.id));
+    click(cx, opened.window, DETAIL_RUN_NOW_ID);
     assert!(drawn(cx, opened.window, PREVIEW_ID));
     press(cx, opened.window, "escape");
     assert!(!drawn(cx, opened.window, PREVIEW_ID));
-    assert!(
-        focused(cx, opened.window, row_run_now_id(start.id)),
-        "back on the row's Run now"
-    );
-    opened.fake.answer_preview(Ok(preview_of(opened.repo.id)));
-    click(cx, opened.window, DETAIL_RUN_NOW_ID);
-    press(cx, opened.window, "escape");
     assert!(
         focused(cx, opened.window, DETAIL_RUN_NOW_ID),
         "back on the detail's Run now"

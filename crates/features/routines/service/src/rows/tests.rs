@@ -265,6 +265,31 @@ mod runs {
     }
 
     #[tokio::test]
+    async fn the_counted_states_are_the_ones_started_since_counts() {
+        let w = world().await;
+        let states = [
+            RunState::Starting,
+            RunState::Held,
+            RunState::Started,
+            RunState::Skipped,
+            RunState::NotRun,
+            RunState::Missed,
+            RunState::Failed,
+        ];
+        for state in states {
+            let mut r = run(w.routine, state, true);
+            r.started_at = Some(now());
+            insert(&w, r).await;
+        }
+        let counted = states.into_iter().filter(|s| counts_toward_caps(*s));
+        let since = now() - TimeDelta::hours(24);
+        assert_eq!(
+            w.store.started_since(None, since).await.ok(),
+            Some(u32::try_from(counted.count()).unwrap_or(u32::MAX))
+        );
+    }
+
+    #[tokio::test]
     async fn only_automatic_starting_runs_fill_the_slot() {
         let w = world().await;
         insert(&w, run(w.routine, RunState::Starting, true)).await;
@@ -530,4 +555,284 @@ mod runs {
             Some(&1)
         );
     }
+
+    // -----------------------------------------------------------------------
+    // A range's schedule read
+
+    /// Writes `run` as it is.
+    async fn put(store: &Store, run: &RoutineRun) {
+        let mut tx = store
+            .begin_write()
+            .await
+            .unwrap_or_else(|e| panic!("a transaction: {e}"));
+        assert!(insert_run_in(&mut tx, run)
+            .await
+            .unwrap_or_else(|e| panic!("writes the run: {e}")));
+        tx.commit()
+            .await
+            .unwrap_or_else(|e| panic!("commits the run: {e}"));
+    }
+
+    /// A week from now.
+    fn week() -> (DateTime<Utc>, DateTime<Utc>) {
+        (now(), now() + TimeDelta::days(7))
+    }
+
+    fn missed_row(
+        routine: RoutineId,
+        first: DateTime<Utc>,
+        last: DateTime<Utc>,
+        made: DateTime<Utc>,
+    ) -> RoutineRun {
+        RoutineRun {
+            first_missed: Some(first),
+            due_at: Some(last),
+            missed_count: 2,
+            created_at: made,
+            updated_at: made,
+            ..run(routine, RunState::Missed, true)
+        }
+    }
+
+    async fn read_week(store: &Store, limit: usize) -> ScheduleRead {
+        let (from, to) = week();
+        store
+            .schedule_read(from, to, limit)
+            .await
+            .unwrap_or_else(|e| panic!("reads the week: {e}"))
+    }
+
+    fn ids(runs: &[RoutineRun]) -> Vec<RoutineRunId> {
+        runs.iter().map(|r| r.id).collect()
+    }
+
+    #[tokio::test]
+    async fn a_catch_up_made_before_the_span_that_started_in_it_is_read() {
+        let w = world().await;
+        let (from, _) = week();
+        let mut late = run(w.routine, RunState::Started, true);
+        late.started_by = StartedBy::CatchUp;
+        late.due_at = Some(from - TimeDelta::hours(14));
+        late.created_at = from - TimeDelta::hours(2);
+        late.started_at = Some(from + TimeDelta::minutes(5));
+        put(&w.store, &late).await;
+        let mut long_before = run(w.routine, RunState::Started, false);
+        long_before.created_at = from - TimeDelta::hours(14);
+        put(&w.store, &long_before).await;
+        let read = read_week(&w.store, 100).await;
+        assert_eq!(ids(&read.runs), [late.id]);
+        assert_eq!(read.routines.len(), 1);
+        assert_eq!(read.complete_until, None);
+    }
+
+    #[tokio::test]
+    async fn a_missed_row_made_weeks_after_its_span_is_read() {
+        let w = world().await;
+        let (from, to) = week();
+        let row = missed_row(
+            w.routine,
+            from + TimeDelta::hours(1),
+            from + TimeDelta::days(2),
+            to + TimeDelta::days(21),
+        );
+        put(&w.store, &row).await;
+        let read = read_week(&w.store, 100).await;
+        assert_eq!(ids(&read.missed), [row.id]);
+        assert!(read.runs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_missed_row_that_ended_before_the_span_is_not_read() {
+        let w = world().await;
+        let (from, _) = week();
+        let ended = missed_row(
+            w.routine,
+            from - TimeDelta::days(3),
+            from - TimeDelta::minutes(1),
+            from,
+        );
+        let meets = missed_row(
+            w.routine,
+            from - TimeDelta::days(3),
+            from + TimeDelta::hours(1),
+            from,
+        );
+        put(&w.store, &ended).await;
+        put(&w.store, &meets).await;
+        assert_eq!(ids(&read_week(&w.store, 100).await.missed), [meets.id]);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_routine_s_runs_are_not_read() {
+        let w = world().await;
+        let (from, _) = week();
+        let gone = RoutineId::new();
+        let kept_run = run(w.routine, RunState::Started, false);
+        let gone_run = run(gone, RunState::Started, false);
+        let kept_row = missed_row(w.routine, from, from + TimeDelta::hours(1), from);
+        let gone_row = missed_row(gone, from, from + TimeDelta::hours(1), from);
+        for r in [&kept_run, &gone_run, &kept_row, &gone_row] {
+            put(&w.store, r).await;
+        }
+        let read = read_week(&w.store, 100).await;
+        assert_eq!(ids(&read.runs), [kept_run.id]);
+        assert_eq!(ids(&read.missed), [kept_row.id]);
+    }
+
+    #[tokio::test]
+    async fn a_full_read_says_until_when_it_is_complete() {
+        let w = world().await;
+        let (from, _) = week();
+        let mut made = Vec::new();
+        for minute in 0..5 {
+            let mut r = run(w.routine, RunState::Started, false);
+            r.created_at = from + TimeDelta::minutes(minute);
+            put(&w.store, &r).await;
+            made.push(r);
+        }
+        let read = read_week(&w.store, 3).await;
+        assert_eq!(ids(&read.runs), ids(&made[..3]));
+        assert_eq!(
+            read.complete_until,
+            Some(made[3].created_at - TimeDelta::hours(1))
+        );
+        assert_eq!(read_week(&w.store, 5).await.complete_until, None);
+    }
+
+    #[tokio::test]
+    async fn queued_runs_are_read_with_the_rows() {
+        let w = world().await;
+        let waits = started_with(&w, IntentState::Queued, false, false).await;
+        let sent = started_with(&w, IntentState::Sent, true, false).await;
+        let mut by_hand = run(w.routine, RunState::Started, false);
+        by_hand.intent_id = Some(intent(&w, IntentState::Queued, false, false).await);
+        let by_hand = insert(&w, by_hand).await;
+        let read = read_week(&w.store, 100).await;
+        let mut queued = read.queued.clone();
+        queued.sort_by_key(ToString::to_string);
+        let mut expected = vec![waits.id, by_hand.id];
+        expected.sort_by_key(ToString::to_string);
+        assert_eq!(queued, expected);
+        assert!(!read.queued.contains(&sent.id));
+    }
+
+    /// A tick's write of `routine`: its new run, its missed row and its
+    /// moved `considered_until`, in one transaction, as the clock writes.
+    async fn tick_write(store: &Store, routine: RoutineId, run: &RoutineRun, row: &RoutineRun) {
+        let mut tx = store
+            .begin_write()
+            .await
+            .unwrap_or_else(|e| panic!("a transaction: {e}"));
+        for r in [run, row] {
+            assert!(insert_run_in(&mut tx, r)
+                .await
+                .unwrap_or_else(|e| panic!("writes the row: {e}")));
+        }
+        sqlx::query("UPDATE routines SET considered_until = ? WHERE id = ?")
+            .bind(ts(now() + TimeDelta::hours(2)))
+            .bind(routine.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|e| panic!("moves the seam: {e}"));
+        tx.commit()
+            .await
+            .unwrap_or_else(|e| panic!("commits the tick: {e}"));
+    }
+
+    #[tokio::test]
+    async fn a_tick_during_the_read_is_never_seen_half() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+        let store = Store::open(&dir.path().join("state.db"))
+            .await
+            .unwrap_or_else(|e| panic!("opens: {e}"));
+        let routine = routine_row(&store, true, r#"{"label":"Start of day","prompt":"x"}"#).await;
+        let seam = now() - TimeDelta::hours(1);
+        sqlx::query("UPDATE routines SET considered_until = ? WHERE id = ?")
+            .bind(ts(seam))
+            .bind(routine.to_string())
+            .execute(store.writer())
+            .await
+            .unwrap_or_else(|e| panic!("sets the seam: {e}"));
+        let mut ran = run(routine, RunState::Started, true);
+        ran.due_at = Some(now() + TimeDelta::hours(1));
+        let row = missed_row(routine, now(), now() + TimeDelta::minutes(30), now());
+        let (from, to) = week();
+        let read = schedule_read_with(
+            &store,
+            from,
+            to,
+            100,
+            tick_write(&store, routine, &ran, &row),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("reads: {e}"));
+        assert_eq!(read.routines[0].considered_until, Some(seam));
+        assert!(read.runs.is_empty() && read.missed.is_empty());
+
+        let after = read_week(&store, 100).await;
+        assert_eq!(
+            after.routines[0].considered_until,
+            Some(now() + TimeDelta::hours(2))
+        );
+        assert_eq!(
+            (ids(&after.runs), ids(&after.missed)),
+            (vec![ran.id], vec![row.id])
+        );
+        store.close().await;
+    }
+
+    /// Run by hand once: `cargo test -p helmsmith-routines-service --lib
+    /// a_week_a_year_back -- --ignored --nocapture`. A year of 100 hourly
+    /// routines' runs, with a missed row a day each, then a week a year back
+    /// read and timed.
+    #[tokio::test]
+    #[ignore = "a timing run by hand"]
+    async fn a_week_a_year_back_reads_within_its_deadline() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch folder: {e}"));
+        let store = Store::open(&dir.path().join("state.db"))
+            .await
+            .unwrap_or_else(|e| panic!("opens: {e}"));
+        let base = now() - TimeDelta::days(365);
+        for _ in 0..100 {
+            let routine =
+                routine_row(&store, true, r#"{"label":"Nightly deps","prompt":"x"}"#).await;
+            sqlx::query(YEAR_OF_RUNS)
+                .bind(routine.to_string())
+                .bind(base.format("%Y-%m-%d %H:%M:%S").to_string())
+                .execute(store.writer())
+                .await
+                .unwrap_or_else(|e| panic!("writes a year: {e}"));
+        }
+        let started = std::time::Instant::now();
+        let read = store
+            .schedule_read(base + TimeDelta::days(1), base + TimeDelta::days(8), 20_000)
+            .await
+            .unwrap_or_else(|e| panic!("reads: {e}"));
+        let took = started.elapsed();
+        println!(
+            "a week a year back: {} runs, {} missed rows, read in {took:?}",
+            read.runs.len(),
+            read.missed.len()
+        );
+        assert_eq!(read.runs.len(), 100 * (7 * 24 + 14));
+        store.close().await;
+    }
+
+    /// A routine's hourly started runs for a year from `?2`, and a missed
+    /// row at half past each midnight.
+    const YEAR_OF_RUNS: &str = "WITH RECURSIVE h(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM h \
+        WHERE n < 8759), \
+        t(n, at) AS (SELECT n, strftime('%Y-%m-%dT%H:%M:%S.000000000Z', ?2, '+' || n || ' hours') \
+        FROM h) \
+        INSERT INTO routine_runs (id, routine_id, label, flow_type, started_by, automatic, state, \
+        due_at, started_at, first_missed, missed_count, created_at, updated_at) \
+        SELECT lower(hex(randomblob(16))), ?1, 'Nightly deps', 'solo', 'schedule', 1, 'started', \
+        at, at, NULL, 0, at, at FROM t \
+        UNION ALL \
+        SELECT lower(hex(randomblob(16))), ?1, 'Nightly deps', 'solo', 'schedule', 1, 'missed', \
+        strftime('%Y-%m-%dT%H:30:00.000000000Z', ?2, '+' || n || ' hours'), NULL, \
+        strftime('%Y-%m-%dT%H:00:00.000000000Z', ?2, '+' || n || ' hours'), 1, \
+        strftime('%Y-%m-%dT%H:30:00.000000000Z', ?2, '+' || n || ' hours'), \
+        strftime('%Y-%m-%dT%H:30:00.000000000Z', ?2, '+' || n || ' hours') \
+        FROM h WHERE n % 24 = 0";
 }

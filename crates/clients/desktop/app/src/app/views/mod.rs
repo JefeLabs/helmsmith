@@ -17,8 +17,8 @@ pub use helmsmith_operations_desktop::views::{
 pub use helmsmith_repositories_desktop::views::hosts_watch;
 pub use helmsmith_repositories_desktop::views::{pull_request_form, record_clone};
 pub use helmsmith_routines_desktop::views::{
-    mention_menu, routine_form, routine_row, routine_work, routines_view, routines_watch,
-    run_history, run_preview, schedule_fields,
+    calendar_legend, calendar_month, calendar_week, mention_menu, routine_form, routine_work,
+    routines_calendar, routines_view, routines_watch, run_history, run_preview, schedule_fields,
 };
 pub mod settings;
 pub use helmsmith_sign_ins_desktop::views::sign_ins;
@@ -33,6 +33,6 @@ pub use helmsmith_plugins_desktop::views::{
 // The shell's own views and helpers that have moved to the shell crate,
 // named here as before.
 pub use helmsmith_desktop::views::{
-    banner, bottom_pane, center, command_slot, input_form, rail, status_bar, status_dot, tab_strip,
-    title_bar,
+    banner, bottom_pane, center, command_slot, full_view_frame, input_form, left_menu, rail,
+    status_bar, status_dot, tab_strip, title_bar,
 };

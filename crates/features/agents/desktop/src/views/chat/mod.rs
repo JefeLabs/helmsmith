@@ -35,9 +35,15 @@
 //!   agent the daemon answers with. Send is off until every choice is
 //!   answered, so a message runs on the choice the row shows.
 
+mod cli;
 mod composer;
 mod header;
 mod transcript;
+
+pub use self::cli::{
+    cli_mark_id, CHAT_CLI_HINT_ID, CHAT_CLI_ID, CHAT_CLI_IMPORTING_ID, CHAT_CLI_LOCK_ID,
+    CHAT_CLI_TOGGLE_CHAT_ID, CHAT_CLI_TOGGLE_CLI_ID, CHAT_CLI_USE_HERE_ID,
+};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -192,6 +198,12 @@ pub struct ChatView {
     menus: Menus,
     /// The composer's box.
     composer: Entity<TextareaState>,
+    /// The app's zone, for a CLI divider's times.
+    zone: Rc<dyn helmsmith_desktop_model::times::LocalZone>,
+    /// The window it is drawn in: the holder of a CLI is a window.
+    window: gpui_kit::AnyWindowHandle,
+    /// The agent's CLI, as this view has it.
+    cli: cli::ChatCli,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -430,6 +442,10 @@ impl ChatView {
                 this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
             }),
+            // An ended CLI is let go, and the holder's tab attaches again.
+            cx.observe_in(&services.agents(), window, |this, _, window, cx| {
+                this.follow_cli(window, cx);
+            }),
             cx.observe(&services.agents(), |this, _, cx| {
                 this.detail = detail_of(&this.services, this.agent, cx);
                 this.dot = dot_of(&this.services, this.agent, cx);
@@ -462,7 +478,8 @@ impl ChatView {
         let dot = dot_of(&services, agent, cx);
         let offered = offered_of(&services, agent, cx);
         let menus = menus_of(&services, agent, cx);
-        Self {
+        let services_zone = services.connection.read(cx).zone();
+        let mut this = Self {
             agent,
             services,
             scroller,
@@ -477,8 +494,14 @@ impl ChatView {
             offered,
             menus,
             composer,
+            zone: Rc::from(services_zone),
+            window: window.window_handle(),
+            cli: cli::ChatCli::default(),
             _subscriptions: subscriptions,
-        }
+        };
+        // The holder's tab, made again after the person came back to it, attaches.
+        this.follow_cli(window, cx);
+        this
     }
 
     /// The composer's box.
@@ -794,6 +817,7 @@ impl ChatView {
                 bubble_text: paint.bubble_text,
                 warning: paint.warning,
                 error: paint.error,
+                zone: self.zone.clone(),
             };
             transcript::list(&self.scroller, parts, paint.surface).into_any_element()
         } else if ready {
@@ -826,20 +850,43 @@ impl Render for ChatView {
             model: self.menus.model.clone(),
             effort: self.menus.effort.clone(),
         };
+        let agent = agent.clone();
+        let toggle_vm = self.cli_toggle(&agent, cx);
+        let toggle = self.cli_toggle_element(&toggle_vm, cx);
+        let header = header::header(
+            &agent,
+            &self.detail,
+            self.dot,
+            self.services.meta.read(cx).shown_shape(),
+            &paint,
+            header::Actions {
+                sidekick: sidekick_slot(&self.services, &agent, cx),
+                on_sidekick: cx.listener(|this, _: &ClickEvent, _, cx| this.open_sidekick(cx)),
+                cli_toggle: toggle,
+            },
+        );
+        // The holder draws its CLI in place of the transcript and the composer.
+        if let Some(cli) = self.cli_body(&paint) {
+            return v_flex()
+                .id(CHAT_ID)
+                .test_support()
+                .size_full()
+                .min_h_0()
+                .child(header)
+                .child(cli)
+                .into_any_element();
+        }
+        let locked = agent
+            .in_cli
+            .is_some()
+            .then(|| self.cli_lock(&agent, cx, &paint));
+        let agent = &agent;
         v_flex()
             .id(CHAT_ID)
             .test_support()
             .size_full()
             .min_h_0()
-            .child(header::header(
-                agent,
-                &self.detail,
-                self.dot,
-                self.services.meta.read(cx).shown_shape(),
-                &paint,
-                sidekick_slot(&self.services, agent, cx),
-                cx.listener(|this, _: &ClickEvent, _, cx| this.open_sidekick(cx)),
-            ))
+            .child(header)
             .child(self.body(agent, ready, &paint))
             .child(
                 v_flex()
@@ -864,20 +911,24 @@ impl Render for ChatView {
                         )
                     }),
             )
-            .child(composer::card(
-                &self.composer,
-                row,
-                self.can_send(cx),
-                composer::CardPaint {
-                    surface: paint.muted,
-                    foreground: paint.foreground,
-                    muted_foreground: paint.muted_foreground,
-                    accent: paint.accent,
-                },
-                cx.listener(|this, _: &ClickEvent, window, cx| this.send(window, cx)),
-                self.on_mode(),
-                self.on_patch(),
-            ))
+            .map(|this| match locked {
+                // In CLI elsewhere: the lock line in the composer's place.
+                Some(locked) => this.child(locked),
+                None => this.child(composer::card(
+                    &self.composer,
+                    row,
+                    self.can_send(cx),
+                    composer::CardPaint {
+                        surface: paint.muted,
+                        foreground: paint.foreground,
+                        muted_foreground: paint.muted_foreground,
+                        accent: paint.accent,
+                    },
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.send(window, cx)),
+                    self.on_mode(),
+                    self.on_patch(),
+                )),
+            })
             .into_any_element()
     }
 }

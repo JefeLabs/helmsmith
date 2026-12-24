@@ -185,6 +185,23 @@ pub enum StateKind {
     Dead,
 }
 
+/// The pane's kind for a daemon state. The chat-only daemon never sets
+/// `Blocked`, `Waiting` or `Stopped` (they arrive with Plan 2's queue); until
+/// they get kinds of their own they read as idle. `Done` is the agent that
+/// waits for the person's next message.
+pub fn state_kind(state: helmsmith_protocol::agent::AgentState) -> StateKind {
+    use helmsmith_protocol::agent::AgentState;
+    match state {
+        AgentState::Idle | AgentState::Blocked | AgentState::Waiting | AgentState::Stopped => {
+            StateKind::Idle
+        }
+        AgentState::Working => StateKind::Working,
+        AgentState::Quiet => StateKind::Quiet,
+        AgentState::Done => StateKind::Done,
+        AgentState::Dead => StateKind::Dead,
+    }
+}
+
 /// How a state's status dot is drawn. The fill is a second cue next to the
 /// color, so no state is told apart by color alone: green, yellow and red
 /// differ only in hue, which not everyone sees.

@@ -31,6 +31,8 @@ helmsmith-protocol.workspace = true
 helmsmith-repositories-desktop.workspace = true
 helmsmith-repositories-model.workspace = true
 helmsmith-sign-ins-model.workspace = true
+# An agent's CLI is drawn in its chat by the terminals' own view.
+helmsmith-terminals-desktop.workspace = true
 helmsmith-theme.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

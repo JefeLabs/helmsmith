@@ -55,6 +55,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{Connection as _, Row as _};
 
+use crate::agents::rows::cli::CliRows as _;
 use crate::engine::container::home_label;
 use crate::lifecycle::{acquire_instance_lock, InstanceLock, LockError};
 use crate::paths::Paths;
@@ -1745,6 +1746,11 @@ pub async fn settle_moved_home(store: &Store, home: &Path) -> Result<Option<Move
         }
     }
     store_kept_folders(store, &moved).await?;
+    // A CLI the old home's daemon left open is imported from the new home.
+    let rehomed = store.rehome_cli_marks(&moved.from, home).await?;
+    if rehomed > 0 {
+        tracing::info!(count = rehomed, "a moved home's CLI marks point into it");
+    }
     Ok(Some(moved))
 }
 

@@ -945,7 +945,7 @@ impl DiffSides {
 /// A read that stopped before the file's end may end inside a value, which no mask covers:
 /// its last [`Masker::longest`] bytes are never kept. Bytes that are not UTF-8 are read as
 /// the replacement character; a character the read's end cut is left out.
-pub(crate) fn text_of(read: &[u8], whole: bool, masker: &Masker) -> FileText {
+pub fn text_of(read: &[u8], whole: bool, masker: &Masker) -> FileText {
     let read = if whole {
         read
     } else {

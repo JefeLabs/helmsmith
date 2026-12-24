@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -12,7 +13,7 @@ use helmsmith_protocol::terminal::{TerminalKind, TerminalSize, MAX_FRAME_BYTES, 
 use helmsmith_test_support::{pid_alive, shell_script, wait_until_ended};
 use tokio::time::{sleep, timeout, Instant};
 
-use super::{Launch, TerminalConfig, TerminalError, TerminalLimits, TerminalService};
+use super::{EndCause, Launch, TerminalConfig, TerminalError, TerminalLimits, TerminalService};
 
 /// Prints its folder and its environment, then answers each line it reads.
 const ECHO: &str = "printf 'ready\\n'; printf 'dir:%s\\n' \"$(pwd -P)\"; env; \
@@ -654,4 +655,315 @@ async fn a_sidekick_counts_against_the_agent_s_four() {
         .open(agent, &world.folder(), SIZE, &sign_in(&world))
         .unwrap_err();
     assert_eq!(refused, TerminalError::AgentLimit);
+}
+
+/// A program's stand-in: its folder, the count of its arguments and each on its own line, and
+/// the names of the variables it was given; then it answers each line it reads, and ends
+/// with 3 at `exit`.
+const PROGRAM: &str = "printf 'program:%s\\n' \"$(pwd -P)\"; printf 'pid:%s\\n' \"$$\"; \
+                       printf 'argc:%s\\n' \"$#\"; for a in \"$@\"; do printf 'arg:%s\\n' \"$a\"; done; \
+                       env | cut -d= -f1 | sort | sed 's/^/var:/'; printf 'ready\\n'; \
+                       while IFS= read -r line; do [ \"$line\" = exit ] && exit 3; \
+                       printf 'got:%s\\n' \"$line\"; done";
+
+impl World {
+    /// A program of `kind` running the stand-in at `program`, with `args`, `env` and `keep`.
+    fn program(
+        &self,
+        kind: TerminalKind,
+        args: &[&str],
+        env: &[(&str, &str)],
+        keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    ) -> Launch {
+        let file = shell_script(&self.dir.path().join("program"), PROGRAM);
+        Launch::Program {
+            kind,
+            file,
+            args: args.iter().map(OsString::from).collect(),
+            env: env
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+                .collect(),
+            keep,
+        }
+    }
+
+    fn cli(&self) -> Launch {
+        self.program(TerminalKind::Cli, &[], &[("PATH", "/usr/bin:/bin")], None)
+    }
+
+    /// A folder of the scratch folder, made.
+    fn folder_at(&self, name: &str) -> PathBuf {
+        let folder = self.dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_runs_with_its_arguments_in_its_folder() {
+    let world = World::new(ECHO);
+    let agent = AgentId::new();
+    let launch = world.program(
+        TerminalKind::Cli,
+        &["--resume", "a b", "$(x)", "--model"],
+        &[("PATH", "/usr/bin:/bin"), ("CLI_GIVEN", "one")],
+        None,
+    );
+    let opened = world
+        .service
+        .open(agent, &world.folder(), SIZE, &launch)
+        .unwrap();
+    let text = world.ring_with(agent, opened.id, "ready").await;
+    let real = std::fs::canonicalize(world.folder()).unwrap();
+    assert!(text.contains(&format!("program:{}\r\n", real.display())));
+    assert!(text.contains("argc:4\r\n"), "four arguments");
+    for arg in ["--resume", "a b", "$(x)", "--model"] {
+        assert!(
+            text.contains(&format!("arg:{arg}\r\n")),
+            "the argument {arg:?}"
+        );
+    }
+    let names: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix("var:"))
+        .collect();
+    // The given variables, and the terminal's own: what the PTY's shell and the system add.
+    for given in ["CLI_GIVEN", "PATH"] {
+        assert!(names.contains(&given), "{given}: {names:?}");
+    }
+    assert!(
+        !names.contains(&"HOME"),
+        "only the given environment: {names:?}"
+    );
+    assert!(!text.contains("canary"), "a daemon's secret reached it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_s_kind_is_listed() {
+    let world = World::new(ECHO);
+    let agent = AgentId::new();
+    let launch = world.cli();
+    let opened = world
+        .service
+        .open(agent, &world.folder(), SIZE, &launch)
+        .unwrap();
+    assert_eq!(opened.kind, TerminalKind::Cli);
+    assert_eq!(world.service.list(agent)[0].kind, TerminalKind::Cli);
+    assert_eq!(
+        format!("{launch:?}"),
+        "Program { kind: \"cli\", arguments: 0, variables: 1, .. }"
+    );
+}
+
+/// The five ways a program's terminal ends, each told with its cause once its process has
+/// been reaped.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_is_told_however_it_ends() {
+    for case in [
+        "closed",
+        "by itself",
+        "detached",
+        "agent closed",
+        "shutdown",
+    ] {
+        let world = World::with(
+            ECHO,
+            TerminalLimits {
+                detached_for: if case == "detached" {
+                    Duration::from_millis(200)
+                } else {
+                    Duration::from_secs(600)
+                },
+                ..TerminalLimits::default()
+            },
+        );
+        let agent = AgentId::new();
+        let watched = world
+            .service
+            .open_watched(agent, &world.folder(), SIZE, &world.cli())
+            .unwrap();
+        let id = watched.terminal.id;
+        let leader = watched
+            .leader
+            .unwrap_or_else(|| panic!("{case}: a process"));
+        world.ring_with(agent, id, "ready").await;
+        let expected = match case {
+            "closed" => {
+                world.service.close(agent, id).await.unwrap();
+                EndCause::Closed
+            }
+            "by itself" => {
+                world.write(agent, id, "exit\r");
+                EndCause::ByItself { code: Some(3) }
+            }
+            "detached" => EndCause::Closed,
+            "agent closed" => {
+                world.service.close_agent(agent).await;
+                EndCause::Closed
+            }
+            _ => {
+                world.service.shutdown().await;
+                EndCause::Shutdown
+            }
+        };
+        let ended = timeout(PATIENCE, watched.end.ended())
+            .await
+            .unwrap_or_else(|_| panic!("{case}: no end told"));
+        assert_eq!(ended.cause, expected, "{case}");
+        assert!(
+            !pid_alive(leader),
+            "{case}: told before its process was reaped"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_answers_at_once_for_a_gone_terminal() {
+    let world = World::new(ECHO);
+    let agent = AgentId::new();
+    let before = chrono::Utc::now();
+    let ended = timeout(
+        Duration::from_secs(1),
+        world.service.end_of(agent, TerminalId::new()).ended(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ended.cause, EndCause::Closed);
+    assert!(ended.at >= before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_program_keeps_lives_until_it_ends() {
+    let world = World::new(ECHO);
+    let agent = AgentId::new();
+    let kept: Arc<dyn std::any::Any + Send + Sync> = Arc::new(String::from("a settings file"));
+    let launch = world.program(
+        TerminalKind::Cli,
+        &[],
+        &[("PATH", "/usr/bin:/bin")],
+        Some(Arc::clone(&kept)),
+    );
+    let watched = world
+        .service
+        .open_watched(agent, &world.folder(), SIZE, &launch)
+        .unwrap();
+    drop(launch);
+    world.ring_with(agent, watched.terminal.id, "ready").await;
+    assert_eq!(Arc::strong_count(&kept), 2, "held while it runs");
+    world.write(agent, watched.terminal.id, "exit\r");
+    timeout(PATIENCE, watched.end.ended()).await.unwrap();
+    assert_eq!(Arc::strong_count(&kept), 1, "let go once it ended");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_counts_against_the_agent_s_terminals() {
+    let world = World::new(IGNORE);
+    let agent = AgentId::new();
+    for _ in 0..3 {
+        world.open(agent);
+    }
+    world
+        .service
+        .open(agent, &world.folder(), SIZE, &world.cli())
+        .unwrap();
+    let refused = world
+        .service
+        .open(agent, &world.folder(), SIZE, &Launch::Shell)
+        .unwrap_err();
+    assert_eq!(refused, TerminalError::AgentLimit);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_watched_leader_is_the_program_s_process() {
+    let world = World::new(ECHO);
+    let agent = AgentId::new();
+    let watched = world
+        .service
+        .open_watched(agent, &world.folder(), SIZE, &world.cli())
+        .unwrap();
+    let pid = world.pid_after(agent, watched.terminal.id, "pid:").await;
+    assert_eq!(watched.leader, Some(pid));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_and_a_sidekick_never_share_a_folder() {
+    // (where the first runs, where the second opens, whether it opens)
+    let cases = [
+        ("shop-web", "shop-web", false),
+        ("shop-web/app", "shop-web", false),
+        ("shop-web", "shop-web/app", false),
+        ("shop-web/app", "shop-web/../shop-web/app", false),
+        ("shop-web/app", "shop-web/docs", true),
+    ];
+    for (first_cli, (first, second, opens)) in [true, false]
+        .into_iter()
+        .flat_map(|first_cli| cases.map(|case| (first_cli, case)))
+    {
+        let world = World::with_sidekick(IGNORE, SIDEKICK, TerminalLimits::default());
+        let (a, b) = (world.folder_at(first), world.folder_at(second));
+        let (first_launch, second_launch) = if first_cli {
+            (world.cli(), sign_in(&world))
+        } else {
+            (sign_in(&world), world.cli())
+        };
+        world
+            .service
+            .open(AgentId::new(), &a, SIZE, &first_launch)
+            .unwrap();
+        let answer = world
+            .service
+            .open(AgentId::new(), &b, SIZE, &second_launch)
+            .map(|_| ());
+        let expected = match (opens, first_cli) {
+            (true, _) => Ok(()),
+            (false, true) => Err(TerminalError::FolderInCli),
+            (false, false) => Err(TerminalError::SidekickInFolder),
+        };
+        assert_eq!(
+            answer, expected,
+            "{first} then {second}, a CLI first: {first_cli}"
+        );
+    }
+    assert_eq!(TerminalError::FolderInCli.code(), "sidekick_in_cli");
+    assert_eq!(TerminalError::SidekickInFolder.code(), "cli_unavailable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_opens_at_once_cannot_both_pass_the_folder_rule() {
+    for round in 0..20 {
+        let world = Arc::new(World::with_sidekick(
+            IGNORE,
+            SIDEKICK,
+            TerminalLimits::default(),
+        ));
+        let folder = world.folder();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let runtime = tokio::runtime::Handle::current();
+        let open = |cli: bool| {
+            let (world, folder, barrier, runtime) = (
+                Arc::clone(&world),
+                folder.clone(),
+                Arc::clone(&barrier),
+                runtime.clone(),
+            );
+            std::thread::spawn(move || {
+                let _entered = runtime.enter();
+                let launch = if cli { world.cli() } else { sign_in(&world) };
+                barrier.wait();
+                world
+                    .service
+                    .open(AgentId::new(), &folder, SIZE, &launch)
+                    .is_ok()
+            })
+        };
+        let (cli, sidekick) = (open(true), open(false));
+        let opened = [cli.join().unwrap(), sidekick.join().unwrap()];
+        assert_eq!(
+            opened.iter().filter(|o| **o).count(),
+            1,
+            "round {round}: {opened:?}"
+        );
+        world.service.shutdown().await;
+    }
 }

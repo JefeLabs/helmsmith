@@ -1,8 +1,9 @@
 //! Skill pack endpoints.
 
+use helmsmith_protocol::agent_files::FileText;
 use helmsmith_protocol::skill_packs::{
-    FetchSkillPacksRequest, PackTags, PackTagsRequest, PutSkillPacksRequest, SkillPackChoice,
-    SkillPacks,
+    FetchSkillPacksRequest, PackTags, PackTagsRequest, PutSkillPacksRequest, SkillCatalog,
+    SkillPackChoice, SkillPacks,
 };
 
 use super::Client;
@@ -64,5 +65,37 @@ impl Client {
         };
         self.fetch_mutation(self.http.post(self.url("/v1/skill-packs/tags")).json(&body))
             .await
+    }
+
+    /// Every pack of the list, in order, with what it holds: its
+    /// description and its skills' names, descriptions and the roles whose
+    /// skills resolve to each. A pack that is off or not fetched here is
+    /// answered unread.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 503 `skill_packs_unavailable`, 504
+    /// `skill_packs_timeout`, a 404 from a daemon older than the route, or
+    /// the client's own.
+    pub async fn skill_catalog(&self) -> Result<SkillCatalog, ClientError> {
+        self.fetch_read(self.http.get(self.url("/v1/skill-packs/skills")))
+            .await
+    }
+
+    /// The `SKILL.md` of skill `skill` in pack `pack`, as the catalogue
+    /// lists both: each value of the runtime's Claude Code agent environment
+    /// masked and cut as an agent's document is, or a binary file's size.
+    ///
+    /// # Errors
+    /// `ClientError` with the daemon's 400 `bad_request`, 404
+    /// `skill_not_found`, 409 `agent_env_unresolved` or `program_held`, 503
+    /// `skill_packs_unavailable`, 504 `skill_packs_timeout`, or the client's
+    /// own.
+    pub async fn skill_text(&self, pack: &str, skill: &str) -> Result<FileText, ClientError> {
+        let url = self.segments_url(
+            "/v1/skill-packs/skill-text",
+            &[],
+            &[("pack", pack), ("skill", skill)],
+        )?;
+        self.fetch_read(self.http.get(url)).await
     }
 }

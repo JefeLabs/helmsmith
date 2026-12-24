@@ -1,17 +1,21 @@
 //! The skill packs feature's desktop part: the push of a Workspace's list
 //! to the runtime shown and the fetch question its answer may ask
-//! ([`shell_state::skill_packs`]), and the commands over the link
-//! ([`link::skill_packs`]). It fills the shell (`helmsmith-desktop`).
+//! ([`shell_state::skill_packs`]), the commands over the link
+//! ([`link::skill_packs`]), and the Skills view ([`views::skills`]). It
+//! fills the shell (`helmsmith-desktop`).
 //!
 //! The shell's and the models' modules are named here as the moved files
 //! name them (`crate::model`, ...).
 
-use helmsmith_desktop::{model, registry};
+use helmsmith_desktop::{model, registry, view_models};
+use helmsmith_desktop_model as desktop_model;
 use helmsmith_skill_packs_model::{settings, skill_packs_vm};
 
 /// The feature's views, beside the shell's (`helmsmith_desktop::views`).
 pub mod views {
     pub use helmsmith_desktop::views::*;
+
+    pub mod skills;
 
     /// Its Settings part, beside the shell's.
     pub mod settings {
@@ -37,3 +41,5 @@ pub mod link {
 
     pub use skill_packs::{SkillPackAnswer, SkillPackCommands, SkillPackCommandsOf};
 }
+
+pub use views::skills::{register_full_view, SkillsViewReads, SKILLS_VIEW};

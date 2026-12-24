@@ -8,7 +8,8 @@ use async_trait::async_trait;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::stream::{self, BoxStream, StreamExt};
 use helmsmith_contracts::agent::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
+    CliLaunch, CliLog, CliLogRequest, CliRequest, Harness, HarnessError, HarnessEvent,
+    StructuredRequest, StructuredResult, TurnRequest,
 };
 use helmsmith_protocol::limits::TurnUsage;
 
@@ -42,6 +43,10 @@ pub struct FakeHarness {
     structured: Arc<Mutex<VecDeque<Result<serde_json::Value, HarnessError>>>>,
     structured_requests: Arc<Mutex<Vec<StructuredRequest>>>,
     structured_usage: Arc<Mutex<Option<TurnUsage>>>,
+    cli_launches: Arc<Mutex<VecDeque<Result<CliLaunch, HarnessError>>>>,
+    cli_logs: Arc<Mutex<VecDeque<Result<CliLog, HarnessError>>>>,
+    cli_requests: Arc<Mutex<Vec<CliRequest>>>,
+    cli_log_requests: Arc<Mutex<Vec<CliLogRequest>>>,
 }
 
 impl FakeHarness {
@@ -55,7 +60,32 @@ impl FakeHarness {
             structured: Arc::default(),
             structured_requests: Arc::default(),
             structured_usage: Arc::default(),
+            cli_launches: Arc::default(),
+            cli_logs: Arc::default(),
+            cli_requests: Arc::default(),
+            cli_log_requests: Arc::default(),
         }
+    }
+
+    /// The next `cli_launch` answers `launch`; with none scripted, it fails.
+    pub fn script_cli_launch(&self, launch: Result<CliLaunch, HarnessError>) {
+        locked(&self.cli_launches).push_back(launch);
+    }
+
+    /// Each `cli_log` call consumes the next entry, in order; with none left, it answers an
+    /// empty log of the session it was given.
+    pub fn script_cli_log(&self, logs: Vec<Result<CliLog, HarnessError>>) {
+        locked(&self.cli_logs).extend(logs);
+    }
+
+    /// Every CLI request, in order.
+    pub fn cli_requests(&self) -> Vec<CliRequest> {
+        locked(&self.cli_requests).clone()
+    }
+
+    /// Every request to read a CLI's log, in order.
+    pub fn cli_log_requests(&self) -> Vec<CliLogRequest> {
+        locked(&self.cli_log_requests).clone()
     }
 
     /// Sleep this long before yielding each event.
@@ -178,6 +208,24 @@ impl Harness for FakeHarness {
                 "no scripted structured result".into(),
             )),
         }
+    }
+
+    async fn cli_launch(&self, req: CliRequest) -> Result<CliLaunch, HarnessError> {
+        locked(&self.cli_requests).push(req);
+        locked(&self.cli_launches)
+            .pop_front()
+            .unwrap_or_else(|| Err(HarnessError::Failed("FakeHarness: no scripted CLI".into())))
+    }
+
+    async fn cli_log(&self, req: CliLogRequest) -> Result<CliLog, HarnessError> {
+        let session = req.session.clone();
+        locked(&self.cli_log_requests).push(req);
+        locked(&self.cli_logs).pop_front().unwrap_or_else(|| {
+            Ok(CliLog {
+                ended_on: session,
+                ..CliLog::default()
+            })
+        })
     }
 }
 
@@ -353,5 +401,70 @@ mod tests {
         let events: Vec<_> = h.run_turn(req("x")).await.unwrap().collect().await;
         assert_eq!(events.len(), 2);
         assert!(start.elapsed() >= Duration::from_millis(60));
+    }
+
+    fn cli(session: &str) -> CliRequest {
+        CliRequest {
+            program: AgentProgram::ClaudeCode,
+            cwd: PathBuf::from("/tmp/x"),
+            session: helmsmith_contracts::agent::CliSession::Resume(session.into()),
+            model: None,
+            effort: None,
+            system_prompt_append: None,
+            env: AgentEnv::default(),
+            snapshot: Vec::new(),
+            copies: helmsmith_contracts::agent::TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
+        }
+    }
+
+    fn log_request(session: &str) -> CliLogRequest {
+        CliLogRequest {
+            program: AgentProgram::ClaudeCode,
+            config_dir: None,
+            folder: PathBuf::from("/tmp/x"),
+            session: session.into(),
+            existed: true,
+            opened_at: Default::default(),
+            after: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_cli_scripts_are_replayed_in_order_and_recorded() {
+        let fake = FakeHarness::scripted(vec![]);
+        fake.script_cli_launch(Ok(CliLaunch {
+            file: PathBuf::from("/bin/sh"),
+            args: Vec::new(),
+            env: Vec::new(),
+            config_dir: None,
+            keep: None,
+        }));
+        let launched = fake.cli_launch(cli("s-1")).await.unwrap();
+        assert_eq!(launched.file, PathBuf::from("/bin/sh"));
+        assert!(fake.cli_launch(cli("s-2")).await.is_err(), "none scripted");
+        assert_eq!(fake.cli_requests().len(), 2);
+
+        fake.script_cli_log(vec![
+            Err(HarnessError::Failed("first".into())),
+            Ok(CliLog {
+                ended_on: "s-9".into(),
+                ..CliLog::default()
+            }),
+        ]);
+        assert!(fake.cli_log(log_request("s-1")).await.is_err());
+        assert_eq!(
+            fake.cli_log(log_request("s-1")).await.unwrap().ended_on,
+            "s-9"
+        );
+        // With none left, the session it was given, and nothing in it.
+        let empty = fake.cli_log(log_request("s-3")).await.unwrap();
+        assert_eq!((empty.ended_on.as_str(), empty.entries.len()), ("s-3", 0));
+        let asked: Vec<_> = fake
+            .cli_log_requests()
+            .into_iter()
+            .map(|req| req.session)
+            .collect();
+        assert_eq!(asked, ["s-1", "s-1", "s-3"]);
     }
 }

@@ -103,6 +103,7 @@
 //! and the agent accent ([`agent_accent`]).
 
 mod close;
+mod configs;
 mod first_line;
 mod new_agent;
 
@@ -159,6 +160,7 @@ use crate::views::row_programs::{row_programs, ProgramsNow};
 use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 use first_line::FirstLine;
+use helmsmith_desktop::left_menu_state::waiting_on_you;
 
 gpui_kit::actions!(
     helmsmith_agents,
@@ -1053,33 +1055,42 @@ impl AgentsPane {
     }
 }
 
-/// The expanded pane's header: the "Agents" title, then New agent and its
-/// chooser.
-fn expanded_header(new_agent: Div) -> impl IntoElement {
-    h_flex()
-        .flex_none()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .pl_3()
-        .pr_1()
-        .py_2()
-        .child(
-            div()
-                .id(EXPANDED_TITLE_ID)
-                // A node needs an id and a role to reach assistive
-                // technology.
-                .role(Role::Heading)
-                .test_support()
-                .aria_label("Agents")
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Agents"),
-        )
-        .child(new_agent)
+impl AgentsPane {
+    /// The list the left menu shows, how many agents wait on you, and the
+    /// Configs the shell gives.
+    fn menu_lists(&self, cx: &App) -> configs::MenuLists {
+        let chrome = self.services.chrome.read(cx);
+        let waiting = waiting_on_you(
+            self.services
+                .agents()
+                .read(cx)
+                .agents()
+                .iter()
+                .map(|agent| agent.state),
+        );
+        configs::MenuLists {
+            list: chrome.left_menu_list(),
+            waiting,
+            configs: chrome.left_menu_configs(),
+        }
+    }
+}
+
+/// The Configs list while it shows in the agents' place.
+fn configs_list_shown(
+    lists: &configs::MenuLists,
+    compact: bool,
+    paint: &Paint,
+    cx: &App,
+) -> Option<AnyElement> {
+    let configs = lists.configs.as_ref().filter(|_| lists.configs_shown())?;
+    Some(configs::configs_list(
+        configs,
+        compact,
+        paint.native.as_deref(),
+        (paint.foreground, paint.hover),
+        cx,
+    ))
 }
 
 impl Focusable for AgentsPane {
@@ -1115,7 +1126,16 @@ impl Render for AgentsPane {
         self.sync_item_focus(&rows, cx);
         let paint = Paint::new(self.services.appearance.read(cx).shared_native_theme(), cx);
         let compact = mode == LeftPaneMode::Compact;
-        let new_agent = self.new_agent_buttons(compact, click, plan, &paint, cx);
+        let lists = self.menu_lists(cx);
+        let configs_shown = lists.configs_shown();
+        let toggle =
+            configs::configs_toggle(&lists, &self.services, (paint.foreground, paint.warn));
+        // While the Configs show, New agent and its chooser are not drawn.
+        let new_agent = (!configs_shown).then(|| {
+            self.new_agent_buttons(compact, click, plan, &paint, cx)
+                .into_any_element()
+        });
+        let configs_list = configs_list_shown(&lists, compact, &paint, cx);
         let list = v_flex()
             .id(AGENT_LIST_ID)
             .role(Role::ListBox)
@@ -1145,9 +1165,17 @@ impl Render for AgentsPane {
             .text_color(paint.foreground)
             .map(|this| match mode {
                 LeftPaneMode::Expanded => this
-                    .child(expanded_header(new_agent))
-                    .children(self.new_agent_note(click, &paint, cx))
-                    .child(if rows.is_empty() {
+                    .child(configs::expanded_header(
+                        &lists, toggle, new_agent, paint.warn,
+                    ))
+                    .children(
+                        (!configs_shown)
+                            .then(|| self.new_agent_note(click, &paint, cx))
+                            .flatten(),
+                    )
+                    .child(if let Some(configs_list) = configs_list {
+                        configs_list
+                    } else if rows.is_empty() {
                         // A `Label` is in the accessibility tree; plain text
                         // is not.
                         Label::new(NO_AGENTS_TEXT)
@@ -1161,12 +1189,21 @@ impl Render for AgentsPane {
                             .children(self.items(rows, false, &paint, cx))
                             .into_any_element()
                     }),
-                LeftPaneMode::Compact => this.items_center().gap_2().pt_2().child(new_agent).child(
-                    list.items_center()
-                        .gap_1p5()
-                        .pb_2()
-                        .children(self.items(rows, true, &paint, cx)),
-                ),
+                LeftPaneMode::Compact => this
+                    .items_center()
+                    .gap_2()
+                    .pt_2()
+                    .children(toggle)
+                    .children(new_agent)
+                    .child(match configs_list {
+                        Some(configs_list) => configs_list,
+                        None => list
+                            .items_center()
+                            .gap_1p5()
+                            .pb_2()
+                            .children(self.items(rows, true, &paint, cx))
+                            .into_any_element(),
+                    }),
             })
     }
 }

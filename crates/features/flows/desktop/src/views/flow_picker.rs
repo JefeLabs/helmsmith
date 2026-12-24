@@ -1,8 +1,7 @@
-//! Choosing a flow, and New, Duplicate, Delete and Fetch: the bar at the top of the Flows view.
-//! Its picker is a button holding the title; it opens a list of the runtime's flows, drawn over
-//! the page, worked by Up, Down, Enter and Esc. New flow… and More hold the rest; an entry that
-//! is off says why. New flow and Duplicate ask for an id (and New for a start) in a small
-//! dialog; Delete asks first.
+//! New, Duplicate, Delete and Fetch: the bar at the top of a flow's page. New flow… and More
+//! hold them; an entry that is off says why. New flow and Duplicate ask for an id (and New for a
+//! start) in a small dialog; Delete asks first. Choosing a flow is the frame's: its cards, its
+//! switcher and its slim list.
 //!
 //! No log line here holds a flow's id, a description or a daemon's sentence.
 
@@ -20,16 +19,15 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window,
 };
 use helmsmith_flows_model::keep::Draft;
-use helmsmith_flows_model::list_vm::{flows_vm, FlowRow, Lamp, UNSAVED_CHANGES};
+use helmsmith_flows_model::list_vm::{flows_vm, FlowRow, Lamp};
 use helmsmith_flows_model::new_flow::{check_new_id, copy_of, new_flow, Start};
 use helmsmith_protocol::flow::FlowList;
 
-use super::flow_panel::{FlowPanel, LIST_FAILED, READING, TRY_AGAIN};
+use super::flow_panel::FlowPanel;
 use crate::link::FlowCommandsOf as _;
 use crate::shell_state::flows::FlowsState;
 
 /// Element ids.
-pub const FLOW_PICKER_LIST_ID: &str = "flow-picker-list";
 pub const FLOW_POPOVER_BACKDROP_ID: &str = "flow-popover-backdrop";
 pub const FLOW_NEW_ID: &str = "flow-new";
 pub const FLOW_MORE_ID: &str = "flow-more";
@@ -43,7 +41,6 @@ pub const FLOW_SHEET_INPUT_ID: &str = "flow-sheet-id";
 pub const FLOW_SHEET_OK_ID: &str = "flow-sheet-ok";
 pub const FLOW_SHEET_CANCEL_ID: &str = "flow-sheet-cancel";
 pub const FLOW_SHEET_SENTENCE_ID: &str = "flow-sheet-sentence";
-pub const FLOW_PICKER_TRY_AGAIN_ID: &str = "flow-picker-try-again";
 
 /// Texts.
 pub const NEW_FLOW: &str = "New flow…";
@@ -65,16 +62,6 @@ pub(crate) fn notice_of(error: &crate::link::LinkError) -> String {
 /// A deletion's row's act.
 pub const OPEN_PULL_REQUEST: &str = "Open pull request…";
 pub const NOT_DELETABLE: &str = "This flow's deletion is not merged yet.";
-
-/// The element id of a picker's row.
-pub fn flow_row_id(id: &str) -> ElementId {
-    ElementId::Name(format!("flow-row-{id}").into())
-}
-
-/// The element id of a start offered with no flows.
-pub fn start_button_id(start: Start) -> ElementId {
-    ElementId::Name(format!("flow-start-{}", start_name(start)).into())
-}
 
 /// The element id of a start's choice in New flow.
 pub fn start_choice_id(start: Start) -> ElementId {
@@ -103,11 +90,7 @@ pub fn delete_question(id: &str, unsaved: bool) -> String {
 
 /// What the bar of one panel holds.
 pub struct Picker {
-    pub(crate) open: bool,
     pub(crate) more_open: bool,
-    pub(crate) selected: usize,
-    pub(crate) focus: FocusHandle,
-    pub(crate) button: FocusHandle,
     pub(crate) more_selected: usize,
     pub(crate) more_focus: FocusHandle,
     pub(crate) more_button: FocusHandle,
@@ -128,11 +111,7 @@ impl Picker {
 
     pub(crate) fn new(cx: &mut App) -> Self {
         Self {
-            open: false,
             more_open: false,
-            selected: 0,
-            focus: cx.focus_handle(),
-            button: cx.focus_handle(),
             more_selected: 0,
             more_focus: cx.focus_handle(),
             more_button: cx.focus_handle(),
@@ -143,7 +122,7 @@ impl Picker {
     }
 }
 
-/// The picker's rows: the list's when it is read, else the drafts kept, by id alone.
+/// The flows' rows: the list's when it is read, else the drafts kept, by id alone.
 pub(crate) fn picker_rows(flows: &FlowsState) -> Vec<FlowRow> {
     let empty = BTreeMap::new();
     let drafts = flows.kept().map_or(&empty, |kept| &kept.drafts);
@@ -160,19 +139,11 @@ pub(crate) fn picker_rows(flows: &FlowsState) -> Vec<FlowRow> {
                 can_open: true,
                 can_delete: false,
                 can_open_pull_request: false,
+                steps: Vec::new(),
+                step_count: 0,
             })
             .collect(),
     }
-}
-
-/// The list's lines: kept on the runtime, left out, not readable.
-fn picker_lines(flows: &FlowsState) -> Vec<String> {
-    let empty = BTreeMap::new();
-    let drafts = flows.kept().map_or(&empty, |kept| &kept.drafts);
-    flows
-        .list()
-        .map(|list| flows_vm(list, drafts).lines)
-        .unwrap_or_default()
 }
 
 /// Whether New flow, Duplicate and Import may run: the kept files are loaded and the list read.
@@ -183,24 +154,9 @@ pub(crate) fn ready(flows: &FlowsState) -> bool {
 // ------------------------------------------------------------------ the panel's acts
 
 impl FlowPanel {
-    pub(crate) fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picker = self.picker_mut();
-        picker.open = !picker.open;
-        picker.more_open = false;
-        if picker.open {
-            let focus = picker.focus.clone();
-            focus.focus(window, cx);
-        } else {
-            let button = picker.button.clone();
-            button.focus(window, cx);
-        }
-        cx.notify();
-    }
-
     pub(crate) fn toggle_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = self.picker_mut();
         picker.more_open = !picker.more_open;
-        picker.open = false;
         picker.more_selected = 0;
         let focus = if picker.more_open {
             picker.more_focus.clone()
@@ -213,13 +169,9 @@ impl FlowPanel {
 
     pub(crate) fn close_popovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = self.picker_mut();
-        let (was_open, more_was_open) = (picker.open, picker.more_open);
-        picker.open = false;
+        let more_was_open = picker.more_open;
         picker.more_open = false;
-        if was_open {
-            let button = picker.button.clone();
-            button.focus(window, cx);
-        } else if more_was_open {
+        if more_was_open {
             let button = picker.more_button.clone();
             button.focus(window, cx);
         }
@@ -247,36 +199,6 @@ impl FlowPanel {
                 .unwrap_or_else(|| format!("flows/{}", row.id));
             self.confirm_pull_request(row.id.clone(), branch, window, cx);
         }
-    }
-
-    pub(crate) fn picker_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let rows = picker_rows(self.flows_state().read(cx));
-        let count = rows.len();
-        match event.keystroke.key.as_str() {
-            "down" if count > 0 => {
-                let picker = self.picker_mut();
-                picker.selected = (picker.selected + 1).min(count - 1);
-            }
-            "up" => {
-                let picker = self.picker_mut();
-                picker.selected = picker.selected.saturating_sub(1);
-            }
-            "enter" => {
-                let at = self.picker_mut().selected;
-                if let Some(row) = rows.get(at) {
-                    self.choose_row(row, window, cx);
-                }
-            }
-            "escape" => self.close_popovers(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
-        cx.notify();
     }
 
     /// Fetch: META fetched, then the list; a refusal is said under the bar.
@@ -555,6 +477,15 @@ impl FlowSheet {
         let (kind, start) = (self.kind.clone(), self.start);
         window.close_dialog(cx);
         panel.update(cx, |panel, cx| panel.confirmed(&kind, id, start, cx));
+        // A new flow or a copy shown on the page at once takes the keyboard from the dialog.
+        // One that waits for the flow shown to close is shown later, from the cards, and the
+        // frame gives its page the keyboard then.
+        let on_page = panel.read(cx).services().chrome.read(cx).full_view_at()
+            == helmsmith_desktop::shell_state::FullViewAt::Page;
+        if on_page && !matches!(kind, SheetKind::Delete { .. }) {
+            let focus = panel.read(cx).focus().clone();
+            focus.focus(window, cx);
+        }
     }
 }
 
@@ -625,10 +556,9 @@ impl Render for FlowSheet {
 
 // ---------------------------------------------------------------------- drawing
 
-/// The bar: the picker, New flow… and More.
+/// The bar: New flow… and More.
 pub(crate) fn bar(
     panel: &FlowPanel,
-    title: String,
     border: gpui_kit::Hsla,
     cx: &mut Context<FlowPanel>,
 ) -> impl IntoElement {
@@ -643,23 +573,6 @@ pub(crate) fn bar(
         .gap_2()
         .border_b_1()
         .border_color(border)
-        .child(
-            div()
-                .id(super::flow_panel::FLOW_TITLE_ID)
-                .test_support()
-                .role(Role::Button)
-                .aria_label(title.clone())
-                .track_focus(&picker.button)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(window, cx)))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        this.toggle_picker(window, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(Label::new(format!("{title} ▾"))),
-        )
         .child(div().flex_1())
         .child(
             Button::new(FLOW_NEW_ID)
@@ -688,92 +601,6 @@ pub(crate) fn bar(
                 }))
                 .child(Label::new("More ▾")),
         )
-}
-
-/// The picker's list, drawn over the page.
-pub(crate) fn picker_list(panel: &FlowPanel, cx: &mut Context<FlowPanel>) -> impl IntoElement {
-    let flows = panel.flows_state().read(cx);
-    let rows = picker_rows(flows);
-    let lines = picker_lines(flows);
-    let failed = flows.list_failed() || (flows.list().is_none() && !panel.is_connected(cx));
-    let state = match flows.list() {
-        Some(_) => None,
-        None if failed => Some(LIST_FAILED),
-        None => Some(READING),
-    };
-    let picker = panel.picker();
-    let shown = panel.shown_id().map(str::to_owned);
-    v_flex()
-        .id(FLOW_PICKER_LIST_ID)
-        .test_support()
-        // Over the backdrop: a press in the list is the list's alone.
-        .occlude()
-        .role(Role::ListBox)
-        .track_focus(&picker.focus)
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            this.picker_key(event, window, cx);
-        }))
-        .absolute()
-        .top(px(44.))
-        .left(px(12.))
-        .w(px(420.))
-        .max_h(px(420.))
-        .overflow_y_scroll()
-        .p_2()
-        .gap_1()
-        .bg(cx.theme_background())
-        .border_1()
-        .children(state.map(|text| Label::new(text)))
-        .when(failed, |this| {
-            this.child(
-                Button::new(FLOW_PICKER_TRY_AGAIN_ID)
-                    .label(TRY_AGAIN)
-                    .on_click(cx.listener(|this, _, _, cx| this.try_again(cx))),
-            )
-        })
-        .children(rows.into_iter().enumerate().map(|(at, row)| {
-            let chosen = row.clone();
-            let ticked = shown.as_deref() == Some(row.id.as_str());
-            let words = row_words(&row, flows.list().is_some());
-            div()
-                .id(flow_row_id(&row.id))
-                .test_support()
-                .role(Role::ListBoxOption)
-                .aria_label(words.join(", "))
-                .when(at == picker.selected, |this| this.border_1())
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.choose_row(&chosen, window, cx)),
-                )
-                .child(Label::new(format!(
-                    "{}{}",
-                    if ticked { "✓ " } else { "" },
-                    words.join(" · ")
-                )))
-        }))
-        .children(lines.into_iter().map(Label::new))
-}
-
-/// A row's words: its lamp, its id, where it is kept, its edits and its description's first
-/// line. Before the list is read, a draft says its id and `Unsaved changes` alone.
-pub fn row_words(row: &FlowRow, listed: bool) -> Vec<String> {
-    if !listed {
-        return vec![row.id.clone(), UNSAVED_CHANGES.to_owned()];
-    }
-    let mut words = vec![row.lamp.text(), row.id.clone()];
-    if !row.place.is_empty() && row.lamp != Lamp::NotSaved {
-        words.push(row.place.clone());
-    }
-    if !row.can_open && row.can_open_pull_request {
-        words.push(OPEN_PULL_REQUEST.to_owned());
-    }
-    if row.unsaved && row.lamp != Lamp::NotSaved {
-        words.push(UNSAVED_CHANGES.to_owned());
-    }
-    if let Some(description) = &row.description {
-        words.push(description.clone());
-    }
-    words
 }
 
 /// One of More's entries.
@@ -987,15 +814,6 @@ pub(crate) fn backdrop(cx: &mut Context<FlowPanel>) -> impl IntoElement {
                 cx.stop_propagation();
             }),
         )
-}
-
-/// What the view offers with no flows: the four starts, each opening New flow.
-pub(crate) fn starts(cx: &mut Context<FlowPanel>) -> impl IntoElement {
-    h_flex().gap_2().children(Start::ALL.iter().map(|&start| {
-        Button::new(start_button_id(start))
-            .label(start.label())
-            .on_click(cx.listener(move |this, _, window, cx| this.open_new(start, window, cx)))
-    }))
 }
 
 /// The theme's background for a popover, read through the center's region.

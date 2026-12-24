@@ -19,8 +19,8 @@ use crate::tasks::TaskScope;
 use helmsmith_agent_agy::agy::{place_refusal, AgyHarness};
 use helmsmith_agent_claude::claude::ClaudeCodeHarness;
 use helmsmith_contracts::agent::{
-    read_model, Harness, HarnessError, HarnessEvent, ModelNotes, ProgramRun, StructuredRequest,
-    StructuredResult, TurnPlace, TurnRequest,
+    read_model, CliLaunch, CliLog, CliLogRequest, CliRequest, Harness, HarnessError, HarnessEvent,
+    ModelNotes, ProgramRun, StructuredRequest, StructuredResult, TurnPlace, TurnRequest,
 };
 use helmsmith_programs_service::{not_shown_to_polish, polishes, ProgramService, Unusable};
 
@@ -132,6 +132,14 @@ impl Programs {
     }
 }
 
+/// The refusal of CLI for a program that has none.
+fn no_cli(program: AgentProgram) -> HarnessError {
+    HarnessError::ProgramUnavailable {
+        program,
+        sentence: helmsmith_protocol::cli::NOT_CLAUDE_CODE.to_owned(),
+    }
+}
+
 #[async_trait]
 impl Harness for Programs {
     async fn run_turn(
@@ -223,6 +231,39 @@ impl Harness for Programs {
             program => Err(unsupported(program, |u| u.for_polish())),
         }
     }
+
+    /// Claude Code's CLI, from the file `runnable` names, with the model a turn would
+    /// read; any other program has none.
+    async fn cli_launch(&self, mut req: CliRequest) -> Result<CliLaunch, HarnessError> {
+        if req.program != AgentProgram::ClaudeCode {
+            return Err(no_cli(req.program));
+        }
+        let run = self.runnable(req.program).await.map_err(|unusable| {
+            HarnessError::ProgramUnavailable {
+                program: unusable.program(),
+                sentence: unusable.for_message(),
+            }
+        })?;
+        req.model = read_model(
+            req.model.take().or_else(|| run.default_model.clone()),
+            "a CLI",
+            &self.notes,
+        );
+        ClaudeCodeHarness::from_run(&run).cli_launch(req)
+    }
+
+    /// A CLI's log, read off the runtime by its program's reader: no runnable program is
+    /// needed, so a held Claude Code, or one no longer found, does not keep an import waiting.
+    async fn cli_log(&self, req: CliLogRequest) -> Result<CliLog, HarnessError> {
+        match req.program {
+            AgentProgram::ClaudeCode => {
+                tokio::task::spawn_blocking(move || helmsmith_agent_claude::claude::cli_log(&req))
+                    .await
+                    .map_err(|_| HarnessError::Failed("the CLI's log was not read".into()))?
+            }
+            program => Err(no_cli(program)),
+        }
+    }
 }
 
 /// Whether the arms of `run_turn` and `run_structured` run `program`. No
@@ -286,6 +327,8 @@ fn unsupported(program: AgentProgram, sentence: fn(&Unusable) -> String) -> Harn
 
 #[cfg(test)]
 mod tests {
+    use helmsmith_contracts::agent::CliSession;
+
     use super::*;
 
     /// Pins `agy_structured`'s snapshot branch, which no request reaches
@@ -476,5 +519,91 @@ mod tests {
         assert_eq!(warned(&log), 65);
         read(0);
         assert_eq!(warned(&log), 66);
+    }
+    /// A harness over the embedded plugins, whose programs are looked up nowhere (the
+    /// tests' environment turns the lookup off): Claude Code cannot run here.
+    async fn programs_with_no_program(tmp: &std::path::Path) -> Programs {
+        use crate::events::EventBus;
+        use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+        use crate::store::Store;
+        use helmsmith_plugin_host::{CommandFinder, StaticSecrets};
+        let manager = PluginManager::start(
+            Store::open_in_memory().await.unwrap(),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![tmp.into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        Programs::new(ProgramService::new(manager), TaskScope::new())
+    }
+
+    fn cli_request(program: AgentProgram) -> CliRequest {
+        CliRequest {
+            program,
+            cwd: std::path::PathBuf::from("/path/to/shop-web"),
+            session: CliSession::Resume("0b6c-session".into()),
+            model: None,
+            effort: None,
+            system_prompt_append: None,
+            env: crate::secrets::AgentEnv::default(),
+            snapshot: Vec::new(),
+            copies: helmsmith_contracts::agent::TurnCopies::default(),
+            packs: helmsmith_contracts::agent::TurnPacks::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn programs_refuse_cli_for_agy() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let programs = programs_with_no_program(tmp.path()).await;
+        for program in [AgentProgram::Agy, AgentProgram::Codex] {
+            let refused = programs.cli_launch(cli_request(program)).await.unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                helmsmith_protocol::cli::NOT_CLAUDE_CODE,
+                "{program:?}"
+            );
+        }
+    }
+
+    /// Reading a CLI's log needs no runnable program: a Claude Code that cannot run here
+    /// does not keep an import waiting.
+    #[tokio::test]
+    async fn programs_read_a_log_while_claude_code_is_held() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let config = tmp.path().join("config");
+        let project = config.join("projects/-shop-web");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("0b6c-session.jsonl"), "").unwrap();
+        let programs = programs_with_no_program(tmp.path()).await;
+        assert!(
+            programs.runnable(AgentProgram::ClaudeCode).await.is_err(),
+            "Claude Code runs here"
+        );
+        let refused = programs
+            .cli_launch(cli_request(AgentProgram::ClaudeCode))
+            .await;
+        assert!(
+            matches!(refused, Err(HarnessError::ProgramUnavailable { .. })),
+            "{refused:?}"
+        );
+        let log = programs
+            .cli_log(CliLogRequest {
+                program: AgentProgram::ClaudeCode,
+                config_dir: Some(config),
+                folder: tmp.path().into(),
+                session: "0b6c-session".into(),
+                existed: true,
+                opened_at: chrono::Utc::now(),
+                after: None,
+            })
+            .await
+            .unwrap_or_else(|e| panic!("the log was not read: {e}"));
+        assert_eq!(log.ended_on, "0b6c-session");
     }
 }

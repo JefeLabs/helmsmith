@@ -18,3 +18,8 @@ helmsmith-repositories-model.workspace = true
 helmsmith-protocol.workspace = true
 # A daemon notice's severity, read from its part.
 serde.workspace = true
+
+[dev-dependencies]
+# CLI mode's tests: a fixed zone for the divider's times, and a notice's part.
+chrono.workspace = true
+serde_json.workspace = true

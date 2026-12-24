@@ -1,6 +1,7 @@
 //! What the Flows view draws: the header (the title, where the flow is kept, its description,
 //! Save and Discard edits), the banner, the problem, the lines of `Cannot run here:`, the text
-//! that was being typed, and the page; or, with no flow shown, what the list says.
+//! that was being typed, and the page. With no flow shown it draws only its bar: the frame then
+//! shows the cards.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input as TextInput;
@@ -18,10 +19,9 @@ use helmsmith_flows_model::editor::{Banner, EditorVm};
 
 use super::flow_panel::{
     banner_action_label, banner_button_id, FlowPanel, SaveFlow, CANNOT_RUN_HERE, FLOW_BANNER_ID,
-    FLOW_DESCRIPTION_ID, FLOW_DISCARD_ID, FLOW_IN_MEMORY_ID, FLOW_LIST_TRY_AGAIN_ID,
-    FLOW_NOT_RUN_ID, FLOW_PLACE_ID, FLOW_PROBLEM_ID, FLOW_SAVE_ID, FLOW_STATE_ID,
-    FLOW_TYPED_COPY_ID, FLOW_TYPED_DISMISS_ID, FLOW_TYPED_ID, FLOW_VIEW_ID, IN_MEMORY, KEY_CONTEXT,
-    LIST_FAILED, NO_FLOWS, READING, TRY_AGAIN, TYPED_TEXT,
+    FLOW_DESCRIPTION_ID, FLOW_DISCARD_ID, FLOW_IN_MEMORY_ID, FLOW_NOT_RUN_ID, FLOW_PLACE_ID,
+    FLOW_PROBLEM_ID, FLOW_SAVE_ID, FLOW_TYPED_COPY_ID, FLOW_TYPED_DISMISS_ID, FLOW_TYPED_ID,
+    FLOW_VIEW_ID, IN_MEMORY, KEY_CONTEXT, TYPED_TEXT,
 };
 
 /// The colours the view draws with, read through the center's region.
@@ -56,10 +56,7 @@ impl Render for FlowPanel {
         let paint = Paint::of(self, cx);
         let not_held = self.flows_state().read(cx).not_held();
         let vm = self.shown_vm(cx);
-        let title = vm
-            .as_ref()
-            .map_or_else(|| "Flows".to_owned(), |vm| vm.title.clone());
-        let bar = super::flow_picker::bar(self, title, paint.border, cx);
+        let bar = super::flow_picker::bar(self, paint.border, cx);
         let notice = super::flow_picker::notice(self);
         let pull_request = super::flow_files::pull_request_view(self, cx);
         let body = match &vm {
@@ -67,12 +64,8 @@ impl Render for FlowPanel {
                 self.sync_description(vm, window, cx);
                 self.shown_view(vm, paint, window, cx).into_any_element()
             }
-            None => self.list_state(cx).into_any_element(),
+            None => div().into_any_element(),
         };
-        let picker = self
-            .picker()
-            .open
-            .then(|| super::flow_picker::picker_list(self, cx));
         let more = self
             .picker()
             .more_open
@@ -102,42 +95,14 @@ impl Render for FlowPanel {
             .children(notice)
             .children(pull_request)
             .child(body)
-            .when(picker.is_some() || more.is_some(), |this| {
+            .when(more.is_some(), |this| {
                 this.child(super::flow_picker::backdrop(cx))
             })
-            .children(picker)
             .children(more)
     }
 }
 
 impl FlowPanel {
-    /// What the view says with no flow shown: reading, none, or a read that failed.
-    fn list_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.flows_state().read(cx);
-        let failed = state.list_failed() || (state.list().is_none() && !self.is_connected(cx));
-        let text = match state.list() {
-            _ if failed => LIST_FAILED,
-            Some(_) if state.kept().is_some() => NO_FLOWS,
-            _ => READING,
-        };
-        let none = text == NO_FLOWS;
-        v_flex()
-            .id(FLOW_STATE_ID)
-            .test_support()
-            .p_3()
-            .gap_2()
-            .child(Label::new(text))
-            .when(failed, |this| {
-                this.child(
-                    Button::new(FLOW_LIST_TRY_AGAIN_ID)
-                        .label(TRY_AGAIN)
-                        .on_click(cx.listener(|this, _, _, cx| this.try_again(cx))),
-                )
-            })
-            .when(none, |this| this.child(super::flow_picker::starts(cx)))
-    }
-
-    /// The description field follows the flow while it does not have the keyboard.
     /// The description field follows the flow: while it does not have the keyboard, and
     /// whenever the flow's description moves away from what was last put in or typed in it
     /// (Discard edits, a new version), also while it has.

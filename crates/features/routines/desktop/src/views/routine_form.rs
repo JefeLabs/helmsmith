@@ -13,6 +13,7 @@
 //! The form's events tell the view to close it ([`FormEvent`]); Escape
 //! closes it and keeps the draft, Cancel drops it.
 
+use helmsmith_desktop::shell::{NextItem, PreviousItem};
 use std::rc::Rc;
 
 use crate::views::mention_menu::{follow, mention_menu, MentionShown, OnPick};
@@ -994,6 +995,11 @@ impl Render for RoutineForm {
             .key_context(FORM_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::on_close))
+            // ⌘] and ⌘[ (and the View menu's items) would show another
+            // routine and hide the form being filled in: taken here, they do
+            // nothing.
+            .on_action(|_: &NextItem, _, _| {})
+            .on_action(|_: &PreviousItem, _, _| {})
             .size_full()
             .overflow_y_scroll()
             .p_4()

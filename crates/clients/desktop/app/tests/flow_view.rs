@@ -8,15 +8,18 @@ mod common;
 
 use common::flow_view::*;
 use common::flows::{list, summary, FlowCall, FlowReply};
-use common::steps::{click, drawn, frame, with_window};
+use common::steps::{click, disabled, drawn, frame, with_window};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use helmsmith_center_host::{HostCall, PageMessage, PageNews};
-use helmsmith_flows_desktop::views::flow_panel::{
-    banner_button_id, close_flow, flow_on_screen, FLOW_DISCARD_ID, FLOW_LIST_TRY_AGAIN_ID,
-    FLOW_PLACE_ID, FLOW_PROBLEM_ID, FLOW_SAVE_ID, FLOW_STATE_ID, FLOW_TITLE_ID, FLOW_TYPED_ID,
-    LIST_FAILED, NO_FLOWS,
+use helmsmith_desktop_app::app::views::full_view_frame::ids::{
+    add_card_id, explainer_id, notes_id, try_again_id,
 };
+use helmsmith_flows_desktop::views::flow_panel::{
+    banner_button_id, close_flow, flow_on_screen, FLOW_DISCARD_ID, FLOW_PLACE_ID, FLOW_PROBLEM_ID,
+    FLOW_SAVE_ID, FLOW_TYPED_ID, LIST_FAILED,
+};
+use helmsmith_flows_model::card_vm::FLOWS_EXPLAINER;
 use helmsmith_flows_model::editor::{texts, BannerAction};
 use helmsmith_protocol::flow::{FlowProblem, FlowRecord, SaveFlowRequest};
 use helmsmith_protocol::flow_page::{FlowPageEvent, FlowPageMessage};
@@ -31,10 +34,7 @@ fn a_flow_is_read_and_opened_in_its_page(cx: &mut TestAppContext) {
         [FlowCall::List, FlowCall::Read(RS.into())]
     );
     assert_eq!(view.last_open(), (1, A()));
-    assert_eq!(
-        view.name_of(cx, FLOW_TITLE_ID).as_deref(),
-        Some("Flow: review-and-ship")
-    );
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
     assert_eq!(view.texts_in(cx, FLOW_PLACE_ID), ["main"]);
 }
 
@@ -55,10 +55,7 @@ fn save_asks_the_page_then_puts_with_the_revision(cx: &mut TestAppContext) {
             }
         )]
     );
-    assert_eq!(
-        view.name_of(cx, FLOW_TITLE_ID).as_deref(),
-        Some("Flow: review-and-ship")
-    );
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
     assert!(view.draft(cx, RS).is_none(), "saved: no draft");
 }
 
@@ -147,6 +144,7 @@ fn a_newer_helmsmith_s_flow_is_read_only(cx: &mut TestAppContext) {
         ..record(A(), "r1")
     }));
     click(cx, view.window(), flows_button());
+    view.open_card(cx, RS);
     view.ready(cx);
     let (id, _) = view.page();
     let opened = view.told(id);
@@ -203,22 +201,22 @@ fn flows_changed_without_edits_shows_the_new_version(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_header_marks_unsaved_edits(cx: &mut TestAppContext) {
+fn the_header_names_the_flow_and_marks_unsaved_edits(cx: &mut TestAppContext) {
     let view = on_a(cx);
-    assert_eq!(
-        view.name_of(cx, FLOW_TITLE_ID).as_deref(),
-        Some("Flow: review-and-ship")
-    );
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
+    assert!(disabled(cx, view.window(), FLOW_DISCARD_ID));
     view.edit(cx, 1, B());
     assert_eq!(
-        view.name_of(cx, FLOW_TITLE_ID).as_deref(),
-        Some("Flow: review-and-ship •")
+        view.title(cx).as_deref(),
+        Some("review-and-ship"),
+        "the crumb names the flow alone"
+    );
+    assert!(
+        !disabled(cx, view.window(), FLOW_DISCARD_ID),
+        "edits to discard"
     );
     click(cx, view.window(), FLOW_DISCARD_ID);
-    assert_eq!(
-        view.name_of(cx, FLOW_TITLE_ID).as_deref(),
-        Some("Flow: review-and-ship")
-    );
+    assert!(disabled(cx, view.window(), FLOW_DISCARD_ID));
     assert_eq!(
         view.last_open(),
         (2, A()),
@@ -368,10 +366,7 @@ fn a_late_edit_of_the_last_flow_never_lands_on_this_one(cx: &mut TestAppContext)
         Some(edited),
         "nor on the last one's draft"
     );
-    assert_eq!(
-        view.name_of(cx, FLOW_TITLE_ID).as_deref(),
-        Some("Flow: review-and-ship")
-    );
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
 }
 
 #[gpui_kit::test]
@@ -427,6 +422,7 @@ fn edits_survive_a_restart(cx: &mut TestAppContext) {
             .queue_list(FlowReply::List(list(vec![summary(RS, "r1")])));
         view.fake.queue(FlowReply::Record(record(A(), "r1")));
         click(cx, view.window(), flows_button());
+        view.open_card(cx, RS);
         view.ready(cx);
         view
     };
@@ -486,7 +482,7 @@ fn a_page_that_ended_twice_can_be_opened_again(cx: &mut TestAppContext) {
 // ------------------------------------------------------------------------ opening
 
 #[gpui_kit::test]
-fn the_first_opening_shows_the_first_flow_that_opens(cx: &mut TestAppContext) {
+fn the_view_opens_on_its_cards_and_shows_no_flow_by_itself(cx: &mut TestAppContext) {
     let view = View::open(cx, true, |_| {});
     let mut gone = summary("alpha", "r1");
     gone.deleted = true;
@@ -495,19 +491,22 @@ fn the_first_opening_shows_the_first_flow_that_opens(cx: &mut TestAppContext) {
         gone,
         summary("beta", "r1"),
     ])));
-    view.fake
-        .queue(FlowReply::Record(record(version("beta", &["start"]), "r1")));
     click(cx, view.window(), flows_button());
+    assert!(!view.on_page(cx));
+    for id in ["alpha", "beta", "zeta"] {
+        assert!(drawn(cx, view.window(), card(id)), "{id}'s card");
+    }
     assert_eq!(
-        view.reads_of("beta"),
+        view.cursor(cx),
         1,
-        "alpha is deleted and has no draft"
+        "the first card, once the list read after the view opened is in"
     );
-    assert_eq!(view.reads_of("alpha"), 0);
+    assert_eq!(view.reads_of("beta") + view.reads_of("zeta"), 0);
+    assert!(view.pages_opened().is_empty());
 }
 
 #[gpui_kit::test]
-fn opening_again_shows_the_flow_it_held(cx: &mut TestAppContext) {
+fn opening_again_shows_the_cards_and_keeps_the_flow_it_held(cx: &mut TestAppContext) {
     let view = on_two(cx);
     let (first_id, first_kind) = view.page();
     view.fake.queue(FlowReply::Record(record(A(), "r1")));
@@ -522,11 +521,12 @@ fn opening_again_shows_the_flow_it_held(cx: &mut TestAppContext) {
     ])));
     view.fake.queue(FlowReply::Record(record(A(), "r1")));
     click(cx, view.window(), flows_button());
+    assert!(!view.on_page(cx), "the view opens on its cards");
+    assert_eq!(view.cursor(cx), 2, "the card of the flow last shown");
+    view.press(cx, "enter");
+    assert!(view.on_page(cx));
     assert_eq!(view.pages_opened().len(), 2, "the same page");
-    assert_eq!(
-        view.name_of(cx, FLOW_TITLE_ID).as_deref(),
-        Some("Flow: review-and-ship")
-    );
+    assert_eq!(view.title(cx).as_deref(), Some("review-and-ship"));
     assert!(view.reads_of(RS) >= 2, "read again as it opens");
 }
 
@@ -535,7 +535,8 @@ fn with_no_flows_it_says_so(cx: &mut TestAppContext) {
     let view = View::open(cx, true, |_| {});
     view.fake.queue_list(FlowReply::List(list(Vec::new())));
     click(cx, view.window(), flows_button());
-    assert_eq!(view.texts_in(cx, FLOW_STATE_ID), [NO_FLOWS]);
+    assert_eq!(view.texts_of(cx, explainer_id(FLOWS)), [FLOWS_EXPLAINER]);
+    assert!(drawn(cx, view.window(), add_card_id(FLOWS)));
     assert!(view.pages_opened().is_empty());
 }
 
@@ -552,8 +553,8 @@ fn nothing_is_read_before_the_view_opens(cx: &mut TestAppContext) {
 fn offline_the_window_becoming_active_reads_nothing(cx: &mut TestAppContext) {
     let view = View::open(cx, false, |_| {});
     click(cx, view.window(), flows_button());
-    assert_eq!(view.texts_in(cx, FLOW_STATE_ID), [LIST_FAILED]);
-    assert!(drawn(cx, view.window(), FLOW_LIST_TRY_AGAIN_ID));
+    assert_eq!(view.texts_of(cx, notes_id(FLOWS)), [LIST_FAILED]);
+    assert!(drawn(cx, view.window(), try_again_id(FLOWS)));
     VisualTestContext::from_window(view.window().into(), cx).deactivate_window();
     with_window(cx, view.window(), |window, _| window.activate_window());
     frame(cx, view.window());
@@ -592,11 +593,11 @@ fn copy_and_close_from_outside_the_view(cx: &mut TestAppContext) {
     view.answer(cx, &kind, 1, ask, edited.clone(), false);
     let handed = futures::executor::block_on(copy);
     assert_eq!(handed.map(|(flow, _)| flow), Some(edited));
-    view.fake.queue(FlowReply::Record(record(A(), "r1")));
     cx.update(|cx| close_flow(IR, &services, cx));
     frame(cx, view.window());
     assert!(view.closed_page(id), "closed at once");
-    assert_eq!(view.reads_of(RS), 1, "and the next one is shown");
+    assert_eq!(view.reads_of(RS), 0, "no other flow is shown by itself");
+    assert!(!view.on_page(cx), "the view is back on its cards");
 }
 
 #[gpui_kit::test]

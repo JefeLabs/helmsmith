@@ -4,13 +4,15 @@ A **routine** is a prompt that runs by itself: a label, the prompt, **How it's d
 
 Each runtime keeps its own routines ([Workspaces](workspaces.md)): its daemon holds them, runs them on its own clock, and counts their runs against its own caps. The app shows the routines of the runtime shown, and a switch of runtime shows the other runtime's.
 
-Contents: [the Routines view](#the-routines-view), [making a routine](#making-a-routine), [the schedule](#the-schedule), [the caps](#the-caps), [run now](#run-now), [history](#history), [the badge](#the-badge), [runs kept open and work waiting](#runs-kept-open-and-work-waiting), [notices](#notices), [intents a routine made](#intents-a-routine-made), [restarting this computer's daemon](#restarting-this-computers-daemon), [the mention](#the-mention), [not built yet](#not-built-yet).
+Contents: [the Routines view](#the-routines-view), [making a routine](#making-a-routine), [the schedule](#the-schedule), [the caps](#the-caps), [run now](#run-now), [history](#history), [the calendar](#the-calendar), [the badge](#the-badge), [runs kept open and work waiting](#runs-kept-open-and-work-waiting), [notices](#notices), [intents a routine made](#intents-a-routine-made), [restarting this computer's daemon](#restarting-this-computers-daemon), [the mention](#the-mention), [not built yet](#not-built-yet).
 
 ## The Routines view
 
-The **Routines** button on the left, under the Workspace card, opens the view. It takes the place of the chats and of the rail until you press an agent, or the button again. Its header says "Routines on" and the runtime's name, with **New routine**. While no routine is made the list says "No routines yet."; while the list is read, "Reading the routines…"; when it could not be read, "Could not read the routines." with **Try again**.
+The **Routines** button on the left, under the Workspace card, opens the view. It takes the place of the chats and of the rail until you press an agent, or the button again. Its heading says "Routines on" and the runtime's name. It opens on cards: **New routine** first, then a card for each routine with its schedule, its next run (or "Paused"), and its last run ("Last run: Failed", or "Not run yet"). A card may also say "Made by a newer Helmsmith" (it is read and run, never changed here) or "Changed outside the app" (changed through the API since you last opened it). While no routine is made the view says "A routine runs a prompt by itself, on a schedule or when you run it."; while the routines are read, "Reading the routines…"; when they could not be read, "Could not read the routines." with **Try again**.
 
-The list is on the left and the selected routine's detail on the right: its label, its schedule, **Run now**, **Pause** (or **Resume**), **Edit** and **Delete…**, then its History. Up and Down move the selection, and Enter is the selected row's **Run now**. A row may also say "Paused", "Made by a newer Helmsmith" (it is read and run, never changed here) or "Changed outside the app" (changed through the API since you last opened it).
+At the header's end, **Cards** and **Calendar** switch what the view opens on: the cards, or [the calendar](#the-calendar) in their place. The view opens on the cards; the switch keeps its side while the app runs.
+
+A card opens the routine's page: its label, its schedule, **Run now**, **Pause** (or **Resume**), **Edit** and **Delete…**, then its History. The header names the routine; its first part goes back to the cards, and the routine's name opens a list of the routines with a search. ⌘] and ⌘[ show the next and the previous routine, by label. While the form shows, they do nothing, so a routine being edited never goes from view.
 
 **Delete…** asks first: "A run waiting to start is not run. Runs already started go on."
 
@@ -59,6 +61,40 @@ History lists the routine's runs, newest first, with when, who started it ("You"
 - **Failed**: the run could not start, for example "the run's intent could not be made".
 
 A run with an intent offers **Open intent**, and **Open chat** while its agent is open. With no runs, History says "No runs yet."
+
+## The calendar
+
+**Calendar**, at the end of the cards' header, shows the shown runtime's routines on a calendar in the cards' place; **Cards** shows the cards again. **New routine** is on the cards' side.
+
+The calendar shows a week: days across, from this Mac's first day of the week (System Settings, General, Language & Region; Monday if it cannot be read), and hours down, in this computer's time zone. **Previous week**, **Today** and **Next week** move it. Under them it says what it is:
+
+> Each block is a time a routine is due, or a run that happened. Past runs are coloured by what happened: point at one to read why. A routine's times are changed in its form; the calendar only shows them.
+>
+> A routine run on demand shows here only when it runs. A paused routine shows no times ahead.
+
+The calendar only shows times: nothing is changed from it. Its legend names each mark:
+
+- **Due: A time the routine is due to run.**
+- **Ran: The run started.**
+- **Waiting to start: The run waits for a limit, a hold or a free slot, and starts if it can.**
+- **Skipped: Not started: the last run was still working, or waiting for your answer.**
+- **Missed: Not started: Helmsmith was not running, this computer was asleep, or the routine clock was late.**
+- **Not run: Not started: a cap, a limit or a problem stopped it. Runs that failed show here too.**
+- **Busy hour: More than 3 routines are due within an hour. This runtime starts at most 3 automatic runs at once, so some wait.**
+- **Near the daily limit: About 40 or more routine runs on this day. This runtime starts at most 50 routine runs and automatic operations in any 24 hours, runs by hand included, so later runs may not run.**
+- **Many times a day: A routine due every hour or more often is drawn as one band. Open it to list its times.**
+
+Each block's name and tooltip say its routine, its time, its state and its reason, for example "Start of day, 8:50 AM: Not run: this routine's program is held on this runtime". Where more than three blocks meet, the rest are one "more" block. A band or a "more" block opens a list of its times, each with its reason; a single block, or a row of that list, opens the routine's page with its History. Back, or the header's first part, returns to the calendar.
+
+The keyboard, once the calendar has it (the **Routines** button gives it to the calendar while it shows): Left and Right move the day (past the week's edge, the week moves), Up and Down move through the day's blocks, Enter opens the selected block, and Escape closes an open list. ⌘] and ⌘[ do nothing on the calendar; on a routine's page they show the next and the previous routine, as from the cards.
+
+**Week** and **Month** switch between the week and a month. The month shows each day of its whole weeks with its count of times, and small marks for a day with a run that did not start, a run waiting to start, a busy hour, or near the daily limit; days of the months around it are dimmed. **Previous month**, **Today** and **Next month** move it, and Left, Right, Up and Down move the selected day by a day or a week. A click on a day, or Enter, opens its week. A day's name says its count and its marks, for example "Mon, Jan 11: 5 times (3 due, 2 ran)". When a month holds too many times to count, the days past the point say a count with a "+", end "Too many times to count them all.", and a line says to show a week to see them. With nothing in the month it says "Nothing is due this month, and no routine ran."
+
+A run made up after a miss is drawn when it started, since that is when its work began; History lists it at the time it was due, so the two do not disagree. A run by hand is drawn when you pressed **Run now**.
+
+The busy hour and the daily limit marks are forecasts, counted by the runtime from the routines' times and runs. The 50 also counts automatic operations, which the calendar does not show, and it is counted over any 24 hours, where the mark counts a day.
+
+While it reads the calendar says "Reading the calendar…"; when it could not read, "Could not read the calendar." with **Try again**. With no routines it says "No routines yet. A routine's times show here once it has a schedule."; with nothing in the week, "Nothing is due this week, and no routine ran." When a week holds too many times to show, or the runtime was slow to read them, a line says from when.
 
 ## The badge
 

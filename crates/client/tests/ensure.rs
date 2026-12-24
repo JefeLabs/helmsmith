@@ -1578,6 +1578,7 @@ async fn messages_fetches_every_page() {
             open: false,
             rev: 0,
             updated_at: None,
+            from_cli: false,
         };
         // 1000 messages is a full page, so another page is asked for.
         let first: Vec<_> = (6..1006).map(message).collect();
@@ -1909,6 +1910,7 @@ async fn client_messages_pagination_fetches_multiple_pages_and_caps_at_max_pages
             open: false,
             rev: 0,
             updated_at: None,
+            from_cli: false,
         }
     }
 

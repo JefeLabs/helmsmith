@@ -132,7 +132,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// document_place and references_not_copied; an agent's role; an artifact's made_by.role and
 /// use; GET /v1/queue-groups and the event queue_groups_updated.
 /// 37: routines' list says when it was read and each routine's preset (Routines.read_at, Routine.preset); routines' work: GET /v1/routines/{id}/work (RoutineWork, WorkRun).
-pub const PROTOCOL: u32 = 37;
+/// 38: CLI mode: a terminal's kind cli, an agent's in_cli, a chat message's from_cli, a
+/// notice's cli, and the errors cli_unavailable and sidekick_in_cli; routines' times: POST
+/// /v1/routines/schedule (ScheduleSpan) and /schedule/days (ScheduleDays); a flow summary's
+/// `steps` and `step_count`; the skill packs' catalogue and a skill's text: GET
+/// /v1/skill-packs/skills (SkillCatalog, PackSkills, PackSkill), GET
+/// /v1/skill-packs/skill-text, the errors skill_not_found and skill_packs_timeout.
+pub const PROTOCOL: u32 = 38;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -144,6 +150,7 @@ pub mod agent;
 pub mod agent_files;
 pub mod artifacts;
 pub mod chat;
+pub mod cli;
 pub mod daemon;
 pub mod env;
 pub mod event;

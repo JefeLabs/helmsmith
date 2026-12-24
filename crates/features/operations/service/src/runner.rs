@@ -531,6 +531,8 @@ async fn send(
             Some(env.clone()),
         )
         .await?;
+    // Its first message is sent below: a CLI opened meanwhile would refuse it.
+    svc.agents.hold_cli_until_first_turn(agent.id);
     *made = Some(agent.id);
     let provider = agent.sandbox.as_ref().map(|s| s.provider);
     if automatic && !automatic_place(agent.isolation, provider) {

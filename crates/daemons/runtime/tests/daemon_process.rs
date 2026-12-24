@@ -1747,6 +1747,7 @@ fn a_working_agent(tmp: &Path) -> (Repo, Agent) {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
         role: None,
     };
     (repo, agent)
@@ -1786,6 +1787,7 @@ async fn plant_open_call(store: &Store, agent: AgentId, part: &str) -> MessageId
         kind: PartKind::ToolCall,
         part: Some(part.into()),
         open: true,
+        from_cli: false,
     };
     let planted = store.insert_message(agent, new).await;
     planted.unwrap_or_else(|e| panic!("the row was not planted: {e}"));
@@ -1912,6 +1914,7 @@ fn idle_agent(
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
         role: None,
     }
 }
@@ -2493,6 +2496,7 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
         role: None,
     };
     let sent = ChatMessage {
@@ -2508,6 +2512,7 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     };
     let event = |seq: u64, kind: EventKind| {
         Ok(Event {
@@ -5614,7 +5619,11 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
-const KEPT: [(&str, &str); 14] = [
+const KEPT: [(&str, &str); 15] = [
+    (
+        "crates/daemons/runtime/tests/cli_mode.rs",
+        "the CLI's stand-in run alone, with no daemon of the build: its guard's own check",
+    ),
     (
         "crates/daemons/runtime/tests/move_home.rs",
         "move_home_command sets them; it runs the move-home subcommand, which starts no daemon",

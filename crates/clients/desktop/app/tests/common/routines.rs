@@ -15,7 +15,8 @@ use helmsmith_protocol::ids::{AgentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::intent::FlowTypeName;
 use helmsmith_protocol::routine::{
     ChangedBy, NewRoutine, Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunPreview,
-    RunState, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, StartedBy,
+    RunState, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, ScheduleDays, ScheduleSpan,
+    StartedBy,
 };
 
 /// The time `text` (RFC 3339) names.
@@ -103,6 +104,8 @@ pub enum RoutineCommand {
     Cancel(RoutineId, RoutineRunId),
     Work(RoutineId),
     RunAgent(AgentId),
+    ScheduleSpan { starts: Vec<DateTime<Utc>> },
+    ScheduleDays { starts: Vec<DateTime<Utc>> },
 }
 
 type Q<T> = RefCell<VecDeque<Result<T, LinkError>>>;
@@ -127,12 +130,15 @@ struct Inner {
     work_now: RefCell<Option<RoutineWork>>,
     work: Q<RoutineWork>,
     agents: Q<Agent>,
+    /// What `schedule_span` answers when nothing is queued for it.
+    span_now: RefCell<Option<ScheduleSpan>>,
+    spans: Q<ScheduleSpan>,
+    /// What `schedule_days` answers when nothing is queued for it.
+    days_now: RefCell<Option<ScheduleDays>>,
+    days: Q<ScheduleDays>,
     held: Cell<bool>,
     pending: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
-
-/// Which queue answers a command, and what it answers with none queued.
-type Answer<T> = fn(&Inner) -> Result<T, LinkError>;
 
 /// Records each command and answers it from its queue, in order; with none
 /// queued, the list it holds, an empty page or `Ok` for runs-seen and seen,
@@ -222,6 +228,41 @@ impl FakeRoutines {
         self.inner.agents.borrow_mut().push_back(answer);
     }
 
+    /// What `schedule_span` answers from now on, when nothing is queued.
+    pub fn set_span(&self, span: ScheduleSpan) {
+        *self.inner.span_now.borrow_mut() = Some(span);
+    }
+
+    pub fn answer_span(&self, answer: Result<ScheduleSpan, LinkError>) {
+        self.inner.spans.borrow_mut().push_back(answer);
+    }
+
+    /// What `schedule_days` answers from now on, when nothing is queued.
+    pub fn set_days(&self, days: ScheduleDays) {
+        *self.inner.days_now.borrow_mut() = Some(days);
+    }
+
+    pub fn answer_days(&self, answer: Result<ScheduleDays, LinkError>) {
+        self.inner.days.borrow_mut().push_back(answer);
+    }
+
+    /// Answers the command held at `index` (in the order held), and keeps
+    /// the hold.
+    pub fn release_at(&self, index: usize) {
+        let answer = {
+            let mut pending = self.inner.pending.borrow_mut();
+            (index < pending.len()).then(|| pending.remove(index))
+        };
+        if let Some(answer) = answer {
+            answer();
+        }
+    }
+
+    /// How many commands wait for their answer.
+    pub fn held(&self) -> usize {
+        self.inner.pending.borrow().len()
+    }
+
     /// From now on a command waits until [`release`](Self::release).
     pub fn hold_answers(&self) {
         self.inner.held.set(true);
@@ -262,7 +303,7 @@ impl FakeRoutines {
     fn reply<T: 'static>(
         &self,
         command: RoutineCommand,
-        answer: Answer<T>,
+        answer: impl FnOnce(&Inner) -> Result<T, LinkError> + 'static,
     ) -> LocalBoxFuture<'static, Result<T, LinkError>> {
         self.inner.sent.borrow_mut().push(command);
         if !self.inner.held.get() {
@@ -398,6 +439,76 @@ impl RoutineCommands for FakeRoutines {
             pop(&i.agents).unwrap_or_else(unanswered)
         })
     }
+
+    /// With nothing queued, the span set, re-dated to the starts asked; a
+    /// span with no time in it, else.
+    fn schedule_span(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleSpan, LinkError>> {
+        let asked = starts.clone();
+        self.reply(RoutineCommand::ScheduleSpan { starts }, move |i| {
+            pop(&i.spans).unwrap_or_else(|| {
+                let mut span = i
+                    .span_now
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| empty_span(&[]));
+                if span.starts.is_empty() {
+                    let dated = empty_span(&asked);
+                    span.starts = dated.starts;
+                    span.days = dated.days;
+                }
+                Ok(span)
+            })
+        })
+    }
+
+    /// With nothing queued, the days set, or empty days, for the starts
+    /// asked.
+    fn schedule_days(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleDays, LinkError>> {
+        let asked = starts.clone();
+        self.reply(RoutineCommand::ScheduleDays { starts }, move |i| {
+            pop(&i.days).unwrap_or_else(|| {
+                Ok(i.days_now
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| empty_days(&asked)))
+            })
+        })
+    }
+}
+
+/// A month's answer for `starts` with nothing in it: every day counted.
+pub fn empty_days(starts: &[DateTime<Utc>]) -> ScheduleDays {
+    let span = empty_span(starts);
+    ScheduleDays {
+        starts: span.starts,
+        days: span.days,
+        cut: None,
+    }
+}
+
+/// A week's answer for `starts` with nothing in it: every day counted.
+pub fn empty_span(starts: &[DateTime<Utc>]) -> ScheduleSpan {
+    ScheduleSpan {
+        starts: starts.to_vec(),
+        due: Vec::new(),
+        runs: Vec::new(),
+        missed: Vec::new(),
+        queued: Vec::new(),
+        days: vec![
+            helmsmith_protocol::routine::DayFacts {
+                complete: true,
+                ..Default::default()
+            };
+            starts.len().saturating_sub(1)
+        ],
+        cut: None,
+    }
 }
 
 /// Studio's id, in the helpers' lists.
@@ -435,4 +546,82 @@ pub fn studio_with_laptop() -> (
         RuntimeId::parse(BUILD_BOX_ID).unwrap_or_else(|| panic!("{BUILD_BOX_ID} is a runtime id"));
     let laptop = RuntimeId::of_workspace(&studio);
     (loaded.list, studio, laptop, build_box)
+}
+
+/// The Routines view's id.
+pub const ROUTINES: &str = "routines";
+
+/// Opens routine `id`'s page by its card.
+pub fn open_routine(
+    cx: &mut gpui_kit::TestAppContext,
+    window: gpui_kit::WindowHandle<gpui_kit::base::Root>,
+    id: RoutineId,
+) {
+    let card =
+        helmsmith_desktop_app::app::views::full_view_frame::ids::card_id(ROUTINES, &id.to_string());
+    super::steps::click(cx, window, card);
+}
+
+/// Opens New routine's form by the add card, going back to the cards first
+/// when a routine's page shows.
+pub fn new_routine(
+    cx: &mut gpui_kit::TestAppContext,
+    window: gpui_kit::WindowHandle<gpui_kit::base::Root>,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+    use helmsmith_desktop_app::app::views::full_view_frame::ids::{add_card_id, back_id, crumb_id};
+    let on_page = |cx: &mut gpui_kit::TestAppContext, id: gpui_kit::ElementId| {
+        super::steps::with_window(cx, window, |window, _| window.try_find(id).is_some())
+    };
+    for back in [crumb_id(ROUTINES), back_id(ROUTINES)] {
+        if on_page(cx, back.clone()) {
+            super::steps::click(cx, window, back);
+            break;
+        }
+    }
+    super::steps::click(cx, window, add_card_id(ROUTINES));
+}
+
+/// The routine the list showed first by itself: the first by label (ASCII
+/// case ignored, then id).
+pub fn first_by_label(routines: &[Routine]) -> Option<RoutineId> {
+    routines
+        .iter()
+        .min_by_key(|r| (r.spec.label.to_ascii_lowercase(), r.id))
+        .map(|r| r.id)
+}
+
+/// Where the Routines view is: open, and on its page (else its cards).
+pub fn routines_at(
+    cx: &gpui_kit::TestAppContext,
+    shell: &gpui_kit::Entity<helmsmith_desktop_app::app::shell::Shell>,
+) -> (bool, bool) {
+    let chrome = shell.read_with(cx, |shell, _| shell.services().chrome.clone());
+    chrome.read_with(cx, |chrome, _| {
+        let open = chrome.full_view() == Some(ROUTINES);
+        (
+            open,
+            open && chrome.full_view_at()
+                == helmsmith_desktop_app::app::shell_state::FullViewAt::Page,
+        )
+    })
+}
+
+/// Opens the Routines view by its button, then the page of the routine
+/// under the cards' cursor (the first by label), as the view once showed it
+/// by itself; with no routine, the cards alone.
+pub fn open_first(
+    cx: &mut gpui_kit::TestAppContext,
+    window: gpui_kit::WindowHandle<gpui_kit::base::Root>,
+    shell: &gpui_kit::Entity<helmsmith_desktop_app::app::shell::Shell>,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+    super::steps::click(cx, window, "full-view-routines");
+    let cursor = shell
+        .read_with(cx, |shell, _| shell.full_view_frame(ROUTINES))
+        .map(|frame| frame.read_with(cx, |frame, _| frame.cursor()));
+    if cursor.is_some_and(|at| at > 0) {
+        super::steps::with_window(cx, window, |window, cx| window.press("enter", cx));
+        super::steps::frame(cx, window);
+    }
 }

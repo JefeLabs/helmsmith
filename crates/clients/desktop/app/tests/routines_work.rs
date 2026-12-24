@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use common::intents::intent;
 use common::monitors::event;
-use common::routines::{routine, run, studio_with_laptop, FakeRoutines, RoutineCommand};
+use common::routines::{
+    open_first, routine, run, studio_with_laptop, FakeRoutines, RoutineCommand,
+};
 use common::steps::{click, drawn, frame, label_of};
 use common::ui::{agent, open_shell_options, show_runtime};
 use gpui_kit::base::Root;
@@ -36,8 +38,6 @@ use helmsmith_protocol::routine::{
     Routine, RoutineRun, RoutineRunsPage, RoutineWork, RunState, WorkRun,
 };
 use helmsmith_routines_desktop::folder_show::FolderShow;
-
-const BUTTON: &str = "full-view-routines";
 
 /// The folders shown, in order.
 #[derive(Clone, Default)]
@@ -93,7 +93,7 @@ fn opened_on(
         if remote { &build_box } else { &laptop },
     );
     frame(cx, window);
-    click(cx, window, BUTTON);
+    open_first(cx, window, &shell);
     Opened {
         window,
         shell,

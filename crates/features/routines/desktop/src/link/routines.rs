@@ -1,7 +1,7 @@
 //! The commands the app sends to the daemon about its routines: the list
 //! read; a routine made, replaced, paused or resumed and deleted; a routine's
 //! runs read, a run previewed, started and cancelled; runs-seen and a
-//! routine seen; and a schedule checked.
+//! routine seen; a schedule checked; and the calendar's week read.
 //!
 //! The commands tell the model nothing: the caller dispatches the answer it
 //! wants kept, and the daemon's `routines_changed` and
@@ -18,7 +18,7 @@ use helmsmith_protocol::agent::Agent;
 use helmsmith_protocol::ids::{AgentId, RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
     Routine, RoutineRun, RoutineRunsPage, RoutineWork, Routines, RunPreview, SaveRoutine,
-    ScheduleCheck, ScheduleCheckRequest,
+    ScheduleCheck, ScheduleCheckRequest, ScheduleDays, ScheduleSpan,
 };
 
 use super::{CommandSource, DaemonLink, LinkError};
@@ -85,6 +85,17 @@ pub trait RoutineCommands {
     ) -> LocalBoxFuture<'static, Result<RoutineWork, LinkError>>;
     /// A run's agent, open or closed: where its worktree is.
     fn run_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
+    /// The calendar's week: the routines' due times, runs and day facts
+    /// between `starts`, this computer's local day starts.
+    fn schedule_span(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleSpan, LinkError>>;
+    /// The calendar's month: each day's facts between `starts`.
+    fn schedule_days(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleDays, LinkError>>;
 }
 
 /// The shell's access to [`RoutineCommands`]: what a connection, or the test
@@ -233,6 +244,27 @@ impl RoutineCommands for DaemonLink {
     fn run_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         self.runner()
             .run(move |c, _| async move { Ok(c.get_agent(id).await?) })
+            .boxed_local()
+    }
+
+    /// The week's JSON is read on the link's runtime: only the typed answer
+    /// crosses to the UI thread.
+    fn schedule_span(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleSpan, LinkError>> {
+        self.runner()
+            .run(move |c, _| async move { Ok(c.routine_schedule(&starts).await?) })
+            .boxed_local()
+    }
+
+    /// As [`RoutineCommands::schedule_span`], for the month's days.
+    fn schedule_days(
+        &self,
+        starts: Vec<DateTime<Utc>>,
+    ) -> LocalBoxFuture<'static, Result<ScheduleDays, LinkError>> {
+        self.runner()
+            .run(move |c, _| async move { Ok(c.routine_schedule_days(&starts).await?) })
             .boxed_local()
     }
 }

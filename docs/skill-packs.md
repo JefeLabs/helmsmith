@@ -2,7 +2,7 @@
 
 A **skill pack** is a Claude Code plugin pinned to one commit of its repository. A Workspace chooses its skill packs; each of its runtimes fetches them into its daemon's home, and Claude Code's turns are pointed at them. A pack is **fetched, never installed**: nothing is written into a sign-in's configuration.
 
-Contents: [the defaults](#the-defaults), [the list](#the-list), [fetching](#fetching), [the question](#the-question), [where packs reach](#where-packs-reach), [hooks, MCP and LSP servers](#hooks-mcp-and-lsp-servers), [the empty data folder](#the-empty-data-folder), [in Settings](#in-settings), [the gaps](#the-gaps), [the routes](#the-routes), [not built yet](#not-built-yet).
+Contents: [the defaults](#the-defaults), [the list](#the-list), [fetching](#fetching), [the question](#the-question), [where packs reach](#where-packs-reach), [hooks, MCP and LSP servers](#hooks-mcp-and-lsp-servers), [the empty data folder](#the-empty-data-folder), [in Settings](#in-settings), [the Skills & Tools view](#the-skills--tools-view), [the gaps](#the-gaps), [the routes](#the-routes), [not built yet](#not-built-yet).
 
 ## The defaults
 
@@ -63,6 +63,22 @@ Claude Code makes a folder for each pack, `plugins/data/<pack>-inline`, in the s
 
 Every change is saved with the Workspace and sent to the runtime shown, and to the Workspace's other runtimes whose daemons are running.
 
+## The Skills & Tools view
+
+**Skills & Tools** is a button in the left menu's Configs list, before Flows. It opens a full view of what agents know and can use: for now, a card per skill pack of the runtime shown, with **New skill pack** first; command-line tools join later.
+
+- each card says the pack's description, how many skills it holds (or why they are not read: the catalogue is still reading, the pack is off, or it is not fetched on this runtime), where it comes from ("Built-in" for a default pack at its own address, else "Added from <host>") with its version, and a chip for where it stands: Ready, Fetching, Not fetched, Not now, Fetch failed or Off;
+- **New skill pack** opens Settings at Skill packs, where **Add pack…** is;
+- a daemon older than the catalogue says so once, with no Try again, and the cards still show the list.
+
+A card opens the pack's page, with the shared frame's breadcrumb, switcher, slim list and ⌘[ ⌘]:
+
+- what a skill pack is, and where this one stands on the runtime;
+- **Where it's used**: whether Claude Code agents get it, the open agents and the intents whose skills come from it (an intent's named skills, else its role's), and one line for flows: "A flow's steps cannot choose skill packs yet. Each Claude Code step gets every pack that is on and fetched.";
+- its skills, each with its description. A skill opens its `SKILL.md` under it, read-only, without its front matter: every value of the runtime's Claude Code agent environment masked, cut at 256 KB, its images not drawn and its links opened only over HTTP. A pack that is off or not fetched says how to fetch it and reads no text.
+
+Editing a skill in place comes later.
+
 ## The gaps
 
 - **A runtime the app cannot reach keeps its old list** until it is reached. Its Agent turns may then still run the hooks of a pack the person turned off. Settings says: "Every runtime of this Workspace takes this list; one the app cannot reach now takes it when it next can."
@@ -76,5 +92,7 @@ Every change is saved with the Workspace and sent to the runtime shown, and to t
 | `PUT /v1/skill-packs` | replaces the list | `422 invalid` |
 | `POST /v1/skill-packs/fetch` | the person's answer, for the pins the question showed | `409 not_approved` |
 | `POST /v1/skill-packs/tags` | a pack address's tags, newest first | `422 invalid`, `502 tags_failed` |
+| `GET /v1/skill-packs/skills` | each pack of the list, with its description and skills, masked, and the roles that use each | `503 skill_packs_unavailable`, `504 skill_packs_timeout` |
+| `GET /v1/skill-packs/skill-text?pack=…&skill=…` | a listed skill's `SKILL.md`, masked as an agent's document is, cut at 256 KB | `400 bad_request`, `404 skill_not_found`, `409` as the agent's environment refuses, `503 skill_packs_unavailable`, `504 skill_packs_timeout` |
 
 Each change publishes `skill_packs_updated`, which carries nothing.

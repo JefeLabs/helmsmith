@@ -1987,8 +1987,17 @@ async fn a_message_during_a_sign_in_change_or_a_delivery_is_refused_turn_in_prog
         (Slot::SignInChange, ServiceError::TurnInProgress),
         (Slot::Delivering, ServiceError::DeliveryInProgress),
         (Slot::Cleaning, ServiceError::SandboxCleaning),
+        (
+            Slot::Cli,
+            ServiceError::InCli {
+                name: "Mercury".into(),
+            },
+        ),
     ] {
-        let held = fx.svc.reserve(agent.id, slot).unwrap();
+        let held = match slot {
+            Slot::Cli => fx.svc.reserve_cli(agent.id, "Mercury").unwrap(),
+            _ => fx.svc.reserve(agent.id, slot).unwrap(),
+        };
         let err = fx
             .svc
             .send_message(agent.id, "hi".into())
@@ -2011,6 +2020,77 @@ async fn a_message_during_a_sign_in_change_or_a_delivery_is_refused_turn_in_prog
     assert_eq!(fx.harness.requests().len(), 1);
 }
 
+// An agent held for its CLI refuses a message with its own sentence and a close with
+// another, both as a turn in flight is refused; nothing is kept.
+#[tokio::test]
+async fn a_cli_slot_refuses_a_message_and_a_close() {
+    let fx = fixture(vec![a_turn()]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    // The route's read named it otherwise; the open's own read renames it.
+    let held = fx.svc.reserve_cli(agent.id, "Venus").unwrap();
+    held.rename_cli("Mercury");
+    let sent = fx
+        .svc
+        .send_message(agent.id, "hi".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(sent, ServiceError::InCli { .. }), "{sent:?}");
+    assert_eq!(sent.to_string(), "Mercury is in CLI mode.");
+    assert_eq!(
+        sent.status_and_code(),
+        (StatusCode::CONFLICT, "turn_in_progress")
+    );
+    let close = fx.svc.close_agent(agent.id).await.unwrap_err();
+    assert!(matches!(close, ServiceError::CloseInCli), "{close:?}");
+    assert_eq!(
+        close.to_string(),
+        "End CLI first; its work is brought into the chat."
+    );
+    assert_eq!(
+        close.status_and_code(),
+        (StatusCode::CONFLICT, "turn_in_progress")
+    );
+    assert_eq!(
+        close.logged(),
+        "a close was refused: the agent is in CLI mode"
+    );
+    assert_eq!(sent.logged(), "the agent is in CLI mode");
+    assert!(fx.messages(agent.id).await.is_empty());
+    assert!(fx.agent(agent.id).await.closed_at.is_none());
+    assert!(fx.harness.requests().is_empty());
+    drop(held);
+    assert!(!fx.svc.in_cli(agent.id));
+}
+
+// CLI is no turn: nothing that counts turns counts it, though the agent reads in CLI.
+#[tokio::test]
+async fn a_cli_slot_is_no_turn() {
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let held = fx.svc.reserve_cli(agent.id, "Mercury").unwrap();
+    assert!(fx.svc.in_cli(agent.id));
+    assert!(!fx.svc.turn_in_flight(agent.id));
+    assert_eq!(fx.svc.running_agent_count(), 0);
+    drop(held);
+    assert!(!fx.svc.in_cli(agent.id));
+}
+
+// An in-place agent in CLI keeps its folder: another in-place agent of it waits.
+#[tokio::test]
+async fn a_cli_slot_keeps_its_folder() {
+    let fx = fixture(vec![a_turn()]).await;
+    let plain = add_plain(&fx, "notes").await;
+    let a = fx.svc.create_agent(plain.id).await.unwrap();
+    let b = fx.svc.create_agent(plain.id).await.unwrap();
+    let mut held = fx.svc.reserve_cli(a.id, "Mercury").unwrap();
+    held.claim_folder(plain.id).unwrap();
+    let err = fx.svc.send_message(b.id, "go".into()).await.unwrap_err();
+    assert!(matches!(err, ServiceError::FolderBusy), "{err:?}");
+    assert!(fx.messages(b.id).await.is_empty());
+    drop(held);
+    assert!(!fx.svc.folder_busy(plain.id));
+}
+
 // A clearing up of a sandbox after a turn takes the agent when it is free, and
 // waits for a turn, another clearing up, a sign-in change, a delivery or a
 // close.
@@ -2025,6 +2105,7 @@ async fn a_clearing_up_takes_a_free_agent_and_waits_for_a_held_one() {
         Slot::Cleaning,
         Slot::SignInChange,
         Slot::Delivering,
+        Slot::Cli,
     ] {
         let held = fx.svc.reserve(agent.id, slot).unwrap();
         let answer = match fx.svc.slot_for_cleaning(agent.id) {
@@ -4125,6 +4206,28 @@ mod quiet_window {
 
     async fn session_of(fx: &Fx, id: AgentId) -> Option<String> {
         fx.agent(id).await.harness_session_id
+    }
+
+    // A change of a program's sign-in folder waits for an agent of it in CLI, and takes
+    // nothing meanwhile.
+    #[tokio::test]
+    async fn quiet_program_is_refused_while_a_cli_is_open() {
+        let fx = fixture(vec![]).await;
+        let a1 = agent_of(&fx, CLAUDE).await;
+        let a2 = agent_of(&fx, CLAUDE).await;
+        let held = fx.svc.reserve_cli(a2, "Venus").unwrap();
+        let quiet = fx.svc.quiet_program(CLAUDE).await;
+        assert!(
+            matches!(quiet, Err(ServiceError::TurnInProgress)),
+            "{:?}",
+            quiet.err()
+        );
+        // Nothing was taken: the other agent is free, and the CLI is still held.
+        let free = fx.svc.reserve(a1, Slot::Turn);
+        assert!(free.is_ok());
+        drop(free);
+        assert!(fx.svc.in_cli(a2));
+        drop(held);
     }
 
     #[tokio::test]

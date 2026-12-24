@@ -1025,7 +1025,9 @@ impl IntentService {
             Err(
                 ServiceError::TurnInProgress
                 | ServiceError::DeliveryInProgress
-                | ServiceError::SandboxCleaning,
+                | ServiceError::SandboxCleaning
+                | ServiceError::InCli { .. }
+                | ServiceError::CloseInCli,
             ) => match live {
                 Ok(live) => {
                     tracing::warn!(agent_id = %id, "the agent of a failed start is busy; closing it when its turn ends");
@@ -1294,7 +1296,9 @@ pub async fn close_after_turn(
             Err(
                 ServiceError::TurnInProgress
                 | ServiceError::DeliveryInProgress
-                | ServiceError::SandboxCleaning,
+                | ServiceError::SandboxCleaning
+                | ServiceError::InCli { .. }
+                | ServiceError::CloseInCli,
             ) => {}
             Err(e) => {
                 log_close_refused(id, &e);

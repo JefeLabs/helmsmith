@@ -375,7 +375,7 @@ async fn free_folder(
     if intent != freed {
         return Ok(None);
     }
-    let stopped = if agent.is_some_and(|a| solo.turn_in_flight(a)) {
+    let stopped = if agent.is_some_and(|a| solo.turn_in_flight(a) || solo.waits_for_person(a)) {
         Some(busy_folder(run, holder, routine.id, svc))
     } else if let Err(code) = solo.resolve_and_close(freed, agent).await {
         tracing::info!(run = %run.id, reason = code, "the last run on the folder could not be resolved");

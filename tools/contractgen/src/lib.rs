@@ -84,11 +84,13 @@ use helmsmith_protocol::prompt_operation::{
 use helmsmith_protocol::queue::{QueueCap, QueueGroup, QueueGroups};
 use helmsmith_protocol::references::{Reference, ReferenceAt, ReferenceKind};
 use helmsmith_protocol::routine::{
-    ChangedBy, ClockTime, DayOfWeek, DueTime, EnabledRequest, MissedRuns, NewRoutine, Routine,
-    RoutineErrorBody, RoutineField, RoutineProblem, RoutineRun, RoutineRunsPage, RoutineSchedule,
-    RoutineWork, Routines, RunNowAnswer, RunNowRequest, RunPreview, RunReason, RunState,
-    RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, SchedulePreset,
-    ScheduleWarning, StartedBy, WarningCode, WorkRun,
+    BusyWindow, ChangedBy, ClockTime, CutWhy, DayFacts, DayOfWeek, DueTime, EnabledRequest,
+    MissedRuns, MissedTime, NewRoutine, OutcomeCounts, Routine, RoutineDue, RoutineErrorBody,
+    RoutineField, RoutineProblem, RoutineRun, RoutineRunsPage, RoutineSchedule, RoutineWork,
+    Routines, RunNowAnswer, RunNowRequest, RunOutcome, RunPreview, RunReason, RunState,
+    RunsSeenRequest, SaveRoutine, ScheduleCheck, ScheduleCheckRequest, ScheduleCut, ScheduleDays,
+    SchedulePreset, ScheduleRequest, ScheduleSpan, ScheduleWarning, StartedBy, WarningCode,
+    WorkRun,
 };
 use helmsmith_protocol::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
@@ -102,9 +104,9 @@ use helmsmith_protocol::sign_ins::{
     SignInAgentsRequest, SignInCheckRequest, SignInSettingsRequest, SignInsOverview,
 };
 use helmsmith_protocol::skill_packs::{
-    FetchAnswer, FetchSkillPacksRequest, PackRef, PackTag, PackTags, PackTagsRequest,
-    PutSkillPacksRequest, RoleName, SkillPackChoice, SkillPackPin, SkillPackState, SkillPackStatus,
-    SkillPacks,
+    FetchAnswer, FetchSkillPacksRequest, PackRef, PackSkill, PackSkills, PackTag, PackTags,
+    PackTagsRequest, PutSkillPacksRequest, RoleName, SkillCatalog, SkillPackChoice, SkillPackPin,
+    SkillPackState, SkillPackStatus, SkillPacks,
 };
 use helmsmith_protocol::terminal::{
     OpenTerminalRequest, Terminal, TerminalClientFrame, TerminalKind, TerminalList,
@@ -287,6 +289,7 @@ macro_rules! wire_types {
             Ask,
             BoxPolicy,
             BoxSettings,
+            BusyWindow,
             ByeReason,
             CallPreview,
             CallStarter,
@@ -311,7 +314,9 @@ macro_rules! wire_types {
             CreateAgentRequest,
             CreateIntentRequest,
             CrewAs,
+            CutWhy,
             DaemonInfo,
+            DayFacts,
             DayOfWeek,
             DeleteFlowRequest,
             DeliverAnswer,
@@ -392,6 +397,7 @@ macro_rules! wire_types {
             MadeBy,
             Media,
             MissedRuns,
+            MissedTime,
             Monitor,
             MonitorFollowUp,
             Mute,
@@ -413,7 +419,10 @@ macro_rules! wire_types {
             OperationScope,
             OperationTarget,
             OrderKey,
+            OutcomeCounts,
             PackRef,
+            PackSkill,
+            PackSkills,
             PackTag,
             PackTags,
             PackTagsRequest,
@@ -455,6 +464,7 @@ macro_rules! wire_types {
             RouteHeader,
             RouteKind,
             Routine,
+            RoutineDue,
             RoutineErrorBody,
             RoutineField,
             RoutineProblem,
@@ -467,6 +477,7 @@ macro_rules! wire_types {
             RunFilter,
             RunNowAnswer,
             RunNowRequest,
+            RunOutcome,
             RunPreview,
             RunPullRequest,
             RunPullRequestAnswer,
@@ -484,7 +495,11 @@ macro_rules! wire_types {
             SaveRoutine,
             ScheduleCheck,
             ScheduleCheckRequest,
+            ScheduleCut,
+            ScheduleDays,
             SchedulePreset,
+            ScheduleRequest,
+            ScheduleSpan,
             ScheduleWarning,
             SecretRoute,
             SecretStatus,
@@ -499,6 +514,7 @@ macro_rules! wire_types {
             SignInCheckRequest,
             SignInSettingsRequest,
             SignInsOverview,
+            SkillCatalog,
             SkillPackChoice,
             SkillPackPin,
             SkillPackState,
@@ -1027,6 +1043,7 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
                     vec![golden_copy(repo_id, "repo")]
                 },
                 has_set: *state == AgentState::Working,
+                in_cli: None,
                 role: None,
             })
         })
@@ -1064,6 +1081,7 @@ fn build_golden_messages(agent_id: AgentId) -> Result<Vec<ChatMessage>, String> 
                 open: false,
                 rev: 0,
                 updated_at: None,
+                from_cli: false,
             })
         })
         .collect()
@@ -1221,6 +1239,7 @@ fn golden_row(
         } else {
             None
         },
+        from_cli: false,
     })
 }
 
@@ -1279,6 +1298,7 @@ fn golden_part(kind: PartKind) -> Option<(Part, &'static str)> {
                 meta: NoticeMeta {
                     source: "sandbox".to_owned(),
                     more: false,
+                    cli: None,
                 },
             }),
             "The branch is behind.",

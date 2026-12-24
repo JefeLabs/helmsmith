@@ -505,6 +505,401 @@ fn signal_group(leader: Option<u32>, signal: rustix::process::Signal) {
     }
 }
 
+/// A process as it was when it was started: its id, and its start time as the system reports
+/// it. An id is given again once its process has ended; with the start time it names one
+/// process only. `Debug` prints the id only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProcessMark {
+    pub pid: u32,
+    pub started: String,
+}
+
+impl ProcessMark {
+    /// The mark of the process `pid` now: its start time from `/proc/<pid>/stat` on Linux,
+    /// from the system's own `ps` elsewhere. `None` when it cannot be read (no such process,
+    /// for one). Blocking: an async caller runs it with `spawn_blocking`.
+    pub fn read(pid: u32) -> Option<ProcessMark> {
+        let started = start_time_of(pid)?;
+        Some(ProcessMark { pid, started })
+    }
+
+    /// Whether the process this mark names still runs: a process has its id, and that
+    /// process started when the mark says. Blocking, as [`Self::read`].
+    pub fn is_running(&self) -> bool {
+        self.look() == Leader::Same
+    }
+}
+
+/// Whether a process has the id `pid` (one that is not ours counts).
+fn process_exists(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        use rustix::process::{test_kill_process, Pid};
+        let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+            return false;
+        };
+        match test_kill_process(pid) {
+            Ok(()) => true,
+            Err(e) => e == rustix::io::Errno::PERM,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// The start time of the process `pid`, as the system reports it; `None` when it cannot be
+/// read.
+fn start_time_of(pid: u32) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The program's name, in parentheses, may hold spaces: the fields after it are
+        // counted from its closing one. The start time is field 22, the 20th after it.
+        let after = stat.get(stat.rfind(')')? + 1..)?;
+        return after.split_whitespace().nth(19).map(str::to_owned);
+    }
+    let mut ps = std::process::Command::new("/bin/ps");
+    ps.args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    // Through the fence, as every program the daemon starts.
+    let out = crate::process::spawn_std(&mut ps)
+        .ok()?
+        .wait_with_output()
+        .ok()?;
+    let started = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !started.is_empty()).then_some(started)
+}
+
+/// What a mark's process id names now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leader {
+    /// The process the mark names still runs.
+    Same,
+    /// No process has the id.
+    Gone,
+    /// Another process has the id: its start time is not the mark's.
+    Other,
+    /// A process has the id, and its start time cannot be read.
+    Unknown,
+}
+
+/// What a mark's id names, from whether a process has the id and the start time read for it.
+fn leader_from(mark: &ProcessMark, exists: bool, started: Option<&str>) -> Leader {
+    if !exists {
+        return Leader::Gone;
+    }
+    match started {
+        None => Leader::Unknown,
+        Some(now) if now == mark.started => Leader::Same,
+        Some(_) => Leader::Other,
+    }
+}
+
+impl ProcessMark {
+    /// What this mark's id names now. Blocking, as [`Self::read`].
+    fn look(&self) -> Leader {
+        let exists = process_exists(self.pid);
+        let started = if exists {
+            start_time_of(self.pid)
+        } else {
+            None
+        };
+        leader_from(self, exists, started.as_deref())
+    }
+}
+
+/// How [`end_group_by`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LostGroup {
+    /// The id did not name the mark's process: nothing was signalled.
+    NotOurs,
+    /// The id names another process now: the group was asked to stop, and not killed.
+    Reused,
+    /// The group was asked to stop, then killed.
+    Ended,
+}
+
+/// Ends a lost group by its leader's id: `look` tells what the id names, `signal` sends a
+/// signal to the group. Nothing is sent unless the first look finds the mark's own process.
+/// After a hang-up and a stop, it waits up to `grace` while the leader runs, then kills the
+/// group.
+async fn end_group_by<L, F>(
+    mut look: L,
+    mut signal: impl FnMut(rustix::process::Signal),
+    grace: Duration,
+    poll: Duration,
+) -> LostGroup
+where
+    L: FnMut() -> F,
+    F: std::future::Future<Output = Leader>,
+{
+    use rustix::process::Signal;
+    if look().await != Leader::Same {
+        return LostGroup::NotOurs;
+    }
+    signal(Signal::HUP);
+    signal(Signal::TERM);
+    let deadline = tokio::time::Instant::now() + grace;
+    // A start time that cannot be read is no end: the leader is waited on as one that runs.
+    let last = loop {
+        let now = look().await;
+        if !matches!(now, Leader::Same | Leader::Unknown) || tokio::time::Instant::now() >= deadline
+        {
+            break now;
+        }
+        tokio::time::sleep(poll).await;
+    };
+    // A leader gone may leave its group behind, so the group is killed whatever the leader's
+    // state, unless its id now names another process.
+    if last == Leader::Other {
+        return LostGroup::Reused;
+    }
+    signal(Signal::KILL);
+    LostGroup::Ended
+}
+
+/// Ends the process group a stopped daemon's CLI left, led by `mark`'s process. Only when
+/// that process is still the one the mark names (its id, and its start time) is the group
+/// hung up, asked to stop and given [`STOP_GRACE`] while its leader runs. It is then killed,
+/// unless the id now names another process. A process whose start time differs, or cannot be
+/// read, is never signalled. It is no child of this daemon, so it is looked at by its mark,
+/// never waited for.
+pub async fn end_lost_group(mark: &ProcessMark) {
+    let look = || {
+        let mark = mark.clone();
+        async move {
+            tokio::task::spawn_blocking(move || mark.look())
+                .await
+                .unwrap_or(Leader::Unknown)
+        }
+    };
+    let leader = Some(mark.pid);
+    let signal = |signal| signal_group(leader, signal);
+    // Each look starts the system's `ps`: a look every tenth of a second is enough.
+    match end_group_by(look, signal, STOP_GRACE, Duration::from_millis(100)).await {
+        LostGroup::NotOurs => tracing::info!(pid = mark.pid, "cli_process_not_ours"),
+        LostGroup::Reused => tracing::info!(pid = mark.pid, "cli_process_reused"),
+        LostGroup::Ended => tracing::info!(pid = mark.pid, "a lost CLI was ended"),
+    }
+}
+
+impl std::fmt::Debug for ProcessMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessMark")
+            .field("pid", &self.pid)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod process_mark_tests {
+    use super::ProcessMark;
+
+    #[test]
+    fn a_process_mark_matches_its_own_process_only() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 30"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mark = ProcessMark::read(pid).unwrap_or_else(|| panic!("the child's mark is read"));
+        assert_eq!(mark.pid, pid);
+        assert!(mark.is_running(), "its own mark");
+        let other = ProcessMark {
+            pid,
+            started: "Thu Jan  1 00:00:00 1970".into(),
+        };
+        assert!(!other.is_running(), "another start time");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!mark.is_running(), "a reaped process");
+        assert!(ProcessMark::read(pid).is_none() || !mark.is_running());
+        assert!(!format!("{mark:?}").contains(&mark.started));
+    }
+
+    /// A `/bin/sh` child that ignores a hang-up and a stop, in a group of its own.
+    fn stubborn() -> std::process::Child {
+        use std::os::unix::process::CommandExt as _;
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "trap '' HUP TERM; while :; do sleep 1; done"])
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_group_is_ended_only_when_it_is_its_own() {
+        // Another start time: never signalled.
+        let mut other = stubborn();
+        let not_ours = ProcessMark {
+            pid: other.id(),
+            started: "Thu Jan  1 00:00:00 1970".into(),
+        };
+        super::end_lost_group(&not_ours).await;
+        assert!(
+            other.try_wait().unwrap().is_none(),
+            "another's process was ended"
+        );
+        other.kill().unwrap();
+        other.wait().unwrap();
+        // Its own: ended, though it ignores a hang-up and a stop.
+        let mut own = stubborn();
+        let mark = ProcessMark::read(own.id()).unwrap_or_else(|| panic!("its mark is read"));
+        super::end_lost_group(&mark).await;
+        // Bounded: a group left running fails here, and is killed so the test ends.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = own.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                own.kill().unwrap();
+                own.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(
+            status.is_some_and(|status| !status.success()),
+            "its own group still ran"
+        );
+    }
+}
+
+#[cfg(test)]
+mod lost_group_tests {
+    use std::time::Duration;
+
+    use rustix::process::Signal;
+
+    use super::{end_group_by, leader_from, Leader, LostGroup, ProcessMark};
+
+    /// Runs `end_group_by` over these looks (the last one repeats), with a grace of 300 ms.
+    /// Answers how it ended, the signals sent, and how many looks it took.
+    async fn ends_over(looks: &[Leader]) -> (LostGroup, Vec<Signal>, usize) {
+        let taken = std::cell::Cell::new(0_usize);
+        let look = || {
+            let at = taken.get();
+            taken.set(at + 1);
+            let leader = looks[at.min(looks.len() - 1)];
+            async move { leader }
+        };
+        let mut sent = Vec::new();
+        let ended = end_group_by(
+            look,
+            |signal| sent.push(signal),
+            Duration::from_millis(300),
+            Duration::from_millis(10),
+        )
+        .await;
+        (ended, sent, taken.get())
+    }
+
+    #[tokio::test]
+    async fn a_leader_gone_with_its_group_left_still_gets_the_group_killed() {
+        let (ended, sent, _) = ends_over(&[Leader::Same, Leader::Gone]).await;
+        assert_eq!(ended, LostGroup::Ended);
+        assert_eq!(sent, [Signal::HUP, Signal::TERM, Signal::KILL]);
+    }
+
+    #[tokio::test]
+    async fn a_leader_that_outlasts_the_grace_is_killed() {
+        let (ended, sent, _) = ends_over(&[Leader::Same]).await;
+        assert_eq!(ended, LostGroup::Ended);
+        assert_eq!(sent, [Signal::HUP, Signal::TERM, Signal::KILL]);
+    }
+
+    #[tokio::test]
+    async fn a_reused_pid_is_untouched() {
+        let (ended, sent, _) = ends_over(&[Leader::Same, Leader::Other]).await;
+        assert_eq!(ended, LostGroup::Reused);
+        assert_eq!(sent, [Signal::HUP, Signal::TERM], "the group was killed");
+        for first in [Leader::Other, Leader::Gone, Leader::Unknown] {
+            let (ended, sent, _) = ends_over(&[first]).await;
+            assert_eq!(ended, LostGroup::NotOurs, "{first:?}");
+            assert!(sent.is_empty(), "{first:?} was signalled");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_start_time_is_not_taken_for_an_end() {
+        // A start time that cannot be read is waited on as a leader that runs, then killed.
+        let (ended, sent, looks) = ends_over(&[Leader::Same, Leader::Unknown]).await;
+        assert_eq!(ended, LostGroup::Ended);
+        assert_eq!(sent, [Signal::HUP, Signal::TERM, Signal::KILL]);
+        assert!(looks > 3, "it stopped waiting after {looks} looks");
+        let mark = ProcessMark {
+            pid: 1,
+            started: "Thu Jan  1 00:00:00 1970".into(),
+        };
+        assert_eq!(leader_from(&mark, true, None), Leader::Unknown);
+        assert_eq!(leader_from(&mark, false, None), Leader::Gone);
+        assert_eq!(leader_from(&mark, true, Some("another")), Leader::Other);
+        assert_eq!(leader_from(&mark, true, Some(&mark.started)), Leader::Same);
+    }
+
+    /// Whether a process has the id `pid` (an ended child of `init` is reaped at once).
+    fn alive(pid: i32) -> bool {
+        rustix::process::Pid::from_raw(pid)
+            .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_child_outliving_its_leader_is_ended() {
+        use std::os::unix::process::CommandExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let pid_file = scratch.path().join("child.pid");
+        // The leader ends on a hang-up; its child, in the same group, ignores a hang-up and a
+        // stop.
+        let mut leader = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "sh -c \"trap '' HUP TERM; while :; do sleep 1; done\" & echo $! > \"$1\"; wait",
+                "leader",
+            ])
+            .arg(&pid_file)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let child = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child never started"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mark = ProcessMark::read(leader.id()).unwrap_or_else(|| panic!("its mark is read"));
+        // The leader is reaped as soon as it ends, as a lost CLI's leader is by `init`.
+        let reaper = std::thread::spawn(move || leader.wait());
+        super::end_lost_group(&mark).await;
+        reaper.join().unwrap().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive(child) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let outlived = alive(child);
+        if outlived {
+            if let Some(pid) = rustix::process::Pid::from_raw(child) {
+                let _ = rustix::process::kill_process(pid, Signal::KILL);
+            }
+        }
+        assert!(!outlived, "the leader's child outlived it");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

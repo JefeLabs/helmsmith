@@ -1011,6 +1011,7 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     };
     dispatch(
         cx,
@@ -1035,6 +1036,7 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     };
     dispatch(
         cx,

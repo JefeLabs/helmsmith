@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use helmsmith_client::{SentFrame, TerminalEvent};
 use helmsmith_desktop_app::app::model::{Action, CenterTab};
-use helmsmith_desktop_app::app::shell::{CloseActiveTab, ToggleAgentsPane};
+use helmsmith_desktop_app::app::shell::{CloseActiveTab, ToggleAgentsPane, ToggleLeftMenu};
 use helmsmith_desktop_app::app::terminals::keys::{Copy, Find, Paste};
 use helmsmith_desktop_app::app::terminals::search::FIND_COUNT_ID;
 use helmsmith_desktop_app::app::terminals::view::{
@@ -221,15 +221,25 @@ fn ctrl_w_and_ctrl_b_reach_the_shell_not_the_app(cx: &mut TestAppContext) {
                 ToggleAgentsPane,
                 Some(helmsmith_desktop_app::app::shell::KEY_CONTEXT),
             ),
+            KeyBinding::new(
+                "ctrl-\\",
+                ToggleLeftMenu,
+                Some(helmsmith_desktop_app::app::shell::KEY_CONTEXT),
+            ),
         ]);
     });
     let mode = |cx: &TestAppContext| cx.read(|cx| typing.shell.state.read(cx).left_pane_mode());
     let before = mode(cx);
     typing.focus(cx);
-    typing.keys(cx, "ctrl-w ctrl-b");
-    assert_eq!(typing.fake.written(), [vec![23], vec![2]]);
+    typing.keys(cx, "ctrl-w ctrl-b ctrl-\\");
+    assert_eq!(typing.fake.written(), [vec![23], vec![2], vec![28]]);
     assert_eq!(typing.shell.text(cx), "[Mercury,Terminal · Mercury*]");
     assert_eq!(mode(cx), before, "the agents pane did not move");
+    let hidden = cx.read(|cx| {
+        let chrome = typing.shell.shell.read(cx).services().chrome.clone();
+        chrome.read(cx).left_menu_hidden()
+    });
+    assert!(!hidden, "the left menu is still shown");
 
     // In the chat, ctrl-w is the app's.
     typing

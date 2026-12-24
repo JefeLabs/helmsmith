@@ -9,6 +9,8 @@
 //!
 //! What a turn takes ([`SkillPacksService::turn_packs`]) is read from memory:
 //! the packs that are on and fetched at their pin, in the list's order.
+//! What each of them holds ([`SkillPacksService::catalog`]) is read once per
+//! pack and commit and kept.
 //!
 //! A pin is fetched only once the person answered Fetch for it
 //! ([`SkillPacksService::answer`]), one at a time in the list's order, into a
@@ -17,12 +19,15 @@
 //! start, what a fetch left and the folders no row names are removed, and no
 //! link is ever followed.
 
+mod catalog;
 mod fetch;
 pub mod routes;
 pub mod rows;
 mod skills;
 mod text;
 
+pub use catalog::SkillFileStart;
+pub use routes::SkillTextMask;
 pub use skills::{find_skills, role_skills, FoundSkill, ResolvedSkill, MAX_SKILLS};
 pub use text::{excerpt, needs_skill_text, skill_text, CUT_LINE, SKILL_TEXT_MAX};
 
@@ -83,6 +88,8 @@ struct Inner {
     known: Mutex<Known>,
     /// Held by each write, so two lists never interleave.
     writes: tokio::sync::Mutex<()>,
+    /// What each pack read holds, by pack and commit.
+    kept: catalog::Kept,
 }
 
 /// The stored list, kept in memory.
@@ -177,8 +184,21 @@ impl SkillPacksService {
                     in_flight: HashSet::new(),
                 }),
                 writes: tokio::sync::Mutex::new(()),
+                kept: catalog::Kept::default(),
             }),
         })
+    }
+
+    /// Reads the stored list again, as a fetch's end does.
+    #[cfg(test)]
+    pub(crate) async fn read_rows_again(&self) {
+        let rows = self
+            .inner
+            .store
+            .skill_pack_rows()
+            .await
+            .unwrap_or_else(|e| panic!("the rows: {e}"));
+        self.known().rows = rows;
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {
@@ -253,6 +273,33 @@ impl SkillPacksService {
                     declares_servers: fetch::declares_servers(&folder),
                     folder,
                 }
+            })
+            .collect()
+    }
+
+    /// Each pack of the list, in order, with the commit its skills can be
+    /// read at: its pin's, when it is on, fetched at its pin and its folder
+    /// is a folder now; else none. Until a list is chosen, the catalogue,
+    /// none of it fetched. Read under one lock, so a pack is never paired
+    /// with another pin's commit.
+    pub(crate) fn readable_packs(&self) -> Vec<catalog::Readable> {
+        let known = self.known();
+        if !known.chosen {
+            return self
+                .inner
+                .catalogue
+                .iter()
+                .map(|choice| (choice.pin.pack.clone(), None))
+                .collect();
+        }
+        known
+            .rows
+            .iter()
+            .map(|row| {
+                let pin = &row.choice.pin;
+                let readable =
+                    row.choice.on && fetched_at_pin(row) && self.is_folder(&pin.pack, &pin.commit);
+                (pin.pack.clone(), readable.then(|| pin.commit.clone()))
             })
             .collect()
     }

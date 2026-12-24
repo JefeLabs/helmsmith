@@ -549,6 +549,7 @@ async fn a_database_from_before_0020_gains_the_mode_and_loses_nothing() {
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     };
     {
         let opts = SqliteConnectOptions::new()

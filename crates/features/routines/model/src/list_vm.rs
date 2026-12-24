@@ -25,8 +25,6 @@ pub const READING_TEXT: &str = "Reading the routines…";
 pub const READ_FAILED_TEXT: &str = "Could not read the routines.";
 /// Its button.
 pub const TRY_AGAIN_LABEL: &str = "Try again";
-/// A list with none.
-pub const EMPTY_TEXT: &str = "No routines yet.";
 /// A paused routine's row, in place of its next time.
 pub const PAUSED_TEXT: &str = "Paused";
 /// The mark of a routine a newer Helmsmith made, and its flow type's word.

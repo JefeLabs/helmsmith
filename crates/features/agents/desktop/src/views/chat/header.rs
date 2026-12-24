@@ -4,16 +4,16 @@
 //! agents pane names it while it is held or cannot run. It has no ×: the tab
 //! has its own close.
 //!
-//! Its actions sit at its right end: the Sidekick button, which opens a
-//! sidekick as the `+` menu of a terminal tab does. The room is the actions',
-//! so a later one sits beside it.
+//! Its actions sit at its right end, in one box: the Sidekick button, which
+//! opens a sidekick as the `+` menu of a terminal tab does, and beside it the
+//! Chat | CLI toggle.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, Disableable as _, Sizable as _};
 use gpui_kit::{
-    div, px, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    div, px, AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use helmsmith_protocol::agent::Agent;
 
@@ -30,20 +30,29 @@ use helmsmith_desktop_model::center_tabs::NEW_SIDEKICK;
 const RING: f32 = 16.;
 const DOT: f32 = 8.;
 
+/// The header's actions, drawn in one box at its right end.
+pub(super) struct Actions<F> {
+    /// The slot a sidekick opens in, or why none does ([`super::sidekick_slot`]): the
+    /// Sidekick button is off then, its tooltip the reason.
+    pub(super) sidekick: Result<u8, &'static str>,
+    /// The Sidekick button's press.
+    pub(super) on_sidekick: F,
+    /// The Chat | CLI toggle, beside the Sidekick button.
+    pub(super) cli_toggle: AnyElement,
+}
+
 /// The header for `agent`; `detail` is its program, with why while it is
 /// held or cannot run, and defaults ([`crate::chat_vm::header_detail`]), and
 /// `dot` its status dot ([`crate::agent_rows_vm::agent_dot`]), drawn in
-/// `shape` and painted in `paint.dot`. `sidekick` is the slot a sidekick
-/// opens in, or why none does ([`super::sidekick_slot`]): the button is off
-/// then, its tooltip the reason; `on_sidekick` is its press.
+/// `shape` and painted in `paint.dot`; `actions` the Sidekick button and the
+/// Chat | CLI toggle.
 pub(super) fn header(
     agent: &Agent,
     detail: &str,
     dot: DotStyle,
     shape: RuntimeShape,
     paint: &Paint,
-    sidekick: Result<u8, &'static str>,
-    on_sidekick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    actions: Actions<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> impl IntoElement {
     h_flex()
         .id(CHAT_HEADER_ID)
@@ -96,9 +105,10 @@ pub(super) fn header(
                         .label(SIDEKICK)
                         .ghost()
                         .xsmall()
-                        .disabled(sidekick.is_err())
-                        .tooltip(sidekick.err().unwrap_or(NEW_SIDEKICK))
-                        .on_click(on_sidekick),
-                ),
+                        .disabled(actions.sidekick.is_err())
+                        .tooltip(actions.sidekick.err().unwrap_or(NEW_SIDEKICK))
+                        .on_click(actions.on_sidekick),
+                )
+                .child(actions.cli_toggle),
         )
 }

@@ -1,7 +1,7 @@
 //! The agents pane's rows and New agent's choices: an agent's state as a
 //! kind, a label and a dot, its marks, and what New agent offers.
 
-use helmsmith_protocol::agent::{Agent, AgentProgram, AgentState, Isolation, Repo};
+use helmsmith_protocol::agent::{Agent, AgentProgram, Isolation, Repo};
 use helmsmith_protocol::ids::{AgentId, IntentId, RepoId};
 use helmsmith_protocol::intent::AgentDefaults;
 use helmsmith_protocol::program::{ContainerEngineStatus, EngineState};
@@ -18,20 +18,7 @@ use helmsmith_programs_model::programs_vm::{ProgramWarning, RowProgramVm, RowPro
 
 pub use helmsmith_programs_model::programs_vm::{program_text, warning_kind_in};
 
-/// The pane's kind for a daemon state. The chat-only daemon never sets
-/// `Blocked`, `Waiting` or `Stopped` (they arrive with Plan 2's queue); until
-/// they get kinds of their own they read as idle.
-pub fn state_kind(state: AgentState) -> StateKind {
-    match state {
-        AgentState::Idle | AgentState::Blocked | AgentState::Waiting | AgentState::Stopped => {
-            StateKind::Idle
-        }
-        AgentState::Working => StateKind::Working,
-        AgentState::Quiet => StateKind::Quiet,
-        AgentState::Done => StateKind::Done,
-        AgentState::Dead => StateKind::Dead,
-    }
-}
+pub use helmsmith_desktop_model::banners::state_kind;
 
 /// The words a state shows as.
 pub fn state_label(kind: StateKind) -> &'static str {
@@ -364,11 +351,17 @@ pub fn agent_rows_with<'a>(
                 .and_then(&intent_title)
                 .map(|title| helmsmith_desktop_model::workspace_vm::clean_line(&title))
                 .filter(|title| !title.is_empty());
+            // In CLI mode the person works in it: the row says so in its state's place.
+            let state = if agent.in_cli.is_some() {
+                crate::cli_vm::CLI_STATE
+            } else {
+                state_label(kind)
+            };
             AgentRowVm {
                 id: agent.id,
                 name: agent.name.clone(),
                 initial: agent_initial(&agent.name),
-                state_label: state_label(kind),
+                state_label: state,
                 state_kind: kind,
                 dot: agent_dot(kind, programs.warning_kind_of(agent.program)),
                 shape,
@@ -379,7 +372,7 @@ pub fn agent_rows_with<'a>(
                     &agent.name,
                     agent.program,
                     programs.warning_kind_of(agent.program),
-                    kind,
+                    state,
                     runtime,
                     &marks,
                     title.as_deref(),
@@ -400,7 +393,7 @@ fn agent_label(
     name: &str,
     program: AgentProgram,
     warning: Option<ProgramWarning>,
-    kind: StateKind,
+    state: &str,
     runtime: Option<&str>,
     marks: &[AgentMark],
     title: Option<&str>,
@@ -416,7 +409,7 @@ fn agent_label(
         label.push_str(warning.words());
     }
     label.push_str(", ");
-    label.push_str(state_label(kind));
+    label.push_str(state);
     if let Some(runtime) = runtime {
         label.push_str(", on ");
         label.push_str(runtime);

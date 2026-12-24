@@ -475,6 +475,9 @@ pub struct NoticeMeta {
     /// sign-in).
     pub source: String,
     pub more: bool,
+    /// What a notice brought in from CLI says; only on those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<crate::cli::CliNotice>,
 }
 
 /// A thing that waits for a yes or a no. The answer goes to the route its
@@ -942,6 +945,7 @@ mod tests {
             meta: NoticeMeta {
                 source: "sandbox".into(),
                 more: false,
+                cli: None,
             },
         }
     }
@@ -1055,6 +1059,7 @@ mod tests {
                 meta: NoticeMeta {
                     source: "s3cr3t-source".into(),
                     more: false,
+                    cli: None,
                 },
             }),
         ]

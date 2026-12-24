@@ -23,12 +23,13 @@ use helmsmith_theme::state::{AppearanceSettings, ThemeState};
 use helmsmith_theme::tokens::{Appearance, ThemeSet};
 use tokio::sync::mpsc;
 
-use crate::app_state::{AppState, AppStateKey, AppStateStore, APP_STATE_FILE_NAME};
+use crate::app_state::{AppState, AppStateKey, AppStateStore, SavedLeftMenu, APP_STATE_FILE_NAME};
 use crate::appearance::AppearanceRuntime;
 use crate::desktop_model::times::LocalZone;
 use crate::layout_store::{
     BottomPaneLayout, LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH,
 };
+use crate::left_menu_state::{Kept, LeftMenu, MenuList};
 use crate::link::{CommandSource, DaemonLink, LinkFailure};
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
@@ -44,6 +45,7 @@ use crate::view_models::{
     StatusMessage,
 };
 use crate::views::command_slot::ShellCommandHost;
+use crate::views::full_views::FullViewButton;
 use crate::views::rail::RailEntry;
 use crate::workspace_vm::{
     runtime_shape, runtime_spoken, shown_name_or_id, THIS_COMPUTER_IN_SENTENCE,
@@ -1081,8 +1083,21 @@ pub enum ChromeEvent {
     BottomPaneChanged,
 }
 
+/// Whether the open full view shows its cards or the page a card opened.
+/// A view without cards is drawn as it is, whichever this says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FullViewAt {
+    #[default]
+    Cards,
+    Page,
+}
+
 pub struct ChromeState {
     left_pane: LeftPaneLayout,
+    /// The left menu's state; `left_pane`'s mode and hidden flag are drawn
+    /// from it.
+    left_menu: LeftMenu,
+    left_menu_configs: Option<Rc<dyn LeftMenuConfigs>>,
     right_dock_open: bool,
     right_tool: Option<String>,
     right_record: bool,
@@ -1100,6 +1115,7 @@ pub struct ChromeState {
     right_reads: Option<Rc<dyn RightDockReads>>,
     compat: Option<WeakEntity<ShellState>>,
     full_view: Option<&'static str>,
+    full_view_at: FullViewAt,
 }
 
 /// The record selection of the feature whose records the right dock shows,
@@ -1111,6 +1127,16 @@ pub trait RecordSelection {
     fn refresh(&self, plugin_id: &str, resource: &str, item: &ResourceItem, cx: &mut App);
     /// Whether a record is selected.
     fn selected(&self, cx: &App) -> bool;
+}
+
+/// What the left menu's Configs list shows (the full views' buttons, in
+/// their order) and what a press on one does: the shell's, given to the
+/// agents pane, which draws the list in its own rows.
+pub trait LeftMenuConfigs {
+    /// The buttons, in the Configs order.
+    fn buttons(&self, cx: &App) -> Vec<FullViewButton>;
+    /// A press on the button of the full view `id`.
+    fn press(&self, id: &'static str, window: &mut Window, cx: &mut App);
 }
 
 /// What the right dock reads of the feature whose tools and records it
@@ -1132,8 +1158,22 @@ impl ChromeState {
         app_state: Rc<RefCell<AppStateHolder>>,
         hooks: Rc<SharedHooks>,
     ) -> Self {
+        // The Workspace's kept menu; without one, the layout file's mode,
+        // shown.
+        let kept = app_state.borrow().state.left_menu;
+        let left_menu = kept.map_or_else(
+            || LeftMenu::new(left_pane.mode, false),
+            |kept| LeftMenu::new(kept.mode, kept.hidden).with_list(kept.list),
+        );
+        let left_pane = LeftPaneLayout {
+            mode: left_menu.mode(),
+            hidden: left_menu.drawn_hidden(),
+            ..left_pane
+        };
         Self {
             left_pane,
+            left_menu,
+            left_menu_configs: None,
             right_dock_open: true,
             right_tool: None,
             right_record: false,
@@ -1151,6 +1191,7 @@ impl ChromeState {
             right_reads: None,
             compat: None,
             full_view: None,
+            full_view_at: FullViewAt::Cards,
         }
     }
 
@@ -1160,13 +1201,55 @@ impl ChromeState {
         self.full_view
     }
 
-    /// Opens the full view `id` over the center, in place of one open.
+    /// Whether the open full view shows its cards or its page; the cards
+    /// with none open.
+    pub fn full_view_at(&self) -> FullViewAt {
+        if self.full_view.is_some() {
+            self.full_view_at
+        } else {
+            FullViewAt::Cards
+        }
+    }
+
+    /// Opens the full view `id` over the center, in place of one open, on
+    /// its cards. Nothing when `id` is open, on its cards or its page.
     pub fn show_full_view(&mut self, id: &'static str, cx: &mut Context<Self>) {
         if self.full_view == Some(id) {
             return;
         }
-        tracing::debug!(view = id, "full view shown");
+        tracing::debug!(view = id, at = ?FullViewAt::Cards, "full view shown");
         self.full_view = Some(id);
+        self.full_view_at = FullViewAt::Cards;
+        self.full_view_opened(cx);
+        cx.notify();
+    }
+
+    /// Shows the full view `id`'s page, opening the view first when it is
+    /// not open: what a feature does when it shows an item by itself.
+    pub fn show_full_view_page(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self.full_view == Some(id) && self.full_view_at == FullViewAt::Page {
+            return;
+        }
+        tracing::debug!(view = id, at = ?FullViewAt::Page, "full view page");
+        let opened = self.full_view != Some(id);
+        self.full_view = Some(id);
+        self.full_view_at = FullViewAt::Page;
+        if opened {
+            self.full_view_opened(cx);
+        }
+        cx.notify();
+    }
+
+    /// The open full view back to its cards; nothing with none open.
+    pub fn show_full_view_cards(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.full_view else {
+            return;
+        };
+        if self.full_view_at == FullViewAt::Cards {
+            return;
+        }
+        tracing::debug!(view = id, at = ?FullViewAt::Cards, "full view cards");
+        self.full_view_at = FullViewAt::Cards;
         cx.notify();
     }
 
@@ -1174,9 +1257,52 @@ impl ChromeState {
     /// bottom pane are drawn again as they were. Nothing with none open.
     pub fn leave_full_view(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.full_view.take() {
+            self.full_view_at = FullViewAt::Cards;
             tracing::debug!(view = id, "full view left");
+            // Leaving brings back the person's choice.
+            self.set_left_menu_hidden_by_view(false, cx);
             cx.notify();
         }
+    }
+
+    /// A full view was opened (from none or another): the left menu hides
+    /// while the view's option is on, once for this opening. Steps inside
+    /// the view never hide it again.
+    fn full_view_opened(&mut self, cx: &mut Context<Self>) {
+        let hides = self.full_view.is_some_and(|id| self.hides_left_menu(id));
+        self.set_left_menu_hidden_by_view(hides, cx);
+    }
+
+    /// Whether the full view `view` hides the left menu when it opens.
+    pub fn hides_left_menu(&self, view: &str) -> bool {
+        self.app_state
+            .borrow()
+            .state
+            .hide_left_menu_in
+            .iter()
+            .any(|kept| kept == view)
+    }
+
+    /// Turns the full view `view`'s option on or off, and keeps it for the
+    /// Workspace. On, the menu hides now when `view` is open; off, the
+    /// view's hiding stops (a menu the person hid stays hidden).
+    pub fn set_hides_left_menu(&mut self, view: &'static str, hides: bool, cx: &mut Context<Self>) {
+        if self.hides_left_menu(view) == hides {
+            return;
+        }
+        self.app_state
+            .borrow_mut()
+            .change(AppStateKey::HideLeftMenuIn, |state| {
+                if hides {
+                    state.hide_left_menu_in.push(view.to_owned());
+                } else {
+                    state.hide_left_menu_in.retain(|kept| kept != view);
+                }
+            });
+        if self.full_view == Some(view) {
+            self.set_left_menu_hidden_by_view(hides, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn wire(
@@ -1208,16 +1334,104 @@ impl ChromeState {
         self.left_pane.mode
     }
 
+    /// ⌘B and the tab strip's toggle: a hidden menu shows as it was;
+    /// otherwise open and icons only switch.
     pub fn toggle_left_pane(&mut self, cx: &mut Context<Self>) {
-        self.set_left_pane_mode(self.left_pane.mode.toggled(), cx);
+        let kept = self.left_menu.toggle_mode();
+        self.left_menu_changed(kept, cx);
     }
 
+    /// Sets open or icons only, leaving a hidden menu hidden.
     pub fn set_left_pane_mode(&mut self, mode: LeftPaneMode, cx: &mut Context<Self>) {
-        if self.left_pane.mode == mode {
+        let kept = self.left_menu.set_mode(mode);
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// Whether the left menu is drawn hidden, by the person or a view.
+    pub fn left_menu_hidden(&self) -> bool {
+        self.left_menu.drawn_hidden()
+    }
+
+    /// ⌘\: hides the menu, or shows it as the mode it had.
+    pub fn toggle_left_menu(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.toggle_hidden();
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// The menu's edge button: open, icons only, hidden.
+    pub fn cycle_left_menu(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.cycle();
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// The hidden menu's handle: shown, open.
+    pub fn open_left_menu(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.open();
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// A full view's own hiding of the menu, as it opens (true) or is left
+    /// (false); never kept as the person's choice.
+    pub fn set_left_menu_hidden_by_view(&mut self, hides: bool, cx: &mut Context<Self>) {
+        self.left_menu.view_hides(hides);
+        self.left_menu_changed(Kept::Unchanged, cx);
+    }
+
+    /// The left menu's list under the Workspace card: the agents or the
+    /// Configs.
+    pub fn left_menu_list(&self) -> MenuList {
+        self.left_menu.list()
+    }
+
+    /// The Configs toggle: the other list, kept for the Workspace.
+    pub fn toggle_left_menu_list(&mut self, cx: &mut Context<Self>) {
+        let kept = self.left_menu.toggle_list();
+        tracing::debug!(list = ?self.left_menu.list(), "left menu list");
+        self.left_menu_changed(kept, cx);
+    }
+
+    /// What the Configs list shows and opens, once the shell gives it (a
+    /// shell with a Workspace card): with none, no toggle is drawn.
+    pub fn left_menu_configs(&self) -> Option<Rc<dyn LeftMenuConfigs>> {
+        self.left_menu_configs.clone()
+    }
+
+    /// Takes `configs` as what the Configs list shows and opens.
+    pub fn set_left_menu_configs(
+        &mut self,
+        configs: Rc<dyn LeftMenuConfigs>,
+        cx: &mut Context<Self>,
+    ) {
+        self.left_menu_configs = Some(configs);
+        cx.notify();
+    }
+
+    /// Draws the menu as its state now says, tells the facade and the
+    /// shell when that changed, and keeps the person's choice when it did.
+    fn left_menu_changed(&mut self, kept: Kept, cx: &mut Context<Self>) {
+        if kept == Kept::Changed {
+            let menu = self.left_menu;
+            self.app_state
+                .borrow_mut()
+                .change(AppStateKey::LeftMenu, |state| {
+                    state.left_menu = Some(SavedLeftMenu {
+                        mode: menu.mode(),
+                        hidden: menu.hidden(),
+                        list: menu.list(),
+                    });
+                });
+        }
+        let drawn = LeftPaneLayout {
+            mode: self.left_menu.mode(),
+            hidden: self.left_menu.drawn_hidden(),
+            ..self.left_pane
+        };
+        if drawn == self.left_pane {
+            cx.notify();
             return;
         }
-        tracing::debug!(?mode, "left pane mode");
-        self.left_pane.mode = mode;
+        tracing::debug!(mode = ?drawn.mode, hidden = drawn.hidden, "left menu");
+        self.left_pane = drawn;
         cx.emit(ChromeEvent::LeftPaneChanged);
         if !self.hooks.in_facade() {
             if let Some(compat) = &self.compat {
