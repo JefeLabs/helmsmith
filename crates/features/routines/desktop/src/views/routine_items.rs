@@ -1,19 +1,21 @@
 //! The Routines view's items, as the shell's frame asks for them ([`RoutineItems`]): a card
 //! per routine of the shown runtime, the routine the page shows, and what a card, the add card
-//! and Try again do. The heading names the runtime.
+//! and Try again do. The heading names the runtime; the Cards | Calendar switch sits at the
+//! header's end on the cards, and Calendar shows the calendar in the grid's place.
 //!
 //! No log line here holds a routine's label or prompt.
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Entity, Subscription, Window};
+use gpui_kit::{AnyElement, App, Entity, Subscription, Window};
 use helmsmith_protocol::ids::RoutineId;
 use helmsmith_routines_model::card_vm::routines_listing;
 use helmsmith_routines_model::list_vm::header_text;
 
 use crate::model::Connection;
-use crate::registry::{FullViewItems, Listing, OpenAnswer};
+use crate::registry::{FullViewItems, FullViewLanding, Listing, OpenAnswer};
 use crate::shell_state::routines::RoutinesOf as _;
+use crate::shell_state::FullViewAt;
 use crate::views::routines_view::RoutinesView;
 
 /// The Routines view's items: what its view shows and does.
@@ -97,6 +99,21 @@ impl FullViewItems for RoutineItems {
 
     fn steps(&self, cx: &App) -> bool {
         self.view.read(cx).form().is_none()
+    }
+
+    fn landing(&self, cx: &App) -> Option<FullViewLanding> {
+        let (calendar, focus) = self.view.read(cx).landing()?;
+        Some(FullViewLanding {
+            view: calendar.into(),
+            focus,
+        })
+    }
+
+    fn header_end(&self, at: FullViewAt, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        (at == FullViewAt::Cards).then(|| {
+            let weak = self.view.downgrade();
+            self.view.read(cx).mode_switch(weak)
+        })
     }
 }
 

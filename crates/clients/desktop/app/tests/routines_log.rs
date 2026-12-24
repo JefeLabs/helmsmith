@@ -405,6 +405,12 @@ fn the_log_holds_no_text_of_the_calendar(cx: &mut TestAppContext) {
             "private-sentence",
         )));
     });
+    // From the routine's page back to the cards, where the switch is.
+    click(
+        cx,
+        opened.window,
+        helmsmith_desktop_app::app::views::full_view_frame::ids::crumb_id("routines"),
+    );
     click(cx, opened.window, MODE_CALENDAR_ID);
     click(
         cx,

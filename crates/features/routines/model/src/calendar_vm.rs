@@ -19,7 +19,7 @@ use crate::history_vm::{state_text, WAITING_TO_START_TEXT};
 use crate::list_vm::{run_state_text, shown_label};
 
 /// The switch's words.
-pub const LIST_LABEL: &str = "List";
+pub const CARDS_LABEL: &str = "Cards";
 pub const CALENDAR_LABEL: &str = "Calendar";
 /// The toolbar's words.
 pub const WEEK_LABEL: &str = "Week";

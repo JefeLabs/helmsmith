@@ -1,6 +1,6 @@
 //! The calendar's week: its blocks in their day and hour, their names,
-//! bands, markers and the now line; opening a routine from a block or a
-//! list; the keyboard; and a disconnected calendar.
+//! bands, markers and the now line; opening a routine's page from a block
+//! or a list; the keyboard; and a disconnected calendar.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -14,16 +14,17 @@ use common::routines::{routine, run};
 use common::steps::{click, drawn, label_of, name_of};
 use gpui_kit::TestAppContext;
 use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::shell_state::FullViewAt;
 use helmsmith_desktop_app::app::views::calendar_month::{MONTH_ID, WEEK_ID};
 use helmsmith_desktop_app::app::views::calendar_week::{
     block_id, busy_id, day_id, limit_id, list_row_id, LIST_ID, NOW_LINE_ID,
 };
-use helmsmith_desktop_app::app::views::full_view_frame::ids::cards_id;
+use helmsmith_desktop_app::app::views::full_view_frame::ids::hide_menu_id;
 use helmsmith_desktop_app::app::views::routines_calendar::{
     GRID_ID, NEXT_ID, NOW_TICK, PREVIOUS_ID, TITLE_ID, TODAY_ID,
 };
 use helmsmith_desktop_app::app::views::routines_view::{
-    ViewMode, DETAIL_LABEL_ID, MODE_CALENDAR_ID, MODE_LIST_ID, ROUTINES_VIEW,
+    ViewMode, DETAIL_LABEL_ID, MODE_CALENDAR_ID, MODE_CARDS_ID, ROUTINES_VIEW, ROUTINES_VIEW_ID,
 };
 use helmsmith_protocol::routine::{
     BusyWindow, DayFacts, Routine, RunReason, RunState, ScheduleSpan,
@@ -207,7 +208,9 @@ fn the_week_is_built_once_per_answer_and_minute(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn clicking_a_block_opens_its_routine_in_the_list(cx: &mut TestAppContext) {
+fn the_calendar_shows_in_the_cards_place_and_a_block_opens_the_routine_s_page(
+    cx: &mut TestAppContext,
+) {
     let routines = routines();
     let opened = shown(cx, routines.clone(), two_blocks(&routines[0]));
     click(
@@ -215,7 +218,12 @@ fn clicking_a_block_opens_its_routine_in_the_list(cx: &mut TestAppContext) {
         opened.window,
         block_id(&due_key(&routines[0], "2027-01-13 14:00")),
     );
-    assert_eq!(mode(cx, &opened), ViewMode::List);
+    assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Page));
+    assert_eq!(
+        mode(cx, &opened),
+        ViewMode::Calendar,
+        "the switch keeps its side"
+    );
     let view = opened.view(cx);
     assert_eq!(
         view.read_with(cx, |view, _| view.selected()),
@@ -225,7 +233,14 @@ fn clicking_a_block_opens_its_routine_in_the_list(cx: &mut TestAppContext) {
         label_of(cx, opened.window, DETAIL_LABEL_ID).as_deref(),
         Some("Start of day")
     );
-    assert!(opened.focused(cx, cards_id(ROUTINES_VIEW)));
+    assert!(
+        opened.focused(cx, ROUTINES_VIEW_ID),
+        "the page has the keyboard"
+    );
+    assert!(!drawn(cx, opened.window, GRID_ID));
+    opened.back(cx);
+    assert!(drawn(cx, opened.window, GRID_ID), "back to the calendar");
+    assert!(opened.focused(cx, GRID_ID));
 }
 
 /// Five routines due Tuesday 9:00 AM: two blocks and a More of three, the
@@ -273,7 +288,7 @@ fn enter_on_more_lists_its_blocks_and_a_row_opens_its_routine(cx: &mut TestAppCo
     );
     opened.press(cx, "down");
     opened.press(cx, "enter");
-    assert_eq!(mode(cx, &opened), ViewMode::List);
+    assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Page));
     let view = opened.view(cx);
     assert_eq!(
         view.read_with(cx, |view, _| view.selected()),
@@ -323,9 +338,9 @@ fn escape_closes_the_list_and_selects_the_band(cx: &mut TestAppContext) {
     assert!(drawn(cx, opened.window, LIST_ID), "Enter opens it again");
     opened.press(cx, "enter");
     assert_eq!(
-        mode(cx, &opened),
-        ViewMode::List,
-        "Enter on its first row opens Triage"
+        opened.at(cx),
+        (Some(ROUTINES_VIEW), FullViewAt::Page),
+        "Enter on its first row opens Triage's page"
     );
 }
 
@@ -381,21 +396,25 @@ fn tab_goes_from_the_switch_through_the_toolbar_to_the_grid(cx: &mut TestAppCont
     let opened = shown(cx, routines(), the_week());
     assert!(opened.focused(cx, GRID_ID));
     let order = [
-        MODE_LIST_ID,
-        MODE_CALENDAR_ID,
-        WEEK_ID,
-        MONTH_ID,
-        PREVIOUS_ID,
-        TODAY_ID,
-        NEXT_ID,
+        MODE_CARDS_ID.into(),
+        MODE_CALENDAR_ID.into(),
+        hide_menu_id(ROUTINES_VIEW),
+        WEEK_ID.into(),
+        MONTH_ID.into(),
+        PREVIOUS_ID.into(),
+        TODAY_ID.into(),
+        NEXT_ID.into(),
     ];
     for back in order.iter().rev() {
         opened.press(cx, "shift-tab");
-        assert!(opened.focused(cx, *back), "Shift-Tab reaches {back}");
+        assert!(
+            opened.focused(cx, back.clone()),
+            "Shift-Tab reaches {back:?}"
+        );
     }
     for next in order.iter().skip(1) {
         opened.press(cx, "tab");
-        assert!(opened.focused(cx, *next), "Tab reaches {next}");
+        assert!(opened.focused(cx, next.clone()), "Tab reaches {next:?}");
     }
     opened.press(cx, "tab");
     assert!(opened.focused(cx, GRID_ID), "then the grid");
@@ -427,6 +446,7 @@ fn a_disconnected_calendar_is_greyed_and_still_opens_routines(cx: &mut TestAppCo
         view.read_with(cx, |view, _| view.selected()),
         Some(routines[0].id)
     );
+    assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Page));
 }
 
 #[gpui_kit::test]

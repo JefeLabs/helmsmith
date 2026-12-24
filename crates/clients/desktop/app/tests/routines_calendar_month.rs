@@ -11,10 +11,13 @@ use common::routines::{routine, RoutineCommand};
 use common::steps::{click, label_of, name_of};
 use gpui_kit::TestAppContext;
 use helmsmith_desktop_app::app::views::calendar_month::{cell_id, MONTH_ID, WEEK_ID};
+use helmsmith_desktop_app::app::views::full_view_frame::ids::hide_menu_id;
 use helmsmith_desktop_app::app::views::routines_calendar::{
     GRID_ID, NEXT_ID, PREVIOUS_ID, TITLE_ID, TODAY_ID,
 };
-use helmsmith_desktop_app::app::views::routines_view::{MODE_CALENDAR_ID, MODE_LIST_ID};
+use helmsmith_desktop_app::app::views::routines_view::{
+    MODE_CALENDAR_ID, MODE_CARDS_ID, ROUTINES_VIEW,
+};
 use helmsmith_routines_model::calendar::CalendarMode;
 
 fn d(text: &str) -> chrono::NaiveDate {
@@ -138,21 +141,25 @@ fn tab_goes_through_week_month_and_the_toolbar(cx: &mut TestAppContext) {
     common::steps::with_window(cx, opened.window, |window, cx| body.focus(window, cx));
     assert!(opened.focused(cx, GRID_ID));
     let order = [
-        MODE_LIST_ID,
-        MODE_CALENDAR_ID,
-        WEEK_ID,
-        MONTH_ID,
-        PREVIOUS_ID,
-        TODAY_ID,
-        NEXT_ID,
+        MODE_CARDS_ID.into(),
+        MODE_CALENDAR_ID.into(),
+        hide_menu_id(ROUTINES_VIEW),
+        WEEK_ID.into(),
+        MONTH_ID.into(),
+        PREVIOUS_ID.into(),
+        TODAY_ID.into(),
+        NEXT_ID.into(),
     ];
     for back in order.iter().rev() {
         opened.press(cx, "shift-tab");
-        assert!(opened.focused(cx, *back), "Shift-Tab reaches {back}");
+        assert!(
+            opened.focused(cx, back.clone()),
+            "Shift-Tab reaches {back:?}"
+        );
     }
     for next in order.iter().skip(1) {
         opened.press(cx, "tab");
-        assert!(opened.focused(cx, *next), "Tab reaches {next}");
+        assert!(opened.focused(cx, next.clone()), "Tab reaches {next:?}");
     }
     opened.press(cx, "tab");
     assert!(opened.focused(cx, GRID_ID), "then the grid");

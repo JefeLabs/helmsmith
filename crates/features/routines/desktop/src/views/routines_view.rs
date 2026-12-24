@@ -4,6 +4,11 @@
 //! runtime; a card opens the routine's page: its detail, its form or Run
 //! now's preview, under the not-connected line.
 //!
+//! A Cards | Calendar switch sits at the cards' header's end: Calendar shows
+//! the routines' calendar ([`RoutinesCalendar`]) in the cards' place, with a
+//! focus of its own, and a block of it opens the routine's page. The switch
+//! keeps its side while the app runs, and Back from a page returns to it.
+//!
 //! The keyboard: a card gives it to the page, which Tab goes through in the
 //! order drawn. In the form, ⌘[ and ⌘] do nothing, so a step to another
 //! routine never hides it. Escape does nothing on the detail: the view is
@@ -15,12 +20,13 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window,
+    div, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
+    Window,
 };
 use helmsmith_desktop_model::words::NOT_CONNECTED_TEXT;
 use helmsmith_desktop_model::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
@@ -50,6 +56,7 @@ use crate::views::run_preview::{PreviewEvent, RunPreviewView};
 use helmsmith_agents_desktop::shell_state::agents::AgentsOf;
 use helmsmith_intents_desktop::shell_state::intents::IntentsOf;
 use helmsmith_protocol::ids::{IntentId, RoutineRunId};
+use helmsmith_routines_model::calendar_vm::{CALENDAR_LABEL, CARDS_LABEL};
 use helmsmith_routines_model::form_vm::{delete_title, DELETE_CONFIRM_LABEL, DELETE_TEXT};
 use helmsmith_routines_model::history_vm::{run_rows, IntentSeen, RunRowVm};
 use helmsmith_routines_model::preview_vm::PREVIEW_SILENT_TEXT;
@@ -71,14 +78,14 @@ pub const DELETE_TITLE_ID: &str = "routine-delete-title";
 pub const DELETE_TEXT_ID: &str = "routine-delete-text";
 pub const DELETE_CANCEL_ID: &str = "routine-delete-cancel";
 pub const DELETE_CONFIRM_ID: &str = "routine-delete-confirm";
-/// The calendar switch's buttons.
-pub const MODE_LIST_ID: &str = "routines-mode-list";
+/// The Cards | Calendar switch's buttons.
+pub const MODE_CARDS_ID: &str = "routines-mode-cards";
 pub const MODE_CALENDAR_ID: &str = "routines-mode-calendar";
 
 /// What the view shows on its cards: the cards, or the calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
-    List,
+    Cards,
     Calendar,
 }
 
@@ -166,6 +173,8 @@ pub struct RoutinesView {
     /// The selected routine's work read.
     work: Entity<WorkWatch>,
     mode: ViewMode,
+    mode_cards_focus: FocusHandle,
+    mode_calendar_focus: FocusHandle,
     /// The calendar's own focus, never the page's.
     calendar_focus: FocusHandle,
     /// Made at the first press of Calendar, then kept, with its events.
@@ -216,7 +225,9 @@ impl RoutinesView {
             form: None,
             preview: None,
             work,
-            mode: ViewMode::List,
+            mode: ViewMode::Cards,
+            mode_cards_focus: cx.focus_handle(),
+            mode_calendar_focus: cx.focus_handle(),
             calendar_focus: cx.focus_handle().tab_stop(true),
             calendar: None,
             calendar_events: None,
@@ -251,15 +262,55 @@ impl RoutinesView {
         self.calendar.as_ref()
     }
 
-    /// A block of the calendar opened routine `id`: the list shows it
-    /// selected, its History read, and has the keyboard.
+    /// A block of the calendar opened routine `id`: its page shows it, its
+    /// History read, and has the keyboard. The switch stays on Calendar, so
+    /// Back returns to the calendar.
     fn open_from_calendar(&mut self, id: RoutineId, window: &mut Window, cx: &mut Context<Self>) {
         tracing::debug!(routine = %id, "routine opened from the calendar");
-        self.set_mode(ViewMode::List, window, cx);
-        self.select(id, cx);
+        self.open_routine(id, cx);
+        self.services.chrome.update(cx, |chrome, cx| {
+            chrome.show_full_view_page(ROUTINES_VIEW, cx)
+        });
+        self.page_focus.focus(window, cx);
     }
 
-    /// Shows `mode`; the body focus goes with it.
+    /// The calendar shown in the cards' place, and its focus, while the
+    /// switch is on Calendar.
+    pub(crate) fn landing(&self) -> Option<(Entity<RoutinesCalendar>, FocusHandle)> {
+        self.calendar
+            .clone()
+            .filter(|_| self.mode == ViewMode::Calendar)
+            .map(|calendar| (calendar, self.calendar_focus.clone()))
+    }
+
+    /// The Cards | Calendar switch, the current side selected.
+    pub(crate) fn mode_switch(&self, view: WeakEntity<Self>) -> AnyElement {
+        h_flex()
+            .gap_1()
+            .child(self.mode_button(ViewMode::Cards, view.clone()))
+            .child(self.mode_button(ViewMode::Calendar, view))
+            .into_any_element()
+    }
+
+    /// One of the switch's buttons, selected and pressed when it is the
+    /// mode.
+    fn mode_button(&self, mode: ViewMode, view: WeakEntity<Self>) -> impl IntoElement {
+        let (id, label, focus) = match mode {
+            ViewMode::Cards => (MODE_CARDS_ID, CARDS_LABEL, &self.mode_cards_focus),
+            ViewMode::Calendar => (MODE_CALENDAR_ID, CALENDAR_LABEL, &self.mode_calendar_focus),
+        };
+        Button::new(id)
+            .small()
+            .label(label)
+            .selected(self.mode == mode)
+            .toggled(self.mode == mode)
+            .track_focus(focus)
+            .on_click(move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| this.set_mode(mode, window, cx));
+            })
+    }
+
+    /// Shows `mode`; Calendar gives the calendar the keyboard.
     fn set_mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
         if mode == ViewMode::Calendar && self.calendar.is_none() {
             let services = self.services.clone();
@@ -613,9 +664,6 @@ impl RoutinesView {
     /// New routine or Edit: the kept form when the same button opened it,
     /// else a fresh one in its place; the keyboard on Label.
     fn open_form(&mut self, opener: Opener, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == ViewMode::Calendar {
-            self.set_mode(ViewMode::List, window, cx);
-        }
         let kept = self.form.as_mut().filter(|kept| {
             kept.opener == opener
                 && kept
@@ -1035,6 +1083,10 @@ impl RoutinesView {
     /// The add card: nothing selected, and New routine's form, with the
     /// keyboard on its label.
     pub(crate) fn add_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // New routine is on the Cards side: Escape on its form returns there.
+        if self.mode == ViewMode::Calendar {
+            self.set_mode(ViewMode::Cards, window, cx);
+        }
         self.preview = None;
         self.selected = None;
         self.keep_history(cx);

@@ -13,7 +13,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, Entity, TestAppContext, WindowHandle};
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::Shell;
-use helmsmith_desktop_app::app::shell_state::ShellState;
+use helmsmith_desktop_app::app::shell_state::{FullViewAt, ShellState};
+use helmsmith_desktop_app::app::views::full_view_frame::ids::crumb_id;
 use helmsmith_desktop_app::app::views::routines_calendar::RoutinesCalendar;
 use helmsmith_desktop_app::app::views::routines_view::{RoutinesView, ROUTINES_VIEW};
 use helmsmith_desktop_app::ShellOptions;
@@ -56,7 +57,8 @@ pub struct Calendar {
 }
 
 /// A connected shell listing `routines`, its week first on `first` (none:
-/// this Mac's setting cannot be read), the Routines view opened in List.
+/// this Mac's setting cannot be read), the Routines view opened on its
+/// cards.
 pub fn open_calendar(
     cx: &mut TestAppContext,
     routines: Vec<Routine>,
@@ -164,6 +166,34 @@ impl Calendar {
         })
     }
 
+    /// The open full view and where it is.
+    pub fn at(&self, cx: &mut TestAppContext) -> (Option<&'static str>, FullViewAt) {
+        let chrome = self
+            .shell
+            .read_with(cx, |shell, _| shell.services().chrome.clone());
+        chrome.read_with(cx, |chrome, _| (chrome.full_view(), chrome.full_view_at()))
+    }
+
+    /// Back to the cards, by the breadcrumb's first part.
+    pub fn back(&self, cx: &mut TestAppContext) {
+        click(cx, self.window, crumb_id(ROUTINES_VIEW));
+    }
+
+    /// Whether `id` is drawn inside `outer`.
+    pub fn within(
+        &self,
+        cx: &mut TestAppContext,
+        id: impl Into<ElementId>,
+        outer: impl Into<ElementId>,
+    ) -> bool {
+        let (id, outer) = (id.into(), outer.into());
+        with_window(cx, self.window, |window, _| {
+            window
+                .try_find(id)
+                .is_some_and(|e| e.path().contains(&outer))
+        })
+    }
+
     pub fn leave_view(&self, cx: &mut TestAppContext) {
         let chrome = self
             .shell
@@ -213,6 +243,16 @@ impl Calendar {
     ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
         let id = id.into();
         with_window(cx, self.window, |window, _| window.find(id).bounds())
+    }
+
+    /// Whether `id` is drawn pressed, as a toggle button.
+    pub fn pressed(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) -> bool {
+        let id = id.into();
+        with_window(cx, self.window, |window, _| {
+            window
+                .try_find(id)
+                .is_some_and(|e| e.checked() == Some(true))
+        })
     }
 
     /// Whether `id` is drawn selected.
