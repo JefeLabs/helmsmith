@@ -134,11 +134,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 37: routines' list says when it was read and each routine's preset (Routines.read_at, Routine.preset); routines' work: GET /v1/routines/{id}/work (RoutineWork, WorkRun).
 /// 38: CLI mode: a terminal's kind cli, an agent's in_cli, a chat message's from_cli, a
 /// notice's cli, and the errors cli_unavailable and sidekick_in_cli; routines' times: POST
-/// /v1/routines/schedule (ScheduleSpan) and /schedule/days (ScheduleDays); the skill packs'
-/// catalogue and a skill's text: GET /v1/skill-packs/skills (SkillCatalog, PackSkills,
-/// PackSkill), GET /v1/skill-packs/skill-text, the errors skill_not_found and
-/// skill_packs_timeout.
-/// 38: a flow summary's `steps` and `step_count`.
+/// /v1/routines/schedule (ScheduleSpan) and /schedule/days (ScheduleDays); a flow summary's
+/// `steps` and `step_count`; the skill packs' catalogue and a skill's text: GET
+/// /v1/skill-packs/skills (SkillCatalog, PackSkills, PackSkill), GET
+/// /v1/skill-packs/skill-text, the errors skill_not_found and skill_packs_timeout.
 pub const PROTOCOL: u32 = 38;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
