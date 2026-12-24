@@ -18,6 +18,8 @@ helmsmith-protocol.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
+# A pack's files, opened one folder at a time and never through a link.
+rustix = { workspace = true, features = ["fs"] }
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
@@ -26,6 +28,10 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# An agent environment, for the maskers the tests make.
+helmsmith-contracts.workspace = true
 helmsmith-kernel = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+# The routes, called in place.
+tower = { workspace = true, features = ["util"] }

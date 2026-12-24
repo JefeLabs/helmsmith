@@ -46,10 +46,12 @@ pub struct World {
     pub api: Api,
 }
 
-/// An environment that answers one fixed set of variables, and counts how many times it was
-/// asked.
+/// An environment that answers one fixed set of variables, or a refusal, and counts how many
+/// times it was asked.
 pub struct FixedEnv {
     vars: Vec<(&'static str, String)>,
+    /// The sentence it refuses with, when it refuses.
+    refusal: Option<String>,
     pub reads: Arc<AtomicUsize>,
 }
 
@@ -57,6 +59,21 @@ impl FixedEnv {
     pub fn new(vars: Vec<(&'static str, String)>) -> Arc<FixedEnv> {
         Arc::new(FixedEnv {
             vars,
+            refusal: None,
+            reads: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    /// An environment that never resolves: each ask answers a refusal.
+    pub fn failing() -> Arc<FixedEnv> {
+        Self::failing_with("the agent's environment could not be put together: TOKEN (made up).")
+    }
+
+    /// An environment that never resolves, with `sentence` as its refusal.
+    pub fn failing_with(sentence: &str) -> Arc<FixedEnv> {
+        Arc::new(FixedEnv {
+            vars: Vec::new(),
+            refusal: Some(sentence.to_owned()),
             reads: Arc::new(AtomicUsize::new(0)),
         })
     }
@@ -79,6 +96,9 @@ impl AgentEnvSource for FixedEnv {
 
     async fn agent_env(&self) -> Result<AgentEnv, String> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(refusal) = &self.refusal {
+            return Err(refusal.clone());
+        }
         Ok(AgentEnv::new(
             self.vars
                 .iter()

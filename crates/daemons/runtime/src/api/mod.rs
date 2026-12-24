@@ -21,6 +21,9 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use helmsmith_kernel::mask::Masker;
+use helmsmith_protocol::agent::AgentProgram;
+use helmsmith_protocol::agent_files::FileText;
 use helmsmith_protocol::daemon::{EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse};
 use helmsmith_protocol::plugin::Catalog;
 use hmac::{Hmac, Mac};
@@ -249,7 +252,30 @@ impl FromRef<AppState> for SkillPackRoutes {
         Self {
             skill_packs: s.skill_packs.clone(),
             tasks: s.tasks.clone(),
+            mask: Some(Arc::new(ClaudeCodeMask(s.service.clone()))),
+            limit: git::local_timeout(),
         }
+    }
+}
+
+/// What masks the skill packs' answers: the runtime's Claude Code agent
+/// environment, the values a Claude Code turn is given, since a Claude Code
+/// turn is who reads a pack.
+struct ClaudeCodeMask(AgentService);
+
+#[async_trait::async_trait]
+impl SkillTextMask for ClaudeCodeMask {
+    async fn masker(&self) -> Result<Masker, ApiError> {
+        let env = self
+            .0
+            .admitted_env(AgentProgram::ClaudeCode)
+            .await
+            .map_err(ApiError::from)?;
+        Ok(Masker::new(&env))
+    }
+
+    fn text(&self, read: &[u8], whole: bool, masker: &Masker) -> FileText {
+        crate::agents::agent_files::text_of(read, whole, masker)
     }
 }
 
@@ -519,7 +545,7 @@ use helmsmith_repositories_service::routes::{hosts, repos};
 use helmsmith_routines_service::routes::{self as routines, RoutineRoutes};
 use helmsmith_secrets_service::routes as secrets;
 use helmsmith_sign_ins_service::routes as sign_ins;
-use helmsmith_skill_packs_service::routes::{self as skill_packs, SkillPackRoutes};
+use helmsmith_skill_packs_service::routes::{self as skill_packs, SkillPackRoutes, SkillTextMask};
 
 #[cfg(test)]
 mod tests;

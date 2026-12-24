@@ -662,6 +662,14 @@
       "path": "/v1/skill-packs/fetch"
     },
     {
+      "method": "GET",
+      "path": "/v1/skill-packs/skill-text"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/skill-packs/skills"
+    },
+    {
       "method": "POST",
       "path": "/v1/skill-packs/tags"
     },
@@ -35036,6 +35044,138 @@
       "title": "PackRef",
       "type": "object"
     },
+    "PackSkill": {
+      "$defs": {
+        "WorkRole": {
+          "description": "The part an agent plays in a piece of work, which names the skills it is\npointed at.",
+          "enum": [
+            "chief_of_staff",
+            "designer",
+            "checker",
+            "planner",
+            "builder",
+            "reviewer",
+            "merger",
+            "researcher"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One skill of a pack, as the catalogue lists it.",
+      "properties": {
+        "description": {
+          "default": null,
+          "description": "Its front matter's description, masked and cut.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "roles": {
+          "default": [],
+          "description": "The built-in roles whose skills resolve to this one, in\n[`WorkRole::ALL`]'s order.",
+          "items": {
+            "$ref": "#/$defs/WorkRole"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "PackSkill",
+      "type": "object"
+    },
+    "PackSkills": {
+      "$defs": {
+        "PackSkill": {
+          "description": "One skill of a pack, as the catalogue lists it.",
+          "properties": {
+            "description": {
+              "default": null,
+              "description": "Its front matter's description, masked and cut.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "roles": {
+              "default": [],
+              "description": "The built-in roles whose skills resolve to this one, in\n[`WorkRole::ALL`]'s order.",
+              "items": {
+                "$ref": "#/$defs/WorkRole"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "WorkRole": {
+          "description": "The part an agent plays in a piece of work, which names the skills it is\npointed at.",
+          "enum": [
+            "chief_of_staff",
+            "designer",
+            "checker",
+            "planner",
+            "builder",
+            "reviewer",
+            "merger",
+            "researcher"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One pack of the list and what it holds.",
+      "properties": {
+        "commit": {
+          "default": null,
+          "description": "The pin's commit its skills were read at; the app pairs an entry\nwith a pin by it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "default": null,
+          "description": "Its plugin manifest's description, masked and cut.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pack": {
+          "type": "string"
+        },
+        "read": {
+          "description": "Whether its skills were read: it is on and fetched here. False: no\ncommit, no description and no skills.",
+          "type": "boolean"
+        },
+        "skills": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PackSkill"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pack",
+        "read"
+      ],
+      "title": "PackSkills",
+      "type": "object"
+    },
     "PackTag": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "One tag of a pack's repository and the commit it names.",
@@ -46271,6 +46411,107 @@
         "sign_ins"
       ],
       "title": "SignInsOverview",
+      "type": "object"
+    },
+    "SkillCatalog": {
+      "$defs": {
+        "PackSkill": {
+          "description": "One skill of a pack, as the catalogue lists it.",
+          "properties": {
+            "description": {
+              "default": null,
+              "description": "Its front matter's description, masked and cut.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "roles": {
+              "default": [],
+              "description": "The built-in roles whose skills resolve to this one, in\n[`WorkRole::ALL`]'s order.",
+              "items": {
+                "$ref": "#/$defs/WorkRole"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "PackSkills": {
+          "description": "One pack of the list and what it holds.",
+          "properties": {
+            "commit": {
+              "default": null,
+              "description": "The pin's commit its skills were read at; the app pairs an entry\nwith a pin by it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
+              "default": null,
+              "description": "Its plugin manifest's description, masked and cut.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pack": {
+              "type": "string"
+            },
+            "read": {
+              "description": "Whether its skills were read: it is on and fetched here. False: no\ncommit, no description and no skills.",
+              "type": "boolean"
+            },
+            "skills": {
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/PackSkill"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "pack",
+            "read"
+          ],
+          "type": "object"
+        },
+        "WorkRole": {
+          "description": "The part an agent plays in a piece of work, which names the skills it is\npointed at.",
+          "enum": [
+            "chief_of_staff",
+            "designer",
+            "checker",
+            "planner",
+            "builder",
+            "reviewer",
+            "merger",
+            "researcher"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The answer of `GET /v1/skill-packs/skills`: every pack of the list, in\nits order, with what it holds.",
+      "properties": {
+        "packs": {
+          "items": {
+            "$ref": "#/$defs/PackSkills"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "packs"
+      ],
+      "title": "SkillCatalog",
       "type": "object"
     },
     "SkillPackChoice": {

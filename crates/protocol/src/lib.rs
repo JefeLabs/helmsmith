@@ -136,6 +136,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// from_cli, a notice's cli, and the errors cli_unavailable and
 /// sidekick_in_cli.
 /// 38: routines' times: POST /v1/routines/schedule (ScheduleSpan) and /schedule/days (ScheduleDays).
+/// 38: the skill packs' catalogue and a skill's text: GET /v1/skill-packs/skills (SkillCatalog,
+/// PackSkills, PackSkill), GET /v1/skill-packs/skill-text, the errors skill_not_found and
+/// skill_packs_timeout.
 pub const PROTOCOL: u32 = 38;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
