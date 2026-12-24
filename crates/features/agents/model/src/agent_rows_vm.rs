@@ -364,11 +364,17 @@ pub fn agent_rows_with<'a>(
                 .and_then(&intent_title)
                 .map(|title| helmsmith_desktop_model::workspace_vm::clean_line(&title))
                 .filter(|title| !title.is_empty());
+            // In CLI mode the person works in it: the row says so in its state's place.
+            let state = if agent.in_cli.is_some() {
+                crate::cli_vm::CLI_STATE
+            } else {
+                state_label(kind)
+            };
             AgentRowVm {
                 id: agent.id,
                 name: agent.name.clone(),
                 initial: agent_initial(&agent.name),
-                state_label: state_label(kind),
+                state_label: state,
                 state_kind: kind,
                 dot: agent_dot(kind, programs.warning_kind_of(agent.program)),
                 shape,
@@ -379,7 +385,7 @@ pub fn agent_rows_with<'a>(
                     &agent.name,
                     agent.program,
                     programs.warning_kind_of(agent.program),
-                    kind,
+                    state,
                     runtime,
                     &marks,
                     title.as_deref(),
@@ -400,7 +406,7 @@ fn agent_label(
     name: &str,
     program: AgentProgram,
     warning: Option<ProgramWarning>,
-    kind: StateKind,
+    state: &str,
     runtime: Option<&str>,
     marks: &[AgentMark],
     title: Option<&str>,
@@ -416,7 +422,7 @@ fn agent_label(
         label.push_str(warning.words());
     }
     label.push_str(", ");
-    label.push_str(state_label(kind));
+    label.push_str(state);
     if let Some(runtime) = runtime {
         label.push_str(", on ");
         label.push_str(runtime);

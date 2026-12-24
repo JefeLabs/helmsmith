@@ -643,6 +643,55 @@ async fn run_now_frees_the_folder_s_idle_last_run() {
     );
 }
 
+// The last run's agent idle at the decision, then opened by a person in CLI before the
+// carrier frees the folder: the folder is not freed, and the run waits as for a turn.
+#[tokio::test]
+async fn a_folder_held_by_a_person_is_not_freed() {
+    let w = world().await;
+    let id = make(&w, "Start of day", w.docs, json!({})).await;
+    let (last, agent) = holding(&w, id, false, false).await;
+    let routine = w
+        .store
+        .routine(id)
+        .await
+        .unwrap_or_else(|e| panic!("reads: {e}"))
+        .unwrap_or_else(|| panic!("the routine"));
+    let parts = w.service.run_parts().unwrap_or_else(|| panic!("wired"));
+    let verdict = decide(&w.service, parts, &routine, Starter::Person, t(START), None)
+        .await
+        .unwrap_or_else(|e| panic!("decides: {e}"));
+    assert_eq!(verdict.freeing, Some(last));
+    w.solo.set_waiting(agent, true);
+    let mut row = run_row(id, RunState::Starting, StartedBy::Person);
+    row.started_at = Some(t(START));
+    insert(&w, &row).await;
+    let carried = super::carry::carry_watched(&w.service, parts, row, verdict.freeing).await;
+    assert_eq!(
+        (carried.state, carried.reason_code),
+        (RunState::Skipped, Some(RunReason::LastRunWorking))
+    );
+    assert!(closed(&w).is_empty(), "the last run was resolved");
+    assert!(!w.solo.is_closed(agent));
+}
+
+// A run due on a plain folder while the last run's agent waits for its person (in CLI, for
+// one) is skipped as waiting.
+#[tokio::test]
+async fn an_overlap_with_a_person_s_agent_skips_as_waiting() {
+    let mut w = world().await;
+    let id = make(&w, "Start of day", w.docs, json!({})).await;
+    holding(&w, id, false, true).await;
+    to_due(&mut w).await;
+    assert_eq!(
+        verdict_of(&due_row(&w, id).await),
+        (
+            RunState::Skipped,
+            Some(RunReason::LastRunWaiting),
+            own(RunReason::LastRunWaiting)
+        )
+    );
+}
+
 #[tokio::test]
 async fn the_last_run_queued_is_said_so() {
     let mut w = world().await;

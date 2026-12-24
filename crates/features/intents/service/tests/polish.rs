@@ -1116,6 +1116,7 @@ fn msg(seq: u64, role: Role, text: &str) -> ChatMessage {
         open: false,
         rev: 0,
         updated_at: None,
+        from_cli: false,
     }
 }
 

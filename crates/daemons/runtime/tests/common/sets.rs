@@ -319,6 +319,7 @@ impl SetFx {
             work_session_id: None,
             working_copies: Vec::new(),
             has_set: false,
+            in_cli: None,
             role: None,
         };
         self.store

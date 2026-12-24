@@ -351,6 +351,7 @@ impl AgentService {
             },
             working_copies: Vec::new(),
             has_set: true,
+            in_cli: None,
             role: opts.role.clone(),
         };
         if !new.ready.provider.guards.contains(&agent.isolation) {

@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::ring::Ring;
-use crate::{Launch, TerminalConfig, TerminalError};
+use crate::{EndCause, Ended, Launch, TerminalConfig, TerminalError};
 
 /// How long after a terminal has ended its threads may still run before the log says
 /// `terminal_threads_linger`.
@@ -325,9 +325,24 @@ impl From<io::ErrorKind> for NotStarted {
     }
 }
 
+/// Where a terminal tells how it ended, and whether the daemon stops.
+pub(crate) struct Watch {
+    pub(crate) told: tokio::sync::watch::Sender<Option<Ended>>,
+    pub(crate) stopping: Arc<AtomicBool>,
+}
+
+/// A terminal started: how it is asked and written to, and its process.
+pub(crate) struct Started {
+    pub(crate) control: mpsc::Sender<Control>,
+    pub(crate) input: TerminalInput,
+    /// The process it runs, which leads its group.
+    pub(crate) leader: Option<u32>,
+}
+
 /// Starts the shell of `config` in `folder` with its threads and its pump, and answers how
-/// it is asked and written to. `on_end` runs once it has ended, before anyone who asked for
-/// that is answered.
+/// it is asked and written to. Its end is told on `watch` once its process has been reaped,
+/// then `on_end` runs, before anyone who asked for that is answered.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn(
     config: &TerminalConfig,
     id: TerminalId,
@@ -335,8 +350,9 @@ pub(crate) fn spawn(
     size: TerminalSize,
     launch: &Launch,
     slot: &Arc<Slot>,
+    watch: Watch,
     on_end: impl FnOnce() + Send + 'static,
-) -> Result<(mpsc::Sender<Control>, TerminalInput), NotStarted> {
+) -> Result<Started, NotStarted> {
     let pty = open_pty(size)?;
     let from_shell = pty.master.try_clone_reader().map_err(|e| kind_of(&e))?;
     let to_shell = pty.master.take_writer().map_err(|e| kind_of(&e))?;
@@ -399,9 +415,18 @@ pub(crate) fn spawn(
         detached_for: limits.detached_for,
         detached_until: Instant::now() + limits.detached_for,
         slot: Arc::downgrade(slot),
+        watch,
+        keep: match launch {
+            Launch::Program { keep, .. } => keep.clone(),
+            Launch::Shell | Launch::Sidekick { .. } => None,
+        },
     };
     tokio::spawn(pump.run(on_end));
-    Ok((control, input))
+    Ok(Started {
+        control,
+        input,
+        leader,
+    })
 }
 
 #[cfg(test)]
@@ -433,27 +458,41 @@ pub(crate) fn open_pty(size: TerminalSize) -> Result<PtyPair, io::ErrorKind> {
 }
 
 /// What `launch` runs in `folder`: the shell of `config` as a login shell with the configured
-/// environment, or a sidekick's program with no argument (a fresh session) with its own;
-/// nothing else. The caller has seen that `folder` is one, and that a sidekick has a program.
+/// environment, a sidekick's program with no argument (a fresh session) with its own, or a
+/// program with its arguments and its own; nothing else. The caller has seen that `folder` is
+/// one, and that a sidekick has a program.
 fn command(config: &TerminalConfig, folder: &Path, launch: &Launch) -> CommandBuilder {
     // The system's own shell goes into the folder first, and only there becomes the program:
     // a folder that is gone by then ends it with its own code. Given a folder that is not
-    // there, `portable-pty` would start in the person's home without a word.
-    let (program, script, env): (&Path, String, &[(OsString, OsString)]) = match launch {
-        Launch::Shell => (
-            &config.shell,
-            format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\" -l"),
-            &config.env,
-        ),
-        Launch::Sidekick { env } => (
-            config.sidekick.as_deref().unwrap_or(&config.shell),
-            format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\""),
-            env,
-        ),
-    };
+    // there, `portable-pty` would start in the person's home without a word. A program's
+    // arguments are the script's positional parameters, never part of its text.
+    let (program, script, env, args): (&Path, String, &[(OsString, OsString)], &[OsString]) =
+        match launch {
+            Launch::Shell => (
+                &config.shell,
+                format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\" -l"),
+                &config.env,
+                &[],
+            ),
+            Launch::Sidekick { env } => (
+                config.sidekick.as_deref().unwrap_or(&config.shell),
+                format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; exec \"$0\""),
+                env,
+                &[],
+            ),
+            Launch::Program {
+                file, args, env, ..
+            } => (
+                file,
+                format!("cd -- \"$1\" || exit {FOLDER_GONE_EXIT}; shift; exec \"$0\" \"$@\""),
+                env,
+                args,
+            ),
+        };
     let mut command = CommandBuilder::new("/bin/sh");
     command.args([OsStr::new("-c"), OsStr::new(&script)]);
     command.args([program.as_os_str(), folder.as_os_str()]);
+    command.args(args);
     // A builder starts from this process's own environment.
     command.env_clear();
     for (name, value) in env {
@@ -541,6 +580,9 @@ struct Pump {
     /// When a terminal with nothing attached ends; says nothing while a socket is.
     detached_until: Instant,
     slot: Weak<Slot>,
+    watch: Watch,
+    /// What the program's caller holds until it has been reaped.
+    keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl Pump {
@@ -662,6 +704,8 @@ impl Pump {
             mut output,
             attached,
             slot,
+            watch,
+            keep,
             ..
         } = self;
         let ending = async {
@@ -685,14 +729,27 @@ impl Pump {
         // The reader sees its end at its next chunk, and the writer its own.
         drop(output);
         input.end();
+        drop(keep);
+        let code = match (&end, reaped) {
+            (End::ByItself, Ok(Ok(status))) => code_of(&status),
+            _ => None,
+        };
+        let cause = if watch.stopping.load(Ordering::SeqCst) {
+            EndCause::Shutdown
+        } else {
+            match end {
+                End::ByItself => EndCause::ByItself { code },
+                End::Closed(_) => EndCause::Closed,
+            }
+        };
         if let Some(attached) = attached {
-            let code = match (&end, reaped) {
-                (End::ByItself, Ok(Ok(status))) => code_of(&status),
-                _ => None,
-            };
             let told = attached.to.send(Output::Ended { code });
             let _ = tokio::time::timeout(ENDED_WITHIN, told).await;
         }
+        watch.told.send_replace(Some(Ended {
+            cause,
+            at: chrono::Utc::now(),
+        }));
         on_end();
         tracing::info!(terminal_id = %id, "a terminal ended");
         tokio::spawn(tell_if_threads_linger(id, slot));

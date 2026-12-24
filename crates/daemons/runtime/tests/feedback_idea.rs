@@ -2633,6 +2633,45 @@ async fn a_turn_that_starts_while_the_head_is_read_stops_both_actions() {
     assert_eq!(fx.intents().await.len(), 1, "no implementation intent");
 }
 
+// An idea whose agent a person works in in CLI waits as for a turn: its branch may change.
+#[tokio::test]
+async fn an_idea_waits_while_its_agent_is_in_cli() {
+    use helmsmith_runtime::service::fixtures::ServiceForTests;
+    let fx = fixture_with(Opts {
+        turns: 1,
+        ..Opts::default()
+    })
+    .await;
+    let (repo, bare) = fx.github_repo("r1").await;
+    let (idea, agent, _) = fx.sent_idea(&repo).await;
+    let held = fx
+        .state
+        .service
+        .reserve_cli(agent.id, "Mercury")
+        .unwrap_or_else(|e| panic!("the agent is held for CLI: {e}"));
+    for route in ["pull-request", "implementation"] {
+        let (status, body) = fx
+            .call(
+                Method::POST,
+                &format!("/v1/intents/{}/{route}", idea.id),
+                None,
+            )
+            .await;
+        assert_eq!(
+            refusal(status, &body),
+            (
+                StatusCode::CONFLICT,
+                Some("invalid_state"),
+                Some("the agent is still working")
+            ),
+            "{route}"
+        );
+    }
+    drop(held);
+    assert!(bare_branches(&bare).is_empty());
+    assert_eq!(fx.intents().await.len(), 1, "no implementation intent");
+}
+
 #[tokio::test]
 async fn lasting_conditions_have_codes_of_their_own() {
     let fx = fixture_with(Opts {

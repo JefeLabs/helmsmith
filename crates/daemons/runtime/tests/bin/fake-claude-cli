@@ -1,0 +1,45 @@
+#!/bin/sh
+# Test double for the `claude` CLI run as CLI mode's interactive program.
+# A turn's run (`-p`), `--version`, `auth`, and a warm-up (STAND_IN_WARM_UP) are fake-claude's:
+# it is exec'd with the same arguments.
+here=$(cd "$(dirname "$0")" && pwd -P)
+[ -z "$STAND_IN_WARM_UP" ] || exec "$here/fake-claude" "$@"
+for arg in "$@"; do
+  case "$arg" in
+    -p|--version|auth) exec "$here/fake-claude" "$@" ;;
+  esac
+done
+# The interactive program. It never writes outside the test's scratch folder: it exits 97
+# and writes nothing when CLAUDE_CONFIG_DIR is unset or is not under FAKE_CLI_SCRATCH.
+#   FAKE_CLI_SCRATCH     the test's own temporary folder
+#   FAKE_CLI_ARGS_FILE   overwritten with argv, one entry per line (never the environment)
+#   FAKE_CLI_PID_FILE    receives this process's pid
+#   FAKE_CLI_IGNORE_HUP  1: a hang-up is ignored, and it runs on after its input ends, until
+#                        it is asked to stop
+# It writes no session log: a test writes what Claude Code would. It prints cli-ready,
+# answers each line with got:<line>, exits 0 at exit-marker, and exits 0 at the end of its
+# input.
+case "$FAKE_CLI_SCRATCH" in
+  /*) ;;
+  *) exit 97 ;;
+esac
+case "$CLAUDE_CONFIG_DIR" in
+  "$FAKE_CLI_SCRATCH"/*) ;;
+  *) exit 97 ;;
+esac
+[ "$FAKE_CLI_IGNORE_HUP" = 1 ] && trap '' HUP
+if [ -n "$FAKE_CLI_ARGS_FILE" ]; then
+  : > "$FAKE_CLI_ARGS_FILE"
+  for arg in "$@"; do printf '%s\n' "$arg" >> "$FAKE_CLI_ARGS_FILE"; done
+fi
+[ -n "$FAKE_CLI_PID_FILE" ] && printf '%s\n' "$$" > "$FAKE_CLI_PID_FILE"
+printf 'cli-ready\n'
+while IFS= read -r line; do
+  line=$(printf '%s' "$line" | tr -d '\r')
+  [ "$line" = exit-marker ] && exit 0
+  printf 'got:%s\n' "$line"
+done
+if [ "$FAKE_CLI_IGNORE_HUP" = 1 ]; then
+  while :; do sleep 1; done
+fi
+exit 0

@@ -127,7 +127,7 @@ axum = { version = "0.8.9", features = ["ws", "multipart"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "chrono", "uuid"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
-uuid = { version = "1.29.3", features = ["v4", "serde"] }
+uuid = { version = "1.29.3", features = ["v4", "v5", "serde"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 # This computer's IANA zone name (the routines' form), as chrono's own Local reads it.
 iana-time-zone = "0.1.65"

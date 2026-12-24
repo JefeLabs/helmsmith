@@ -35,9 +35,10 @@ impl TerminalSize {
     }
 }
 
-/// What a terminal runs: a shell, or a sidekick (a fresh, interactive Claude Code session in
-/// the agent's folder, with the runtime's Claude Code sign-in). A sidekick is not the agent: it
-/// shares only the folder's files.
+/// What a terminal runs: a shell, a sidekick (a fresh, interactive Claude Code session in the
+/// agent's folder, with the runtime's Claude Code sign-in), or the agent's CLI. A sidekick is
+/// not the agent: it shares only the folder's files. A CLI is the agent's own session, at most
+/// one per agent, built by the daemon as a turn's process is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +46,8 @@ pub enum TerminalKind {
     #[default]
     Shell,
     Sidekick,
+    /// The agent's own Claude Code session, run as the interactive program (CLI mode).
+    Cli,
 }
 
 /// The body of `POST /v1/agents/{id}/terminals`.
@@ -130,6 +133,15 @@ mod tests {
         assert_eq!(open.kind, TerminalKind::Sidekick);
         let back = serde_json::to_value(&open).unwrap();
         assert_eq!(back["kind"], "sidekick");
+    }
+
+    #[test]
+    fn a_cli_open_reads_as_the_wire_has_it() {
+        let open: OpenTerminalRequest =
+            serde_json::from_str(r#"{"size":{"cols":80,"rows":24},"kind":"cli"}"#).unwrap();
+        assert_eq!(open.kind, TerminalKind::Cli);
+        let back = serde_json::to_value(&open).unwrap();
+        assert_eq!(back["kind"], "cli");
     }
 
     #[test]

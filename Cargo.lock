@@ -4491,6 +4491,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-test-support",
  "semver",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -4540,6 +4541,7 @@ dependencies = [
  "helmsmith-repositories-desktop",
  "helmsmith-repositories-model",
  "helmsmith-sign-ins-model",
+ "helmsmith-terminals-desktop",
  "helmsmith-theme",
  "serde_json",
  "tokio",
@@ -4550,6 +4552,7 @@ dependencies = [
 name = "helmsmith-agents-model"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "helmsmith-client",
  "helmsmith-desktop-model",
  "helmsmith-plugins-model",
@@ -4557,6 +4560,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-repositories-model",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

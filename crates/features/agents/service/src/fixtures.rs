@@ -53,6 +53,13 @@ pub trait ServiceForTests {
     /// As the service's reservation: the agent is held for another slot.
     fn reserve(&self, id: AgentId, slot: Slot) -> Result<Reservation, ServiceError>;
 
+    /// Claims agent `id` for its CLI under `name`, as an open of CLI does.
+    ///
+    /// # Errors
+    ///
+    /// As the service's reservation: the agent is held for another slot.
+    fn reserve_cli(&self, id: AgentId, name: &str) -> Result<Reservation, ServiceError>;
+
     /// The agents the service holds reserved now, for whatever slot.
     fn reserved_agents(&self) -> Vec<AgentId>;
 }
@@ -60,6 +67,10 @@ pub trait ServiceForTests {
 impl ServiceForTests for AgentService {
     fn reserve(&self, id: AgentId, slot: Slot) -> Result<Reservation, ServiceError> {
         AgentService::reserve(self, id, slot)
+    }
+
+    fn reserve_cli(&self, id: AgentId, name: &str) -> Result<Reservation, ServiceError> {
+        AgentService::reserve_cli(self, id, name)
     }
 
     fn reserved_agents(&self) -> Vec<AgentId> {
@@ -397,6 +408,7 @@ pub fn agent_with_no_set(repo: &Repo, worktree_path: PathBuf) -> Agent {
         work_session_id: None,
         working_copies: Vec::new(),
         has_set: false,
+        in_cli: None,
         role: None,
     }
 }

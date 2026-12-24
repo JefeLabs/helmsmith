@@ -1027,6 +1027,7 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
                     vec![golden_copy(repo_id, "repo")]
                 },
                 has_set: *state == AgentState::Working,
+                in_cli: None,
                 role: None,
             })
         })
@@ -1064,6 +1065,7 @@ fn build_golden_messages(agent_id: AgentId) -> Result<Vec<ChatMessage>, String> 
                 open: false,
                 rev: 0,
                 updated_at: None,
+                from_cli: false,
             })
         })
         .collect()
@@ -1221,6 +1223,7 @@ fn golden_row(
         } else {
             None
         },
+        from_cli: false,
     })
 }
 
@@ -1279,6 +1282,7 @@ fn golden_part(kind: PartKind) -> Option<(Part, &'static str)> {
                 meta: NoticeMeta {
                     source: "sandbox".to_owned(),
                     more: false,
+                    cli: None,
                 },
             }),
             "The branch is behind.",

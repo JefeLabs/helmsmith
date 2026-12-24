@@ -364,6 +364,80 @@ async fn a_failed_start_s_agent_held_by_a_clearing_up_is_closed_in_the_backgroun
     assert!(closed.is_ok(), "the agent was never closed");
 }
 
+// The close of a failed start's agent, refused while a person works in it in CLI, is
+// left to the background without a refusal logged, and comes once CLI's end is told.
+#[tokio::test]
+async fn the_agent_of_a_failed_start_in_cli_is_closed_after_it() {
+    use crate::intents::{IntentService, IntentServiceConfig};
+    use helmsmith_kernel::test_log::Log;
+    let (log, _capturing) = Log::capture();
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let intents = IntentService::new(IntentServiceConfig {
+        store: fx.store.clone(),
+        bus: fx.bus.clone(),
+        harness: Arc::new(fx.harness.clone()),
+        agents: fx.svc.clone(),
+        paths: fx.paths.clone(),
+        kicker: None,
+        tasks: fx.tasks.clone(),
+    });
+    let held = fx.svc.reserve_cli(agent.id, "Mercury").unwrap();
+    intents.discard_agent(agent.id).await;
+    assert!(fx.agent(agent.id).await.closed_at.is_none());
+    assert!(
+        log.lines("could not close the agent of a failed start")
+            .is_empty(),
+        "a refusal was logged"
+    );
+    assert_eq!(
+        log.lines("the agent of a failed start is busy").len(),
+        1,
+        "the close was not left to the background"
+    );
+    // CLI's end lets the agent go, then tells it on the bus.
+    drop(held);
+    let closed = tokio::time::timeout(TURN_TIMEOUT, async {
+        while fx.agent(agent.id).await.closed_at.is_none() {
+            tell_a_turn_ended(&fx, agent.id).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the agent was never closed");
+}
+
+// A solo routine's agent that a person works in in CLI waits for that person, and is no
+// turn in flight.
+#[tokio::test]
+async fn a_solo_routine_s_agent_in_cli_waits_for_its_person() {
+    use crate::intents::{IntentService, IntentServiceConfig};
+    use crate::routine_runs::RuntimeSoloRuns;
+    use helmsmith_routines_service::run::ports::SoloRuns;
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let intents = IntentService::new(IntentServiceConfig {
+        store: fx.store.clone(),
+        bus: fx.bus.clone(),
+        harness: Arc::new(fx.harness.clone()),
+        agents: fx.svc.clone(),
+        paths: fx.paths.clone(),
+        kicker: None,
+        tasks: fx.tasks.clone(),
+    });
+    let solo = RuntimeSoloRuns {
+        intents,
+        agents: fx.svc.clone(),
+        store: fx.store.clone(),
+    };
+    assert!(!solo.waits_for_person(agent.id));
+    let held = fx.svc.reserve_cli(agent.id, "Mercury").unwrap();
+    assert!(solo.waits_for_person(agent.id));
+    assert!(!solo.turn_in_flight(agent.id));
+    drop(held);
+    assert!(!solo.waits_for_person(agent.id));
+}
+
 #[test]
 fn a_program_that_cannot_run_is_logged_by_class() {
     use crate::intents::IntentError;

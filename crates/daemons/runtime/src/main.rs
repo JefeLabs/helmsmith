@@ -672,6 +672,19 @@ async fn run(
     });
     // Before anything can run a turn.
     service.set_skill_packs(skill_packs.clone());
+    // A CLI a stopped daemon left open is held before anything can run a turn of its agent,
+    // then ended and brought into the chat.
+    let left = service.resume_cli_imports().await?;
+    tracing::info!(count = left, "CLIs to bring into the chat");
+    // A CLI's end has Claude Code's sign-in checked again: a `/login` or a `/logout` in it
+    // changes the sign-in for every agent of it.
+    let checks = sign_ins.clone();
+    service.set_sign_in_check(Arc::new(move || {
+        let checks = checks.clone();
+        tokio::spawn(async move {
+            let _ = checks.request_check(Some("agents:claude_code")).await;
+        });
+    }));
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),

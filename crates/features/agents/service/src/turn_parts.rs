@@ -432,6 +432,7 @@ impl AgentService {
             meta: NoticeMeta {
                 source: source.to_owned(),
                 more: false,
+                cli: None,
             },
         });
         let part = Part::Notice(notice);
@@ -457,6 +458,7 @@ impl AgentService {
             kind: part.kind(),
             part: Some(json),
             open: open_while_running(part),
+            from_cli: false,
         };
         let store = &self.inner.store;
         let message = self
@@ -597,7 +599,7 @@ impl AgentService {
             return Ok(());
         };
         let mut list = todo.list.clone();
-        apply(&mut list.entries, change);
+        apply_todo(&mut list.entries, change);
         list.meta.session_id.clone_from(&parts.session);
         let Some(list) = bounded_todo(list) else {
             return Ok(());
@@ -749,7 +751,7 @@ fn with_bounded_ids(mut entries: Vec<PlanEntry>) -> Vec<PlanEntry> {
 /// `change` applied to a list's `entries`, each found by its task id. Every
 /// id the change gives is bounded first, as the list holds its own (and as
 /// the list the session's newest row left holds them).
-fn apply(entries: &mut Vec<PlanEntry>, change: TodoChange) {
+pub(crate) fn apply_todo(entries: &mut Vec<PlanEntry>, change: TodoChange) {
     match change {
         TodoChange::Added {
             task_id,

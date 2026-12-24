@@ -267,6 +267,7 @@ async fn close_open_rows_publishes_each_row_under_one_lock() {
             kind: PartKind::ToolCall,
             part: Some(part.to_string()),
             open: true,
+            from_cli: false,
         };
         fx.store.insert_message(agent.id, new).await.unwrap();
         planted.push(row);

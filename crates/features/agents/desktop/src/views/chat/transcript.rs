@@ -31,8 +31,10 @@ use super::{
     CHAT_PENDING_ID, CHAT_WORKING_ID,
 };
 use crate::chat_vm::{empty_lines, mine_markdown, mode_label, ChatItem, Transcript, WORKING};
+use crate::cli_vm::cli_notice_text;
 use crate::shell_state::ChatsState;
 use crate::views::model_text::{no_image, open_body_link};
+use helmsmith_desktop_model::times::LocalZone;
 
 /// Element id of the scroller inside [`CHAT_LIST_ID`].
 const SCROLLER_ID: &str = "chat-scroller";
@@ -154,6 +156,8 @@ pub(super) struct RowParts {
     /// The marks of a warning notice and of an error one.
     pub(super) warning: Hsla,
     pub(super) error: Hsla,
+    /// The app's zone, for a CLI divider's times.
+    pub(super) zone: Rc<dyn LocalZone>,
 }
 
 impl RowParts {
@@ -177,9 +181,13 @@ impl RowParts {
     fn notice(&self, seq: u64, cx: &App) -> AnyElement {
         let held = self.chats.upgrade().and_then(|chats| {
             let transcript = chats.read(cx).transcript(self.agent)?;
+            // A CLI notice says its own words: the divider in the app's zone.
+            let cli = transcript
+                .cli_notice(seq)
+                .map(|notice| cli_notice_text(&notice, self.zone.as_ref()));
             transcript
                 .notice(seq)
-                .map(|(title, severity)| (title.to_owned(), severity))
+                .map(|(title, severity)| (cli.unwrap_or_else(|| title.to_owned()), severity))
         });
         let Some((title, severity)) = held else {
             return div().into_any_element();
@@ -258,7 +266,11 @@ impl RowParts {
     /// Ask or Plan only.
     fn mark(&self, seq: u64, cx: &App) -> Option<AnyElement> {
         let chats = self.chats.upgrade()?;
-        let mode = chats.read(cx).transcript(self.agent)?.mode_of(seq)?;
+        let transcript = chats.read(cx).transcript(self.agent)?;
+        if transcript.from_cli(seq) {
+            return Some(super::cli::cli_mark(seq, self.muted_foreground));
+        }
+        let mode = transcript.mode_of(seq)?;
         (mode != TurnMode::Agent).then(|| mode_mark(seq, mode, self.muted, self.muted_foreground))
     }
 }

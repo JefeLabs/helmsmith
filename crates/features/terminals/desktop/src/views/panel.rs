@@ -98,6 +98,10 @@ pub fn terminal_saved_in(info: &PanelInfo) -> Option<SavedTerminal> {
         .get("kind")
         .and_then(|kind| serde_json::from_value(kind.clone()).ok())
         .unwrap_or_default();
+    // A CLI is its chat tab's own view, never a terminal tab: none is restored.
+    if kind == TerminalKind::Cli {
+        return None;
+    }
     Some((agent, slot, terminal, kind))
 }
 
@@ -202,6 +206,9 @@ mod tests {
         assert_eq!(terminal_saved_in(&sidekick), kept);
         let unknown = info(json!({ "agent": agent.to_string(), "slot": 0, "kind": "repl" }));
         assert_eq!(terminal_saved_in(&unknown), Some((agent, 0, None, shell)));
+        // A CLI is its chat tab's own view: a layout naming one restores no terminal tab.
+        let cli = info(json!({ "agent": agent.to_string(), "slot": 0, "kind": "cli" }));
+        assert_eq!(terminal_saved_in(&cli), None);
         for refused in [
             json!({ "agent": agent.to_string(), "slot": 4 }),
             json!({ "agent": agent.to_string(), "slot": 300 }),

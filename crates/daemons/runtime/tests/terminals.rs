@@ -714,6 +714,14 @@ async fn opened(app: &axum::Router, agent: AgentId) -> (u16, Value) {
     (status, body["error"].clone())
 }
 
+/// A CLI's open of `agent`: the status, the code and the sentence.
+async fn opened_cli(app: &axum::Router, agent: AgentId) -> (u16, Value, Value) {
+    let mut body = size(80, 24);
+    body["kind"] = json!("cli");
+    let (status, body) = call(app, Method::POST, &terminals_of(agent), Some(body)).await;
+    (status, body["error"].clone(), body["message"].clone())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_flow_run_s_step_agent_is_refused_a_terminal() {
     let s = in_process().await;
@@ -728,6 +736,14 @@ async fn a_flow_run_s_step_agent_is_refused_a_terminal() {
     let app = router(state);
 
     assert_eq!(opened(&app, step).await, (409, json!("terminal_flow_step")));
+    assert_eq!(
+        opened_cli(&app, step).await,
+        (
+            409,
+            json!("cli_unavailable"),
+            json!("A flow run's step agent has no CLI mode.")
+        )
+    );
     assert!(terminals.list(step).is_empty());
     let (status, body) = call(&app, Method::GET, &terminals_of(step), None).await;
     assert_eq!(
@@ -761,6 +777,14 @@ async fn a_container_agent_is_refused_and_a_daemon_with_no_terminals_says_so() {
     let app = router(state);
     let refused = (409, json!("terminal_unavailable"));
     assert_eq!(opened(&app, contained.id).await, refused);
+    assert_eq!(
+        opened_cli(&app, contained.id).await,
+        (
+            409,
+            json!("cli_unavailable"),
+            json!("CLI mode is not available for an agent in a container or a sandbox yet.")
+        )
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
