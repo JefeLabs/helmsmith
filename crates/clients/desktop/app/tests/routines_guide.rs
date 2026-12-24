@@ -18,10 +18,11 @@ use helmsmith_desktop_model::words::NEWER_DAEMON_BANNER;
 use helmsmith_protocol::routine::{RoutineWork, RunReason, StartedBy, WorkRun};
 use helmsmith_routines_model::calendar_month_vm::EMPTY_MONTH_TEXT;
 use helmsmith_routines_model::calendar_vm::{
-    CALENDAR_FAILED_TEXT, CALENDAR_LABEL, CALENDAR_READING_TEXT, EMPTY_WEEK_TEXT, INTRO_TEXT,
-    LEGEND, LIST_LABEL, MONTH_LABEL, NEXT_MONTH_LABEL, NEXT_WEEK_LABEL, NOTE_TEXT,
+    CALENDAR_FAILED_TEXT, CALENDAR_LABEL, CALENDAR_READING_TEXT, CARDS_LABEL, EMPTY_WEEK_TEXT,
+    INTRO_TEXT, LEGEND, MONTH_LABEL, NEXT_MONTH_LABEL, NEXT_WEEK_LABEL, NOTE_TEXT,
     NO_ROUTINES_TEXT, PREVIOUS_MONTH_LABEL, PREVIOUS_WEEK_LABEL, TODAY_LABEL, WEEK_LABEL,
 };
+use helmsmith_routines_model::card_vm::{last_run_text, NOT_RUN_YET_TEXT, ROUTINES_EXPLAINER};
 use helmsmith_routines_model::form_vm::{
     ADVANCED_LABEL, AS_SEND_CHOOSES, CANCEL_LABEL, CHANGED_ELSEWHERE_TEXT, CREW_GOAL_ITEM,
     CREW_LATER_TEXT, CREW_MESSAGE_ITEM, CUSTOM_HELP, CUSTOM_LABEL, DELETE_TEXT, FLEET_ITEM,
@@ -37,9 +38,9 @@ use helmsmith_routines_model::history_vm::{
     WAITING_TO_START_TEXT, WORK_TIP_TEXT, WORK_WAITING_MARK,
 };
 use helmsmith_routines_model::list_vm::{
-    header_text, CHANGED_OUTSIDE_TEXT, DELETE_LABEL, EDIT_LABEL, EMPTY_TEXT, NEWER_TEXT,
-    NEW_ROUTINE_LABEL, PAUSED_TEXT, PAUSE_LABEL, READING_TEXT, READ_FAILED_TEXT, RESUME_LABEL,
-    ROUTINES_NAME, RUN_NOW_LABEL, TRY_AGAIN_LABEL,
+    header_text, CHANGED_OUTSIDE_TEXT, DELETE_LABEL, EDIT_LABEL, NEWER_TEXT, NEW_ROUTINE_LABEL,
+    PAUSED_TEXT, PAUSE_LABEL, READING_TEXT, READ_FAILED_TEXT, RESUME_LABEL, ROUTINES_NAME,
+    RUN_NOW_LABEL, TRY_AGAIN_LABEL,
 };
 use helmsmith_routines_model::mention::CHIEF_OF_STAFF;
 use helmsmith_routines_model::notice_vm::{MAX_RUN_NOTICES, MORE_TITLE};
@@ -130,7 +131,8 @@ fn links(text: &str) -> Vec<String> {
 const QUOTED: &[&str] = &[
     ROUTINES_NAME,
     NEW_ROUTINE_LABEL,
-    EMPTY_TEXT,
+    ROUTINES_EXPLAINER,
+    NOT_RUN_YET_TEXT,
     READING_TEXT,
     READ_FAILED_TEXT,
     TRY_AGAIN_LABEL,
@@ -213,7 +215,7 @@ const QUOTED: &[&str] = &[
     START_STEP,
     CONNECT_STEP,
     CHIEF_OF_STAFF,
-    LIST_LABEL,
+    CARDS_LABEL,
     CALENDAR_LABEL,
     PREVIOUS_WEEK_LABEL,
     TODAY_LABEL,
@@ -269,6 +271,10 @@ fn the_page_quotes_the_app_s_own_words() {
         "not on the page as the app says it: {missing:#?}"
     );
     assert!(header_text("Laptop").starts_with("Routines on "));
+    assert!(
+        words(&page).contains(&last_run_text("Failed")),
+        "the guide quotes a card's last run"
+    );
 }
 
 #[test]

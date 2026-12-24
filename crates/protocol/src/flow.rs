@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 /// The longest flow id.
 pub const MAX_FLOW_ID_CHARS: usize = 63;
+/// How many of a flow's step ids its summary lists.
+pub const LISTED_STEPS: usize = 6;
 /// The id rule's sentence.
 pub const FLOW_ID_SENTENCE: &str =
     "A flow's id is lowercase letters, digits and hyphens, at most 63.";
@@ -75,6 +77,14 @@ pub struct FlowSummary {
     /// This build does not understand part of it, so it is shown and never
     /// changed.
     pub read_only: bool,
+    /// The ids of its first [`LISTED_STEPS`] steps, in the file's order. A
+    /// step without an id is counted and not listed. An older daemon sends
+    /// none.
+    #[serde(default)]
+    pub steps: Vec<String>,
+    /// How many steps it has.
+    #[serde(default)]
+    pub step_count: u32,
 }
 
 /// A file or branch that could not be read as a flow, and why.
@@ -215,6 +225,21 @@ mod tests {
         ] {
             assert!(!is_flow_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_summary_without_steps_reads_as_none() {
+        let list: FlowList = serde_json::from_value(serde_json::json!({
+            "flows": [{"id": "a", "description": null, "where": "main", "branch": null,
+                       "revision": "r", "valid": true, "problem": null, "not_run": 0,
+                       "deleted": false, "read_only": false}],
+            "left_out": 0, "unreadable": [], "kept": "meta"
+        }))
+        .unwrap();
+        assert_eq!(
+            (list.flows[0].steps.clone(), list.flows[0].step_count),
+            (Vec::<String>::new(), 0)
+        );
     }
 
     #[test]

@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use common::monitors::event;
 use common::routines::{
-    api_error, at, routine, spec, studio_with_laptop, FakeRoutines, RoutineCommand,
+    api_error, at, new_routine, open_first, routine, spec, studio_with_laptop, FakeRoutines,
+    RoutineCommand,
 };
 use common::steps::{click, dialog_open, drawn, frame, label_of, name_of, with_window};
 use common::ui::{open_shell_options, show_runtime};
@@ -30,7 +31,7 @@ use helmsmith_desktop_app::app::views::routine_form::{
 };
 use helmsmith_desktop_app::app::views::routines_view::{
     RoutinesView, DELETE_CONFIRM_ID, DETAIL_DELETE_ID, DETAIL_EDIT_ID, DETAIL_LABEL_ID,
-    NEW_ROUTINE_ID, ROUTINES_VIEW,
+    ROUTINES_VIEW,
 };
 use helmsmith_desktop_app::app::views::routines_watch::REREAD_GAP;
 use helmsmith_desktop_app::ShellOptions;
@@ -65,7 +66,7 @@ fn open(cx: &mut TestAppContext, routines: Vec<Routine>) -> Opened {
     let (list, studio, laptop, _) = studio_with_laptop();
     show_runtime(cx, &state, &list, &studio, &laptop);
     frame(cx, window);
-    click(cx, window, BUTTON);
+    open_first(cx, window, &shell);
     Opened {
         window,
         shell,
@@ -164,7 +165,7 @@ fn read_again(cx: &mut TestAppContext, opened: &Opened, routines: Vec<Routine>) 
 #[gpui_kit::test]
 fn new_routine_saves_and_selects_it(cx: &mut TestAppContext) {
     let opened = open(cx, vec![]);
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    new_routine(cx, opened.window);
     type_text(cx, opened.window, "Start of day");
     press(cx, opened.window, "tab");
     type_text(cx, opened.window, "Plan the day");
@@ -354,15 +355,26 @@ fn leaving_and_coming_back_keeps_the_form(cx: &mut TestAppContext) {
     click(cx, opened.window, BUTTON);
     assert!(!drawn(cx, opened.window, SAVE_ID), "the view left");
     click(cx, opened.window, BUTTON);
-    assert_eq!(label_text(cx, &opened), "Typed here");
+    assert!(
+        !drawn(cx, opened.window, SAVE_ID),
+        "the view opens on its cards"
+    );
+    press(cx, opened.window, "enter");
+    assert_eq!(
+        label_text(cx, &opened),
+        "Typed here",
+        "the routine's card shows its page as it was"
+    );
 }
 
 #[gpui_kit::test]
 fn the_form_opens_with_the_label_focused(cx: &mut TestAppContext) {
-    let opened = open(cx, vec![routine("Triage")]);
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    let triage = routine("Triage");
+    let opened = open(cx, vec![triage.clone()]);
+    new_routine(cx, opened.window);
     assert!(label_focused(cx, &opened), "New routine");
     click(cx, opened.window, CANCEL_ID);
+    common::routines::open_routine(cx, opened.window, triage.id);
     click(cx, opened.window, DETAIL_EDIT_ID);
     assert!(label_focused(cx, &opened), "Edit");
 }
@@ -396,7 +408,7 @@ fn cancel_drops_the_draft(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tab_goes_through_the_form_in_order(cx: &mut TestAppContext) {
     let opened = open(cx, vec![]);
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    new_routine(cx, opened.window);
     assert!(label_focused(cx, &opened));
     press(cx, opened.window, "tab");
     let form = shown_form(cx, &opened);
@@ -421,7 +433,7 @@ fn tab_goes_through_the_form_in_order(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_new_draft_in_the_app_says_as_send_chooses(cx: &mut TestAppContext) {
     let opened = open(cx, vec![]);
-    click(cx, opened.window, NEW_ROUTINE_ID);
+    new_routine(cx, opened.window);
     assert_eq!(
         name_of(cx, opened.window, REPOSITORY_ID).as_deref(),
         Some(AS_SEND_CHOOSES)

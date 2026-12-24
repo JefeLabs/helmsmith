@@ -18,6 +18,7 @@ use helmsmith_desktop_app::app::flows_keep::{Draft, FlowFiles};
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::TabHostFactory;
 use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::views::full_view_frame::ids::{card_id, switcher_id};
 use helmsmith_desktop_app::app::workspaces::RuntimeId;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_flows_desktop::views::flow_panel::{open_flow, FLOW_SAVE_ID};
@@ -38,6 +39,14 @@ pub const RUNTIME: &str = "4f1c2a6e-8b1d-4c3e-9a7f-2d5e6b7c8a90";
 /// The Flows button.
 pub fn flows_button() -> ElementId {
     ElementId::Name("full-view-flows".into())
+}
+
+/// The Flows view's id.
+pub const FLOWS: &str = "flows";
+
+/// Flow `id`'s card.
+pub fn card(id: &str) -> ElementId {
+    card_id(FLOWS, id)
 }
 
 /// A shell with the app's features, its flows' commands `fake`, its files in a scratch
@@ -231,7 +240,11 @@ impl View {
     }
 
     pub fn texts_in(&self, cx: &mut TestAppContext, id: &'static str) -> Vec<String> {
-        let id = ElementId::Name(id.into());
+        self.texts_of(cx, ElementId::Name(id.into()))
+    }
+
+    /// The texts drawn inside `id`.
+    pub fn texts_of(&self, cx: &mut TestAppContext, id: ElementId) -> Vec<String> {
         with_window(cx, self.window(), |window, _| {
             gpui_kit::base::test_support::texts(window)
                 .into_iter()
@@ -250,7 +263,44 @@ impl View {
             .read_with(cx, |shell, _| shell.services().clone())
     }
 
-    /// Shows flow `id` in the view, as the picker does.
+    /// The title of the flow the page shows, as the header's switcher names it; none on the
+    /// cards.
+    pub fn title(&self, cx: &mut TestAppContext) -> Option<String> {
+        let id = switcher_id(FLOWS);
+        with_window(cx, self.window(), |window, _| {
+            let label = window.try_find(id)?.label()?.to_owned();
+            label
+                .strip_suffix(", choose another flow")
+                .map(str::to_owned)
+        })
+    }
+
+    /// The cards' cursor: 0 is the add card, then the flows by id.
+    pub fn cursor(&self, cx: &TestAppContext) -> usize {
+        let frame = self
+            .shell
+            .shell
+            .read_with(cx, |shell, _| shell.full_view_frame(FLOWS))
+            .unwrap_or_else(|| panic!("the Flows view has its frame"));
+        frame.read_with(cx, |frame, _| frame.cursor())
+    }
+
+    /// Whether the view shows its page (else its cards).
+    pub fn on_page(&self, cx: &TestAppContext) -> bool {
+        let chrome = self.services(cx).chrome;
+        chrome.read_with(cx, |chrome, _| {
+            chrome.full_view() == Some(FLOWS)
+                && chrome.full_view_at()
+                    == helmsmith_desktop_app::app::shell_state::FullViewAt::Page
+        })
+    }
+
+    /// Opens flow `id` by its card.
+    pub fn open_card(&self, cx: &mut TestAppContext, id: &str) {
+        click(cx, self.window(), card(id));
+    }
+
+    /// Shows flow `id` in the view, as another feature does.
     pub fn show(&self, cx: &mut TestAppContext, id: &str) {
         let services = self.services(cx);
         cx.update(|cx| open_flow(id, &services, cx));
@@ -387,14 +437,19 @@ pub fn record(flow: Value, revision: &str) -> FlowRecord {
     }
 }
 
-/// A view on the runtime's flows `listed`, each at `r1`, opened and shown on the first: its
-/// record `first` read, its page ready.
+/// A view on the runtime's flows `listed`, each at `r1`, opened and shown on the first by id
+/// through its card: its record `first` read, its page ready.
 pub fn opened_on(cx: &mut TestAppContext, listed: &[&str], first: Value) -> View {
     let view = View::open(cx, true, |_| {});
     let summaries = listed.iter().map(|id| summary(id, "r1")).collect();
     view.fake.queue_list(FlowReply::List(list(summaries)));
     view.fake.queue(FlowReply::Record(record(first, "r1")));
     click(cx, view.window(), flows_button());
+    let smallest = listed
+        .iter()
+        .min()
+        .unwrap_or_else(|| panic!("a flow to open"));
+    view.open_card(cx, smallest);
     view.ready(cx);
     view
 }

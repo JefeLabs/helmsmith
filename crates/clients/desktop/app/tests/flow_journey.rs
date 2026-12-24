@@ -28,12 +28,13 @@ use helmsmith_desktop_app::app::link::{
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::TabHostFactory;
 use helmsmith_desktop_app::app::tabs::SharedHost;
+use helmsmith_desktop_app::app::views::full_view_frame::ids::{add_card_id, explainer_id};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_flows_desktop::views::flow_panel::{
     banner_button_id, open_flow, FLOW_PLACE_ID, FLOW_SAVE_ID,
 };
 use helmsmith_flows_desktop::views::flow_picker::{
-    start_button_id, FLOW_SHEET_INPUT_ID, FLOW_SHEET_OK_ID,
+    start_choice_id, FLOW_SHEET_INPUT_ID, FLOW_SHEET_OK_ID,
 };
 use helmsmith_flows_model::editor::{texts, BannerAction};
 use helmsmith_flows_model::new_flow::{new_flow, Start};
@@ -360,17 +361,16 @@ fn make_save_change_elsewhere_and_keep(cx: &mut TestAppContext) {
     );
     j.until(cx, "the list", |j, cx| {
         with_window(cx, j.shell.window, |window, _| {
-            window
-                .try_find(start_button_id(Start::ImplementAndReview))
-                .is_some()
+            window.try_find(explainer_id("flows")).is_some()
         })
     });
 
     // New flow from Implement and review.
+    click(cx, j.shell.window, add_card_id("flows"));
     click(
         cx,
         j.shell.window,
-        start_button_id(Start::ImplementAndReview),
+        start_choice_id(Start::ImplementAndReview),
     );
     type_into(cx, j.shell.window, FLOW_SHEET_INPUT_ID, ID);
     click(cx, j.shell.window, FLOW_SHEET_OK_ID);

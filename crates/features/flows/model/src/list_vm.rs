@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use helmsmith_protocol::flow::{FlowList, FlowPlace, FlowSummary, FlowsKept};
+use helmsmith_protocol::flow::{FlowList, FlowPlace, FlowSummary, FlowsKept, LISTED_STEPS};
+use serde_json::Value;
 
 use crate::keep::Draft;
 
@@ -57,6 +58,11 @@ pub struct FlowRow {
     pub can_open: bool,
     pub can_delete: bool,
     pub can_open_pull_request: bool,
+    /// The ids of its first steps, in the file's order: of the draft kept
+    /// here when there is one, else as the list has them.
+    pub steps: Vec<String>,
+    /// How many steps it has.
+    pub step_count: u32,
 }
 
 /// The pane.
@@ -91,7 +97,7 @@ pub fn flows_vm(list: &FlowList, drafts: &BTreeMap<String, Draft>) -> FlowsVm {
     let rows = ids
         .into_iter()
         .map(|id| match listed.get(id) {
-            Some(summary) => listed_row(summary, drafts.contains_key(id)),
+            Some(summary) => listed_row(summary, drafts.get(id)),
             None => draft_row(id, drafts.get(id)),
         })
         .collect();
@@ -101,7 +107,29 @@ pub fn flows_vm(list: &FlowList, drafts: &BTreeMap<String, Draft>) -> FlowsVm {
     }
 }
 
-fn listed_row(summary: &FlowSummary, unsaved: bool) -> FlowRow {
+/// The ids of `flow`'s first [`LISTED_STEPS`] steps, in the file's order,
+/// and how many steps it has, as the daemon lists them: a step without an
+/// id is counted, not listed.
+pub fn flow_steps(flow: &Value) -> (Vec<String>, u32) {
+    let nodes = flow
+        .get("nodes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let steps = nodes
+        .iter()
+        .filter_map(|node| node.get("id").and_then(Value::as_str))
+        .take(LISTED_STEPS)
+        .map(str::to_owned)
+        .collect();
+    (steps, u32::try_from(nodes.len()).unwrap_or(u32::MAX))
+}
+
+fn listed_row(summary: &FlowSummary, draft: Option<&Draft>) -> FlowRow {
+    let unsaved = draft.is_some();
+    let (steps, step_count) = match draft {
+        Some(draft) => flow_steps(&draft.flow),
+        None => (summary.steps.clone(), summary.step_count),
+    };
     let lamp = if summary.deleted {
         Lamp::Deleted
     } else if !summary.valid {
@@ -121,12 +149,15 @@ fn listed_row(summary: &FlowSummary, unsaved: bool) -> FlowRow {
         can_open: !summary.deleted || unsaved,
         can_delete: !summary.deleted,
         can_open_pull_request: summary.place == FlowPlace::Branch,
+        steps,
+        step_count,
     }
 }
 
 /// A draft of a flow the list does not hold: never saved.
 fn draft_row(id: &str, draft: Option<&Draft>) -> FlowRow {
     let description = draft.and_then(|d| d.flow.get("description").and_then(|v| v.as_str()));
+    let (steps, step_count) = draft.map(|d| flow_steps(&d.flow)).unwrap_or_default();
     FlowRow {
         id: id.to_owned(),
         description: first_line(description),
@@ -136,6 +167,8 @@ fn draft_row(id: &str, draft: Option<&Draft>) -> FlowRow {
         can_open: true,
         can_delete: true,
         can_open_pull_request: false,
+        steps,
+        step_count,
     }
 }
 
@@ -179,6 +212,8 @@ mod tests {
             not_run: 0,
             deleted: false,
             read_only: false,
+            steps: Vec::new(),
+            step_count: 0,
         }
     }
 
@@ -292,6 +327,8 @@ mod tests {
                 can_open: true,
                 can_delete: true,
                 can_open_pull_request: false,
+                steps: Vec::new(),
+                step_count: 0,
             }]
         );
     }

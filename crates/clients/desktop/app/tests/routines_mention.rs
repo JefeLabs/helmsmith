@@ -19,9 +19,7 @@ use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::Shell;
 use helmsmith_desktop_app::app::views::mention_menu::{mention_item_id, MENTION_MENU_ID};
 use helmsmith_desktop_app::app::views::routine_form::RoutineForm;
-use helmsmith_desktop_app::app::views::routines_view::{
-    RoutinesView, NEW_ROUTINE_ID, ROUTINES_VIEW,
-};
+use helmsmith_desktop_app::app::views::routines_view::{RoutinesView, ROUTINES_VIEW};
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::intent::{CrewAs, FlowType, FlowTypeName};
 use helmsmith_routines_model::mention::CHIEF_OF_STAFF;
@@ -52,7 +50,7 @@ fn opened(cx: &mut TestAppContext, flow_types: Vec<FlowTypeName>) -> Opened {
     show_runtime(cx, &state, &list, &studio, &laptop);
     frame(cx, window);
     click(cx, window, "full-view-routines");
-    click(cx, window, NEW_ROUTINE_ID);
+    common::routines::new_routine(cx, window);
     let opened = Opened { window, shell };
     let form = form(cx, &opened).unwrap_or_else(|| panic!("the form is shown"));
     with_window(cx, window, |window, cx| {

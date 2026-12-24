@@ -2,12 +2,12 @@
 //! shown range of the shown runtime's routines itself, numbered, so only
 //! the newest range's answer is drawn.
 //!
-//! It reads only while it shows (the Routines view open, in Calendar) and
-//! the link is up, when the model wants a read: one timer waits for the
-//! earliest time it wants. A routines reload or a run update shown in the
-//! grid, a reconnect, and the minute while the grid holds now ask for a
-//! read; a range change reads at once, and the read out for the old range
-//! is dropped.
+//! It reads only while it shows (the Routines view open on its cards, with
+//! the switch on Calendar) and the link is up, when the model wants a read:
+//! one timer waits for the earliest time it wants. A routines reload or a
+//! run update shown in the grid, a reconnect, and the minute while the grid
+//! holds now ask for a read; a range change reads at once, and the read out
+//! for the old range is dropped.
 //!
 //! The week is built once per answer, routines change, minute, connection
 //! and first weekday, and drawn by [`crate::views::calendar_week`].
@@ -53,7 +53,7 @@ use crate::link::routines::RoutineCommandsOf;
 use crate::link::{CommandSource as _, LinkError};
 use crate::model::Connection;
 use crate::shell_state::routines::RoutinesOf;
-use crate::shell_state::{ConnectionEvent, ShellServices};
+use crate::shell_state::{ConnectionEvent, FullViewAt, ShellServices};
 use crate::views::answered;
 use crate::views::calendar_legend::legend;
 use crate::views::calendar_month::{month as month_grid, CellClick, MONTH_ID, WEEK_ID};
@@ -172,8 +172,8 @@ pub struct RoutinesCalendar {
 impl EventEmitter<CalendarEvent> for RoutinesCalendar {}
 
 impl RoutinesCalendar {
-    /// `body` is the view's own focus, which the Routines button gives the
-    /// keyboard.
+    /// `body` is the calendar's own focus, which its grid tracks: the frame
+    /// gives it the keyboard where it would give the cards'.
     pub fn new(services: ShellServices, body: FocusHandle, cx: &mut Context<Self>) -> Self {
         let first = {
             let connection = services.connection.read(cx);
@@ -243,15 +243,19 @@ impl RoutinesCalendar {
         &self.model
     }
 
-    /// The view shows Calendar, or List.
+    /// The switch is on Calendar, or on Cards.
     pub fn set_in_calendar(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.in_calendar = shown;
         self.follow(cx);
     }
 
-    /// Whether the calendar shows: the Routines view open, in Calendar.
+    /// Whether the calendar shows: the Routines view open on its cards
+    /// (not a routine's page), with the switch on Calendar.
     fn shown(&self, cx: &App) -> bool {
-        self.in_calendar && self.services.chrome.read(cx).full_view() == Some(ROUTINES_VIEW)
+        let chrome = self.services.chrome.read(cx);
+        self.in_calendar
+            && chrome.full_view() == Some(ROUTINES_VIEW)
+            && chrome.full_view_at() == FullViewAt::Cards
     }
 
     fn connected(&self, cx: &App) -> bool {

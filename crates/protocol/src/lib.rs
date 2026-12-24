@@ -138,6 +138,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// catalogue and a skill's text: GET /v1/skill-packs/skills (SkillCatalog, PackSkills,
 /// PackSkill), GET /v1/skill-packs/skill-text, the errors skill_not_found and
 /// skill_packs_timeout.
+/// 38: a flow summary's `steps` and `step_count`.
 pub const PROTOCOL: u32 = 38;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));

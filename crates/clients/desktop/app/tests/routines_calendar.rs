@@ -1,6 +1,7 @@
-//! The Routines view's calendar: the List | Calendar switch and the
-//! keyboard it hands over, and the calendar's reads of its week: when it
-//! reads, what it sends, and which answer it keeps.
+//! The Routines view's calendar: the Cards | Calendar switch at the frame
+//! header's end, the calendar in the cards' place and the keyboard it hands
+//! over, and the calendar's reads of its week: when it reads, what it sends,
+//! and which answer it keeps.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -10,16 +11,21 @@ mod common;
 use std::time::Duration;
 
 use chrono::Weekday;
-use common::calendar::{midnights, open_calendar, Calendar, BUTTON};
+use common::calendar::{due_at, local, midnights, open_calendar, the_week, Calendar, BUTTON};
 use common::routines::{api_error, routine, run, RoutineCommand};
 use common::steps::{click, drawn, label_of};
 use gpui_kit::TestAppContext;
 use helmsmith_desktop_app::app::model::{Action, Connection};
+use helmsmith_desktop_app::app::shell_state::FullViewAt;
+use helmsmith_desktop_app::app::views::calendar_week::block_id;
+use helmsmith_desktop_app::app::views::full_view_frame::ids::{
+    add_card_id, card_id, cards_id, header_end_id,
+};
 use helmsmith_desktop_app::app::views::routines_calendar::{
     GRID_ID, NEXT_ID, NOW_TICK, STATUS_ID, TITLE_ID, TRY_AGAIN_ID,
 };
 use helmsmith_desktop_app::app::views::routines_view::{
-    routine_row_id, ViewMode, LIST_ID, MODE_CALENDAR_ID, MODE_LIST_ID, NEW_ROUTINE_ID,
+    ViewMode, MODE_CALENDAR_ID, MODE_CARDS_ID, ROUTINES_VIEW,
 };
 use helmsmith_protocol::routine::{Routine, RunState};
 use helmsmith_routines_model::calendar::{CalendarAnswer, CALENDAR_REREAD_GAP, CALENDAR_SETTLE};
@@ -52,25 +58,68 @@ fn in_week(of: &Routine) -> helmsmith_protocol::routine::RoutineRun {
 #[gpui_kit::test]
 fn the_switch_shows_the_calendar_and_gives_it_the_keyboard(cx: &mut TestAppContext) {
     let opened = open_calendar(cx, two(), None);
-    assert!(opened.focused(cx, LIST_ID));
+    assert!(opened.focused(cx, cards_id(ROUTINES_VIEW)));
     assert!(!drawn(cx, opened.window, GRID_ID));
+    assert!(
+        opened.pressed(cx, MODE_CARDS_ID),
+        "the view opens on its cards"
+    );
     click(cx, opened.window, MODE_CALENDAR_ID);
     assert_eq!(mode(cx, &opened), ViewMode::Calendar);
+    assert!(opened.pressed(cx, MODE_CALENDAR_ID));
+    assert!(!opened.pressed(cx, MODE_CARDS_ID));
     assert!(drawn(cx, opened.window, GRID_ID));
-    assert!(!drawn(cx, opened.window, LIST_ID));
+    assert!(!drawn(cx, opened.window, cards_id(ROUTINES_VIEW)));
+    assert!(
+        !drawn(cx, opened.window, add_card_id(ROUTINES_VIEW)),
+        "no add card beside the calendar"
+    );
     assert!(opened.focused(cx, GRID_ID));
 }
 
 #[gpui_kit::test]
-fn the_list_comes_back_with_its_selection(cx: &mut TestAppContext) {
+fn the_switch_sits_at_the_header_s_end_on_the_cards_alone(cx: &mut TestAppContext) {
     let routines = two();
     let triage = routines[1].id;
     let opened = open_calendar(cx, routines, None);
-    click(cx, opened.window, routine_row_id(triage));
+    for id in [MODE_CARDS_ID, MODE_CALENDAR_ID] {
+        assert!(
+            opened.within(cx, id, header_end_id(ROUTINES_VIEW)),
+            "{id} at the header's end"
+        );
+    }
+    click(
+        cx,
+        opened.window,
+        card_id(ROUTINES_VIEW, &triage.to_string()),
+    );
+    assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Page));
+    assert!(!drawn(cx, opened.window, MODE_CARDS_ID), "not on a page");
+    assert!(!drawn(cx, opened.window, MODE_CALENDAR_ID), "not on a page");
+}
+
+#[gpui_kit::test]
+fn the_cards_come_back_with_the_selection_kept(cx: &mut TestAppContext) {
+    let routines = two();
+    let triage = routines[1].id;
+    let opened = open_calendar(cx, routines, None);
+    click(
+        cx,
+        opened.window,
+        card_id(ROUTINES_VIEW, &triage.to_string()),
+    );
+    opened.back(cx);
     click(cx, opened.window, MODE_CALENDAR_ID);
-    click(cx, opened.window, MODE_LIST_ID);
-    assert_eq!(mode(cx, &opened), ViewMode::List);
-    assert!(opened.focused(cx, LIST_ID));
+    assert!(opened.focused(cx, GRID_ID));
+    click(cx, opened.window, MODE_CARDS_ID);
+    assert_eq!(mode(cx, &opened), ViewMode::Cards);
+    assert!(
+        opened.focused(cx, cards_id(ROUTINES_VIEW)),
+        "the calendar's keyboard goes to the cards, not nowhere"
+    );
+    assert!(drawn(cx, opened.window, cards_id(ROUTINES_VIEW)));
+    assert!(drawn(cx, opened.window, add_card_id(ROUTINES_VIEW)));
+    assert!(!drawn(cx, opened.window, GRID_ID));
     let view = opened.view(cx);
     assert_eq!(view.read_with(cx, |view, _| view.selected()), Some(triage));
 }
@@ -88,7 +137,7 @@ fn the_routines_button_gives_the_calendar_the_keyboard_when_it_shows(cx: &mut Te
 #[gpui_kit::test]
 fn the_calendar_reads_its_week_when_shown(cx: &mut TestAppContext) {
     let opened = open_calendar(cx, two(), None);
-    assert!(opened.reads().is_empty(), "the list reads no week");
+    assert!(opened.reads().is_empty(), "the cards read no week");
     click(cx, opened.window, MODE_CALENDAR_ID);
     assert_eq!(opened.reads(), [midnights("2027-01-11", 8)]);
     assert_eq!(
@@ -184,12 +233,12 @@ fn the_minute_reads_this_week_and_not_another(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn nothing_is_read_while_the_list_shows_or_the_view_is_closed(cx: &mut TestAppContext) {
+fn nothing_is_read_while_the_cards_show_or_the_view_is_closed(cx: &mut TestAppContext) {
     let routines = two();
     let opened = open_calendar(cx, routines.clone(), None);
     opened.run_updated(cx, &in_week(&routines[0]));
     opened.pass(cx, secs(30));
-    assert!(opened.reads().is_empty(), "the list shows");
+    assert!(opened.reads().is_empty(), "the cards show");
     click(cx, opened.window, MODE_CALENDAR_ID);
     assert_eq!(opened.reads().len(), 1);
     opened.leave_view(cx);
@@ -257,11 +306,14 @@ fn a_failed_read_offers_try_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn new_routine_in_the_calendar_opens_the_form_in_the_list(cx: &mut TestAppContext) {
+fn new_routine_waits_for_the_cards(cx: &mut TestAppContext) {
     let opened = calendar_on(cx, None);
     assert!(drawn(cx, opened.window, GRID_ID));
-    click(cx, opened.window, NEW_ROUTINE_ID);
-    assert_eq!(mode(cx, &opened), ViewMode::List);
+    assert!(!drawn(cx, opened.window, add_card_id(ROUTINES_VIEW)));
+    click(cx, opened.window, MODE_CARDS_ID);
+    click(cx, opened.window, add_card_id(ROUTINES_VIEW));
+    assert_eq!(mode(cx, &opened), ViewMode::Cards);
+    assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Page));
     let view = opened.view(cx);
     assert!(view.read_with(cx, |view, _| view.form().is_some()));
     assert!(!drawn(cx, opened.window, GRID_ID));
@@ -270,4 +322,91 @@ fn new_routine_in_the_calendar_opens_the_form_in_the_list(cx: &mut TestAppContex
         .sent()
         .iter()
         .all(|c| !matches!(c, RoutineCommand::Create(_))));
+}
+
+#[gpui_kit::test]
+fn nothing_is_read_while_a_routine_s_page_shows(cx: &mut TestAppContext) {
+    let routines = two();
+    let opened = open_calendar(cx, routines.clone(), None);
+    opened.fake.set_span(one_block(&routines[0]));
+    click(cx, opened.window, MODE_CALENDAR_ID);
+    assert_eq!(opened.reads().len(), 1);
+    click(cx, opened.window, block_id(&due_key(&routines[0])));
+    assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Page));
+    opened.run_updated(cx, &in_week(&routines[1]));
+    opened.pass(cx, NOW_TICK * 2);
+    assert_eq!(opened.reads().len(), 1, "the page shows");
+    opened.back(cx);
+    assert!(drawn(cx, opened.window, GRID_ID));
+    opened.pass(cx, CALENDAR_SETTLE);
+    assert_eq!(
+        opened.reads().len(),
+        2,
+        "back on the calendar, it reads once"
+    );
+}
+
+#[gpui_kit::test]
+fn cmd_brackets_on_the_calendar_do_nothing(cx: &mut TestAppContext) {
+    let opened = calendar_on(cx, None);
+    let reads = opened.reads().len();
+    for key in [NEXT_KEY, PREVIOUS_KEY] {
+        opened.press(cx, key);
+        assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Cards));
+        assert_eq!(mode(cx, &opened), ViewMode::Calendar);
+        assert!(
+            opened.focused(cx, GRID_ID),
+            "{key} leaves the calendar the keyboard"
+        );
+    }
+    let view = opened.view(cx);
+    assert_eq!(view.read_with(cx, |view, _| view.selected()), None);
+    assert_eq!(opened.reads().len(), reads, "the week does not move");
+}
+
+#[gpui_kit::test]
+fn cmd_brackets_on_a_page_opened_from_the_calendar_step_by_label(cx: &mut TestAppContext) {
+    let routines = two();
+    let opened = open_calendar(cx, routines.clone(), None);
+    opened.fake.set_span(one_block(&routines[0]));
+    click(cx, opened.window, MODE_CALENDAR_ID);
+    click(cx, opened.window, block_id(&due_key(&routines[0])));
+    opened.press(cx, NEXT_KEY);
+    let view = opened.view(cx);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.selected()),
+        Some(routines[1].id),
+        "Start of day, then Triage"
+    );
+    assert_eq!(opened.at(cx), (Some(ROUTINES_VIEW), FullViewAt::Page));
+    opened.back(cx);
+    assert_eq!(
+        mode(cx, &opened),
+        ViewMode::Calendar,
+        "back to the calendar"
+    );
+    assert!(opened.focused(cx, GRID_ID));
+}
+
+/// ⌘] and ⌘[ (Ctrl off macOS).
+const NEXT_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-]"
+} else {
+    "ctrl-]"
+};
+const PREVIOUS_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-["
+} else {
+    "ctrl-["
+};
+
+/// `of` due Wednesday at 2:00 PM of the week shown.
+fn one_block(of: &Routine) -> helmsmith_protocol::routine::ScheduleSpan {
+    let mut span = the_week();
+    span.due.push(due_at(of, &["2027-01-13 14:00"]));
+    span
+}
+
+fn due_key(of: &Routine) -> String {
+    format!("due-{}-{}", of.id, local("2027-01-13 14:00").timestamp())
 }

@@ -4,6 +4,7 @@
 //! which is never kept. Each of the person's acts says whether their choice
 //! changed, so only a change is written for the Workspace.
 
+use helmsmith_desktop_model::banners::{state_kind, StateKind};
 use helmsmith_protocol::agent::AgentState;
 
 use crate::view_models::LeftPaneMode;
@@ -82,11 +83,13 @@ pub fn in_configs_order<T>(mut items: Vec<T>, id: impl Fn(&T) -> &str) -> Vec<T>
     items
 }
 
-/// How many agents wait on the person: those waiting for input.
+/// How many agents wait on the person: those done with their turn, which
+/// wait for the person's next message, as the agents pane's rows read them
+/// ([`state_kind`]). The daemon's `Waiting` is queued at the gate, not this.
 pub fn waiting_on_you(states: impl IntoIterator<Item = AgentState>) -> usize {
     states
         .into_iter()
-        .filter(|state| *state == AgentState::Waiting)
+        .filter(|state| state_kind(*state) == StateKind::Done)
         .count()
 }
 
@@ -336,13 +339,14 @@ mod tests {
     }
 
     #[test]
-    fn only_agents_waiting_for_input_wait_on_you() {
+    fn only_agents_done_with_their_turn_wait_on_you() {
         use helmsmith_protocol::agent::AgentState::*;
         assert_eq!(
-            waiting_on_you([Idle, Working, Quiet, Done, Dead, Stopped, Blocked]),
-            0
+            waiting_on_you([Idle, Working, Quiet, Waiting, Dead, Stopped, Blocked]),
+            0,
+            "Waiting is queued at the gate, not waiting on the person"
         );
-        assert_eq!(waiting_on_you([Waiting, Working, Done, Waiting]), 2);
+        assert_eq!(waiting_on_you([Done, Working, Waiting, Done]), 2);
         assert_eq!(agents_title_label(0), "Agents");
         assert_eq!(agents_title_label(2), "Agents, 2 waiting on you");
     }
