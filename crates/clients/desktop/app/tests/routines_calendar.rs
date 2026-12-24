@@ -110,8 +110,13 @@ fn the_cards_come_back_with_the_selection_kept(cx: &mut TestAppContext) {
     );
     opened.back(cx);
     click(cx, opened.window, MODE_CALENDAR_ID);
+    assert!(opened.focused(cx, GRID_ID));
     click(cx, opened.window, MODE_CARDS_ID);
     assert_eq!(mode(cx, &opened), ViewMode::Cards);
+    assert!(
+        opened.focused(cx, cards_id(ROUTINES_VIEW)),
+        "the calendar's keyboard goes to the cards, not nowhere"
+    );
     assert!(drawn(cx, opened.window, cards_id(ROUTINES_VIEW)));
     assert!(drawn(cx, opened.window, add_card_id(ROUTINES_VIEW)));
     assert!(!drawn(cx, opened.window, GRID_ID));
