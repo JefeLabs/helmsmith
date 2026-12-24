@@ -395,3 +395,51 @@ async fn routine_work_through_the_client() {
     assert!(work.waiting.is_empty() && work.unread.is_empty());
     assert_eq!((work.looked_at, work.more), (0, false));
 }
+
+#[tokio::test]
+async fn the_schedule_is_read() {
+    use chrono::{TimeDelta, Timelike};
+    let home = TestHome::new();
+    fs::create_dir_all(home.path()).unwrap_or_else(|e| panic!("the home was not made: {e}"));
+    let client = ensure_ready(&home, daemon_bin(), &options(home.path())).await;
+    let scratch = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let docs = scratch.path().join("shop-docs");
+    fs::create_dir_all(&docs).unwrap_or_else(|e| panic!("shop-docs was not made: {e}"));
+    let log = || home.log();
+    let repo = client
+        .add_repo(&docs, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    // Daily at the minute 12 hours from now: never due while the test runs.
+    let at = Utc::now() + TimeDelta::hours(12);
+    let mut routine = triage();
+    routine.repository = Some(repo.id);
+    routine.schedule = Some(RoutineSchedule {
+        zone: "UTC".into(),
+        times: vec![format!("{} {} * * *", at.minute(), at.hour())],
+        missed: MissedRuns::Once,
+    });
+    client
+        .create_routine(&by_app(routine))
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    // The eight UTC midnights from tomorrow's on: ahead of the routine's seam.
+    let tomorrow = (Utc::now() + TimeDelta::days(1))
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .unwrap_or_default()
+        .and_utc();
+    let starts: Vec<_> = (0..8).map(|d| tomorrow + TimeDelta::days(d)).collect();
+    let span = client
+        .routine_schedule(&starts)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    assert_eq!(span.due.len(), 1);
+    assert_eq!(span.due[0].at.len(), 7);
+    let days = client
+        .routine_schedule_days(&starts)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    assert_eq!(days.days.len(), 7);
+    assert!(days.days.iter().all(|d| d.counts.due == 1), "{days:?}");
+}

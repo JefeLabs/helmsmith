@@ -44,6 +44,12 @@ pub enum RoutineError {
     /// A work read's deadline passed before any run was known.
     #[error("the runs' work could not be read in time")]
     WorkTooLong,
+    /// A range's day starts that cannot be read: the route's sentence.
+    #[error("the day starts were refused")]
+    BadStarts(&'static str),
+    /// A range's schedule read missed its deadline.
+    #[error("the routines' times could not be read in time")]
+    ScheduleReadSlow,
     #[error("store error")]
     Store(#[from] StoreError),
 }

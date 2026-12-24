@@ -141,7 +141,9 @@ fn counted(runs: u32, cap: &CapSetting) -> u32 {
     cap_of(cap).map_or(runs, |cap| runs.min(cap))
 }
 
-fn cap_of(cap: &CapSetting) -> Option<u32> {
+/// A routine's own cap over 24 hours; `None`: no limit. The gate and the
+/// calendar both read it.
+pub(crate) fn cap_of(cap: &CapSetting) -> Option<u32> {
     match cap {
         CapSetting::Default => Some(DEFAULT_RUNS_A_DAY),
         CapSetting::Limit(n) => Some(*n),

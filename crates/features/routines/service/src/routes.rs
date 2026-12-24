@@ -1,6 +1,7 @@
 //! The routines' routes: list, make, change, delete, pause and resume a
 //! routine, mark it or the history seen, read its runs, check a schedule,
-//! run it now (or preview the run) and cancel a run waiting to start.
+//! read a range's schedule, run it now (or preview the run) and cancel a
+//! run waiting to start.
 //!
 //! Every change runs detached, so a client that gives up never ends one
 //! midway. A refusal is a `RoutineErrorBody`: its code, its sentence and,
@@ -22,7 +23,7 @@ use helmsmith_protocol::ids::{RoutineId, RoutineRunId};
 use helmsmith_protocol::routine::{
     EnabledRequest, Routine, RoutineErrorBody, RoutineField, RoutineRun, RoutineRunsPage,
     RoutineWork, Routines, RunNowAnswer, RunNowRequest, RunsSeenRequest, SaveRoutine,
-    ScheduleCheck, ScheduleCheckRequest, MAX_ROUTINES,
+    ScheduleCheck, ScheduleCheckRequest, ScheduleDays, ScheduleRequest, ScheduleSpan, MAX_ROUTINES,
 };
 use serde::de::DeserializeOwned;
 
@@ -39,6 +40,7 @@ const NEWER: &str = "This routine was made by a newer Helmsmith. Update this app
 const STORE_FAILED: &str = "the routines could not be read or written";
 const UNKNOWN_QUERY_KEY: &str = "a routine's runs take only before and limit";
 const NOT_HELD: &str = "Only a run waiting to start can be cancelled.";
+const NOT_STARTS: &str = "the body is not a range: it needs starts, a list of times";
 const NOT_A_RUN_NOW: &str = "the body is not a run: it takes only preview, true or false";
 
 /// What the routines' routes use.
@@ -63,6 +65,8 @@ pub fn routes(state: RoutineRoutes) -> Router {
         )
         .route("/v1/routines/runs-seen", post(runs_seen))
         .route("/v1/routines/check-schedule", post(check_schedule))
+        .route("/v1/routines/schedule", post(routine_schedule))
+        .route("/v1/routines/schedule/days", post(routine_schedule_days))
         .route(
             "/v1/routines/{id}",
             put(update_routine)
@@ -159,6 +163,14 @@ impl From<RoutineError> for Refusal {
                 S::SERVICE_UNAVAILABLE,
                 "routines_unavailable",
                 "Couldn't read the runs' work in time. Try again in a moment.",
+            ),
+            RoutineError::BadStarts(sentence) => {
+                Refusal::new(S::BAD_REQUEST, "bad_request", sentence)
+            }
+            RoutineError::ScheduleReadSlow => Refusal::new(
+                S::SERVICE_UNAVAILABLE,
+                "routines_unavailable",
+                "Couldn't read the routines' times in time. Try again in a moment.",
             ),
             RoutineError::Store(store) => {
                 tracing::error!(
@@ -347,6 +359,28 @@ async fn check_schedule(
     let ApiBytes(body) = body?;
     let request: ScheduleCheckRequest = body_of(&body, "bad_request", NOT_A_CHECK)?;
     Ok(Json(routines.check_schedule(request).await?))
+}
+
+/// `POST /v1/routines/schedule`: a week's due times, runs and days' facts.
+async fn routine_schedule(
+    State(s): State<RoutineRoutes>,
+    body: Result<ApiBytes, ApiError>,
+) -> Result<Json<ScheduleSpan>, Refusal> {
+    let routines = service(&s)?;
+    let ApiBytes(body) = body?;
+    let request: ScheduleRequest = body_of(&body, "bad_request", NOT_STARTS)?;
+    Ok(Json(routines.schedule_span(request.starts).await?))
+}
+
+/// `POST /v1/routines/schedule/days`: a month's days' facts.
+async fn routine_schedule_days(
+    State(s): State<RoutineRoutes>,
+    body: Result<ApiBytes, ApiError>,
+) -> Result<Json<ScheduleDays>, Refusal> {
+    let routines = service(&s)?;
+    let ApiBytes(body) = body?;
+    let request: ScheduleRequest = body_of(&body, "bad_request", NOT_STARTS)?;
+    Ok(Json(routines.schedule_days(request.starts).await?))
 }
 
 /// `POST /v1/routines/{id}/run`: a preview (`preview: true`) or a run now.

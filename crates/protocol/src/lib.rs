@@ -135,6 +135,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 38: CLI mode: a terminal's kind cli, an agent's in_cli, a chat message's
 /// from_cli, a notice's cli, and the errors cli_unavailable and
 /// sidekick_in_cli.
+/// 38: routines' times: POST /v1/routines/schedule (ScheduleSpan) and /schedule/days (ScheduleDays).
 pub const PROTOCOL: u32 = 38;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
