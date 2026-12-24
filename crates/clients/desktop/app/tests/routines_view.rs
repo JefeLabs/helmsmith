@@ -21,7 +21,8 @@ use common::steps::{click, disabled, drawn, frame, label_of, with_window};
 use common::ui::{open_shell_options, show_runtime};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
+use gpui_kit::{ElementId, Entity, Pixels, TestAppContext, WindowHandle};
+use helmsmith_desktop::left_menu_state::CONFIGS_ORDER;
 use helmsmith_desktop_app::app::app_root::AppRootOptions;
 use helmsmith_desktop_app::app::model::{Action, Connection};
 use helmsmith_desktop_app::app::shell::{NextItem, PreviousItem, Shell};
@@ -35,7 +36,6 @@ use helmsmith_desktop_app::app::views::routines_view::{
     DETAIL_RUN_NOW_ID, ROUTINES_VIEW, ROUTINES_VIEW_ID,
 };
 use helmsmith_desktop_app::app::views::routines_watch::REREAD_GAP;
-use helmsmith_desktop_app::app::views::workspaces::CARD_ID;
 use helmsmith_desktop_app::ShellOptions;
 use helmsmith_protocol::routine::{ClockTime, Routine, SchedulePreset};
 use helmsmith_routines_model::card_vm::ROUTINES_EXPLAINER;
@@ -75,15 +75,6 @@ fn open(cx: &mut TestAppContext, fake: FakeRoutines) -> Opened {
 /// Opens the view by its button.
 fn open_view(cx: &mut TestAppContext, opened: &Opened) {
     click(cx, opened.window, BUTTON);
-}
-
-fn bounds(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    id: impl Into<ElementId>,
-) -> Bounds<Pixels> {
-    let id = id.into();
-    with_window(cx, window, |window, _| window.find(id).bounds())
 }
 
 fn focused(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
@@ -146,7 +137,7 @@ fn weekdays(label: &str) -> Routine {
 }
 
 #[gpui_kit::test]
-fn the_routines_button_is_in_the_configs_list_under_the_card(cx: &mut TestAppContext) {
+fn the_routines_button_is_in_the_configs_list_after_flows(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
     let (shells, _) = offline_shells(home.path(), |_| Vec::new());
     let (window, root) = open_root(
@@ -166,11 +157,30 @@ fn the_routines_button_is_in_the_configs_list_under_the_card(cx: &mut TestAppCon
         "the button waits for the Configs toggle"
     );
     click(cx, window, LEFT_MENU_CONFIGS_TOGGLE_ID);
-    let card = bounds(cx, window, CARD_ID);
-    let button = bounds(cx, window, BUTTON);
-    assert!(
-        card.bottom() <= button.top() + gpui_kit::px(0.5),
-        "{card:?} over {button:?}"
+    // The Configs list's rows drawn, top to bottom.
+    let mut rows: Vec<(Pixels, &str)> = CONFIGS_ORDER
+        .iter()
+        .filter_map(|id| {
+            let element = ElementId::Name(format!("full-view-{id}").into());
+            with_window(cx, window, |window, _| {
+                window.try_find(element).map(|e| (e.bounds().top(), *id))
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| f32::from(a.0).total_cmp(&f32::from(b.0)));
+    let drawn_ids: Vec<&str> = rows.iter().map(|(_, id)| *id).collect();
+    let in_order: Vec<&str> = CONFIGS_ORDER
+        .iter()
+        .copied()
+        .filter(|id| drawn_ids.contains(id))
+        .collect();
+    assert_eq!(drawn_ids, in_order, "the Configs list's own order");
+    let flows = drawn_ids.iter().position(|id| *id == "flows");
+    let routines = drawn_ids.iter().position(|id| *id == "routines");
+    assert_eq!(
+        routines,
+        flows.map(|at| at + 1),
+        "Routines right after Flows: {drawn_ids:?}"
     );
     let shell = current_shell(cx, &root);
     let opened = Opened {
