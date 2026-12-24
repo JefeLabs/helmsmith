@@ -157,6 +157,8 @@ impl ShellState {
         let native_theme = appearance_entity.read(cx).shared_native_theme();
         let chrome =
             cx.new(|_| ChromeState::new(left_pane, app_state_holder.clone(), hooks.clone()));
+        // The Workspace's kept menu may differ from the layout file's.
+        let left_pane = chrome.read(cx).left_pane_layout();
         let command_host = cx.new(|_| ShellCommandHost::new());
         let tabs = cx
             .new(|_| TabsState::new(theme_state.clone(), app_state_holder.clone(), hooks.clone()));
@@ -303,19 +305,32 @@ impl ShellState {
         self.left_pane.mode
     }
 
+    /// As the chrome's: a hidden menu shows as it was; otherwise open and
+    /// icons only switch.
     pub fn toggle_left_pane(&mut self, cx: &mut Context<Self>) {
-        self.set_left_pane_mode(self.left_pane.mode.toggled(), cx);
+        self.change_left_pane(|chrome, cx| chrome.toggle_left_pane(cx), cx);
     }
 
+    /// Sets open or icons only, leaving a hidden menu hidden.
     pub fn set_left_pane_mode(&mut self, mode: LeftPaneMode, cx: &mut Context<Self>) {
-        if self.left_pane.mode == mode {
+        self.change_left_pane(|chrome, cx| chrome.set_left_pane_mode(mode, cx), cx);
+    }
+
+    /// Changes the chrome's left pane with `change`, then takes its layout.
+    fn change_left_pane(
+        &mut self,
+        change: impl FnOnce(&mut ChromeState, &mut Context<ChromeState>),
+        cx: &mut Context<Self>,
+    ) {
+        let _guard = FacadeGuard::enter(&self.services.hooks);
+        let layout = self.services.chrome.update(cx, |chrome, cx| {
+            change(chrome, cx);
+            chrome.left_pane_layout()
+        });
+        if layout == self.left_pane {
             return;
         }
-        let _guard = FacadeGuard::enter(&self.services.hooks);
-        self.left_pane.mode = mode;
-        self.services
-            .chrome
-            .update(cx, |chrome, cx| chrome.set_left_pane_mode(mode, cx));
+        self.left_pane = layout;
         cx.emit(ShellEvent::LeftPaneChanged);
         cx.notify();
     }

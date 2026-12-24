@@ -53,6 +53,9 @@ pub const MIN_CENTER_WIDTH: Pixels = px(320.);
 
 /// The left pane's width while compact: a fixed strip, never resized.
 pub const COMPACT_LEFT_PANE_WIDTH: Pixels = px(56.);
+/// The strip at the main row's left edge that a hidden left menu leaves,
+/// which shows it again.
+pub const LEFT_MENU_HANDLE_WIDTH: Pixels = px(12.);
 /// The narrowest an expanded left pane is drawn, saved or dragged to.
 pub const MIN_LEFT_PANE_WIDTH: Pixels = px(100.);
 /// The widest remembered expanded width (a guard against corrupt files).
@@ -343,13 +346,17 @@ pub fn fitted_right_width(
     px(room.floor().max(f32::from(MIN_DOCK_SIZE)))
 }
 
-/// The width the left pane is drawn at: [`COMPACT_LEFT_PANE_WIDTH`] when
-/// compact; when expanded, its expanded width (the default when not finite,
+/// The width the left pane is drawn at: [`LEFT_MENU_HANDLE_WIDTH`], the
+/// handle's, while hidden; [`COMPACT_LEFT_PANE_WIDTH`] when compact; when
+/// expanded, its expanded width (the default when not finite,
 /// at most [`MAX_LEFT_PANE_WIDTH`]), narrowed if needed so the center keeps
 /// [`MIN_CENTER_WIDTH`] beside `right_extent` (the right dock's drawn width,
 /// 0 when hidden), but never below [`MIN_LEFT_PANE_WIDTH`]. Never zero,
 /// whatever the inputs.
 pub fn left_pane_extent(left: LeftPaneLayout, right_extent: Pixels, available: Pixels) -> Pixels {
+    if left.hidden {
+        return LEFT_MENU_HANDLE_WIDTH;
+    }
     match left.mode {
         LeftPaneMode::Compact => COMPACT_LEFT_PANE_WIDTH,
         LeftPaneMode::Expanded => {
@@ -367,12 +374,14 @@ pub fn left_pane_extent(left: LeftPaneLayout, right_extent: Pixels, available: P
     }
 }
 
-/// The left pane's layout: its mode and the width it has when expanded
-/// (remembered while compact).
+/// The left pane's layout: its mode, the width it has when expanded
+/// (remembered while compact), and whether it is drawn hidden, by the
+/// person or by a full view (the layout file never keeps that).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LeftPaneLayout {
     pub mode: LeftPaneMode,
     pub expanded_width: Pixels,
+    pub hidden: bool,
 }
 
 impl Default for LeftPaneLayout {
@@ -380,6 +389,7 @@ impl Default for LeftPaneLayout {
         Self {
             mode: LeftPaneMode::Expanded,
             expanded_width: DEFAULT_LEFT_PANE_WIDTH,
+            hidden: false,
         }
     }
 }
@@ -452,6 +462,7 @@ pub fn saved_left_pane(state: &DockAreaState) -> Option<LeftPaneLayout> {
     Some(LeftPaneLayout {
         mode,
         expanded_width: left.size().clamp(MIN_LEFT_PANE_WIDTH, MAX_LEFT_PANE_WIDTH),
+        hidden: false,
     })
 }
 

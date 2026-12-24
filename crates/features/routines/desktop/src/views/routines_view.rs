@@ -162,6 +162,7 @@ pub fn full_view(services: &ShellServices) -> FullView {
             FullViewPane {
                 view: view.into(),
                 focus,
+                cards: None,
             }
         }),
     }

@@ -8,8 +8,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# The skill packs feature's GPUI-free model: the fetch question and the
-# runtime info area's line.
+# The skill packs feature's GPUI-free model: the fetch question, the
+# runtime info area's line, and the Skills view's cards and pages.
 [dependencies]
 helmsmith-desktop-model.workspace = true
 helmsmith-protocol.workspace = true

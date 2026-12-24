@@ -36,7 +36,8 @@ use helmsmith_protocol::ids::{AgentId, RepoId};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::view_models::SettingsSection;
+use crate::left_menu_state::MenuList;
+use crate::view_models::{LeftPaneMode, SettingsSection};
 use crate::views::rail::RailEntry;
 use crate::workspaces::{RuntimeId, WorkspaceId};
 
@@ -98,6 +99,62 @@ pub struct AppState {
     /// shows only those present, and the next move writes the list anew.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_order: Option<Vec<AgentId>>,
+    /// The left menu as the person left it in this Workspace: open or icons
+    /// only, hidden or not, and its list. `None`: never changed here, so the
+    /// layout file's mode, shown, with the agents.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "left_menu_value"
+    )]
+    pub left_menu: Option<SavedLeftMenu>,
+    /// The full views, by id, that hide the left menu each time they open
+    /// in this Workspace; each once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hide_left_menu_in: Vec<String>,
+}
+
+/// The left menu a Workspace keeps (`left_menu` in the file):
+/// `{"mode": "expanded" | "compact", "hidden": bool, "list": "agents" | "configs"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedLeftMenu {
+    pub mode: LeftPaneMode,
+    pub hidden: bool,
+    pub list: MenuList,
+}
+
+impl SavedLeftMenu {
+    /// As the file holds it.
+    fn to_value(self) -> Value {
+        serde_json::json!({
+            "mode": self.mode.as_str(),
+            "hidden": self.hidden,
+            "list": self.list.as_str(),
+        })
+    }
+
+    /// Reads the file's value: an object with a mode this version knows;
+    /// `hidden` is false when absent or not a boolean, and `list` the agents
+    /// when absent or not one this version knows.
+    fn read(value: &Value) -> Option<Self> {
+        let mode = value.get("mode")?.as_str().and_then(LeftPaneMode::parse)?;
+        Some(Self {
+            mode,
+            hidden: value
+                .get("hidden")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            list: value
+                .get("list")
+                .and_then(Value::as_str)
+                .and_then(MenuList::parse)
+                .unwrap_or_default(),
+        })
+    }
+}
+
+fn left_menu_value<S: Serializer>(menu: &Option<SavedLeftMenu>, s: S) -> Result<S::Ok, S::Error> {
+    menu.map_or(Value::Null, SavedLeftMenu::to_value)
+        .serialize(s)
 }
 
 /// One value of [`AppState`]: what a save names when one value changed, so
@@ -112,6 +169,10 @@ pub enum AppStateKey {
     AgentOrder,
     /// `last_agent_repo_id`, a runtime's own value (one of `is_the_runtimes`).
     LastAgentRepoId,
+    /// `left_menu`, the Workspace's own value.
+    LeftMenu,
+    /// `hide_left_menu_in`, the Workspace's own value.
+    HideLeftMenuIn,
 }
 
 impl AppStateKey {
@@ -125,6 +186,8 @@ impl AppStateKey {
             Self::TabLayout => "tab_layout",
             Self::AgentOrder => "agent_order",
             Self::LastAgentRepoId => "last_agent_repo_id",
+            Self::LeftMenu => "left_menu",
+            Self::HideLeftMenuIn => "hide_left_menu_in",
         }
     }
 
@@ -165,6 +228,8 @@ impl AppStateKey {
             Self::AgentOrder => {
                 serde_json::to_value(&state.agent_order).map_err(io::Error::other)?
             }
+            Self::LeftMenu => state.left_menu.map_or(Value::Null, SavedLeftMenu::to_value),
+            Self::HideLeftMenuIn => state.hide_left_menu_in.clone().into(),
         })
     }
 }
@@ -248,6 +313,27 @@ fn agent_order_in(own: Option<&Value>) -> Option<Vec<AgentId>> {
         _ => {
             tracing::warn!("ignoring an agent_order that is not a list");
             None
+        }
+    }
+}
+
+/// The view ids of a list, each once where it is first named; anything
+/// else is nothing (with a line that holds none of it).
+fn view_ids_in(value: Option<&Value>) -> Vec<String> {
+    match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(entries)) => {
+            let mut ids: Vec<String> = Vec::new();
+            for id in entries.iter().filter_map(Value::as_str) {
+                if !ids.iter().any(|kept| kept == id) {
+                    ids.push(id.to_owned());
+                }
+            }
+            ids
+        }
+        Some(_) => {
+            tracing::debug!("ignoring a hide_left_menu_in that is not a list");
+            Vec::new()
         }
     }
 }
@@ -400,6 +486,18 @@ impl AppStateStore {
             bottom_tool,
             tab_layout: tab_layout_in(own),
             agent_order: agent_order_in(own),
+            // The Workspace's own, at the top whichever runtime is shown.
+            left_menu: value
+                .get(AppStateKey::LeftMenu.name())
+                .filter(|menu| !menu.is_null())
+                .and_then(|menu| {
+                    let read = SavedLeftMenu::read(menu);
+                    if read.is_none() {
+                        tracing::debug!("ignoring a left_menu this version cannot read");
+                    }
+                    read
+                }),
+            hide_left_menu_in: view_ids_in(value.get(AppStateKey::HideLeftMenuIn.name())),
         }
     }
 

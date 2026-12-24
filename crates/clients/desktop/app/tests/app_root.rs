@@ -9915,6 +9915,33 @@ impl helmsmith_desktop_app::app::link::SkillPackCommands for RecordedPushes {
             helmsmith_protocol::skill_packs::PackTags { tags: Vec::new() },
         )))
     }
+
+    fn skill_catalog(
+        &self,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<
+        helmsmith_protocol::skill_packs::SkillCatalog,
+    > {
+        Box::pin(std::future::ready(Ok(
+            helmsmith_protocol::skill_packs::SkillCatalog { packs: Vec::new() },
+        )))
+    }
+
+    fn skill_text(
+        &self,
+        _: String,
+        _: String,
+    ) -> helmsmith_desktop_app::app::link::SkillPackAnswer<helmsmith_protocol::agent_files::FileText>
+    {
+        Box::pin(std::future::ready(Err(
+            helmsmith_desktop_app::app::link::LinkError::Client(
+                helmsmith_client::ClientError::Api {
+                    status: 404,
+                    code: "skill_not_found".to_owned(),
+                    message: "This skill is not listed.".to_owned(),
+                },
+            ),
+        )))
+    }
 }
 
 /// Offline shells whose skill packs commands are `fake`.

@@ -34,6 +34,6 @@ pub use helmsmith_plugins_desktop::views::{
 // The shell's own views and helpers that have moved to the shell crate,
 // named here as before.
 pub use helmsmith_desktop::views::{
-    banner, bottom_pane, center, command_slot, input_form, rail, status_bar, status_dot, tab_strip,
-    title_bar,
+    banner, bottom_pane, center, command_slot, full_view_frame, input_form, left_menu, rail,
+    status_bar, status_dot, tab_strip, title_bar,
 };

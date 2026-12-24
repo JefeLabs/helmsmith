@@ -29,10 +29,11 @@ use crate::desktop_model::rail::AlertMark;
 use crate::link::LinkError;
 use crate::model::{Action, DocumentId};
 use crate::notifier::Notifier;
-use crate::shell_state::{Given, ShellServices};
+use crate::shell_state::{FullViewAt, Given, ShellServices};
 use crate::views::rail::{AgentToolButton, RailTool};
 pub use crate::views::tab_layout::{SavedTerminal, TabKindInfo, TerminalTabsInfo};
 
+pub use crate::desktop_model::full_view_vm::{CardStatus, ItemCard, Listing};
 pub use crate::desktop_model::runtime_info::{
     given_lines, GivenLines, RuntimeInfoLineVm, RuntimeInfoPart,
 };
@@ -131,9 +132,103 @@ pub struct ViewMark {
 pub type MarkSource = Rc<dyn Fn(&App) -> Option<ViewMark>>;
 
 /// A made full view: what it draws, and the focus it takes when it opens.
+/// With `cards`, the shell draws it in a frame that opens on the view's
+/// cards, and `view` is the page a card opens; without, `view` is drawn as
+/// it is.
 pub struct FullViewPane {
     pub view: AnyView,
     pub focus: FocusHandle,
+    pub cards: Option<FullViewCards>,
+}
+
+/// A full view's cards: the words the frame says of its items, and the
+/// items themselves.
+pub struct FullViewCards {
+    pub copy: CardsCopy,
+    pub items: Rc<dyn FullViewItems>,
+}
+
+/// The words a full view's frame says of its items: what one is called
+/// (`flow`, in "Find a flow"), the add card's label, and the sentence shown
+/// with no items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardsCopy {
+    pub noun: &'static str,
+    pub add_label: &'static str,
+    pub explainer: &'static str,
+}
+
+/// What a card's press (or the add card's) did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenAnswer {
+    /// No page shows for it (a sheet opened, or the item has none); the
+    /// cards stay.
+    NoPage,
+    /// Its page shows; the frame gives the page the keyboard.
+    Page,
+    /// Its page shows, and the feature already put the keyboard in it.
+    PageFocused,
+}
+
+/// A view a full view draws in its grid's place on its cards, and the focus
+/// it takes there.
+pub struct FullViewLanding {
+    pub view: AnyView,
+    pub focus: FocusHandle,
+}
+
+/// What a full view with cards gives its frame: its items, the one its page
+/// shows, and what opening, adding and reading again do. The frame asks
+/// each time it draws, and draws again when `watch`'s `changed` is called.
+pub trait FullViewItems {
+    /// The items' cards and the lines over them.
+    fn listing(&self, cx: &App) -> Listing;
+    /// The id of the item the page shows, if any.
+    fn shown(&self, cx: &App) -> Option<String>;
+    /// The page's title, for the header's switcher; none when the page shows
+    /// nothing, and the frame then goes back to the cards.
+    fn page_title(&self, cx: &App) -> Option<String>;
+    /// The cards' heading; none for the view's name.
+    fn heading(&self, _cx: &App) -> Option<String> {
+        None
+    }
+    /// Opens the item `id`, from its card, the switcher, the slim list or a
+    /// step to the next or the previous.
+    fn open(&self, id: &str, window: &mut Window, cx: &mut App) -> OpenAnswer;
+    /// The add card's press.
+    fn add(&self, window: &mut Window, cx: &mut App) -> OpenAnswer;
+    /// Whether the add card is on.
+    fn can_add(&self, cx: &App) -> bool;
+    /// Try again, after a failed read.
+    fn try_again(&self, cx: &mut App);
+    /// Calls `changed` each time what the other calls answer may have
+    /// changed, for as long as the subscriptions are kept.
+    fn watch(&self, changed: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Vec<Subscription>;
+    /// Whether the page may step to the next or the previous item now. While
+    /// it answers false the frame takes no step, so the View menu's items
+    /// are off (a form being filled in, which a step would hide).
+    fn steps(&self, _cx: &App) -> bool {
+        true
+    }
+    /// A view drawn in the grid's place on the cards; none for the grid.
+    fn landing(&self, _cx: &App) -> Option<FullViewLanding> {
+        None
+    }
+    /// What the view draws on its cards over the grid (or the landing),
+    /// under the notes: a question, a notice, a line about the view.
+    fn above_cards(&self, _window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
+        None
+    }
+    /// What the view draws at the header's end, on its cards (`at` is
+    /// [`FullViewAt::Cards`]) or on its page.
+    fn header_end(
+        &self,
+        _at: FullViewAt,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
 }
 
 /// Makes a full view.

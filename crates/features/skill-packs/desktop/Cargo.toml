@@ -9,8 +9,10 @@ publish.workspace = true
 workspace = true
 
 # The skill packs feature's desktop part: the push of a Workspace's list,
-# the fetch question and the commands over the link. It names no higher
-# feature: only the shell, the desktop model and its own model.
+# the fetch question, the commands over the link and the Skills & Tools
+# view. It names no higher feature: only the shell, the desktop model and
+# its own model; the view reads the agents and the intents through a part
+# the app provides.
 [dependencies]
 gpui-kit.workspace = true
 futures.workspace = true

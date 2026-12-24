@@ -396,7 +396,8 @@ fn the_dock_layout_is_saved_after_a_change_and_restored_on_the_next_open(cx: &mu
         saved_left_pane(&saved),
         Some(LeftPaneLayout {
             mode: LeftPaneMode::Compact,
-            expanded_width: DEFAULT_LEFT_PANE_WIDTH
+            expanded_width: DEFAULT_LEFT_PANE_WIDTH,
+            hidden: false,
         })
     );
     assert_eq!(
@@ -458,6 +459,7 @@ fn every_saved_variant_restores_a_drawn_left_pane(cx: &mut TestAppContext) {
             LeftPaneLayout {
                 mode,
                 expanded_width: px(width),
+                hidden: false,
             },
         )
     };
@@ -770,6 +772,7 @@ fn a_compact_left_pane_and_a_wide_right_dock_keep_the_center_wide_enough(cx: &mu
             LeftPaneLayout {
                 mode: LeftPaneMode::Compact,
                 expanded_width: px(300.),
+                hidden: false,
             },
         ))
         .unwrap();
@@ -920,7 +923,8 @@ fn dragging_the_edge_stops_at_both_limits_and_saves_the_final_width(cx: &mut Tes
         saved_left_pane(&saved),
         Some(LeftPaneLayout {
             mode: LeftPaneMode::Expanded,
-            expanded_width: widest
+            expanded_width: widest,
+            hidden: false,
         })
     );
 }
@@ -989,6 +993,7 @@ fn expanding_shrinks_a_wide_right_dock_so_the_center_keeps_its_minimum(cx: &mut 
             LeftPaneLayout {
                 mode: LeftPaneMode::Compact,
                 expanded_width: DEFAULT_LEFT_PANE_WIDTH,
+                hidden: false,
             },
         ))
         .unwrap();
@@ -1093,6 +1098,7 @@ fn seed_right_dock(store: &LayoutStore, right: f32, open: bool, left_mode: LeftP
             LeftPaneLayout {
                 mode: left_mode,
                 expanded_width: DEFAULT_LEFT_PANE_WIDTH,
+                hidden: false,
             },
         ))
         .unwrap();

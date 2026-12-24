@@ -66,9 +66,9 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem, MouseButton,
-    OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
+    div, px, AnyElement, AnyEntity, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent,
+    Empty, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, Menu, MenuItem,
+    MouseButton, OsAction, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use helmsmith_center_host::{CenterTabHost, TabId};
@@ -88,6 +88,7 @@ use crate::layout_store::{
     SavedWindow, DEFAULT_RIGHT_DOCK_SIZE, LAYOUT_FILE_NAME, LAYOUT_VERSION, MIN_BOTTOM_PANE_HEIGHT,
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
+use crate::left_menu_state::in_configs_order;
 use crate::link::{DaemonLink, LinkConfig};
 use crate::model::{Action, CenterTab, ShellModel};
 use crate::notifier::Notifier;
@@ -97,11 +98,11 @@ use crate::registry::{
     Registry, ShellHandle, ShellParts, ShellRequest, SlotFillers, ToolPlace, WatchId,
 };
 use crate::settings::AppSettingsStore;
-use crate::shell_state::Given;
 use crate::shell_state::{
     ChromeEvent, Clock, ConnectionInfoSource, IsolationChosen, LinkFailureSource, RightView,
     ShellDispatcher, ShellServices, ShellState, SkillPacksChosen, SkillPacksElsewhere, TabsEvent,
 };
+use crate::shell_state::{Given, LeftMenuConfigs};
 use crate::tabs::{PlaceholderHost, DEFAULT_PAGE_ORIGIN};
 use crate::theme_adapter::{region_paint, OsAppearance, Region, SystemAppearanceSource};
 use crate::update::{NoUpdater, Updater};
@@ -109,7 +110,10 @@ use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneEvent, BottomPaneResize};
 use crate::views::center::{connection_banner, notify_tab_failure, CenterPanel};
 use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
+use crate::views::full_view_frame::{FrameParts, FullViewFrame};
+pub use crate::views::full_view_frame::{NextItem, PreviousItem};
 use crate::views::full_views::{full_view_buttons, FullViewButton, OnFullView};
+use crate::views::left_menu::{left_menu_foot, left_menu_handle, MenuAction};
 use crate::views::rail::{rail, AgentToolButton, RailEntries, RailEntry, RAIL_WIDTH};
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -122,6 +126,8 @@ gpui_kit::actions!(
     [
         /// Switch the left (agents) pane between expanded and compact.
         ToggleAgentsPane,
+        /// Hide the left menu, or show it again as it was.
+        ToggleLeftMenu,
         /// Show the Settings view in the right dock (opening the dock, or
         /// switching it from the pane it shows), or close the dock when
         /// Settings is on screen.
@@ -255,6 +261,11 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-alt-i"
     };
+    let toggle_menu_key = if cfg!(target_os = "macos") {
+        "cmd-\\"
+    } else {
+        "ctrl-\\"
+    };
     let close_tab_key = if cfg!(target_os = "macos") {
         "cmd-w"
     } else {
@@ -274,6 +285,7 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(quit_key, Quit, None),
         KeyBinding::new(toggle_agents_key, ToggleAgentsPane, Some(KEY_CONTEXT)),
+        KeyBinding::new(toggle_menu_key, ToggleLeftMenu, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_settings_key, ToggleSettingsPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_feedback_key, ToggleFeedbackPane, Some(KEY_CONTEXT)),
         KeyBinding::new(toggle_intents_key, ToggleIntentsPane, None),
@@ -287,6 +299,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(zoom_key, ToggleZoomTab, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", UnzoomTab, Some(KEY_CONTEXT)),
     ]);
+    cx.bind_keys(crate::views::full_view_frame::key_bindings());
     cx.on_action(quit);
 }
 
@@ -349,6 +362,9 @@ pub fn app_menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Agents Pane", ToggleAgentsPane),
+            MenuItem::action("Toggle Left Menu", ToggleLeftMenu),
+            MenuItem::action("Next Item", NextItem),
+            MenuItem::action("Previous Item", PreviousItem),
             MenuItem::action("Toggle Settings", ToggleSettingsPane),
             MenuItem::action("Toggle Feedback", ToggleFeedbackPane),
             MenuItem::action("Toggle Intents", ToggleIntentsPane),
@@ -579,11 +595,20 @@ pub struct Shell {
     last_saved_window: Option<SavedWindow>,
     pending_save: Option<Task<()>>,
     focus: FocusHandle,
+    /// Tracked by the left menu, never a tab stop: whether the keyboard is
+    /// somewhere in it.
+    left_focus: FocusHandle,
     focus_before_right: Option<WeakFocusHandle>,
     focus_before_bottom: Option<WeakFocusHandle>,
     /// The full views made so far, by their ids: each is made at its first
     /// opening and kept for the shell's life.
     full_panes: Vec<(&'static str, FullViewPane)>,
+    /// The frames of the full views made so far that open on cards, by
+    /// their ids, beside their panes.
+    full_frames: Vec<(&'static str, Entity<FullViewFrame>)>,
+    /// The full view open as the shell last saw it, so a view a feature
+    /// opens by itself is told from one the shell opened.
+    full_seen: Option<&'static str>,
     /// Where the focus was when a full view opened over the center, for
     /// its button and ⌘W to give it back.
     focus_before_full: Option<WeakFocusHandle>,
@@ -903,6 +928,7 @@ impl Shell {
             }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.chrome, window, |this, _, window, cx| {
+                this.follow_full_view(window, cx);
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
                 cx.notify();
@@ -995,6 +1021,17 @@ impl Shell {
                     overlay.focus.focus(window, cx);
                     return;
                 }
+                // Over a full view with cards, its entry (a page shown while
+                // the keyboard was in a dialog, say) rather than the shell's.
+                let framed = this
+                    .full_view(cx)
+                    .filter(|id| this.full_view_frame(id).is_some())
+                    .and_then(|id| this.full_view_focus(id, cx));
+                if let Some(entry) = framed {
+                    tracing::debug!("focus lost; giving it to the full view");
+                    entry.focus(window, cx);
+                    return;
+                }
                 tracing::debug!("focus lost; returning it to the shell");
                 this.focus.focus(window, cx);
             }),
@@ -1065,9 +1102,12 @@ impl Shell {
             last_saved_window: None,
             pending_save: None,
             focus,
+            left_focus: cx.focus_handle(),
             focus_before_right: None,
             focus_before_bottom: None,
             full_panes: Vec::new(),
+            full_frames: Vec::new(),
+            full_seen: None,
             focus_before_full: None,
             _subscriptions: subscriptions,
         };
@@ -1154,6 +1194,11 @@ impl Shell {
     /// Draws `card` at the top of the left pane, above the agents, in both modes.
     pub fn set_workspace_card(&mut self, card: AnyView, cx: &mut Context<Self>) {
         self.workspace_card = Some(card);
+        // Under a card, the full views are the agents pane's Configs list.
+        let configs = Rc::new(ShellConfigs(cx.weak_entity()));
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.set_left_menu_configs(configs, cx));
         cx.notify();
     }
 
@@ -1300,6 +1345,22 @@ impl Shell {
             .map(|(_, pane)| pane.view.clone())
     }
 
+    /// What the open full view `id` draws: its frame, or its pane's view.
+    fn full_view_drawn(&self, id: &str) -> Option<AnyView> {
+        if let Some(frame) = self.full_view_frame(id) {
+            return Some(frame.into());
+        }
+        self.full_view_made(id)
+    }
+
+    /// The frame of the full view `id`, once made, when it opens on cards.
+    pub fn full_view_frame(&self, id: &str) -> Option<Entity<FullViewFrame>> {
+        self.full_frames
+            .iter()
+            .find(|(made, _)| *made == id)
+            .map(|(_, frame)| frame.clone())
+    }
+
     /// The full view open over the center, by its id.
     pub fn full_view(&self, cx: &App) -> Option<&'static str> {
         self.services.chrome.read(cx).full_view()
@@ -1315,18 +1376,23 @@ impl Shell {
             self.close_full_view(window, cx);
             return;
         }
-        let Some(made) = self.full_view_pane(id, window, cx) else {
+        if !self.make_full_view(id, window, cx) {
             tracing::error!(view = id, "no full view registered");
             return;
-        };
+        }
         if open.is_none() {
             self.focus_before_full = window.focused(cx).map(|focus| focus.downgrade());
         }
         tracing::debug!(source = "left pane", view = id, "full view open");
+        self.full_seen = Some(id);
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.show_full_view(id, cx));
-        made.focus(window, cx);
+        // After the chrome is shown: a view that showed its page while it
+        // was made gives the keyboard to its page.
+        if let Some(focus) = self.full_view_focus(id, cx) {
+            focus.focus(window, cx);
+        }
         self.notify(cx);
     }
 
@@ -1338,6 +1404,7 @@ impl Shell {
         if self.full_view(cx).is_none() {
             return;
         }
+        self.full_seen = None;
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.leave_full_view(cx));
@@ -1359,38 +1426,81 @@ impl Shell {
             return;
         }
         self.focus_before_full = None;
+        self.full_seen = None;
         self.services
             .chrome
             .update(cx, |chrome, cx| chrome.leave_full_view(cx));
         self.notify(cx);
     }
 
-    /// The made full view `id`'s focus, making it first if it is not made yet;
-    /// `None` when no feature registered it.
-    fn full_view_pane(
-        &mut self,
-        id: &'static str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<FocusHandle> {
-        if let Some((_, pane)) = self.full_panes.iter().find(|(made, _)| *made == id) {
-            return Some(pane.focus.clone());
+    /// Makes the full view `id` if it is not made yet, with its frame when
+    /// it opens on cards; false when no feature registered it.
+    fn make_full_view(&mut self, id: &'static str, window: &mut Window, cx: &mut App) -> bool {
+        if self.full_panes.iter().any(|(made, _)| *made == id) {
+            return true;
         }
-        let view = self
-            .registry
-            .full_views()
-            .iter()
-            .find(|view| view.id == id)?;
-        let pane = (view.view)(window, cx);
-        let focus = pane.focus.clone();
+        let Some(view) = self.registry.full_views().iter().find(|view| view.id == id) else {
+            return false;
+        };
+        let name = view.name;
+        let mut pane = (view.view)(window, cx);
+        if let Some(cards) = pane.cards.take() {
+            let parts = FrameParts {
+                view: id,
+                name,
+                page: pane.view.clone(),
+                page_focus: pane.focus.clone(),
+                cards,
+            };
+            let services = self.services.clone();
+            let frame = cx.new(|cx| FullViewFrame::new(parts, services, window, cx));
+            self.full_frames.push((id, frame));
+        }
         self.full_panes.push((id, pane));
-        Some(focus)
+        true
+    }
+
+    /// Where the keyboard goes as the made full view `id` shows: its
+    /// frame's entry, or its pane's focus.
+    fn full_view_focus(&self, id: &str, cx: &App) -> Option<FocusHandle> {
+        if let Some(frame) = self.full_view_frame(id) {
+            return Some(frame.read(cx).entry_focus(cx));
+        }
+        self.full_panes
+            .iter()
+            .find(|(made, _)| *made == id)
+            .map(|(_, pane)| pane.focus.clone())
+    }
+
+    /// Follows a full view a feature opened or showed by itself: it is
+    /// made, and a view with cards takes the keyboard as its button gives
+    /// it. Where the keyboard was is kept for its closing.
+    fn follow_full_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.full_view(cx);
+        let before = std::mem::replace(&mut self.full_seen, now);
+        let Some(id) = now.filter(|id| before != Some(*id)) else {
+            return;
+        };
+        if before.is_none() {
+            self.focus_before_full = window.focused(cx).map(|focus| focus.downgrade());
+        }
+        tracing::debug!(view = id, "full view opened by its feature");
+        if !self.make_full_view(id, window, cx) {
+            tracing::error!(view = id, "no full view registered");
+            return;
+        }
+        if let Some(frame) = self.full_view_frame(id) {
+            let focus = frame.read(cx).entry_focus(cx);
+            focus.focus(window, cx);
+        }
     }
 
     /// The full views' buttons, as the left pane draws them now.
+    /// In the Configs order.
     fn full_view_buttons(&self, cx: &App) -> Vec<FullViewButton> {
         let open = self.full_view(cx);
-        self.registry
+        let buttons = self
+            .registry
             .full_views()
             .iter()
             .map(|view| FullViewButton {
@@ -1400,7 +1510,8 @@ impl Shell {
                 mark: view.mark.as_ref().and_then(|mark| mark(cx)),
                 open: open == Some(view.id),
             })
-            .collect()
+            .collect();
+        in_configs_order(buttons, |button| button.id)
     }
 
     pub fn dock(&self) -> &Entity<DockArea> {
@@ -1975,6 +2086,99 @@ impl Shell {
         self.schedule_layout_save(cx);
     }
 
+    /// ⌘\: hides the left menu, or shows it as it was. Hidden with the
+    /// keyboard in it, the keyboard goes to the open full view, or else the
+    /// shell, so the shell's keys still act.
+    fn on_toggle_left_menu(
+        &mut self,
+        _: &ToggleLeftMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!(source = "shortcut", "left menu toggle");
+        let held = self.left_focus.contains_focused(window, cx);
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.toggle_left_menu(cx));
+        if held && self.services.chrome.read(cx).left_menu_hidden() {
+            self.keyboard_off_the_menu(window, cx);
+        }
+    }
+
+    /// The left menu's body: the Workspace card, then the agents pane, whose header's toggle swaps its list for the
+    /// Configs (with no card, as in a shell without a Workspace, the full
+    /// views' buttons over the agents); then the foot.
+    fn left_menu_body(
+        &self,
+        full_buttons: Option<AnyElement>,
+        mode: LeftPaneMode,
+        native: Option<&NativeTheme>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // With a Workspace card, the full views are the agents pane's
+        // Configs list; without one, their buttons sit over the agents.
+        let carded = self.workspace_card.is_some();
+        let full_buttons = (!carded).then_some(full_buttons).flatten();
+        v_flex()
+            .size_full()
+            .children(self.workspace_card.clone())
+            .children(full_buttons)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .children(self.left_pane.clone()),
+            )
+            .child(self.left_menu_foot(mode, native, cx))
+    }
+
+    /// The left menu's foot, with its edge button.
+    fn left_menu_foot(
+        &self,
+        mode: LeftPaneMode,
+        native: Option<&NativeTheme>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shell = cx.weak_entity();
+        let cycle: MenuAction = Rc::new(move |window, cx| {
+            tracing::debug!(source = "edge button", "left menu cycle");
+            let _ = shell.update(cx, |shell, cx| shell.cycle_left_menu(window, cx));
+        });
+        left_menu_foot(mode, native, cycle, cx)
+    }
+
+    /// The handle a hidden left menu leaves.
+    fn left_menu_handle(&self, native: Option<&NativeTheme>, cx: &App) -> impl IntoElement {
+        let chrome = self.services.chrome.downgrade();
+        let open: MenuAction = Rc::new(move |_, cx| {
+            tracing::debug!(source = "handle", "left menu open");
+            let _ = chrome.update(cx, |chrome, cx| chrome.open_left_menu(cx));
+        });
+        left_menu_handle(native, open, cx)
+    }
+
+    /// The edge button: open, icons only, hidden. Hidden with the keyboard
+    /// in the menu, the keyboard goes as with ⌘\.
+    fn cycle_left_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self.left_focus.contains_focused(window, cx);
+        self.services
+            .chrome
+            .update(cx, |chrome, cx| chrome.cycle_left_menu(cx));
+        if held && self.services.chrome.read(cx).left_menu_hidden() {
+            self.keyboard_off_the_menu(window, cx);
+        }
+    }
+
+    /// Gives the keyboard to the open full view's entry, or the shell.
+    fn keyboard_off_the_menu(&self, window: &mut Window, cx: &mut App) {
+        let open = self.full_view(cx);
+        let focus = open
+            .and_then(|id| self.full_view_focus(id, cx))
+            .unwrap_or_else(|| self.focus.clone());
+        focus.focus(window, cx);
+    }
+
     fn on_toggle_agents(&mut self, _: &ToggleAgentsPane, _: &mut Window, cx: &mut Context<Self>) {
         tracing::debug!(source = "shortcut", "left pane toggle");
         self.services
@@ -2486,12 +2690,7 @@ impl Render for Shell {
         let native = self.services.appearance.read(cx).shared_native_theme();
         // A full view open takes everything right of the left pane.
         let full_open = self.full_view(cx);
-        let full_pane = full_open.and_then(|id| {
-            self.full_panes
-                .iter()
-                .find(|(made, _)| *made == id)
-                .map(|(_, pane)| pane.view.clone())
-        });
+        let full_pane = full_open.and_then(|id| self.full_view_drawn(id));
         let on_full_view: OnFullView = {
             let shell = cx.entity().downgrade();
             Rc::new(move |id, window: &mut Window, cx: &mut App| {
@@ -2534,9 +2733,11 @@ impl Render for Shell {
             window.viewport_size().height - title_bar_height(rem) - status_bar_height(rem);
         let bottom_height = bottom_pane_extent(bottom.height, main_row);
         let (left_surface, _) = region_paint(native.as_deref(), Region::LeftPane, cx);
+        let left_hidden = left_layout.hidden;
         let left_pane = div()
             .id(LEFT_PANE_ID)
             .test_support()
+            .track_focus(&self.left_focus)
             .relative()
             .flex_none()
             .h_full()
@@ -2545,19 +2746,7 @@ impl Render for Shell {
             .bg(left_surface)
             // The card, when set, the full views' buttons, then the agents
             // pane in the rest.
-            .child(
-                v_flex()
-                    .size_full()
-                    .children(self.workspace_card.clone())
-                    .children(full_buttons)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .children(self.left_pane.clone()),
-                    ),
-            )
+            .child(self.left_menu_body(full_buttons, left_layout.mode, native.as_deref(), cx))
             // Only an expanded pane resizes; a compact one is a fixed strip.
             .when(expanded, |this| {
                 this.child(
@@ -2571,6 +2760,13 @@ impl Render for Shell {
                         }),
                 )
             });
+        // Hidden, the menu leaves its handle; zoomed, neither is drawn.
+        let left_pane = if left_hidden {
+            self.left_menu_handle(native.as_deref(), cx)
+                .into_any_element()
+        } else {
+            left_pane.into_any_element()
+        };
         let body = match full_pane {
             Some(view) => {
                 let banner = self.services.connection.read(cx).banner(cx);
@@ -2645,6 +2841,7 @@ impl Render for Shell {
             // item whose action has no handler). Quit is the app's.
             .when(!annotating, |this| {
                 this.on_action(cx.listener(Self::on_toggle_agents))
+                    .on_action(cx.listener(Self::on_toggle_left_menu))
                     .on_action(cx.listener(Self::on_toggle_settings))
                     .on_action(cx.listener(Self::on_toggle_feedback))
                     .on_action(cx.listener(Self::on_toggle_intents))
@@ -2679,5 +2876,25 @@ impl Render for Shell {
             .when_some(self.overlay(), |this, overlay| {
                 this.child(div().absolute().inset_0().occlude().child(overlay))
             })
+    }
+}
+
+/// The left menu's Configs list as the shell gives it to the agents pane:
+/// the full views' buttons, and a press that opens (or closes) a view as its
+/// button does.
+struct ShellConfigs(WeakEntity<Shell>);
+
+impl LeftMenuConfigs for ShellConfigs {
+    fn buttons(&self, cx: &App) -> Vec<FullViewButton> {
+        self.0
+            .upgrade()
+            .map(|shell| shell.read(cx).full_view_buttons(cx))
+            .unwrap_or_default()
+    }
+
+    fn press(&self, id: &'static str, window: &mut Window, cx: &mut App) {
+        let _ = self
+            .0
+            .update(cx, |shell, cx| shell.press_full_view(id, window, cx));
     }
 }
