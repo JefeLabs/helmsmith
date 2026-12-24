@@ -5705,6 +5705,7 @@ dependencies = [
  "helmsmith-protocol",
  "helmsmith-routines-model",
  "iana-time-zone",
+ "objc2-core-foundation",
  "tracing",
 ]
 
